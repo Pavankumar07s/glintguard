@@ -46,3 +46,13 @@ before tuning, were correctly held at "uncertain".
 - Small sample: 10 scans, 10 lens instances, one room, two lens types. Not yet a validated detector.
 - No decoy-only held-out scans yet; no daylight scans yet.
 - A lens facing away, or behind a two-way mirror / dark IR window, may not reflect: empty result = "nothing flagged on this object", never "safe".
+
+## Crop classifier experiment (MobileNetV3-Small, 2026-12-18) — not shipped
+
+- Data: 1,828 crops (3×64×64: torch-on, torch-off, difference) from the 10 labelled scans; only **21 lens crops**
+  (9–10 lens instances, all visible phone/laptop camera modules, no pinholes).
+- Leave-one-scan-out: crop-level AUC **0.80**.
+- Used as a gate on the pipeline's "look closer" flags: p ≥ 0.1 removes 13 of 15 false alarms **but also 5 of 6 real
+  lenses**. Too little (and too narrow) lens data, so the app keeps the physics-only decision.
+- To revisit before the final: ≥100 lens crops incl. small/pinhole lenses (lens behind a 2–3 mm hole), plus CC0
+  retroreflection crops from the "Watching the Watchers" dataset; then use p_lens as one score term, not a hard gate.
