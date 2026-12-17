@@ -1,0 +1,121 @@
+# GlintGuard – Build Plan (solo: Pavan)
+
+_Written 2026-12-17. Research basis: RESEARCH.md._
+**Goal 1:** qualify in Round 2 (submit by **Dec 20**) with a working app on a **Samsung Galaxy A52s 5G** and a demo video.
+**Goal 2:** move the app to the **iQOO 16** at the Final (Dec 26–27).
+
+## 0. Key decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| App framework | **React Native (Expo, dev build) + one custom native Kotlin module** | React handles all the UI. Torch-synced capture needs Camera2 control (manual exposure, per-frame torch, frame metadata) that no React camera library offers. The Expo Modules API lets us write that one piece in Kotlin and use it from React as `<GlintCameraView/>` plus async functions. |
+| Why not pure React or a web app | – | A browser or VisionCamera can't lock exposure, and you can't tell which frame the torch was on for. The lit-minus-unlit difference (the core of the idea) would be unreliable. |
+| Vision | OpenCV (Android Maven artifact) in Kotlin. The same algorithm is prototyped first in **Python on the laptop** for fast tuning. | Python's OpenCV API mirrors Kotlin's almost 1:1, so porting is mechanical. |
+| AI in R2 | **Physics score + hand-crafted shape features** (size, circularity, saturation/tint, peak sharpness) | Training a CNN in 3 days with little data is the riskiest part, and the deck's own fallback already says "ship the physics score". The MobileNetV3 CNN moves to Dec 21–25. |
+| Test "hidden cameras" | A **second phone's rear camera** and a laptop/USB webcam, hidden behind a hole in a box, clock or charger shell. Decoys: screws, coins, glossy plastic, glass, LED, foil. | Uses only smartphone cameras, no modules to buy. A phone camera is a real lens + sensor, so it retroreflects like a spy cam. |
+| Scope cut for R2 | Leave out the IR check, network check, screen-sweep, Room DB and NPU | Only the core optical scan earns R2 points. |
+
+## 1. Architecture (R2 version)
+
+```
+React Native (TypeScript, Expo Router)
+  Home → Frame object → Guided sweep → Analysing → Ranked result → Close-up & reasons
+  expo-haptics, expo-speech (TTS), expo-sensors (gyro for UI guidance)
+        │  props / events / async calls
+        ▼
+Native module "glint" (Kotlin, Expo Modules API)
+  GlintCameraView   Camera2 preview (TextureView) + YUV ImageReader 1280×720
+  CaptureController  meter → lock AE/AWB/AF (or manual ISO+shutter) → torch pulse
+                     ON×3 / OFF×3 per view; label frames by FLASH_STATE + luma jump;
+                     drop transition frames; quality gate (Laplacian blur, clipping)
+  ViewCollector     takes a "view" each time gyro yaw changes ~4–6°; keeps 1 best
+                     lit + 1 best unlit gray frame per view (RAM only)
+  GlintPipeline     (OpenCV) per view: diff = lit − unlit → threshold → blobs
+                     ORB + RANSAC homography view_k → view_1 (computed on UNLIT frames)
+                     map blobs into view-1 coordinates → cluster into tracks
+                     features: torch_gain, drift, persistence, shape → score → band
+                     crops (lit/unlit) as base64 PNG for the close-up
+  Baseline          brightness-only detector (top bright blobs in the lit frame)
+  Debug export      saves raw scans to app storage → adb pull for offline tuning
+```
+
+Score for R2: `score = w1·norm(gain) + w2·(1 − norm(drift)) + w3·persistence + w4·shape`. Weights are tuned by hand / grid-searched on the labelled scans. Bands: **Look closer ≥ T1 · Uncertain (rescan) ≥ T2 · Probably ordinary**.
+
+## 2. Day-by-day
+
+### Tonight: Dec 17 (setup + de-risk the camera)
+- [ ] Scaffold the Expo app (TypeScript) + local Expo module `glint`. Get a dev build running on the A52s over USB (`npx expo run:android`). No emulator: 11 GB of RAM won't handle it.
+- [ ] **Capability probe screen**: dump Camera2 characteristics for the A52s rear camera: hardware level, AE/AWB lock available, MANUAL_SENSOR, ISO and exposure ranges, `FLASH_INFO_AVAILABLE`, flash strength levels, zoom ratio range, YUV sizes and fps.
+- [ ] Build the hidden-camera props (second phone in a box/clock with a ~3 mm hole) and the decoy set.
+
+### Dec 18: capture works end to end (the riskiest day)
+- [ ] CaptureController: preview + YUV stream, exposure lock, torch pulse pattern, per-frame torch labelling, transition-frame rejection, quality gate.
+- [ ] Gyro-based view collection, plus the "step right slowly" on-screen guide.
+- [ ] Debug export of each scan (gray PNGs + JSON metadata).
+- [ ] **Evening: record about 40–60 labelled scans.** 2 hidden cameras × 3 hosts × 2 distances (0.5 m, 1 m) × 2 light levels + decoy-only scans. Label lens positions by clicking on the image in a tiny Python labelling script.
+- **Checkpoint:** lit − unlit difference images show the lens glint clearly. If not, switch to manual ISO/shutter and slow the pulse rate.
+
+### Dec 19: vision pipeline + numbers
+- [ ] Morning, Python (`tools/`): diff → blobs → ORB/RANSAC → tracks → features → score, plus the brightness-only baseline. An evaluation script reports hit rate, false alarms per object and too-blurry rate on held-out hosts.
+- [ ] Tune the thresholds and weights.
+- [ ] Afternoon: port to Kotlin `GlintPipeline` and check that on-device results match Python on the same scans. Measure scoring time (target < 1 s).
+- [ ] Evening: React screens wired to real results (Result list + Close-up with lit/unlit toggle + "Why it was flagged" card).
+
+### Dec 20: polish, evidence, submit
+- [ ] Haptic + TTS cues, "Nothing flagged on this object" wording, "What to do next" sheet, privacy note.
+- [ ] Final evaluation table (GlintGuard vs baseline, misses shown honestly).
+- [ ] **Demo video (60–90 s)**. Hidden phone camera among decoys. A plain torch shows 10 glints, GlintGuard flags only the lens, then show the close-up, the reasons, one honest miss and the baseline-vs-ours numbers.
+- [ ] README (setup, architecture, results, limits). Update the deck: tech stack → React Native + Kotlin module; add **business model** slides and **LAPD** to the prior art. Push the repo and submit on the Reskilll portal (check the exact cutoff time on the portal).
+
+### Dec 21–25: Final prep (if shortlisted on Dec 22)
+- [ ] Train MobileNetV3-Small on the glint crops (from all scans so far) → LiteRT `.tflite`, added as `p_lens` to the score. Use the GPU delegate, with the NPU (QNN) as an extra only if it works on the Gen 6 chip.
+- [ ] Optional "AI" upgrade: an on-device small LLM writes the evidence explanation + room summary (worth points under "Use of AI and the phone").
+- [ ] Room summary + opt-in local evidence save; network check (mDNS/SSDP/RTSP) if time allows.
+- [ ] iQOO 16 adaptation checklist for finale day: run the probe screen, `CONTROL_ZOOM_RATIO = 3.0` for the periscope (fallback: crop from 50 MP), check torch strength levels, re-tune exposure, check HackTracker-friendly load (low-res processing, no frame leaks).
+- [ ] Rehearse the 60-second judge demo.
+
+## 3. R2 success bar (honest version of the deck's targets)
+| Metric | Target |
+|---|---|
+| Lens hit rate on held-out hosts | ≥ 85% (deck target was 90%) |
+| False alarms vs brightness-only | ≥ 50% fewer |
+| Time to scan one object | ≤ 10 s |
+| On-device scoring time | < 1 s on A52s |
+| Data leaving the phone | 0 bytes (no INTERNET permission in the release build) |
+
+## 4. Fallbacks
+| If… | Then… |
+|---|---|
+| A52s ignores AE lock | Manual sensor: fixed ISO + exposure time, metered once with the torch off |
+| Torch-per-frame labelling is unreliable | Classify lit/unlit purely by global luma (bimodal) and use slower pulses (~3 Hz) |
+| Homography fails on textureless objects | Use the median optical-flow shift; ask the user to keep the object fully in the frame |
+| Gyro step detection is flaky | Time-based capture: 4 views over ~4 s while the user moves |
+| Expo module build issues | Plain React Native CLI + a classic native module (same Kotlin code) |
+
+## 5. Repo layout (to create)
+```
+glintguard/
+  app/                 Expo Router screens (TS)
+  modules/glint/       Expo native module (Kotlin: camera, capture, pipeline)
+  tools/               Python: label.py, pipeline.py, eval.py
+  data/                pulled scans (git-ignored)
+  docs/                eval results, screenshots
+```
+
+---
+## Status log
+
+### 2026-12-17 (night) — capture + pipeline working on the A52s
+- **App:** Expo SDK 58 + Expo Router (`glintguard/`), native Kotlin module `modules/glint`.
+  Screens: Home → Scan (frame, guided sweep, haptics + voice) → Result (rings, plain-torch comparison, test labelling) → Close-up (torch on/off crops, reasons) → Guide. Dev screens: probe, sync, parity.
+- **A52s camera (probe):** LEVEL_3, manual ISO/shutter, AE/AWB lock, per-frame control (torch lag 0), torch strength 5 levels, 30 fps, zoom 1–8×, gyro.
+- **Capture:** torch burst [ON×4, OFF×4], boundary frames dropped on both sides (rolling-shutter bleed shows up at the END of a run), torch-on metering, 10 ms flicker-safe exposure, gyro yaw-gated views, scans RAM-only (max 2) + optional dev export. 19 review findings fixed (open/close races, disconnect teardown, timers, leaks).
+- **Pipeline:** `tools/pipeline.py` (reference) == `GlintPipeline.kt` (on device, OpenCV 4.13). Parity 8/8 synthetic; real scan 5/6 flags. **On-device analysis 280–535 ms** (target < 1 s ✓).
+  Cues: torch residual vs a smooth gain model (texture cancels), dilation-tolerant to hand shake, isolation (edge highlights), size, strength, persistence over CLAHE-lit-aligned views, drift; ≥3 aligned views required for "Look closer"; NMS.
+- **Synthetic:** 4/4 lenses, 0 false alarms vs 9–10 per scan for the brightness baseline.
+- **First real scan (no lens, phone waved around):** false flags 107 → 6 after fixes. Needs real labelled lens data to tune further.
+
+### Next (Dec 18)
+1. Labelled data session (Pavan, ~1 h): see protocol in the chat / below.
+2. `tools/pull_scans.sh && python3 -I tools/eval.py --debug` → tune thresholds on real data, hold out one host.
+3. Port tuned params to Kotlin, re-run parity, then polish + demo video (Dec 19–20).

@@ -1,0 +1,136 @@
+import type { StyleProp, ViewStyle } from 'react-native';
+
+export type GlintModuleEvents = Record<string, never>;
+
+export type CameraInfo = {
+  id: string;
+  parentId?: string;
+  facing: 'back' | 'front' | 'external';
+  hardwareLevel?: string;
+  capabilities: string[];
+  aeLockAvailable?: boolean;
+  awbLockAvailable?: boolean;
+  flashAvailable?: boolean;
+  isoRange?: [number, number];
+  exposureNsRange?: [number, number];
+  focalLengthsMm?: number[];
+  apertures?: number[];
+  pixelArray?: string;
+  yuvSizes?: string[];
+  fpsRanges?: string[];
+  afModes?: number[];
+  minFocusDistance?: number;
+  maxDigitalZoom?: number;
+  zoomRatioRange?: [number, number];
+  physicalIds?: string[];
+  torchStrengthMax?: number;
+  torchStrengthDefault?: number;
+  error?: string;
+  [key: string]: unknown;
+};
+
+export type CameraProbeResult = {
+  device: Record<string, string | number>;
+  sensors: Record<string, boolean>;
+  cameras: CameraInfo[];
+  physicalCameras: CameraInfo[];
+};
+
+export type ScanOptions = {
+  views?: number;
+  stepDeg?: number;
+  runLength?: number;
+  dropFirst?: number;
+  evBias?: number;
+  maxSeconds?: number;
+  stableRadPerSec?: number;
+  export?: boolean;
+  diagnostic?: boolean;
+  zoomRatio?: number;
+};
+
+export type CameraState = 'ready' | 'metering' | 'scanning' | 'cancelled';
+export type StateEvent = { state: CameraState; message: string };
+export type ProgressEvent = {
+  views?: number;
+  target?: number;
+  degrees?: number;
+  stepDeg?: number;
+  steady?: boolean;
+  hint?: string;
+  warning?: string;
+};
+export type ViewCapturedEvent = { index: number; count: number; target: number };
+export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
+export type ScanCompleteEvent = {
+  scanId: string;
+  views: number;
+  reason: 'done' | 'timeout';
+  exportedTo?: string | null;
+  torchLag: number;
+  exposureNs: number;
+  iso: number;
+  manualSensor: boolean;
+  frames: number;
+  diagnostics?: DiagnosticFrame[] | null;
+};
+
+type Ev<T> = (event: { nativeEvent: T }) => void;
+
+export type GlintCameraViewProps = {
+  active?: boolean;
+  onState?: Ev<StateEvent>;
+  onProgress?: Ev<ProgressEvent>;
+  onViewCaptured?: Ev<ViewCapturedEvent>;
+  onScanComplete?: Ev<ScanCompleteEvent>;
+  onCameraError?: Ev<{ message: string }>;
+  style?: StyleProp<ViewStyle>;
+};
+
+export type GlintCameraViewRef = {
+  startScan: (options: ScanOptions) => Promise<void>;
+  cancelScan: () => Promise<void>;
+};
+
+export type SpotBand = 'look_closer' | 'uncertain' | 'ordinary';
+export type Spot = {
+  id: number;
+  x: number; // view-0 pixels (upright, full frame)
+  y: number;
+  score: number;
+  band: SpotBand;
+  dropped: string | null;
+  reasons: string[];
+  features: {
+    torchGain: number;
+    driftPx: number;
+    persistence: number;
+    viewsSeen: number;
+    viewsTotal: number;
+    areaPx: number;
+    circularity: number;
+    unlitLevel: number;
+    shape: number;
+    regionPx: number;
+    peak: number;
+    isolation: number;
+  };
+  cropLit: string | null; // data: URI
+  cropUnlit: string | null;
+};
+export type AnalysisResult = {
+  scanId: string;
+  width: number;
+  height: number;
+  views: number;
+  alignedViews: number;
+  enoughViews: boolean;
+  analysisMs: number;
+  overview: string; // data: URI, torch on
+  overviewUnlit: string;
+  spots: Spot[];
+  flaggedCount: number;
+  uncertainCount: number;
+  ignoredCount: number;
+  baseline: { x: number; y: number }[];
+};

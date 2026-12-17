@@ -1,0 +1,475 @@
+package expo.modules.glint
+
+import android.graphics.Rect
+import android.util.Base64
+import org.opencv.android.OpenCVLoader
+import org.opencv.calib3d.Calib3d
+import org.opencv.core.Core
+import org.opencv.core.CvType
+import org.opencv.core.DMatch
+import org.opencv.core.Mat
+import org.opencv.core.MatOfDMatch
+import org.opencv.core.MatOfDouble
+import org.opencv.core.MatOfKeyPoint
+import org.opencv.core.MatOfPoint
+import org.opencv.core.MatOfPoint2f
+import org.opencv.core.Point
+import org.opencv.core.Scalar
+import org.opencv.core.Size
+import org.opencv.features2d.BFMatcher
+import org.opencv.features2d.ORB
+import org.opencv.imgproc.Imgproc
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * On-device port of tools/pipeline.py (keep the two in step; parameters are identical).
+ *
+ * per view : align unlit->lit (phase correlation), residual = lit - gain*dilate(unlit), top-hat, blobs
+ * across   : ORB + RANSAC homography view_k -> view_0 on the UNLIT frames
+ * tracks   : blobs mapped to view-0 coords, greedy clustering, re-probed in every view
+ * features : torch_gain, drift, persistence, shape, isolation, dark-without-torch
+ */
+object GlintPipeline {
+
+  data class Params(
+    val workScale: Double = 0.5,
+    val tophatKernel: Int = 15,
+    val diffThreshMin: Double = 18.0,
+    val diffThreshK: Double = 6.0,
+    val minArea: Int = 1,
+    val maxArea: Int = 400,
+    val maxRegion: Int = 300,
+    val trackRadius: Double = 10.0,
+    val probeRadius: Int = 4,
+    val probeThreshFrac: Double = 0.5,
+    val orbFeatures: Int = 1500,
+    val minInliers: Int = 25,
+    val driftNorm: Double = 8.0,
+    val gainNorm: Double = 120.0,
+    val wGain: Double = 0.30,
+    val wDrift: Double = 0.25,
+    val wPersist: Double = 0.30,
+    val wShape: Double = 0.15,
+    val minPersistence: Double = 0.5,
+    val bandLook: Double = 0.70,
+    val bandUncertain: Double = 0.50,
+    val minPeakLook: Double = 40.0,
+    val maxIsolation: Double = 4.0,
+    val minAlignedViews: Int = 3,
+    val nmsRadius: Double = 12.0,
+    val maxAreaLook: Double = 75.0,
+  )
+
+  class Blob(
+    val view: Int, val x: Double, val y: Double, val area: Int, val peak: Double, val gain: Double,
+    val litPeak: Double, val unlitMean: Double, val circularity: Double, val region: Int,
+  ) { var x0 = 0.0; var y0 = 0.0 }
+
+  class Track(val id: Int, var x0: Double, var y0: Double) {
+    val blobs = ArrayList<Blob>()
+    val seenViews = HashSet<Int>()
+    var score = 0.0
+    var band = "ordinary"
+    var dropped: String? = null
+    var reasons = listOf<String>()
+    var features = mapOf<String, Any>()
+  }
+
+  @Volatile private var cvReady = false
+
+  fun ensureOpenCv() {
+    if (!cvReady) {
+      if (!OpenCVLoader.initLocal()) throw IllegalStateException("OpenCV failed to load")
+      cvReady = true
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private fun lumaMat(nv21: ByteArray, w: Int, h: Int, scale: Double): Mat {
+    val full = Mat(h, w, CvType.CV_8UC1)
+    full.put(0, 0, nv21, 0, w * h)
+    if (scale == 1.0) return full
+    val small = Mat()
+    Imgproc.resize(full, small, Size(), scale, scale, Imgproc.INTER_AREA)
+    full.release()
+    return small
+  }
+
+  private fun meanStd(m: Mat): Pair<Double, Double> {
+    val mean = MatOfDouble(); val std = MatOfDouble()
+    Core.meanStdDev(m, mean, std)
+    return mean.toArray()[0] to std.toArray()[0]
+  }
+
+  /** Shift unlit onto lit (the phone moves a little between the two frames). */
+  private fun alignPair(lit: Mat, unlit: Mat): Mat {
+    fun norm(src: Mat): Mat {
+      val f = Mat(); src.convertTo(f, CvType.CV_32F)
+      Imgproc.GaussianBlur(f, f, Size(0.0, 0.0), 2.0)
+      val (m, s) = meanStd(f)
+      Core.subtract(f, Scalar(m), f)
+      Core.divide(f, Scalar(s + 1e-6), f)
+      return f
+    }
+    val a = norm(lit); val b = norm(unlit)
+    val win = Mat()
+    Imgproc.createHanningWindow(win, a.size(), CvType.CV_32F)
+    val resp = DoubleArray(1)
+    val shift = Imgproc.phaseCorrelate(b, a, win, resp)
+    a.release(); b.release(); win.release()
+    if (resp[0] < 0.05 || abs(shift.x) > 40 || abs(shift.y) > 40) return unlit.clone()
+    val m = Mat(2, 3, CvType.CV_32F)
+    m.put(0, 0, floatArrayOf(1f, 0f, shift.x.toFloat(), 0f, 1f, shift.y.toFloat()))
+    val out = Mat()
+    Imgproc.warpAffine(unlit, out, m, unlit.size(), Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
+    m.release()
+    return out
+  }
+
+  /** Returns (top-hat of residual, raw residual). See tools/pipeline.py torch_residual. */
+  private fun torchResidual(lit: Mat, unlit: Mat, k: Int): Pair<Mat, Mat> {
+    val litf = Mat(); lit.convertTo(litf, CvType.CV_32F)
+    val unf = Mat(); unlit.convertTo(unf, CvType.CV_32F)
+    val a = Mat(); Core.add(litf, Scalar(8.0), a)
+    val b = Mat(); Core.add(unf, Scalar(8.0), b)
+    val ratio = Mat(); Core.divide(a, b, ratio)
+    val w = lit.cols(); val h = lit.rows()
+    val small = Mat()
+    Imgproc.resize(ratio, small, Size(max(1, w / 16).toDouble(), max(1, h / 16).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+    val small8 = Mat(); small.convertTo(small8, CvType.CV_8U, 32.0)  // saturating clip to 0..255
+    Imgproc.medianBlur(small8, small8, 5)
+    val gainSmall = Mat(); small8.convertTo(gainSmall, CvType.CV_32F, 1.0 / 32.0)
+    val gain = Mat(); Imgproc.resize(gainSmall, gain, lit.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
+    val unMax = Mat()
+    Imgproc.dilate(unf, unMax, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+    val pred = Mat(); Core.multiply(gain, unMax, pred)
+    val residF = Mat(); Core.subtract(litf, pred, residF)
+    val resid = Mat(); residF.convertTo(resid, CvType.CV_8U) // saturates negatives to 0
+    val th = Mat()
+    Imgproc.morphologyEx(resid, th, Imgproc.MORPH_TOPHAT,
+      Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(k.toDouble(), k.toDouble())))
+    listOf(litf, unf, a, b, ratio, small, small8, gainSmall, gain, unMax, pred, residF).forEach { it.release() }
+    return th to resid
+  }
+
+  private fun detectBlobs(view: Int, lit: Mat, unlit: Mat, th: Mat, raw: Mat, p: Params): Pair<List<Blob>, Double> {
+    val (m, s) = meanStd(th)
+    val thr = max(p.diffThreshMin, m + p.diffThreshK * s)
+    val w = th.cols(); val h = th.rows()
+
+    // exact >= comparisons, same as tools/pipeline.py
+    val mask = Mat(); Core.compare(th, Scalar(thr), mask, Core.CMP_GE)
+    val rmask = Mat(); Core.compare(raw, Scalar(0.5 * thr), rmask, Core.CMP_GE)
+    val rLabels = Mat(); val rStats = Mat(); val rCents = Mat()
+    Imgproc.connectedComponentsWithStats(rmask, rLabels, rStats, rCents, 8, CvType.CV_32S)
+    val labels = Mat(); val stats = Mat(); val cents = Mat()
+    val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
+
+    val lab = IntArray(w * h); labels.get(0, 0, lab)
+    val rlab = IntArray(w * h); rLabels.get(0, 0, rlab)
+    val thB = ByteArray(w * h); th.get(0, 0, thB)
+    val litB = ByteArray(w * h); lit.get(0, 0, litB)
+    val unB = ByteArray(w * h); unlit.get(0, 0, unB)
+
+    val blobs = ArrayList<Blob>()
+    for (i in 1 until n) {
+      val area = stats.get(i, Imgproc.CC_STAT_AREA)[0].toInt()
+      if (area < p.minArea || area > p.maxArea) continue
+      val bx = stats.get(i, Imgproc.CC_STAT_LEFT)[0].toInt()
+      val by = stats.get(i, Imgproc.CC_STAT_TOP)[0].toInt()
+      val bw = stats.get(i, Imgproc.CC_STAT_WIDTH)[0].toInt()
+      val bh = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0].toInt()
+      var sw = 0.0; var sx = 0.0; var sy = 0.0; var peak = 0.0; var gsum = 0.0; var litPeak = 0.0; var unSum = 0.0; var cnt = 0
+      for (y in by until by + bh) for (x in bx until bx + bw) {
+        val idx = y * w + x
+        if (lab[idx] != i) continue
+        val t = (thB[idx].toInt() and 0xFF).toDouble()
+        val l = (litB[idx].toInt() and 0xFF).toDouble()
+        val u = (unB[idx].toInt() and 0xFF).toDouble()
+        sw += t; sx += t * x; sy += t * y
+        peak = max(peak, t); litPeak = max(litPeak, l)
+        gsum += l - u; unSum += u; cnt++
+      }
+      if (sw <= 0 || cnt == 0) continue
+      val cx = sx / sw; val cy = sy / sw
+      var circ = 1.0
+      if (area >= 5) {
+        val roi = Mat(bh + 2, bw + 2, CvType.CV_8UC1, Scalar(0.0))
+        val roiB = ByteArray((bw + 2) * (bh + 2))
+        for (y in by until by + bh) for (x in bx until bx + bw) {
+          if (lab[y * w + x] == i) roiB[(y - by + 1) * (bw + 2) + (x - bx + 1)] = 1
+        }
+        roi.put(0, 0, roiB)
+        val contours = ArrayList<MatOfPoint>()
+        Imgproc.findContours(roi, contours, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_NONE)
+        if (contours.isNotEmpty()) {
+          val per = Imgproc.arcLength(MatOfPoint2f(*contours[0].toArray()), true)
+          if (per > 0) circ = 4 * PI * area / (per * per)
+        }
+        roi.release()
+      }
+      val ci = cy.roundToInt().coerceIn(0, h - 1) * w + cx.roundToInt().coerceIn(0, w - 1)
+      val rl = rlab[ci]
+      val region = if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
+      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region))
+    }
+    listOf(mask, rmask, rLabels, rStats, rCents, labels, stats, cents).forEach { it.release() }
+    return blobs to thr
+  }
+
+  private fun homographyToRef(ref: Mat, img: Mat, p: Params): DoubleArray? {
+    val orb = ORB.create(p.orbFeatures)
+    val k1 = MatOfKeyPoint(); val d1 = Mat()
+    val k2 = MatOfKeyPoint(); val d2 = Mat()
+    orb.detectAndCompute(ref, Mat(), k1, d1)
+    orb.detectAndCompute(img, Mat(), k2, d2)
+    val kp1 = k1.toArray(); val kp2 = k2.toArray()
+    if (d1.empty() || d2.empty() || kp1.size < 10 || kp2.size < 10) return null
+    val matcher = BFMatcher.create(Core.NORM_HAMMING)
+    val knn = ArrayList<MatOfDMatch>()
+    matcher.knnMatch(d2, d1, knn, 2)
+    val good = ArrayList<DMatch>()
+    for (mm in knn) {
+      val arr = mm.toArray()
+      if (arr.size >= 2 && arr[0].distance < 0.75f * arr[1].distance) good.add(arr[0])
+    }
+    if (good.size < p.minInliers) return null
+    val src = MatOfPoint2f(*good.map { kp2[it.queryIdx].pt }.toTypedArray())
+    val dst = MatOfPoint2f(*good.map { kp1[it.trainIdx].pt }.toTypedArray())
+    val inl = Mat()
+    val H = Calib3d.findHomography(src, dst, Calib3d.RANSAC, 3.0, inl)
+    if (H.empty() || Core.countNonZero(inl) < p.minInliers) return null
+    val out = DoubleArray(9); H.get(0, 0, out)
+    listOf(k1, k2, d1, d2, src, dst, inl, H).forEach { it.release() }
+    return out
+  }
+
+  private fun mapPt(H: DoubleArray, x: Double, y: Double): Pair<Double, Double> {
+    val X = H[0] * x + H[1] * y + H[2]
+    val Y = H[3] * x + H[4] * y + H[5]
+    val Z = H[6] * x + H[7] * y + H[8]
+    return X / Z to Y / Z
+  }
+
+  private fun invert(H: DoubleArray): DoubleArray {
+    val m = Mat(3, 3, CvType.CV_64F); m.put(0, 0, *H)
+    val inv = m.inv()
+    val out = DoubleArray(9); inv.get(0, 0, out)
+    m.release(); inv.release()
+    return out
+  }
+
+  private fun probe(th: ByteArray, w: Int, h: Int, x: Double, y: Double, r: Int): Double {
+    val xi = x.roundToInt(); val yi = y.roundToInt()
+    if (xi < 0 || yi < 0 || xi >= w || yi >= h) return -1.0
+    var best = 0
+    for (yy in max(0, yi - r)..min(h - 1, yi + r)) for (xx in max(0, xi - r)..min(w - 1, xi + r)) {
+      best = max(best, th[yy * w + xx].toInt() and 0xFF)
+    }
+    return best.toDouble()
+  }
+
+  private fun median(v: List<Double>): Double {
+    val s = v.sorted(); val n = s.size
+    return if (n == 0) 0.0 else if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2
+  }
+
+  // ------------------------------------------------------------------ main
+
+  class Analysis(val tracks: List<Track>, val alignedViews: List<Int>, val scale: Double, val baseline: List<Pair<Double, Double>>, val ms: Long)
+
+  fun analyze(scan: Scan, p: Params = Params()): Analysis {
+    ensureOpenCv()
+    val t0 = System.currentTimeMillis()
+    val s = p.workScale
+    val views = scan.views
+    val lits = views.map { lumaMat(it.lit, it.width, it.height, s) }
+    val unlits = views.map { lumaMat(it.unlit, it.width, it.height, s) }
+    val w = lits[0].cols(); val h = lits[0].rows()
+
+    val tophats = ArrayList<ByteArray>(); val thresholds = ArrayList<Double>(); val allBlobs = ArrayList<List<Blob>>()
+    for (i in views.indices) {
+      val unAl = alignPair(lits[i], unlits[i])
+      val (th, raw) = torchResidual(lits[i], unAl, p.tophatKernel)
+      val (blobs, thr) = detectBlobs(i, lits[i], unAl, th, raw, p)
+      val thB = ByteArray(w * h); th.get(0, 0, thB)
+      tophats.add(thB); thresholds.add(thr); allBlobs.add(blobs)
+      unAl.release(); th.release(); raw.release()
+    }
+
+    // align on contrast-equalised LIT frames: unlit frames can be black in a dark room
+    val clahe = Imgproc.createCLAHE(3.0, Size(8.0, 8.0))
+    val al = lits.map { val o = Mat(); clahe.apply(it, o); o }
+    val Hs = ArrayList<DoubleArray?>()
+    Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+    for (i in 1 until views.size) Hs.add(homographyToRef(al[0], al[i], p))
+    al.forEach { it.release() }
+    val aligned = Hs.indices.filter { Hs[it] != null }
+
+    for (i in aligned) for (b in allBlobs[i]) {
+      val (x0, y0) = mapPt(Hs[i]!!, b.x, b.y); b.x0 = x0; b.y0 = y0
+    }
+
+    val tracks = ArrayList<Track>()
+    val pool = aligned.flatMap { allBlobs[it] }.sortedByDescending { it.peak }
+    for (b in pool) {
+      var best: Track? = null; var bestD = p.trackRadius
+      for (t in tracks) {
+        if (b.view in t.seenViews) continue
+        val d = hypot(b.x0 - t.x0, b.y0 - t.y0)
+        if (d < bestD) { best = t; bestD = d }
+      }
+      val t = best ?: Track(tracks.size, b.x0, b.y0).also { tracks.add(it) }
+      t.blobs.add(b); t.seenViews.add(b.view)
+      val n = t.blobs.size
+      t.x0 += (b.x0 - t.x0) / n; t.y0 += (b.y0 - t.y0) / n
+    }
+
+    val nAligned = max(1, aligned.size)
+    val invs = aligned.associateWith { invert(Hs[it]!!) }
+    val sq = s * s
+    for (t in tracks) {
+      var seen = 0
+      val probes = ArrayList<Double>()
+      for (i in aligned) {
+        val (x, y) = mapPt(invs[i]!!, t.x0, t.y0)
+        val v = probe(tophats[i], w, h, x, y, p.probeRadius)
+        probes.add(v)
+        if (v >= p.probeThreshFrac * thresholds[i]) seen++
+      }
+      val persistence = seen.toDouble() / nAligned
+      val mx = t.blobs.map { it.x0 }.average(); val my = t.blobs.map { it.y0 }.average()
+      val drift = if (t.blobs.size > 1) t.blobs.map { hypot(it.x0 - mx, it.y0 - my) }.average() else 0.0
+      val gain = median(t.blobs.map { it.gain })
+      val area = median(t.blobs.map { it.area.toDouble() })
+      val circ = median(t.blobs.map { it.circularity })
+      val unlitLevel = median(t.blobs.map { it.unlitMean })
+      val region = median(t.blobs.map { it.region.toDouble() })
+      val peak = median(t.blobs.map { it.peak })
+      val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
+      val isolation = region / max(area, 1.0)
+      val shape = 0.5 * circ + 0.5 * sizeTerm
+      val darkTerm = if (unlitLevel < 120) 1.0 else max(0.0, 1.0 - (unlitLevel - 120) / 100)
+      val g = min(1.0, max(0.0, gain / p.gainNorm))
+      val d = if (t.blobs.size >= 2) min(1.0, drift / p.driftNorm) else 0.5
+      t.score = (p.wGain * g + p.wDrift * (1 - d) + p.wPersist * persistence + p.wShape * shape) * darkTerm
+      t.features = mapOf(
+        "torchGain" to round1(gain),
+        "driftPx" to round1(drift / s),
+        "persistence" to round1(persistence * 100) / 100,
+        "viewsSeen" to seen,
+        "viewsTotal" to nAligned,
+        "areaPx" to round1(area / sq),
+        "circularity" to round1(circ * 100) / 100,
+        "unlitLevel" to round1(unlitLevel),
+        "shape" to round1(shape * 100) / 100,
+        "regionPx" to round1(region / sq),
+        "peak" to round1(peak),
+        "isolation" to round1(isolation),
+      )
+      t.reasons = listOf(
+        "Brightens by ${gain.roundToInt()}/255 with the torch on",
+        "Seen in $seen of $nAligned views",
+        if (t.blobs.size == 1 && nAligned > 1) "Detected as a clear spot in one view only"
+        else "Stayed within ${"%.1f".format(drift / s)} px on the object while you moved",
+        if (shape > 0.7) "Small and round (${(area / sq).roundToInt()} px)" else "Large or irregular (${(area / sq).roundToInt()} px)",
+      )
+      t.dropped = when {
+        region > p.maxRegion -> "Part of a larger shiny area (glossy surface, not a pinpoint)"
+        isolation > p.maxIsolation -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
+        darkTerm < 1 -> "Bright even without the torch (a light or LED, not a reflection)"
+        persistence < p.minPersistence -> "Appeared in too few views (glare from a shiny surface)"
+        else -> null
+      }
+      t.band = when {
+        t.dropped != null -> "ordinary"
+        t.score >= p.bandLook && peak >= p.minPeakLook && aligned.size >= p.minAlignedViews &&
+          area <= p.maxAreaLook -> "look_closer"
+        t.score >= p.bandUncertain -> "uncertain"
+        else -> "ordinary"
+      }
+    }
+    tracks.sortWith(compareBy<Track>({ it.dropped != null }, { -it.score }))
+    // merge overlapping tracks: keep the best-scoring one in each neighbourhood
+    val kept = ArrayList<Track>()
+    for (t in tracks) if (kept.none { hypot(t.x0 - it.x0, t.y0 - it.y0) < p.nmsRadius }) kept.add(t)
+    tracks.clear(); tracks.addAll(kept)
+
+    val baseline = brightnessBaseline(lits[0], p)
+    (lits + unlits).forEach { it.release() }
+    return Analysis(tracks, aligned, s, baseline, System.currentTimeMillis() - t0)
+  }
+
+  /** What a single torch-on frame shows: the brightest small spots, no physics checks. */
+  private fun brightnessBaseline(lit: Mat, p: Params, maxSpots: Int = 10): List<Pair<Double, Double>> {
+    val th = Mat()
+    Imgproc.morphologyEx(lit, th, Imgproc.MORPH_TOPHAT,
+      Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, Size(p.tophatKernel.toDouble(), p.tophatKernel.toDouble())))
+    val (m, sd) = meanStd(th)
+    val thr = max(p.diffThreshMin, m + p.diffThreshK * sd)
+    val mask = Mat(); Core.compare(th, Scalar(thr), mask, Core.CMP_GE)
+    val labels = Mat(); val stats = Mat(); val cents = Mat()
+    val n = Imgproc.connectedComponentsWithStats(mask, labels, stats, cents, 8, CvType.CV_32S)
+    val spots = ArrayList<Triple<Double, Double, Double>>()
+    for (i in 1 until n) {
+      if (stats.get(i, Imgproc.CC_STAT_AREA)[0] > p.maxArea) continue
+      val x = cents.get(i, 0)[0]; val y = cents.get(i, 1)[0]
+      val roi = th.submat(
+        stats.get(i, Imgproc.CC_STAT_TOP)[0].toInt(), (stats.get(i, Imgproc.CC_STAT_TOP)[0] + stats.get(i, Imgproc.CC_STAT_HEIGHT)[0]).toInt(),
+        stats.get(i, Imgproc.CC_STAT_LEFT)[0].toInt(), (stats.get(i, Imgproc.CC_STAT_LEFT)[0] + stats.get(i, Imgproc.CC_STAT_WIDTH)[0]).toInt(),
+      )
+      spots.add(Triple(x, y, Core.minMaxLoc(roi).maxVal))
+    }
+    listOf(th, mask, labels, stats, cents).forEach { it.release() }
+    return spots.sortedByDescending { it.third }.take(maxSpots).map { it.first to it.second }
+  }
+
+  private fun round1(v: Double) = (v * 10).roundToInt() / 10.0
+
+  // ------------------------------------------------------------------ result for JS
+
+  private fun dataUri(jpeg: ByteArray) = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
+
+  private fun crop(nv21: ByteArray, w: Int, h: Int, cx: Int, cy: Int, half: Int): String {
+    var x0 = (cx - half).coerceIn(0, max(0, w - 2 * half)); var y0 = (cy - half).coerceIn(0, max(0, h - 2 * half))
+    x0 = x0 and 1.inv(); y0 = y0 and 1.inv() // YuvImage needs even offsets
+    val r = Rect(x0, y0, min(w, x0 + 2 * half), min(h, y0 + 2 * half))
+    return dataUri(YuvUtil.jpeg(nv21, w, h, 90, r))
+  }
+
+  fun toJs(scan: Scan, a: Analysis, maxSpots: Int = 8): Map<String, Any?> {
+    val v0 = scan.views[0]
+    val s = a.scale
+    val spots = a.tracks.take(maxSpots).map { t ->
+      val x = (t.x0 / s).roundToInt(); val y = (t.y0 / s).roundToInt()
+      mapOf(
+        "id" to t.id, "x" to x, "y" to y,
+        "score" to (t.score * 1000).roundToInt() / 1000.0,
+        "band" to t.band, "dropped" to t.dropped, "reasons" to t.reasons, "features" to t.features,
+        "cropLit" to if (t.dropped == null) crop(v0.lit, v0.width, v0.height, x, y, 80) else null,
+        "cropUnlit" to if (t.dropped == null) crop(v0.unlit, v0.width, v0.height, x, y, 80) else null,
+      )
+    }
+    return mapOf(
+      "scanId" to scan.id,
+      "width" to v0.width, "height" to v0.height,
+      "views" to scan.views.size,
+      "alignedViews" to a.alignedViews.size,
+      "enoughViews" to (a.alignedViews.size >= Params().minAlignedViews),
+      "analysisMs" to a.ms,
+      "overview" to dataUri(YuvUtil.jpeg(v0.lit, v0.width, v0.height, 70)),
+      "overviewUnlit" to dataUri(YuvUtil.jpeg(v0.unlit, v0.width, v0.height, 70)),
+      "spots" to spots,
+      "flaggedCount" to a.tracks.count { it.band == "look_closer" },
+      "uncertainCount" to a.tracks.count { it.band == "uncertain" },
+      "ignoredCount" to a.tracks.count { it.dropped != null },
+      "baseline" to a.baseline.map { mapOf("x" to (it.first / s).roundToInt(), "y" to (it.second / s).roundToInt()) },
+    )
+  }
+}
