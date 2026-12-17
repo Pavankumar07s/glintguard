@@ -1,6 +1,6 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
-import { AnalysisResult, CameraProbeResult, GlintModuleEvents } from './Glint.types';
+import { AnalysisResult, CameraProbeResult, GlintModuleEvents, NetworkScanResult } from './Glint.types';
 
 declare class GlintModule extends NativeModule<GlintModuleEvents> {
   probeCameras(): Promise<CameraProbeResult>;
@@ -9,6 +9,7 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   setPref(key: string, value: string): void;
   saveEvidence(name: string, dataUri: string): string;
   deleteAllData(): boolean;
+  scanNetwork(): Promise<NetworkScanResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;
   listSynth(): string[];

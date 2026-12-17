@@ -47,6 +47,13 @@ class GlintModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("Glint")
 
+    Events("onNetProgress")
+
+    // Local-network camera check (ONVIF, SSDP, port sweep, RTSP/HTTP probes). Blocks ~15 s on a background queue.
+    AsyncFunction("scanNetwork") {
+      NetScanner.scan(context) { p -> this@GlintModule.sendEvent("onNetProgress", p.filterValues { it != null }.mapValues { it.value!! }) }
+    }
+
     // JSON-able description of every camera + sensor GlintGuard cares about.
     AsyncFunction("probeCameras") {
       CameraProbe.probe(context)

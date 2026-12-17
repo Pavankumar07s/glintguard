@@ -1,6 +1,15 @@
 import type { StyleProp, ViewStyle } from 'react-native';
 
-export type GlintModuleEvents = Record<string, never>;
+export type NetProgress = { step: 'discover' | 'sweep' | 'probe'; message: string; done?: number; total?: number };
+export type GlintModuleEvents = { onNetProgress: (p: NetProgress) => void };
+export type NetDevice = {
+  ip: string; name: string; category: 'review' | 'unknown' | 'ordinary'; score: number;
+  reasons: string[]; ports: number[]; details: Record<string, string>; kind: string;
+};
+export type NetworkScanResult =
+  | { ok: false; reason: string }
+  | { ok: true; network: { iface: string; ip: string; prefix: number; role: 'client' | 'hotspot'; subnet: string };
+      devices: NetDevice[]; isolated: boolean; durationMs: number };
 
 export type CameraInfo = {
   id: string;
