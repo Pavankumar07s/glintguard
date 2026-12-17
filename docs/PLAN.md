@@ -128,3 +128,9 @@ glintguard/
   - Phone (Kotlin): 4/5 lenses, 0.83 false alarms/scan; analysis 142–655 ms
 - Capture made easier: 3° steps, steadier-hand tolerance 0.25 rad/s, 25 s limit (most test scans timed out at 2–4 views).
 - Next: a fresh held-out session (new objects/rooms) to get honest numbers; lit-up rooms; second phone camera hidden in a clock/box.
+
+### 2026-12-18 — held-out test (see docs/RESULTS.md)
+- 4 new scans / 5 lenses, pipeline frozen: **GlintGuard 5/5, 2.0 FA/scan vs baseline 3/5, 9.5 FA/scan (−79%)**.
+- Remaining FAs: whiteboard edge, active screen region (display flicker ≠ torch), skin highlight. Keyboard handled.
+- Not tuned on these scans (kept as the honest test set). Candidate next rule: ignore spots whose brightness also
+  changes between same-state frames (emissive screens/LED flicker).
