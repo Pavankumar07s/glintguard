@@ -65,3 +65,20 @@ HackTracker logs battery, temperature, memory, CPU load, which phone capabilitie
 - A brightness-only baseline compared with GlintGuard on a small labelled set (even 30–50 scans), with misses shown.
 - Team video (10 pts): a 60–90 s demo plus the "why it's not just a torch" explanation.
 - Repo + README. Updated deck with business slides and LAPD added to prior art.
+
+## 7. Public datasets (searched + verified 2026-12-18)
+
+**Bottom line:** no public dataset has phone-torch ON/OFF pairs or multi-view captures of hidden-camera lenses with
+labelled decoys. Every optical hidden-camera paper (LAPD, SweepLED, Sensors 2022 cat's-eye CNN) built private data.
+So our own scans are required for evaluation; public data can only supplement the planned crop classifier.
+
+| Dataset | Licence | Fit | Use |
+|---|---|---|---|
+| Watching the Watchers, camera retro-reflections (UW–Madison, Optics Express) — https://datadryad.org/dataset/doi:10.5061/dryad.6t1g1jx64 | CC0 (data), MIT (code) | Medium | Only public source of real camera-lens cat's-eye glints (lab probe, not phone torch; 12.45 GB; Dryad login). Positive crops / physics sanity check. |
+| LAPD "Extra material" MTurk baseline videos (SenSys 2021) — https://bit.ly/lapd-sensys | Not stated | Medium | Household objects with a 1.5 mm pinhole camera, blinking-LED viewfinder (lit/unlit), handheld views. Small internal eval only (no redistribution). |
+| HeatDeCam (CCS 2022) — https://heatdecam.github.io | Not stated; by email | Low | Real disguised spy cameras in rooms, but thermal-first, no torch glints. |
+| Roboflow Universe "hidden/spy camera" sets (e.g. dharva/spy-camera ~9.4k imgs; hidden-camera-detection-udrw8 766 imgs) | Mostly CC BY 4.0 per listings (pages 403, unverified) | Low | Ambient photos of camera bodies; possible future "where to look" object detector, not glint classification. |
+| FAID flash/ambient pairs, Multi-Illumination (CC BY), SHIQ/PSD specular sets | Mixed (some non-commercial) | Low | Only as glossy-highlight decoy crops; no lenses, flash not co-located with camera. |
+| Method refs (no data): SweepLED/Hide-and-Sweep (MobiSys 2026), Sensors 2022 22(18):7053 cat's-eye CNN (64×64 crops, 1:1 cat's-eye vs specular) — https://mdpi.com/1424-8220/22/18/7053 | — | — | Cite to justify the crop-classifier design. |
+
+Synthetic option: Mitsuba 3 (BSD) can render torch ON/OFF pairs of a lens+sensor (true cat's-eye) next to screws/plastic/LEDs.
