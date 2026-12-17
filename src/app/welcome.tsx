@@ -52,7 +52,7 @@ export default function Welcome() {
       ))}
       <View style={[styles.bottom, { bottom: insets.bottom + 24 }]}>
         <Text style={[T.caption, { textAlign: 'center', marginBottom: 32 }]}>
-          Used only while you scan. Nothing leaves this phone{'\n'}unless you export a report.
+          Used only while you scan. Nothing leaves this phone unless you export a report.
         </Text>
         <PrimaryButton label="Allow camera access" onPress={allow} />
         <View style={{ alignItems: 'center', marginTop: 8 }}>
