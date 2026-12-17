@@ -14,6 +14,7 @@ class ViewPair(
   val lit: ByteArray,      // NV21, upright
   val unlit: ByteArray,    // NV21, upright
   val meta: JSONObject,
+  val lit2: ByteArray? = null, // second torch-on frame (luma meaningful), upright; null on old scans
 )
 
 class Scan(
@@ -55,7 +56,8 @@ object ScanStore {
         System.arraycopy(y, 0, out, 0, minOf(y.size, w * h))
         return out
       }
-      scan.views.add(ViewPair(k, w, h, nv("v${k}_lit.y"), nv("v${k}_unlit.y"), views.getJSONObject(i)))
+      val lit2 = if (File(dir, "v${k}_lit2.y").exists()) nv("v${k}_lit2.y") else null
+      scan.views.add(ViewPair(k, w, h, nv("v${k}_lit.y"), nv("v${k}_unlit.y"), views.getJSONObject(i), lit2))
     }
     put(scan)
     return scan
@@ -71,6 +73,7 @@ object ScanStore {
     for (v in scan.views) {
       w = v.width; h = v.height
       File(root, "v${v.index}_lit.y").writeBytes(v.lit.copyOfRange(0, w * h))
+      v.lit2?.let { File(root, "v${v.index}_lit2.y").writeBytes(it.copyOfRange(0, w * h)) }
       File(root, "v${v.index}_unlit.y").writeBytes(v.unlit.copyOfRange(0, w * h))
       File(root, "v${v.index}_lit.jpg").writeBytes(YuvUtil.jpeg(v.lit, w, h))
       File(root, "v${v.index}_unlit.jpg").writeBytes(YuvUtil.jpeg(v.unlit, w, h))

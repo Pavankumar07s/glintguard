@@ -45,6 +45,7 @@ PARAMS = {
     "max_isolation": 4.0,       # raw-residual region / blob area; edges & glossy strips are >> this
     "min_aligned_views": 2,     # fewer aligned views -> persistence is meaningless -> cap at "uncertain"
     "nms_radius": 12.0,
+    "max_instability": 0.5,     # share of the glint that changes between two torch-on frames (screens, flicker)
     "max_area_look": 75,        # work-scale px (~300 full-res px): bigger blobs are never "look closer"         # px at work scale: overlapping tracks are merged (keep the best)
 }
 
@@ -60,6 +61,7 @@ class Blob:
     lit_peak: float
     unlit_mean: float
     circularity: float
+    instability: float = -1.0  # -1 = unknown (no second torch-on frame)
     region: int = 0   # area of the surrounding raw-residual region (big = glossy surface)
     x0: float = 0.0   # mapped into view-0 coords
     y0: float = 0.0
@@ -139,7 +141,7 @@ def torch_residual(lit: np.ndarray, unlit: np.ndarray, k: int) -> tuple[np.ndarr
 
 
 def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarray, p=PARAMS,
-                 raw: np.ndarray | None = None) -> tuple[list[Blob], float]:
+                 raw: np.ndarray | None = None, lit2: np.ndarray | None = None) -> tuple[list[Blob], float]:
     thr = max(p["diff_thresh_min"], float(th.mean() + p["diff_thresh_k"] * th.std()))
     mask = (th >= thr).astype(np.uint8)
     # regions of the raw (pre-top-hat) residual: a big one = a glossy surface lit by the torch
@@ -151,6 +153,12 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
     n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
     blobs: list[Blob] = []
     diff = lit.astype(np.int16) - unlit.astype(np.int16)
+    # instability: how much of the glint is missing from the OTHER torch-on frame (dilated, so a 1-2 px
+    # hand shake doesn't count). A reflection repeats; a screen / flickering LED doesn't.
+    lost = None
+    if lit2 is not None:
+        lit2_max = cv2.dilate(lit2, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)))
+        lost = np.clip(lit.astype(np.int16) - lit2_max.astype(np.int16), 0, 255)
     for i in range(1, n):
         area = int(stats[i, cv2.CC_STAT_AREA])
         if area < p["min_area"] or area > p["max_area"]:
@@ -174,6 +182,7 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
             unlit_mean=float(unlit[ys, xs].mean()),
             circularity=min(circ, 1.0),
             region=int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area,
+            instability=(float(lost[ys, xs].mean()) / max(float(diff[ys, xs].mean()), 1.0)) if lost is not None else -1.0,
         ))
     return blobs, thr
 
@@ -231,7 +240,9 @@ def analyze(views, p=PARAMS) -> Result:
     for i, (lit, unlit) in enumerate(zip(lits, unlits)):
         unlit_al, shift = align_pair(lit, unlit)
         th, raw = torch_residual(lit, unlit_al, p["tophat_kernel"])
-        blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw)
+        lit2 = getattr(views[i], "lit2", None)
+        lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
+        blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
         tophats.append(th)
         thresholds.append(thr)
         all_blobs.append(blobs)
@@ -301,6 +312,8 @@ def analyze(views, p=PARAMS) -> Result:
         region = float(np.median([b.region for b in t.blobs]))
         peak = float(np.median([b.peak for b in t.blobs]))
         isolation = region / max(area, 1.0)
+        inst_vals = [b.instability for b in t.blobs if b.instability >= 0]
+        instability = float(np.median(inst_vals)) if inst_vals else -1.0
         # a lens is small and round; big patches are glossy surfaces
         # (work-scale px) a 2 mm lens at 0.3-1 m is ~5-60 full-res px; saturated bloom can double it
         size_term = 1.0 if area <= 15 else max(0.0, 1.0 - (area - 15) / 85)
@@ -330,6 +343,7 @@ def analyze(views, p=PARAMS) -> Result:
             "region_px": round(region / (p["work_scale"] ** 2), 1),
             "peak": round(peak, 1),
             "isolation": round(isolation, 1),
+            "instability": round(instability, 2),
             "probes": [round(v, 1) for v in probes],
         }
         t.score = round(float(score), 3)
@@ -343,6 +357,8 @@ def analyze(views, p=PARAMS) -> Result:
             t.dropped = "part of a larger shiny area (glossy surface, not a pinpoint)"
         elif isolation > p["max_isolation"]:
             t.dropped = "part of a bright line or edge (glossy edge highlight, not a pinpoint)"
+        elif instability > p["max_instability"]:
+            t.dropped = "changes brightness on its own (a screen or flickering light, not a reflection)"
         elif dark_term < 1:
             t.dropped = "bright even without the torch (a light or LED, not a reflection)"
         elif persistence < p["min_persistence"]:
@@ -354,15 +370,6 @@ def analyze(views, p=PARAMS) -> Result:
             "uncertain" if t.score >= p["band_uncertain"] else "ordinary"
         )
 
-    # crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
-    cands = [t for t in tracks if t.dropped is None]
-    for t in cands:
-        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
-        t.features["crowd"] = crowd
-        if crowd > p["max_crowd"] and t.band == "look_closer":
-            t.band = "uncertain"
-            t.reasons = t.reasons + [f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"]
-
     # merge overlapping tracks: keep the best-scoring one in each neighbourhood
     tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
     kept: list[Track] = []
@@ -371,6 +378,16 @@ def analyze(views, p=PARAMS) -> Result:
             continue
         kept.append(t)
     tracks = kept
+    # crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
+    cands = [t for t in tracks if t.dropped is None]  # after NMS: duplicates of one glint are not "a crowd"
+    for t in cands:
+        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
+        t.features["crowd"] = crowd
+        if crowd > p["max_crowd"] and t.band == "look_closer":
+            t.band = "uncertain"
+            t.reasons = t.reasons + [f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"]
+    tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
+
     return Result(
         tracks=tracks, n_views=len(views), aligned_views=aligned, homographies=Hs, scale=s,
         debug={"thresholds": thresholds, "pair_shifts": shifts},

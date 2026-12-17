@@ -21,6 +21,7 @@ class SView:
     lit: np.ndarray
     unlit: np.ndarray
     lit_bgr: np.ndarray | None = None
+    lit2: np.ndarray | None = None
 
 
 def _spot(img: np.ndarray, x: float, y: float, amp: float, sigma: float) -> None:
@@ -39,6 +40,7 @@ def make_scan(n_views: int = 5, seed: int = 0, lens: bool = True, lens_amp: floa
                       float(rng.uniform(20, 160)), -1)
     lens_xy = (480.0, 600.0)
     led_xy = (300.0, 900.0)
+    screen_xy = (200.0, 400.0)  # flickering screen pixel: bright in one torch-on frame only
     gloss = (600, 300, 760, 420)
     views, truth = [], []
     for k in range(n_views):
@@ -54,13 +56,17 @@ def make_scan(n_views: int = 5, seed: int = 0, lens: bool = True, lens_amp: floa
         lit_obj[gloss[1]:gloss[3], gloss[0]:gloss[2]] += 70                  # glossy panel
         for img in (lit_obj, unlit_obj):
             _spot(img, *led_xy, amp=170, sigma=1.8)                           # LED
+        lit2_obj = lit_obj.copy()
+        _spot(lit_obj, *screen_xy, amp=160, sigma=1.6)  # present in this torch-on frame only
         lit = cv2.warpPerspective(lit_obj, Hm, (W, H), borderMode=cv2.BORDER_REFLECT)
+        lit2 = cv2.warpPerspective(lit2_obj, Hm, (W, H), borderMode=cv2.BORDER_REFLECT)
+        lit2 = np.clip(lit2 + rng.normal(0, noise, lit2.shape), 0, 255).astype(np.uint8)
         # small hand shake between lit and unlit of the same view
         Hu = Hm.copy(); Hu[0, 2] += pair_shift; Hu[1, 2] -= pair_shift / 2
         unlit = cv2.warpPerspective(unlit_obj, Hu, (W, H), borderMode=cv2.BORDER_REFLECT)
         lit = np.clip(lit + rng.normal(0, noise, lit.shape), 0, 255).astype(np.uint8)
         unlit = np.clip(unlit + rng.normal(0, noise, unlit.shape), 0, 255).astype(np.uint8)
-        views.append(SView(lit, unlit, cv2.cvtColor(lit, cv2.COLOR_GRAY2BGR)))
+        views.append(SView(lit, unlit, cv2.cvtColor(lit, cv2.COLOR_GRAY2BGR), lit2))
         truth.append(tuple(Hm @ np.array([*lens_xy, 1.0])))
     t = truth[0]
     return views, ([[t[0] / t[2], t[1] / t[2]]] if lens else [])

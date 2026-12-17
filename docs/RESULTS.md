@@ -10,7 +10,11 @@ Baseline: "brightness-only" = the 10 brightest small spots in one torch-on frame
 | Method | Lenses found | False alarms / scan |
 |---|---|---|
 | Brightness-only baseline | 3 / 5 (60%) | 9.5 |
-| **GlintGuard** | **5 / 5 (100%)** | **2.0 (−79%)** |
+| **GlintGuard on the phone (A52s, Kotlin) — quote this** | **4 / 5 (80%)** | **2.5 (−74%)** |
+| GlintGuard reference (Python, same rules) | 5 / 5 (100%) | 2.0 (−79%) |
+
+The phone and the Python reference use identical rules; they differ on borderline spots because OpenCV's
+feature matching / RANSAC gives slightly different view alignments on the two builds.
 
 4 scans, 5 lenses. Per scan false alarms: 0, 1, 6, 1. Most remaining false alarms come from one scan
 (whiteboard edge, a spot on an active laptop screen, a skin highlight). Keyboard keycaps, the worst decoy
@@ -23,6 +27,13 @@ before tuning, were correctly held at "uncertain".
 | Baseline | 3 / 5 | 9.2 |
 | GlintGuard (Python reference) | 5 / 5 | 1.0 |
 | GlintGuard (on-device Kotlin) | 4 / 5 | 0.83 |
+
+## Changes after the held-out test (verified on the dev set only, held-out re-checked once)
+
+- Crowding is now counted after merging duplicate detections of the same glint (a lens's own duplicates were
+  counted as "neighbours"); held-out result unchanged in Python (5/5, 2.0), phone 4/5, 2.5.
+- New: a second torch-on frame per view is captured; spots that change between the two torch-on frames are dropped
+  as "screen / flickering light". Verified on synthetic decoys only (older scans don't have the second frame).
 
 ## Speed / privacy
 

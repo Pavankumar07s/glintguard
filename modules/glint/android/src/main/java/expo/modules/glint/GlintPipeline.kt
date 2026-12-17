@@ -66,11 +66,13 @@ object GlintPipeline {
     val minAlignedViews: Int = 2,
     val nmsRadius: Double = 12.0,
     val maxAreaLook: Double = 75.0,
+    val maxInstability: Double = 0.5,
   )
 
   class Blob(
     val view: Int, val x: Double, val y: Double, val area: Int, val peak: Double, val gain: Double,
     val litPeak: Double, val unlitMean: Double, val circularity: Double, val region: Int,
+    val instability: Double = -1.0, // -1 = unknown (no second torch-on frame)
   ) { var x0 = 0.0; var y0 = 0.0 }
 
   class Track(val id: Int, var x0: Double, var y0: Double) {
@@ -161,7 +163,8 @@ object GlintPipeline {
     return th to resid
   }
 
-  private fun detectBlobs(view: Int, lit: Mat, unlit: Mat, th: Mat, raw: Mat, p: Params): Pair<List<Blob>, Double> {
+  /** lit2Max: dilated second torch-on frame (luma bytes, work scale) or null when not captured. */
+  private fun detectBlobs(view: Int, lit: Mat, unlit: Mat, th: Mat, raw: Mat, p: Params, lit2Max: ByteArray? = null): Pair<List<Blob>, Double> {
     val (m, s) = meanStd(th)
     val thr = max(p.diffThreshMin, m + p.diffThreshK * s)
     val w = th.cols(); val h = th.rows()
@@ -189,6 +192,7 @@ object GlintPipeline {
       val bw = stats.get(i, Imgproc.CC_STAT_WIDTH)[0].toInt()
       val bh = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0].toInt()
       var sw = 0.0; var sx = 0.0; var sy = 0.0; var peak = 0.0; var gsum = 0.0; var litPeak = 0.0; var unSum = 0.0; var cnt = 0
+      var lostSum = 0.0
       for (y in by until by + bh) for (x in bx until bx + bw) {
         val idx = y * w + x
         if (lab[idx] != i) continue
@@ -198,6 +202,7 @@ object GlintPipeline {
         sw += t; sx += t * x; sy += t * y
         peak = max(peak, t); litPeak = max(litPeak, l)
         gsum += l - u; unSum += u; cnt++
+        if (lit2Max != null) lostSum += max(0.0, l - (lit2Max[idx].toInt() and 0xFF))
       }
       if (sw <= 0 || cnt == 0) continue
       val cx = sx / sw; val cy = sy / sw
@@ -220,7 +225,8 @@ object GlintPipeline {
       val ci = cy.roundToInt().coerceIn(0, h - 1) * w + cx.roundToInt().coerceIn(0, w - 1)
       val rl = rlab[ci]
       val region = if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
-      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region))
+      val instability = if (lit2Max != null) (lostSum / cnt) / max(gsum / cnt, 1.0) else -1.0
+      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability))
     }
     listOf(mask, rmask, rLabels, rStats, rCents, labels, stats, cents).forEach { it.release() }
     return blobs to thr
@@ -306,7 +312,16 @@ object GlintPipeline {
     for (i in views.indices) {
       val unAl = alignPair(lits[i], unlits[i])
       val (th, raw) = torchResidual(lits[i], unAl, p.tophatKernel)
-      val (blobs, thr) = detectBlobs(i, lits[i], unAl, th, raw, p)
+      // second torch-on frame: aligned to lit, dilated (tolerates 1-2 px shake), as bytes
+      val lit2Max: ByteArray? = views[i].lit2?.let { l2 ->
+        val m2 = lumaMat(l2, views[i].width, views[i].height, s)
+        val al2 = alignPair(lits[i], m2)
+        Imgproc.dilate(al2, al2, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+        val b = ByteArray(w * h); al2.get(0, 0, b)
+        m2.release(); al2.release()
+        b
+      }
+      val (blobs, thr) = detectBlobs(i, lits[i], unAl, th, raw, p, lit2Max)
       val thB = ByteArray(w * h); th.get(0, 0, thB)
       tophats.add(thB); thresholds.add(thr); allBlobs.add(blobs)
       unAl.release(); th.release(); raw.release()
@@ -371,6 +386,8 @@ object GlintPipeline {
       val peak = median(t.blobs.map { it.peak })
       val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
       val isolation = region / max(area, 1.0)
+      val instVals = t.blobs.map { it.instability }.filter { it >= 0 }
+      val instability = if (instVals.isEmpty()) -1.0 else median(instVals)
       val shape = 0.5 * circ + 0.5 * sizeTerm
       val darkTerm = if (unlitLevel < 120) 1.0 else max(0.0, 1.0 - (unlitLevel - 120) / 100)
       val g = min(1.0, max(0.0, gain / p.gainNorm))
@@ -389,6 +406,7 @@ object GlintPipeline {
         "regionPx" to round1(region / sq),
         "peak" to round1(peak),
         "isolation" to round1(isolation),
+        "instability" to round1(instability * 100) / 100,
       )
       t.reasons = listOf(
         "Brightens by ${gain.roundToInt()}/255 with the torch on",
@@ -400,6 +418,7 @@ object GlintPipeline {
       t.dropped = when {
         region > p.maxRegion -> "Part of a larger shiny area (glossy surface, not a pinpoint)"
         isolation > p.maxIsolation -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
+        instability > p.maxInstability -> "Changes brightness on its own (a screen or flickering light, not a reflection)"
         darkTerm < 1 -> "Bright even without the torch (a light or LED, not a reflection)"
         persistence < p.minPersistence -> "Appeared in too few views (glare from a shiny surface)"
         else -> null
@@ -412,8 +431,14 @@ object GlintPipeline {
         else -> "ordinary"
       }
     }
+    val bandRank = mapOf("look_closer" to 0, "uncertain" to 1, "ordinary" to 2)
+    tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
+    // merge overlapping tracks: keep the best-scoring one in each neighbourhood
+    val kept = ArrayList<Track>()
+    for (t in tracks) if (kept.none { hypot(t.x0 - it.x0, t.y0 - it.y0) < p.nmsRadius }) kept.add(t)
+    tracks.clear(); tracks.addAll(kept)
     // crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
-    val cands = tracks.filter { it.dropped == null }
+    val cands = tracks.filter { it.dropped == null } // after NMS: duplicates of one glint are not "a crowd"
     for (t in cands) {
       val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius }
       t.features = t.features + ("crowd" to crowd)
@@ -422,12 +447,7 @@ object GlintPipeline {
         t.reasons = t.reasons + "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
       }
     }
-    val bandRank = mapOf("look_closer" to 0, "uncertain" to 1, "ordinary" to 2)
     tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
-    // merge overlapping tracks: keep the best-scoring one in each neighbourhood
-    val kept = ArrayList<Track>()
-    for (t in tracks) if (kept.none { hypot(t.x0 - it.x0, t.y0 - it.y0) < p.nmsRadius }) kept.add(t)
-    tracks.clear(); tracks.addAll(kept)
 
     val baseline = brightnessBaseline(lits[0], p)
     (lits + unlits).forEach { it.release() }

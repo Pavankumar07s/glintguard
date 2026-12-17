@@ -110,6 +110,9 @@ class GlintCamera(
   private val diag = ArrayList<Map<String, Any?>>()
   private var scratch = ByteArray(0)
   private var bestLit = ByteArray(0); private var bestLitScore = -1f; private var bestLitMeta: JSONObject? = null
+  /** Second torch-on frame of the cycle (luma only, chroma kept neutral): lets the pipeline tell a reflection
+   *  (same in both torch-on frames) from a screen / flickering light (changes on its own). */
+  private var litAlt = ByteArray(0); private var haveLitAlt = false
   private var bestUnlit = ByteArray(0); private var bestUnlitScore = -1f; private var bestUnlitMeta: JSONObject? = null
   private var cycleMaxSpeed = 0.0
   private var lockedExposureNs = 0L
@@ -154,6 +157,7 @@ class GlintCamera(
         previewSurface = Surface(texture)
         val nv = frameSize.width * frameSize.height * 3 / 2
         scratch = ByteArray(nv); bestLit = ByteArray(nv); bestUnlit = ByteArray(nv)
+        litAlt = ByteArray(nv) { 128.toByte() }
         reader?.close()
         reader = ImageReader.newInstance(frameSize.width, frameSize.height, ImageFormat.YUV_420_888, 4).also {
           it.setOnImageAvailableListener({ r -> onImage(r) }, handler)
@@ -549,9 +553,13 @@ class GlintCamera(
     if (!keep(inRun)) return
 
     val sharp = YuvUtil.sharpness(scratch, w, h)
+    val ySize = w * h
     if (lit && sharp > bestLitScore) {
+      if (bestLitScore >= 0) { System.arraycopy(bestLit, 0, litAlt, 0, ySize); haveLitAlt = true }
       YuvUtil.toNv21(img, bestLit); bestLitScore = sharp
       bestLitMeta = frameMeta(ts, luma, sharp, flashState)
+    } else if (lit) {
+      System.arraycopy(scratch, 0, litAlt, 0, ySize); haveLitAlt = true
     } else if (!lit && sharp > bestUnlitScore) {
       YuvUtil.toNv21(img, bestUnlit); bestUnlitScore = sharp
       bestUnlitMeta = frameMeta(ts, luma, sharp, flashState)
@@ -564,6 +572,7 @@ class GlintCamera(
 
   private fun resetCycle() {
     bestLitScore = -1f; bestUnlitScore = -1f; bestLitMeta = null; bestUnlitMeta = null; cycleMaxSpeed = 0.0
+    haveLitAlt = false
   }
 
   private fun closeCycle(w: Int, h: Int) {
@@ -581,7 +590,8 @@ class GlintCamera(
         .put("gyroMaxSpeed", cycleMaxSpeed)
         .put("lit", bestLitMeta)
         .put("unlit", bestUnlitMeta)
-      val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta)
+      val lit2Up = if (haveLitAlt) YuvUtil.rotateNv21(litAlt, w, h, sensorOrientation).first else null
+      val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
       s.views.add(v)
       motion.mark()
       listener.camView(mapOf("index" to v.index, "count" to s.views.size, "target" to opts.views))

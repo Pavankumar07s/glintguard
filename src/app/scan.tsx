@@ -21,6 +21,8 @@ export default function ScanScreen() {
   const [msg, setMsg] = useState('Fill the frame with one object, about an arm’s length away.');
   const [hint, setHint] = useState('');
   const [views, setViews] = useState(0);
+  const [stepFrac, setStepFrac] = useState(0); // 0..1 progress toward the next view (gyro yaw)
+  const [tooFast, setTooFast] = useState(false);
   const [name, setName] = useState('');
 
   useEffect(() => {
@@ -89,12 +91,15 @@ export default function ScanScreen() {
         }}
         onProgress={(e) => {
           const p = e.nativeEvent;
+          if (p.degrees !== undefined && p.stepDeg) setStepFrac(Math.min(1, p.degrees / p.stepDeg));
+          if (p.steady !== undefined) setTooFast(!p.steady);
           if (p.warning) { setHint(p.warning); feedback.say(p.warning); }
           else if (p.hint) setHint(p.hint);
           if (p.hint?.startsWith('Too fast')) feedback.say('Slower.');
         }}
         onViewCaptured={(e) => {
           setViews(e.nativeEvent.count);
+          setStepFrac(0);
           feedback.step();
           setHint(e.nativeEvent.count < VIEWS ? 'Got it. Keep stepping right.' : 'Done');
         }}
@@ -132,6 +137,15 @@ export default function ScanScreen() {
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
         <Text style={styles.msg}>{msg}</Text>
+        {phase === 'sweep' ? (
+          <View style={styles.stepRow}>
+            <Text style={styles.stepLabel}>{tooFast ? 'Slow down' : stepFrac >= 1 ? 'Hold still…' : 'Step right'}</Text>
+            <View style={styles.stepTrack}>
+              <View style={[styles.stepFill, { width: `${Math.round(stepFrac * 100)}%`, backgroundColor: tooFast ? '#F87171' : stepFrac >= 1 ? '#5EEAD4' : '#FCD34D' }]} />
+            </View>
+            <Text style={styles.stepArrow}>▸</Text>
+          </View>
+        ) : null}
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
         {phase === 'frame' || phase === 'error' ? (
           <>
@@ -181,6 +195,11 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.55)' },
   msg: { color: 'white', fontSize: 16, fontWeight: '600', textAlign: 'center' },
   hint: { color: '#FCD34D', fontSize: 14, textAlign: 'center' },
+  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'stretch' },
+  stepLabel: { color: 'white', fontWeight: '700', width: 92 },
+  stepTrack: { flex: 1, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
+  stepFill: { height: 10, borderRadius: 5 },
+  stepArrow: { color: 'white', fontSize: 22, fontWeight: '800' },
   input: { alignSelf: 'stretch', backgroundColor: 'rgba(255,255,255,0.12)', color: 'white', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
   shutter: { width: 74, height: 74, borderRadius: 37, borderWidth: 4, borderColor: 'white', alignItems: 'center', justifyContent: 'center' },
   shutterInner: { width: 58, height: 58, borderRadius: 29, backgroundColor: 'white' },

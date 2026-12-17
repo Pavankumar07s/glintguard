@@ -22,6 +22,8 @@ for seed in range(4):
         for k, v in enumerate(views):
             v.lit.tofile(d / f"v{k}_lit.y")
             v.unlit.tofile(d / f"v{k}_unlit.y")
+            if v.lit2 is not None:
+                v.lit2.tofile(d / f"v{k}_lit2.y")
             meta["views"].append({"index": k})
         (d / "meta.json").write_text(json.dumps(meta))
         res = analyze(views)

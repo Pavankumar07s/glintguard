@@ -25,6 +25,7 @@ class View:
     unlit: np.ndarray        # uint8 HxW luma, torch off
     lit_bgr: np.ndarray | None
     meta: dict = field(default_factory=dict)
+    lit2: np.ndarray | None = None   # second torch-on frame (newer scans only)
 
 
 @dataclass
@@ -52,6 +53,7 @@ def load_scan(scan_dir: Path) -> Scan:
             unlit=_read_y(scan_dir / f"v{k}_unlit.y", w, h),
             lit_bgr=cv2.imread(str(jpg)) if jpg.exists() else None,
             meta=v,
+            lit2=_read_y(scan_dir / f"v{k}_lit2.y", w, h) if (scan_dir / f"v{k}_lit2.y").exists() else None,
         ))
     return Scan(id=scan_dir.name, path=scan_dir, meta=meta, views=views)
 
