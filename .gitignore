@@ -46,3 +46,4 @@ __pycache__/
 graphify-out/
 build/
 .cxx/
+/dist/

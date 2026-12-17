@@ -15,7 +15,8 @@ type State = {
   saveScansForTesting: boolean;
 };
 
-const state: State = { objects: [], current: null, saveScansForTesting: true };
+// Raw-scan export is on while developing (data collection) and off by default in release builds (privacy).
+const state: State = { objects: [], current: null, saveScansForTesting: __DEV__ };
 const listeners = new Set<() => void>();
 
 export const store = {
