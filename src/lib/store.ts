@@ -1,6 +1,8 @@
+import { useSyncExternalStore } from 'react';
+
 import type { AnalysisResult } from '@glint';
 
-/** In-memory session state (nothing is persisted: privacy by default). */
+/** In-memory session state for this room (nothing is persisted: privacy by default). */
 export type ObjectRecord = {
   scanId: string;
   name: string;
@@ -8,16 +10,11 @@ export type ObjectRecord = {
   result: AnalysisResult;
 };
 
-type State = {
-  objects: ObjectRecord[];
-  current: ObjectRecord | null;
-  /** Dev: also save raw scans to app storage so they can be pulled for tuning. */
-  saveScansForTesting: boolean;
-};
+type State = { objects: ObjectRecord[]; current: ObjectRecord | null; selectedSpot: number };
 
-// Raw-scan export is on while developing (data collection) and off by default in release builds (privacy).
-const state: State = { objects: [], current: null, saveScansForTesting: __DEV__ };
+let state: State = { objects: [], current: null, selectedSpot: 0 };
 const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
 
 export const store = {
   get: () => state,
@@ -26,22 +23,32 @@ export const store = {
     return () => listeners.delete(fn);
   },
   setCurrent(rec: ObjectRecord) {
-    state.current = rec;
-    state.objects = [rec, ...state.objects.filter((o) => o.scanId !== rec.scanId)];
-    listeners.forEach((l) => l());
+    state = { ...state, current: rec, selectedSpot: 0, objects: [rec, ...state.objects.filter((o) => o.scanId !== rec.scanId)] };
+    emit();
   },
-  setSaveScans(v: boolean) {
-    state.saveScansForTesting = v;
-    listeners.forEach((l) => l());
+  open(scanId: string) {
+    const rec = state.objects.find((o) => o.scanId === scanId) ?? null;
+    state = { ...state, current: rec, selectedSpot: 0 };
+    emit();
+  },
+  rename(scanId: string, name: string) {
+    const objects = state.objects.map((o) => (o.scanId === scanId ? { ...o, name } : o));
+    state = { ...state, objects, current: state.current?.scanId === scanId ? { ...state.current, name } : state.current };
+    emit();
+  },
+  selectSpot(i: number) {
+    state = { ...state, selectedSpot: i };
+    emit();
   },
   clear() {
-    state.objects = [];
-    state.current = null;
-    listeners.forEach((l) => l());
+    state = { objects: [], current: null, selectedSpot: 0 };
+    emit();
+  },
+  nextName() {
+    return `Object ${state.objects.length + 1}`;
   },
 };
 
-import { useSyncExternalStore } from 'react';
 export function useStore() {
   return useSyncExternalStore(store.subscribe, store.get);
 }

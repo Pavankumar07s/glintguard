@@ -500,8 +500,8 @@ object GlintPipeline {
         "id" to t.id, "x" to x, "y" to y,
         "score" to (t.score * 1000).roundToInt() / 1000.0,
         "band" to t.band, "dropped" to t.dropped, "reasons" to t.reasons, "features" to t.features,
-        "cropLit" to if (t.dropped == null) crop(v0.lit, v0.width, v0.height, x, y, 80) else null,
-        "cropUnlit" to if (t.dropped == null) crop(v0.unlit, v0.width, v0.height, x, y, 80) else null,
+        "cropLit" to if (t.dropped == null) crop(v0.lit, v0.width, v0.height, x, y, 120) else null,
+        "cropUnlit" to if (t.dropped == null) crop(v0.unlit, v0.width, v0.height, x, y, 120) else null,
       )
     }
     return mapOf(

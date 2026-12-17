@@ -118,6 +118,13 @@ class GlintCamera(
   private var lockedExposureNs = 0L
   private var lockedIso = 0
   private var lockedFocus = 0f
+  /** "back" (torch scan) or "front" (infrared check). Set before open(). */
+  @Volatile var facing = "back"
+  /** Torch while framing (preview only; scans pulse it themselves). */
+  @Volatile private var previewTorch = false
+  /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
+  @Volatile private var previewZoom = 1f
+  @Volatile var hasFlash = false; private set
   private var manual = false
   private var canManualFocus = false
   private var perFrameControl = false
@@ -150,6 +157,7 @@ class GlintCamera(
         manual = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
           ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true
         canManualFocus = (ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
+        hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         perFrameControl = ch.get(CameraCharacteristics.SYNC_MAX_LATENCY) == CameraMetadata.SYNC_MAX_LATENCY_PER_FRAME_CONTROL
         frameSize = pickSize(ch)
         texture.setDefaultBufferSize(frameSize.width, frameSize.height)
@@ -235,10 +243,24 @@ class GlintCamera(
     else if (busy) listener.camState("cancelled", "Scan stopped")
   }
 
-  private fun pickCamera(): String? = cm.cameraIdList.firstOrNull { id ->
-    val c = cm.getCameraCharacteristics(id)
-    c.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_BACK &&
-      c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+  private fun pickCamera(): String? = if (facing == "front") {
+    cm.cameraIdList.firstOrNull { id ->
+      cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
+    }
+  } else {
+    cm.cameraIdList.firstOrNull { id ->
+      val c = cm.getCameraCharacteristics(id)
+      c.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_BACK &&
+        c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+    }
+  }
+
+  fun setPreviewTorch(on: Boolean) {
+    handler.post { previewTorch = on; if (mode == "preview") startPreview() }
+  }
+
+  fun setZoom(z: Float) {
+    handler.post { previewZoom = z.coerceIn(1f, 10f); if (mode == "preview") startPreview() }
   }
 
   /** 4:3 YUV size closest to 1280x960 (full sensor field of view, cheap to process). */
@@ -282,8 +304,10 @@ class GlintCamera(
     b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
     b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
     b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO)
-    if (android.os.Build.VERSION.SDK_INT >= 30 && opts.zoomRatio > 1f) {
-      b.set(CaptureRequest.CONTROL_ZOOM_RATIO, opts.zoomRatio)
+    val z = if (mode == "metering" || mode == "scanning") opts.zoomRatio else previewZoom
+    if (android.os.Build.VERSION.SDK_INT >= 30 && z > 1f) {
+      val maxZ = chars?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 1f
+      b.set(CaptureRequest.CONTROL_ZOOM_RATIO, z.coerceAtMost(maxZ))
     }
     return b
   }
@@ -301,7 +325,8 @@ class GlintCamera(
       val b = baseRequest(withReader = false) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
       b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-      b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+      b.set(CaptureRequest.FLASH_MODE,
+        if (previewTorch && hasFlash) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF)
       s.setRepeatingRequest(b.build(), previewCallback, handler)
       mode = "preview"
     }
@@ -311,7 +336,7 @@ class GlintCamera(
 
   /** Returns false (synchronously) when the camera can't scan right now. */
   fun startScan(o: ScanOptions): Boolean {
-    if (released) return false
+    if (released || facing != "back") return false // scans need the rear torch
     val v = o.validated()
     handler.post {
       if (session == null || device == null) { listener.camError("Camera not ready"); return@post }

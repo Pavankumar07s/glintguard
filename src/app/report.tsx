@@ -1,0 +1,105 @@
+import { router } from 'expo-router';
+import { ScrollView, Share, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { ObjectRecord, store, useStore } from '@/lib/store';
+import { Icon } from '@/ui/Icon';
+import { Divider, IconButton, PrimaryButton, Row, SectionHead, TextButton, TopBar, Txt } from '@/ui/controls';
+import { C } from '@/ui/theme';
+
+const NOT_CHECKED = 'Bathroom, wardrobe, air vent, ceiling corners';
+
+/** 11 Room report: what was checked this session, what needs a look, what is still unchecked. */
+export default function Report() {
+  const insets = useSafeAreaInsets();
+  const { objects } = useStore();
+  const toCheck = objects.filter((o) => o.result.flaggedCount > 0);
+  const uncertain = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount > 0);
+  const clear = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount === 0);
+
+  const open = (o: ObjectRecord) => {
+    store.open(o.scanId);
+    router.push('/result');
+  };
+  const exportReport = () => {
+    const line = (o: ObjectRecord) =>
+      `- ${o.name}: ${o.result.flaggedCount ? `${o.result.flaggedCount} spot(s) to check` : o.result.uncertainCount ? 'uncertain reflections' : 'nothing flagged'} (${o.result.views} views, ${new Date(o.at).toLocaleTimeString()})`;
+    const msg = [
+      `GlintGuard room report — ${new Date().toLocaleString()}`,
+      `${objects.length} object(s) checked on this phone.`,
+      '',
+      toCheck.length ? `To check:\n${toCheck.map(line).join('\n')}` : 'To check: none',
+      uncertain.length ? `Uncertain:\n${uncertain.map(line).join('\n')}` : '',
+      clear.length ? `Nothing flagged:\n${clear.map(line).join('\n')}` : '',
+      `Not checked yet: ${NOT_CHECKED}`,
+      '',
+      'This can’t confirm a room is free of cameras.',
+    ].filter(Boolean).join('\n');
+    Share.share({ message: msg });
+  };
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      <TopBar left={<IconButton icon="back" label="Back" onPress={() => router.back()} />} />
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
+        <Txt v="title" style={{ marginTop: 12 }}>Room report</Txt>
+        <Txt v="caption" style={{ marginTop: 6 }}>
+          {objects.length === 0 ? 'Nothing scanned yet in this room.' : `${objects.length} object${objects.length > 1 ? 's' : ''} checked`}
+        </Txt>
+        <View style={{ height: 24 }} />
+
+        <SectionHead title="To check" count={toCheck.length} />
+        <Divider />
+        {toCheck.map((o) => (
+          <View key={o.scanId}>
+            <Row title={o.name} subtitle={`${o.result.flaggedCount} spot${o.result.flaggedCount > 1 ? 's' : ''} to check`} subtitleTone="focus" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
+            <Divider />
+          </View>
+        ))}
+
+        {uncertain.length ? (
+          <>
+            <View style={{ height: 16 }} />
+            <SectionHead title="Uncertain" count={uncertain.length} />
+            <Divider />
+            {uncertain.map((o) => (
+              <View key={o.scanId}>
+                <Row title={o.name} subtitle="Reflections with several possible causes" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
+                <Divider />
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        {clear.length ? (
+          <>
+            <View style={{ height: 16 }} />
+            <SectionHead title="Nothing flagged" count={clear.length} />
+            <Divider />
+            {clear.map((o) => (
+              <View key={o.scanId}>
+                <Row title={o.name} subtitle="No lens-like reflections in this scan" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
+                <Divider />
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        <View style={{ height: 16 }} />
+        <SectionHead title="Not checked yet" />
+        <Divider />
+        <Row title={NOT_CHECKED} trailing={<TextButton label="Scan" onPress={() => router.dismissTo('/scan')} />} />
+        <Divider />
+      </ScrollView>
+      <View style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}>
+        <Txt v="caption" style={{ marginBottom: 12 }}>This can’t confirm a room is free of cameras.</Txt>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <TextButton label="Keep scanning" icon="rescan" onPress={() => router.dismissTo('/scan')} style={{ marginLeft: -12 }} />
+          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0} style={{ flex: 1, marginLeft: 8 }} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({ root: { flex: 1, backgroundColor: C.base } });

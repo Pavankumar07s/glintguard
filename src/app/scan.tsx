@@ -1,209 +1,248 @@
-import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { GlintCameraView, GlintCameraViewRef } from '@glint';
 import { feedback } from '@/lib/feedback';
+import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
-import { colors } from '@/lib/theme';
 import { useCameraPermission } from '@/lib/useCameraPermission';
+import { CameraStage } from '@/ui/CameraStage';
+import { ScanSettingsSheet } from '@/ui/ScanSettingsSheet';
+import { IconButton, PrimaryButton, ProgressDots, Shutter, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
+import { C } from '@/ui/theme';
 
-const VIEWS = 5;
-type Phase = 'frame' | 'metering' | 'sweep' | 'analysing' | 'error';
+type Phase = 'frame' | 'metering' | 'sweep' | 'analysing';
 
+/**
+ * 04 Object camera → 05 Guided scan → 06 Reflection analysis, on one live camera.
+ * The camera stays open across phases so the sweep starts instantly.
+ */
 export default function ScanScreen() {
   const granted = useCameraPermission();
   const insets = useSafeAreaInsets();
+  const st = useSettings();
   const cam = useRef<GlintCameraViewRef>(null);
-  const [phase, setPhase] = useState<Phase>('frame');
+  const [focused, setFocused] = useState(true);
   const [ready, setReady] = useState(false);
-  const [msg, setMsg] = useState('Fill the frame with one object, about an arm’s length away.');
-  const [hint, setHint] = useState('');
-  const [views, setViews] = useState(0);
-  const [stepFrac, setStepFrac] = useState(0); // 0..1 progress toward the next view (gyro yaw)
-  const [tooFast, setTooFast] = useState(false);
-  const [name, setName] = useState('');
+  const [phase, setPhase] = useState<Phase>('frame');
+  const [saved, setSaved] = useState(0);
+  const [slow, setSlow] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [sheet, setSheet] = useState(false);
+  const cancelledAnalysis = useRef(false);
+  const total = st.views;
 
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      setPhase('frame');
+      setHint(null);
+      return () => setFocused(false);
+    }, []),
+  );
+
+  // Hardware back during a sweep stops the sweep instead of leaving.
   useEffect(() => {
-    feedback.say('Point at one object and tap the button.');
-    return () => feedback.setVoice(true);
-  }, []);
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (sheet) { setSheet(false); return true; }
+      if (phase === 'metering' || phase === 'sweep') { cam.current?.cancelScan(); return true; }
+      if (phase === 'analysing') { cancelledAnalysis.current = true; setPhase('frame'); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [phase, sheet]);
 
-  if (granted === false) return <Text style={{ padding: 16 }}>GlintGuard needs the camera to check for lenses.</Text>;
-  if (granted === null) return null;
+  if (granted === false) return <NoCamera />;
+  if (granted === null) return <View style={{ flex: 1, backgroundColor: C.base }} />;
 
   const start = async () => {
-    setViews(0);
-    setHint('');
+    setSaved(0);
+    setSlow(false);
+    setHint(null);
     try {
       await cam.current?.startScan({
-        views: VIEWS,
+        views: total,
         stepDeg: 3,
         stableRadPerSec: 0.25,
         maxSeconds: 25,
-        export: store.get().saveScansForTesting,
+        zoomRatio: zoom,
+        export: settings.get().saveScans,
       });
     } catch (e) {
-      setPhase('error');
-      setMsg(String(e));
+      setHint(String(e).includes('E_NOT_READY') ? 'Camera is still starting. Try again.' : String(e));
     }
   };
 
   const analyse = async (scanId: string) => {
     setPhase('analysing');
-    setMsg('Checking reflections on this phone…');
+    cancelledAnalysis.current = false;
     try {
-      const result = await Glint.analyzeScan(scanId);
-      const label = name.trim() || `Object ${store.get().objects.length + 1}`;
-      store.setCurrent({ scanId, name: label, at: Date.now(), result });
+      const result = await Glint.analyzeScan(scanId, { sensitivity: settings.get().sensitivity });
+      if (cancelledAnalysis.current) return;
+      store.setCurrent({ scanId, name: store.nextName(), at: Date.now(), result });
       if (result.flaggedCount > 0) {
         feedback.alert();
-        feedback.say(`${result.flaggedCount} spot worth a closer look.`);
+        feedback.say(result.flaggedCount === 1 ? 'One spot to check.' : `${result.flaggedCount} spots to check.`);
       } else {
         feedback.done();
-        feedback.say('Nothing flagged on this object.');
+        feedback.say('No spots flagged in this scan.');
       }
-      router.replace('/result');
+      router.push('/result');
     } catch (e) {
-      setPhase('error');
-      setMsg('Analysis failed: ' + String(e));
+      setPhase('frame');
+      setHint('Analysis failed. Please rescan.');
     }
   };
 
-  const busy = phase === 'metering' || phase === 'sweep' || phase === 'analysing';
+  const sweeping = phase === 'metering' || phase === 'sweep';
+  const instruction =
+    phase === 'metering' ? 'Hold still' : slow ? 'Slow down' : saved === 0 ? 'Hold still' : 'Move slowly right';
 
   return (
-    <View style={styles.root}>
-      <GlintCameraView
-        ref={cam}
-        style={StyleSheet.absoluteFill}
-        onState={(e) => {
-          const { state, message } = e.nativeEvent;
-          if (state === 'ready') setReady(true);
-          if (state === 'metering') { setPhase('metering'); setMsg(message); feedback.say('Hold still.'); }
-          if (state === 'scanning') {
-            setPhase('sweep');
-            setMsg('Step slowly to the right, keeping the object in the frame.');
-            feedback.say('Now step slowly to the right. Pause at each buzz.');
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      {/* top bar */}
+      {sweeping || phase === 'analysing' ? (
+        <TopBar
+          left={<IconButton icon="close" label="Cancel scan" onPress={() => (phase === 'analysing' ? ((cancelledAnalysis.current = true), setPhase('frame')) : cam.current?.cancelScan())} />}
+          right={sweeping ? <Tag text="TORCH PULSING" style={{ marginRight: 12 }} /> : null}
+        />
+      ) : (
+        <TopBar
+          left={
+            <>
+              <IconButton icon="help" label="How scanning works" onPress={() => router.push('/intro')} />
+              <IconButton icon="grid" label={st.grid ? 'Hide grid' : 'Show grid'} color={st.grid ? C.focus : C.ink} onPress={() => settings.set({ grid: !st.grid })} />
+            </>
           }
-          if (state === 'cancelled') { setPhase('frame'); setMsg('Scan stopped. Frame the object and try again.'); }
-        }}
-        onProgress={(e) => {
-          const p = e.nativeEvent;
-          if (p.degrees !== undefined && p.stepDeg) setStepFrac(Math.min(1, p.degrees / p.stepDeg));
-          if (p.steady !== undefined) setTooFast(!p.steady);
-          if (p.warning) { setHint(p.warning); feedback.say(p.warning); }
-          else if (p.hint) setHint(p.hint);
-          if (p.hint?.startsWith('Too fast')) feedback.say('Slower.');
-        }}
-        onViewCaptured={(e) => {
-          setViews(e.nativeEvent.count);
-          setStepFrac(0);
-          feedback.step();
-          setHint(e.nativeEvent.count < VIEWS ? 'Got it. Keep stepping right.' : 'Done');
-        }}
-        onScanComplete={(e) => {
-          const r = e.nativeEvent;
-          if (r.views < 2) {
-            setPhase('frame');
-            setMsg(r.views === 0 ? 'Could not capture a steady view. Hold steadier or move closer.' : 'Only one view captured. Step to the right a little further next time.');
-            feedback.say('Let’s try again. Move a little further to the right.');
-            Glint.dropScan(r.scanId);
-            return;
+          right={
+            <>
+              <IconButton
+                icon={st.previewTorch ? 'torch' : 'torchOff'}
+                label={st.previewTorch ? 'Torch on while framing' : 'Torch off while framing'}
+                onPress={() => settings.set({ previewTorch: !st.previewTorch })}
+              />
+              <IconButton icon="settings" label="Scan settings" onPress={() => setSheet(true)} />
+            </>
           }
-          analyse(r.scanId);
-        }}
-        onCameraError={(e) => { setPhase('error'); setMsg(e.nativeEvent.message); }}
-      />
+        />
+      )}
 
-      {/* framing guide */}
-      <View pointerEvents="none" style={styles.frameGuide}>
-        {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
-          <View key={c} style={[styles.corner, styles[c]]} />
-        ))}
-      </View>
+      {/* live camera */}
+      <CameraStage grid={st.grid} zoom={zoom} onZoom={phase === 'frame' ? setZoom : undefined}>
+        <GlintCameraView
+          ref={cam}
+          style={StyleSheet.absoluteFill}
+          active={focused}
+          facing="back"
+          previewTorch={st.previewTorch && phase === 'frame'}
+          zoom={zoom}
+          onState={(e) => {
+            const s = e.nativeEvent.state;
+            if (s === 'ready') setReady(true);
+            if (s === 'metering') { setPhase('metering'); feedback.say('Hold still.'); }
+            if (s === 'scanning') { setPhase('sweep'); feedback.say('Now move slowly to the right. Pause at each buzz.'); }
+            if (s === 'cancelled') { setPhase('frame'); setHint('Scan stopped.'); }
+          }}
+          onProgress={(e) => {
+            const p = e.nativeEvent;
+            if (p.steady !== undefined) setSlow(!p.steady);
+            if (p.warning) { setHint(p.warning); feedback.say(p.warning); }
+            if (p.steady === false) feedback.say('Slow down.');
+          }}
+          onViewCaptured={(e) => {
+            setSaved(e.nativeEvent.count);
+            setSlow(false);
+            feedback.step();
+          }}
+          onScanComplete={(e) => {
+            const r = e.nativeEvent;
+            if (r.views < 2) {
+              setPhase('frame');
+              setHint(r.views === 0 ? 'Couldn’t capture a steady view. Hold steadier, then move slowly right.' : 'Only one view captured. Keep moving right until the dots fill.');
+              feedback.say('Let’s try again.');
+              Glint.dropScan(r.scanId);
+              return;
+            }
+            analyse(r.scanId);
+          }}
+          onCameraError={(e) => { setPhase('frame'); setHint(e.nativeEvent.message); }}
+        />
+        {phase === 'analysing' ? <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,9,10,0.35)' }]} /> : null}
+      </CameraStage>
 
-      <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
-        <Text style={styles.topText}>
-          {phase === 'sweep' ? `View ${Math.min(views + 1, VIEWS)} of ${VIEWS} · torch pulsing` : phase === 'metering' ? 'Exposure & focus locking' : 'Frame the object'}
-        </Text>
-        <View style={styles.dots}>
-          {Array.from({ length: VIEWS }).map((_, i) => (
-            <View key={i} style={[styles.dot, i < views && styles.dotOn]} />
-          ))}
-        </View>
-      </View>
-
-      <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
-        <Text style={styles.msg}>{msg}</Text>
-        {phase === 'sweep' ? (
-          <View style={styles.stepRow}>
-            <Text style={styles.stepLabel}>{tooFast ? 'Slow down' : stepFrac >= 1 ? 'Hold still…' : 'Step right'}</Text>
-            <View style={styles.stepTrack}>
-              <View style={[styles.stepFill, { width: `${Math.round(stepFrac * 100)}%`, backgroundColor: tooFast ? '#F87171' : stepFrac >= 1 ? '#5EEAD4' : '#FCD34D' }]} />
-            </View>
-            <Text style={styles.stepArrow}>▸</Text>
-          </View>
-        ) : null}
-        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
-        {phase === 'frame' || phase === 'error' ? (
+      {/* middle rail: mode tabs · sweep progress · analysis status */}
+      <View style={styles.rail}>
+        {phase === 'frame' ? (
           <>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder="What is it? (e.g. bedside clock)"
-              placeholderTextColor="#9CA3AF"
-              style={styles.input}
+            <Tabs
+              centered
+              value="object"
+              onChange={(k) => k !== 'object' && router.replace(k === 'infrared' ? '/infrared' : '/wifi')}
+              items={[{ key: 'infrared', label: 'Infrared' }, { key: 'object', label: 'Object' }, { key: 'wifi', label: 'Wi-Fi' }]}
             />
-            <Pressable disabled={!ready} onPress={start} style={[styles.shutter, !ready && { opacity: 0.4 }]}>
-              <View style={styles.shutterInner} />
-            </Pressable>
-            <Text style={styles.small}>{ready ? 'Tap to start · about 5–10 seconds' : 'Starting camera…'}</Text>
+            {hint ? <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 20 }}>{hint}</Txt> : null}
           </>
         ) : null}
-        {busy ? (
-          <View style={{ alignItems: 'center', gap: 10 }}>
-            {phase === 'analysing' ? <ActivityIndicator color="white" /> : null}
-            {phase !== 'analysing' ? (
-              <Pressable onPress={() => cam.current?.cancelScan()} style={styles.cancel}>
-                <Text style={{ color: 'white', fontWeight: '600' }}>Cancel</Text>
-              </Pressable>
-            ) : null}
+        {sweeping ? (
+          <View style={{ alignItems: 'center' }} accessibilityLiveRegion="polite" accessibilityLabel={`${instruction}. View ${Math.min(saved + 1, total)} of ${total}`}>
+            <Txt v="bodyStrong">{instruction}</Txt>
+            <View style={{ marginTop: 8 }}><ProgressDots total={total} saved={saved} /></View>
+            <Txt v="mono" style={{ marginTop: 4 }}>
+              {String(Math.min(saved + 1, total)).padStart(2, '0')} / {String(total).padStart(2, '0')}
+            </Txt>
           </View>
         ) : null}
-        <Text style={styles.privacy}>Processed on this phone. Frames are deleted after the scan.</Text>
+        {phase === 'analysing' ? (
+          <View style={styles.status} accessibilityLiveRegion="polite">
+            <ActivityIndicator color={C.ink} size="small" />
+            <Txt v="bodyStrong" style={{ marginLeft: 12 }}>Checking reflections…</Txt>
+          </View>
+        ) : null}
       </View>
+
+      {/* bottom controls */}
+      <View style={[styles.controls, { marginBottom: insets.bottom + 16 }]}>
+        <View style={styles.side}>
+          {phase === 'frame' ? <IconButton icon="room" label="Room report" filled onPress={() => router.push('/report')} /> : null}
+        </View>
+        {phase === 'analysing' ? (
+          <TextButton label="Cancel" tone="muted" onPress={() => { cancelledAnalysis.current = true; setPhase('frame'); }} />
+        ) : (
+          <Shutter
+            mode={sweeping ? 'stop' : 'start'}
+            label={sweeping ? 'Stop scan' : 'Start scan'}
+            disabled={!ready && !sweeping}
+            onPress={sweeping ? () => cam.current?.cancelScan() : start}
+          />
+        )}
+        <View style={styles.side} />
+      </View>
+
+      {sheet ? <ScanSettingsSheet onClose={() => setSheet(false)} /> : null}
     </View>
   );
 }
 
-const C = 34;
+function NoCamera() {
+  return (
+    <View style={[styles.root, { justifyContent: 'center', padding: 20 }]}>
+      <Txt v="heading">Camera access is off</Txt>
+      <Txt v="body" style={{ color: C.muted, marginTop: 8, marginBottom: 24 }}>
+        GlintGuard needs the camera to look for lens reflections. Pictures stay on this phone.
+      </Txt>
+      <PrimaryButton label="Try again" onPress={() => router.replace('/scan')} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: 'black' },
-  frameGuide: { position: 'absolute', left: '10%', right: '10%', top: '22%', bottom: '30%' },
-  corner: { position: 'absolute', width: C, height: C, borderColor: 'white' },
-  tl: { left: 0, top: 0, borderLeftWidth: 3, borderTopWidth: 3 },
-  tr: { right: 0, top: 0, borderRightWidth: 3, borderTopWidth: 3 },
-  bl: { left: 0, bottom: 0, borderLeftWidth: 3, borderBottomWidth: 3 },
-  br: { right: 0, bottom: 0, borderRightWidth: 3, borderBottomWidth: 3 },
-  top: { position: 'absolute', left: 0, right: 0, top: 0, alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.35)', paddingBottom: 10 },
-  topText: { color: 'white', fontWeight: '600' },
-  dots: { flexDirection: 'row', gap: 6 },
-  dot: { width: 22, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.35)' },
-  dotOn: { backgroundColor: '#5EEAD4' },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.55)' },
-  msg: { color: 'white', fontSize: 16, fontWeight: '600', textAlign: 'center' },
-  hint: { color: '#FCD34D', fontSize: 14, textAlign: 'center' },
-  stepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'stretch' },
-  stepLabel: { color: 'white', fontWeight: '700', width: 92 },
-  stepTrack: { flex: 1, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' },
-  stepFill: { height: 10, borderRadius: 5 },
-  stepArrow: { color: 'white', fontSize: 22, fontWeight: '800' },
-  input: { alignSelf: 'stretch', backgroundColor: 'rgba(255,255,255,0.12)', color: 'white', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  shutter: { width: 74, height: 74, borderRadius: 37, borderWidth: 4, borderColor: 'white', alignItems: 'center', justifyContent: 'center' },
-  shutterInner: { width: 58, height: 58, borderRadius: 29, backgroundColor: 'white' },
-  small: { color: '#D1D5DB', fontSize: 12 },
-  cancel: { borderWidth: 1, borderColor: 'white', borderRadius: 999, paddingHorizontal: 22, paddingVertical: 8 },
-  privacy: { color: '#9CA3AF', fontSize: 11, marginTop: 4 },
+  root: { flex: 1, backgroundColor: C.base },
+  rail: { flex: 1, justifyContent: 'center', alignItems: 'center', minHeight: 96 },
+  status: { flexDirection: 'row', alignItems: 'center' },
+  controls: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28 },
+  side: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
 });
+

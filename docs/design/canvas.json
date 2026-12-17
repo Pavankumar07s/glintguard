@@ -1,0 +1,220 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Analysis.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "06 Reflection analysis",
+      "w": 393,
+      "x": 946,
+      "y": 1300
+    },
+    "Artboard-a3mu.dc.html": {
+      "h": 600,
+      "handmade": true,
+      "page": "page-qnih90",
+      "title": "Artboard 1",
+      "w": 800,
+      "x": 0,
+      "y": 0
+    },
+    "Evidence.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "08 Evidence comparison",
+      "w": 393,
+      "x": 1892,
+      "y": 1300
+    },
+    "Guided.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "05 Guided scan",
+      "w": 393,
+      "x": 473,
+      "y": 1300
+    },
+    "Infrared.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "09 Infrared",
+      "w": 393,
+      "x": 0,
+      "y": 2600
+    },
+    "IntroStoryboard.dc.html": {
+      "h": 620,
+      "radius": 16,
+      "title": "Intro storyboard",
+      "w": 1399,
+      "x": 1419,
+      "y": 0
+    },
+    "Logo.dc.html": {
+      "h": 560,
+      "radius": 24,
+      "title": "Logo, icon and wordmark",
+      "w": 880,
+      "x": 2898,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "01 Splash",
+      "w": 393,
+      "x": 0,
+      "y": 0
+    },
+    "Network.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "10 Wi-Fi devices",
+      "w": 393,
+      "x": 473,
+      "y": 2600
+    },
+    "Onboarding-HowItWorks.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "02 Intro",
+      "w": 393,
+      "x": 473,
+      "y": 0
+    },
+    "Onboarding-Welcome.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "02b Welcome",
+      "w": 393,
+      "x": 946,
+      "y": 0
+    },
+    "Results.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "07 Result",
+      "w": 393,
+      "x": 1419,
+      "y": 1300
+    },
+    "Scanner.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "04 Object camera",
+      "w": 393,
+      "x": 0,
+      "y": 1300
+    },
+    "ScannerControls.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "04b Scan settings",
+      "w": 393,
+      "x": 2365,
+      "y": 1300
+    },
+    "Settings.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "12 Settings",
+      "w": 393,
+      "x": 1419,
+      "y": 2600
+    },
+    "Summary.dc.html": {
+      "h": 852,
+      "is_interactive": true,
+      "radius": 32,
+      "title": "11 Room report",
+      "w": 393,
+      "x": 946,
+      "y": 2600
+    },
+    "System.dc.html": {
+      "h": 1010,
+      "radius": 16,
+      "title": "Component system",
+      "w": 1200,
+      "x": 3858,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-17T17:25:23.540Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "title-onboarding": {
+      "kind": "title1",
+      "maxW": 5058,
+      "text": "Onboarding and identity",
+      "w": 240,
+      "x": 0,
+      "y": -300
+    },
+    "title-scan": {
+      "kind": "title1",
+      "maxW": 2758,
+      "text": "Object scan",
+      "w": 240,
+      "x": 0,
+      "y": 1000
+    },
+    "title-tools": {
+      "kind": "title1",
+      "maxW": 1812,
+      "text": "Room tools",
+      "w": 240,
+      "x": 0,
+      "y": 2300
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Onboarding-HowItWorks.dc.html",
+    "Onboarding-Welcome.dc.html",
+    "IntroStoryboard.dc.html",
+    "Logo.dc.html",
+    "System.dc.html",
+    "Scanner.dc.html",
+    "ScannerControls.dc.html",
+    "Guided.dc.html",
+    "Analysis.dc.html",
+    "Results.dc.html",
+    "Evidence.dc.html",
+    "Infrared.dc.html",
+    "Network.dc.html",
+    "Summary.dc.html",
+    "Settings.dc.html",
+    "Artboard-a3mu.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "page-1",
+      "name": "Page 1"
+    },
+    {
+      "id": "page-qnih90",
+      "name": "Page 2"
+    }
+  ],
+  "title": "GlintGuard"
+}

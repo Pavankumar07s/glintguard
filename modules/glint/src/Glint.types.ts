@@ -79,6 +79,12 @@ type Ev<T> = (event: { nativeEvent: T }) => void;
 
 export type GlintCameraViewProps = {
   active?: boolean;
+  /** 'back' = torch scan camera, 'front' = infrared check */
+  facing?: 'back' | 'front';
+  /** keep the torch on while framing (preview only) */
+  previewTorch?: boolean;
+  /** preview zoom ratio (1, 2, 3...) */
+  zoom?: number;
   onState?: Ev<StateEvent>;
   onProgress?: Ev<ProgressEvent>;
   onViewCaptured?: Ev<ViewCapturedEvent>;

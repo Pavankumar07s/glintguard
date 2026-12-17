@@ -42,6 +42,28 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     }
   }
 
+  private var facing = "back"
+  private var previewTorch = false
+  private var zoom = 1f
+
+  fun setFacing(value: String) {
+    val f = if (value == "front") "front" else "back"
+    if (f == facing) return
+    facing = f
+    camera?.let { it.close(); it.facing = f }
+    maybeOpen()
+  }
+
+  fun setPreviewTorch(on: Boolean) {
+    previewTorch = on
+    camera?.setPreviewTorch(on)
+  }
+
+  fun setZoom(z: Double) {
+    zoom = z.toFloat()
+    camera?.setZoom(zoom)
+  }
+
   fun setActive(value: Boolean) {
     if (value == active) return
     active = value
@@ -51,6 +73,9 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   private fun maybeOpen() {
     if (!active || !surfaceReady) return
     val cam = camera ?: GlintCamera(context, this).also { camera = it }
+    cam.facing = facing
+    cam.setPreviewTorch(previewTorch)
+    cam.setZoom(zoom)
     cam.open(texture.surfaceTexture!!)
     main.post { fitPreview() }
   }

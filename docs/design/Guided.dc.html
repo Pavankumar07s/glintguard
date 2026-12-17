@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GlintGuard — 05 Guide</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#08090A}a{color:#F3F3F0;text-decoration:none}button{font:inherit;cursor:pointer;color:#F3F3F0}.gg-press{transition:transform 100ms ease-out}.gg-press:active{transform:scale(0.96)}@keyframes gg-spin{to{transform:rotate(360deg)}}.gg-spin{animation:gg-spin 900ms linear infinite}.gg-range{-webkit-appearance:none;appearance:none;background:transparent;opacity:0;margin:0;cursor:ew-resize}@media (prefers-reduced-motion: reduce){.gg-press,.gg-spin{transition:none;animation:none}}
+</style>
+</helmet>
+<div style="position: relative; width: 393px; height: 852px; overflow: hidden; background: #08090A; color: #F3F3F0; font-family: 'Geist', system-ui, sans-serif">
+<div style="position: absolute; left: 8px; right: 8px; top: 40px; height: 56px; display: flex; align-items: center"><a href="Scanner.dc.html" aria-label="Cancel scan"  class="gg-press" style="width: 48px; height: 48px; padding: 0; border: none; background: transparent; color: #F3F3F0; display: flex; align-items: center; justify-content: center; flex: none; "><span style="width: 48px; height: 48px; border-radius: 50%; background: transparent; display: flex; align-items: center; justify-content: center"><span style="position: relative; display: flex"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"></path></svg></span></span></a><span style="flex: 1"></span><span style="margin-right: 12px"><span style="display: inline-block; background: #08090A; border-radius: 4px; padding: 4px 8px; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.4px; color: {{ torchColor }}; font-variant-numeric: tabular-nums; ">{{ torchTag }}</span></span></div><div style="position: absolute; left: 0; top: 96px; width: 393px; height: 512px; overflow: hidden; background: #191A1D"><img src="/_blob/30b5a6b5d354aa19a860bd3286460537" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 55%; display: block"><button type="button" aria-label="Save this view (prototype)" onClick="{{ save }}" style="position: absolute; inset: 0; border: none; padding: 0; background: transparent; cursor: pointer"></button></div><div style="position: absolute; left: 0; right: 0; top: 616px"><div role="status" aria-live="polite" aria-label="{{ railAria }}" style="display: flex; flex-direction: column; align-items: center"><span style="font-family: 'Geist', system-ui, sans-serif; font-size: 16px; line-height: 22px; font-weight: 500; letter-spacing: 0px; color: #F3F3F0">{{ instruction }}</span><span style="display: flex; margin-top: 8px"><sc-for list="{{ dots }}" as="d" hint-placeholder-count="5"><span style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center"><span style="width: {{ d.size }}; height: {{ d.size }}; box-sizing: border-box; border-radius: 50%; background: {{ d.fill }}; border: {{ d.border }}; transition: all 160ms ease-out"></span></span></sc-for></span><span style="font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: 0px; color: #B4B5B9; font-variant-numeric: tabular-nums; margin-top: 4px">{{ progress }}</span></div></div><div style="position: absolute; left: 28px; right: 28px; top: 718px; height: 76px; display: flex; align-items: center"><span style="flex: 1; display: flex"></span><a href="Analysis.dc.html" aria-label="Stop scan" class="gg-press" style="width: 76px; height: 76px; border-radius: 50%; box-sizing: border-box; border: 2px solid #F3F3F0; background: #08090A; display: flex; align-items: center; justify-content: center; flex: none"><span style="width: 24px; height: 24px; border-radius: 5px; background: #F3F3F0"></span></a><span style="flex: 1; display: flex; justify-content: flex-end"></span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":393,"height":852}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    
+    const total = s.total ?? 5; const saved = s.saved ?? 2;
+    const cur = Math.min(saved + 1, total); const pad = (n) => String(n).padStart(2, '0');
+    const slow = s.slow ?? false; const torchOn = saved % 2 === 0;
+    return { dots: Array.from({length: total}, (_, i) => { const sv = saved; return {size: i === sv ? '16px' : '9px', fill: i < sv ? '#F3F3F0' : i === sv ? '#456BEE' : '#08090A', border: i < sv ? '1px solid #F3F3F0' : i === sv ? '2px solid #F3F3F0' : '1px solid #B4B5B9' }; }),
+      instruction: slow ? 'Slow down' : 'Move slowly right',
+      progress: pad(cur) + ' / ' + pad(total),
+      railAria: (slow ? 'Slow down' : 'Move slowly right') + '. View ' + cur + ' of ' + total,
+      torchTag: torchOn ? 'TORCH ON' : 'TORCH OFF', torchColor: torchOn ? '#F3F3F0' : '#B4B5B9',
+      save: () => this.setState({ saved: (saved + 1) % (total + 1) }) };
+  }
+}
+</script>
+</body>
+</html>

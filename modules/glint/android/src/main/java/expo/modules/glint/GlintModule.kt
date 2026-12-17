@@ -26,7 +26,21 @@ class ScanOptionsRecord : Record {
   )
 }
 
+class AnalyzeOptionsRecord : Record {
+  /** "low" | "standard" | "high": how readily a spot becomes "look closer". */
+  @Field val sensitivity: String = "standard"
+
+  fun toParams(): GlintPipeline.Params = when (sensitivity) {
+    "low" -> GlintPipeline.Params(bandLook = 0.78, minPeakLook = 110.0)
+    "high" -> GlintPipeline.Params(bandLook = 0.62, minPeakLook = 70.0)
+    else -> GlintPipeline.Params()
+  }
+}
+
 class GlintModule : Module() {
+  private val prefs
+    get() = context.getSharedPreferences("glintguard", android.content.Context.MODE_PRIVATE)
+
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
@@ -39,10 +53,10 @@ class GlintModule : Module() {
     }
 
     // Runs the on-device vision pipeline on a finished scan (background thread).
-    AsyncFunction("analyzeScan") { id: String ->
+    AsyncFunction("analyzeScan") { id: String, options: AnalyzeOptionsRecord ->
       val scan = ScanStore.get(id) ?: throw CodedException("E_NO_SCAN", "Scan $id is no longer in memory", null)
       if (scan.views.isEmpty()) throw CodedException("E_EMPTY_SCAN", "Scan $id has no views", null)
-      val analysis = GlintPipeline.analyze(scan)
+      val analysis = GlintPipeline.analyze(scan, options.toParams())
       GlintPipeline.toJs(scan, analysis)
     }
 
@@ -75,6 +89,29 @@ class GlintModule : Module() {
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
 
+    // Small persisted settings (onboarding done, preferences). Strings only.
+    Function("getPref") { key: String -> prefs.getString(key, null) }
+    Function("setPref") { key: String, value: String -> prefs.edit().putString(key, value).apply() }
+
+    // Saves an evidence image (data: URI) under files/evidence/ on this phone. Returns its path.
+    Function("saveEvidence") { name: String, dataUri: String ->
+      val b64 = dataUri.substringAfter("base64,", dataUri)
+      val dir = java.io.File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+      val safe = name.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+      val f = java.io.File(dir, safe)
+      f.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+      f.absolutePath
+    }
+
+    // Removes every scan in RAM and every exported scan, label and evidence image on this phone.
+    Function("deleteAllData") {
+      ScanStore.dropAll()
+      listOf("scans", "evidence", "synth").forEach {
+        java.io.File(context.getExternalFilesDir(null), it).deleteRecursively()
+      }
+      true
+    }
+
     // Frames are RAM-only; drop them when the user is done with a result.
     Function("dropScan") { id: String -> ScanStore.drop(id) }
     Function("dropAllScans") { ScanStore.dropAll() }
@@ -83,6 +120,9 @@ class GlintModule : Module() {
       Events("onState", "onProgress", "onViewCaptured", "onScanComplete", "onCameraError")
 
       Prop("active") { view: GlintView, value: Boolean -> view.setActive(value) }
+      Prop("facing") { view: GlintView, value: String -> view.setFacing(value) }
+      Prop("previewTorch") { view: GlintView, value: Boolean -> view.setPreviewTorch(value) }
+      Prop("zoom") { view: GlintView, value: Double -> view.setZoom(value) }
 
       AsyncFunction("startScan") { view: GlintView, options: ScanOptionsRecord ->
         view.startScan(options.toOptions())

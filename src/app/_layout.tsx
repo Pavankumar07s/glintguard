@@ -1,27 +1,38 @@
+import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { View } from 'react-native';
 
-import { colors } from '@/lib/theme';
+import { C } from '@/ui/theme';
 
 export default function RootLayout() {
+  const [loaded] = useFonts({
+    'Geist-Regular': require('../../assets/fonts/Geist-Regular.ttf'),
+    'Geist-Medium': require('../../assets/fonts/Geist-Medium.ttf'),
+    'Geist-SemiBold': require('../../assets/fonts/Geist-SemiBold.ttf'),
+    'IBMPlexMono-Regular': require('../../assets/fonts/IBMPlexMono-Regular.ttf'),
+    'IBMPlexMono-Medium': require('../../assets/fonts/IBMPlexMono-Medium.ttf'),
+  });
+  if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
+  const dev = { headerShown: true, headerStyle: { backgroundColor: '#FFFFFF' }, contentStyle: { backgroundColor: '#FFFFFF' } };
   return (
     <>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerStyle: { backgroundColor: colors.bg },
-          headerShadowVisible: false,
-          contentStyle: { backgroundColor: colors.bg },
-        }}
-      >
-        <Stack.Screen name="index" options={{ title: 'GlintGuard' }} />
-        <Stack.Screen name="scan" options={{ headerShown: false }} />
-        <Stack.Screen name="result" options={{ title: 'Result' }} />
-        <Stack.Screen name="spot" options={{ title: 'Close-up' }} />
-        <Stack.Screen name="guide" options={{ title: 'Guide' }} />
-        <Stack.Screen name="probe" options={{ title: 'Camera probe' }} />
-        <Stack.Screen name="sync" options={{ title: 'Torch sync test' }} />
-        <Stack.Screen name="parity" options={{ title: "Pipeline parity" }} />
+      <StatusBar style="light" />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.base }, animation: 'fade' }}>
+        <Stack.Screen name="index" />
+        <Stack.Screen name="intro" />
+        <Stack.Screen name="welcome" />
+        <Stack.Screen name="scan" />
+        <Stack.Screen name="infrared" />
+        <Stack.Screen name="wifi" />
+        <Stack.Screen name="result" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="spot" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="guide" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="probe" options={{ ...dev, title: 'Camera probe' }} />
+        <Stack.Screen name="sync" options={{ ...dev, title: 'Torch sync test' }} />
+        <Stack.Screen name="parity" options={{ ...dev, title: 'Pipeline parity' }} />
       </Stack>
     </>
   );

@@ -4,7 +4,11 @@ import { AnalysisResult, CameraProbeResult, GlintModuleEvents } from './Glint.ty
 
 declare class GlintModule extends NativeModule<GlintModuleEvents> {
   probeCameras(): Promise<CameraProbeResult>;
-  analyzeScan(scanId: string): Promise<AnalysisResult>;
+  analyzeScan(scanId: string, options: { sensitivity: 'low' | 'standard' | 'high' }): Promise<AnalysisResult>;
+  getPref(key: string): string | null;
+  setPref(key: string, value: string): void;
+  saveEvidence(name: string, dataUri: string): string;
+  deleteAllData(): boolean;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;
   listSynth(): string[];
