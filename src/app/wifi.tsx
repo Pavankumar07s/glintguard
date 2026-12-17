@@ -97,7 +97,7 @@ export default function Wifi() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
         <Txt v="title" style={{ marginTop: 12 }}>Wi-Fi devices</Txt>
         <Txt v="mono" style={{ marginTop: 6 }}>
-          {ok ? `${ok.network.role === 'hotspot' ? 'THIS HOTSPOT' : 'THIS WI-FI'} · ${ok.network.subnet} · ${ok.devices.length} DEVICES` : network && !network.ok ? 'NOT CONNECTED' : 'SCANNING'}
+          {ok ? `${ok.network.role === 'hotspot' ? 'THIS HOTSPOT' : 'THIS WI-FI'} · ${ok.network.subnet} · ${ok.devices.length} DEVICE${ok.devices.length === 1 ? '' : 'S'}` : network && !network.ok ? 'NOT CONNECTED' : 'SCANNING'}
         </Txt>
 
         {busy ? (

@@ -69,7 +69,9 @@ object NetScanner {
               Socket().use { s -> s.connect(InetSocketAddress(ip, p), 300) }
               h(ip).apply { alive = true; open.add(p) }
             } catch (e: java.net.ConnectException) {
-              h(ip).alive = true // refused: something is there
+              // Only a refusal proves a device is there. Android also throws ConnectException for
+              // EHOSTUNREACH / ENETUNREACH (no device at that address), which must not count.
+              if (e.message?.contains("ECONNREFUSED") == true) h(ip).alive = true
             } catch (_: Exception) {}
           }
           val d = doneCount.incrementAndGet()
