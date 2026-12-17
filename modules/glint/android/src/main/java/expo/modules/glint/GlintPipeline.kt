@@ -47,8 +47,9 @@ object GlintPipeline {
     val trackRadius: Double = 10.0,
     val probeRadius: Int = 4,
     val probeThreshFrac: Double = 0.5,
-    val orbFeatures: Int = 1500,
-    val minInliers: Int = 25,
+    val orbFeatures: Int = 2000,
+    val minInliers: Int = 15,
+    val matchRatio: Float = 0.8f,
     val driftNorm: Double = 8.0,
     val gainNorm: Double = 120.0,
     val wGain: Double = 0.30,
@@ -58,9 +59,11 @@ object GlintPipeline {
     val minPersistence: Double = 0.5,
     val bandLook: Double = 0.70,
     val bandUncertain: Double = 0.50,
-    val minPeakLook: Double = 40.0,
+    val minPeakLook: Double = 90.0,
+    val crowdRadius: Double = 60.0,
+    val maxCrowd: Int = 2,
     val maxIsolation: Double = 4.0,
-    val minAlignedViews: Int = 3,
+    val minAlignedViews: Int = 2,
     val nmsRadius: Double = 12.0,
     val maxAreaLook: Double = 75.0,
   )
@@ -237,7 +240,7 @@ object GlintPipeline {
     val good = ArrayList<DMatch>()
     for (mm in knn) {
       val arr = mm.toArray()
-      if (arr.size >= 2 && arr[0].distance < 0.75f * arr[1].distance) good.add(arr[0])
+      if (arr.size >= 2 && arr[0].distance < p.matchRatio * arr[1].distance) good.add(arr[0])
     }
     if (good.size < p.minInliers) return null
     val src = MatOfPoint2f(*good.map { kp2[it.queryIdx].pt }.toTypedArray())
@@ -248,6 +251,12 @@ object GlintPipeline {
     val out = DoubleArray(9); H.get(0, 0, out)
     listOf(k1, k2, d1, d2, src, dst, inl, H).forEach { it.release() }
     return out
+  }
+
+  private fun mul3(a: DoubleArray, b: DoubleArray): DoubleArray {
+    val o = DoubleArray(9)
+    for (r in 0..2) for (c in 0..2) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]
+    return o
   }
 
   private fun mapPt(H: DoubleArray, x: Double, y: Double): Pair<Double, Double> {
@@ -305,10 +314,18 @@ object GlintPipeline {
 
     // align on contrast-equalised LIT frames: unlit frames can be black in a dark room
     val clahe = Imgproc.createCLAHE(3.0, Size(8.0, 8.0))
-    val al = lits.map { val o = Mat(); clahe.apply(it, o); o }
+    val al = lits.map { val o = Mat(); clahe.apply(it, o); Imgproc.GaussianBlur(o, o, Size(3.0, 3.0), 0.0); o }
     val Hs = ArrayList<DoubleArray?>()
     Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
-    for (i in 1 until views.size) Hs.add(homographyToRef(al[0], al[i], p))
+    // chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
+    // if a link fails, match directly to view 0 so one bad pair doesn't drop the rest
+    for (i in 1 until views.size) {
+      var H: DoubleArray? = null
+      val prev = Hs[i - 1]
+      if (prev != null) homographyToRef(al[i - 1], al[i], p)?.let { H = mul3(prev, it) }
+      if (H == null) H = homographyToRef(al[0], al[i], p)
+      Hs.add(H)
+    }
     al.forEach { it.release() }
     val aligned = Hs.indices.filter { Hs[it] != null }
 
@@ -395,7 +412,18 @@ object GlintPipeline {
         else -> "ordinary"
       }
     }
-    tracks.sortWith(compareBy<Track>({ it.dropped != null }, { -it.score }))
+    // crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
+    val cands = tracks.filter { it.dropped == null }
+    for (t in cands) {
+      val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius }
+      t.features = t.features + ("crowd" to crowd)
+      if (crowd > p.maxCrowd && t.band == "look_closer") {
+        t.band = "uncertain"
+        t.reasons = t.reasons + "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
+      }
+    }
+    val bandRank = mapOf("look_closer" to 0, "uncertain" to 1, "ordinary" to 2)
+    tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
     // merge overlapping tracks: keep the best-scoring one in each neighbourhood
     val kept = ArrayList<Track>()
     for (t in tracks) if (kept.none { hypot(t.x0 - it.x0, t.y0 - it.y0) < p.nmsRadius }) kept.add(t)

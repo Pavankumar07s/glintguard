@@ -15,7 +15,7 @@ import numpy as np  # noqa: E402
 from pipeline import PARAMS, analyze, brightness_baseline, draw, flagged  # noqa: E402
 from scanio import DATA, all_scans, load_labels  # noqa: E402
 
-R = 25  # px tolerance at full res for "this flag is the lens"
+R = 40  # px tolerance at full res for "this flag is the lens" (labels are finger taps, ~15-25 px off)
 debug = "--debug" in sys.argv
 labels = load_labels()
 rows = []

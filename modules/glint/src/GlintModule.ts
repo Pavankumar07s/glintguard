@@ -7,6 +7,7 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   analyzeScan(scanId: string): Promise<AnalysisResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;
+  listSynth(): string[];
   writeLabel(scanId: string, json: string): boolean;
   dropScan(id: string): void;
   dropAllScans(): void;

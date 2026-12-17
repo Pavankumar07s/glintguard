@@ -3,7 +3,6 @@ import { ScrollView, Text } from 'react-native';
 
 import Glint from '@glint';
 
-const IDS = [...[0, 1, 2, 3].flatMap((s) => [`synth_s${s}_lens`, `synth_s${s}_nolens`]), 'real1'];
 
 /** Dev: runs the Kotlin pipeline on synthetic scans pushed by tools/ and logs results for comparison. */
 export default function Parity() {
@@ -11,7 +10,7 @@ export default function Parity() {
   useEffect(() => {
     (async () => {
       const root = Glint.scansDir().replace(/\/scans$/, '/synth');
-      for (const id of IDS) {
+      for (const id of Glint.listSynth()) {
         try {
           const r = await Glint.analyzeFolder(`${root}/${id}`);
           const flagged = r.spots.filter((s) => s.band === 'look_closer').map((s) => `(${s.x},${s.y}) ${s.score}`);

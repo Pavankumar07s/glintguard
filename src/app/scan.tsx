@@ -35,7 +35,13 @@ export default function ScanScreen() {
     setViews(0);
     setHint('');
     try {
-      await cam.current?.startScan({ views: VIEWS, stepDeg: 4, export: store.get().saveScansForTesting });
+      await cam.current?.startScan({
+        views: VIEWS,
+        stepDeg: 3,
+        stableRadPerSec: 0.25,
+        maxSeconds: 25,
+        export: store.get().saveScansForTesting,
+      });
     } catch (e) {
       setPhase('error');
       setMsg(String(e));

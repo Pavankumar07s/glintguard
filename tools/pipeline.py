@@ -27,8 +27,9 @@ PARAMS = {
     "track_radius": 10.0,       # px at work scale, after homography
     "probe_radius": 4,          # px, when re-probing a track in a view
     "probe_thresh_frac": 0.5,   # seen in a view if probe >= frac * diff threshold
-    "orb_features": 1500,
-    "min_inliers": 25,
+    "orb_features": 2000,
+    "min_inliers": 15,          # per consecutive pair (views are chained back to view 0)
+    "match_ratio": 0.8,
     "drift_norm": 8.0,          # px at work scale that counts as "fully drifting"
     "gain_norm": 120.0,         # torch gain that counts as "fully lens-like"
     "w_gain": 0.30,
@@ -38,9 +39,11 @@ PARAMS = {
     "min_persistence": 0.5,     # physics gate: seen in at least half of the views
     "band_look": 0.70,
     "band_uncertain": 0.50,
-    "min_peak_look": 40.0,      # a lens retroreflects strongly; weaker spots can be "uncertain" at most
+    "min_peak_look": 90.0,      # a lens retroreflects strongly (real lenses: 123-165); weaker -> "uncertain" at most
+    "crowd_radius": 60.0,       # work-scale px (~120 full-res)
+    "max_crowd": 2,             # a lens is alone; many look-alike glints nearby = textured glossy surface (keyboard)
     "max_isolation": 4.0,       # raw-residual region / blob area; edges & glossy strips are >> this
-    "min_aligned_views": 3,     # fewer aligned views -> persistence is meaningless -> cap at "uncertain"
+    "min_aligned_views": 2,     # fewer aligned views -> persistence is meaningless -> cap at "uncertain"
     "nms_radius": 12.0,
     "max_area_look": 75,        # work-scale px (~300 full-res px): bigger blobs are never "look closer"         # px at work scale: overlapping tracks are merged (keep the best)
 }
@@ -179,8 +182,9 @@ _CLAHE = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
 
 
 def align_input(lit: np.ndarray) -> np.ndarray:
-    """Frames used for view-to-view alignment: torch-lit (has texture even in a dark room), contrast-equalised."""
-    return _CLAHE.apply(lit)
+    """Frames used for view-to-view alignment: torch-lit (has texture even in a dark room),
+    contrast-equalised, lightly blurred so sensor noise doesn't become keypoints."""
+    return cv2.GaussianBlur(_CLAHE.apply(lit), (3, 3), 0)
 
 
 def homography_to_ref(ref: np.ndarray, img: np.ndarray, p=PARAMS) -> np.ndarray | None:
@@ -191,7 +195,7 @@ def homography_to_ref(ref: np.ndarray, img: np.ndarray, p=PARAMS) -> np.ndarray 
         return None
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     pairs = matcher.knnMatch(d2, d1, k=2)
-    good = [m for m, *rest in pairs if rest and m.distance < 0.75 * rest[0].distance]
+    good = [m for m, *rest in pairs if rest and m.distance < p["match_ratio"] * rest[0].distance]
     if len(good) < p["min_inliers"]:
         return None
     src = np.float32([k2[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
@@ -236,8 +240,17 @@ def analyze(views, p=PARAMS) -> Result:
     # view_k -> view_0 homographies (and inverses to re-probe)
     Hs: list[np.ndarray | None] = [np.eye(3)]
     al = [align_input(x) for x in lits]
+    # chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
+    # if a link fails, try matching directly to view 0 so one bad pair doesn't drop the rest
     for i in range(1, len(views)):
-        Hs.append(homography_to_ref(al[0], al[i], p))
+        H = None
+        if Hs[i - 1] is not None:
+            Hc = homography_to_ref(al[i - 1], al[i], p)
+            if Hc is not None:
+                H = Hs[i - 1] @ Hc
+        if H is None:
+            H = homography_to_ref(al[0], al[i], p)
+        Hs.append(H)
     aligned = [i for i, H in enumerate(Hs) if H is not None]
 
     # map blobs into view-0 coordinates
@@ -341,8 +354,17 @@ def analyze(views, p=PARAMS) -> Result:
             "uncertain" if t.score >= p["band_uncertain"] else "ordinary"
         )
 
+    # crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
+    cands = [t for t in tracks if t.dropped is None]
+    for t in cands:
+        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
+        t.features["crowd"] = crowd
+        if crowd > p["max_crowd"] and t.band == "look_closer":
+            t.band = "uncertain"
+            t.reasons = t.reasons + [f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"]
+
     # merge overlapping tracks: keep the best-scoring one in each neighbourhood
-    tracks.sort(key=lambda t: (t.dropped is not None, -t.score))
+    tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
     kept: list[Track] = []
     for t in tracks:
         if any(math.hypot(t.x0 - k.x0, t.y0 - k.y0) < p["nms_radius"] for k in kept):
@@ -353,6 +375,9 @@ def analyze(views, p=PARAMS) -> Result:
         tracks=tracks, n_views=len(views), aligned_views=aligned, homographies=Hs, scale=s,
         debug={"thresholds": thresholds, "pair_shifts": shifts},
     )
+
+
+BAND_RANK = {"look_closer": 0, "uncertain": 1, "ordinary": 2}
 
 
 def brightness_baseline(view, p=PARAMS, max_spots: int = 10) -> list[dict]:

@@ -114,6 +114,7 @@ export type Spot = {
     regionPx: number;
     peak: number;
     isolation: number;
+    crowd?: number;
   };
   cropLit: string | null; // data: URI
   cropUnlit: string | null;

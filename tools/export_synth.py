@@ -31,5 +31,20 @@ for seed in range(4):
             "spots": [{"x": t.x0 / res.scale, "y": t.y0 / res.scale, "score": t.score, "band": t.band,
                        "dropped": t.dropped} for t in res.tracks[:8]],
         }
+# real labelled scans too, so the phone is checked against Python on real camera frames
+import shutil  # noqa: E402
+
+from scanio import SCANS, load_labels, load_scan  # noqa: E402
+
+for sid, lab in sorted(load_labels().items()):
+    d = out / f"real_{sid[5:]}"
+    shutil.copytree(SCANS / sid, d, dirs_exist_ok=True)
+    res = analyze(load_scan(d).views)
+    expected[d.name] = {
+        "lenses": lab["lenses"],
+        "aligned": len(res.aligned_views),
+        "spots": [{"x": t.x0 / res.scale, "y": t.y0 / res.scale, "score": t.score, "band": t.band,
+                   "dropped": t.dropped} for t in res.tracks[:8]],
+    }
 (out / "expected.json").write_text(json.dumps(expected, indent=1))
 print("wrote", len(expected), "synthetic scans to", out)

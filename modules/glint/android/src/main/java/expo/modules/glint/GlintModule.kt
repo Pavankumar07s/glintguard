@@ -66,6 +66,12 @@ class GlintModule : Module() {
       true
     }
 
+    // Dev/parity: names of scan folders pushed to files/synth.
+    Function("listSynth") {
+      (java.io.File(context.getExternalFilesDir(null), "synth").listFiles() ?: emptyArray())
+        .filter { it.isDirectory }.map { it.name }.sorted()
+    }
+
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
 

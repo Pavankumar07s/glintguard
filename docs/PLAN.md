@@ -119,3 +119,12 @@ glintguard/
 1. Labelled data session (Pavan, ~1 h): see protocol in the chat / below.
 2. `tools/pull_scans.sh && python3 -I tools/eval.py --debug` → tune thresholds on real data, hold out one host.
 3. Port tuned params to Kotlin, re-run parity, then polish + demo video (Dec 19–20).
+
+### 2026-12-18 — first labelled real scans (6 scans, 5 lenses: phone rear cameras; laptop/keyboard/charger decoys)
+- Before fixes: GlintGuard 0/5 lenses (views failed to align; 2-view scans capped), baseline 3/5 with 9.2 false alarms/scan.
+- Diagnosis: (1) views 4° apart shift 150–450 px; matching every view to view 0 fails in dim scenes → **chain consecutive views** (ORB 2000, blur, ratio 0.8) → 12/12 pairs align; (2) glossy **keyboard keycaps** = many tiny pinned torch-only highlights → **crowding rule** (lens has 0–1 look-alikes within 120 px, decoys median 7) + **strength** (lens peaks 123–165, min 90); (3) results list sorted by score let crowded "uncertain" spots push real lenses off the 8-spot list → sort by band then score.
+- After (in-sample, tuned on these same 6 scans — not yet a held-out result):
+  - Python: **5/5 lenses, 1.0 false alarm/scan vs 9.2 baseline (−89%)**
+  - Phone (Kotlin): 4/5 lenses, 0.83 false alarms/scan; analysis 142–655 ms
+- Capture made easier: 3° steps, steadier-hand tolerance 0.25 rad/s, 25 s limit (most test scans timed out at 2–4 views).
+- Next: a fresh held-out session (new objects/rooms) to get honest numbers; lit-up rooms; second phone camera hidden in a clock/box.
