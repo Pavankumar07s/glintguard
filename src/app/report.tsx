@@ -12,7 +12,9 @@ const NOT_CHECKED = 'Bathroom, wardrobe, air vent, ceiling corners';
 /** 11 Room report: what was checked this session, what needs a look, what is still unchecked. */
 export default function Report() {
   const insets = useSafeAreaInsets();
-  const { objects } = useStore();
+  const { objects, network } = useStore();
+  const devices = network && network.ok ? network.devices : [];
+  const netReview = devices.filter((d) => d.category === 'review');
   const toCheck = objects.filter((o) => o.result.flaggedCount > 0);
   const uncertain = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount > 0);
   const clear = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount === 0);
@@ -28,7 +30,11 @@ export default function Report() {
       `GlintGuard room report — ${new Date().toLocaleString()}`,
       `${objects.length} object(s) checked on this phone.`,
       '',
-      toCheck.length ? `To check:\n${toCheck.map(line).join('\n')}` : 'To check: none',
+      devices.length ? `${devices.length} Wi-Fi device(s) checked on ${network && network.ok ? network.network.subnet : ''}.` : 'Wi-Fi not checked.',
+      '',
+      toCheck.length || netReview.length
+        ? `To check:\n${[...toCheck.map(line), ...netReview.map((d) => `- ${d.name} (${d.ip}): ${d.reasons[0] ?? 'camera-like device'}`)].join('\n')}`
+        : 'To check: none',
       uncertain.length ? `Uncertain:\n${uncertain.map(line).join('\n')}` : '',
       clear.length ? `Nothing flagged:\n${clear.map(line).join('\n')}` : '',
       `Not checked yet: ${NOT_CHECKED}`,
@@ -44,12 +50,20 @@ export default function Report() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
         <Txt v="title" style={{ marginTop: 12 }}>Room report</Txt>
         <Txt v="caption" style={{ marginTop: 6 }}>
-          {objects.length === 0 ? 'Nothing scanned yet in this room.' : `${objects.length} object${objects.length > 1 ? 's' : ''} checked`}
+          {objects.length === 0 && devices.length === 0
+            ? 'Nothing scanned yet in this room.'
+            : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked`}
         </Txt>
         <View style={{ height: 24 }} />
 
-        <SectionHead title="To check" count={toCheck.length} />
+        <SectionHead title="To check" count={toCheck.length + netReview.length} />
         <Divider />
+        {netReview.map((d) => (
+          <View key={d.ip}>
+            <Row title={d.name} subtitle={d.reasons[0] ?? 'Camera-like device on this Wi-Fi'} subtitleTone="focus" onPress={() => router.push('/wifi')} trailing={<Icon name="open" color={C.muted} />} />
+            <Divider />
+          </View>
+        ))}
         {toCheck.map((o) => (
           <View key={o.scanId}>
             <Row title={o.name} subtitle={`${o.result.flaggedCount} spot${o.result.flaggedCount > 1 ? 's' : ''} to check`} subtitleTone="focus" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
@@ -89,13 +103,19 @@ export default function Report() {
         <SectionHead title="Not checked yet" />
         <Divider />
         <Row title={NOT_CHECKED} trailing={<TextButton label="Scan" onPress={() => router.dismissTo('/scan')} />} />
+        {!network ? (
+          <>
+            <Divider />
+            <Row title="Devices on this Wi-Fi" trailing={<TextButton label="Check" onPress={() => router.push('/wifi')} />} />
+          </>
+        ) : null}
         <Divider />
       </ScrollView>
       <View style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}>
         <Txt v="caption" style={{ marginBottom: 12 }}>This can’t confirm a room is free of cameras.</Txt>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextButton label="Keep scanning" icon="rescan" onPress={() => router.dismissTo('/scan')} style={{ marginLeft: -12 }} />
-          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0} style={{ flex: 1, marginLeft: 8 }} />
+          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0 && devices.length === 0} style={{ flex: 1, marginLeft: 8 }} />
         </View>
       </View>
     </View>

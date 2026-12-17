@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import type { AnalysisResult } from '@glint';
+import type { AnalysisResult, NetworkScanResult } from '@glint';
 
 /** In-memory session state for this room (nothing is persisted: privacy by default). */
 export type ObjectRecord = {
@@ -10,9 +10,9 @@ export type ObjectRecord = {
   result: AnalysisResult;
 };
 
-type State = { objects: ObjectRecord[]; current: ObjectRecord | null; selectedSpot: number };
+type State = { objects: ObjectRecord[]; current: ObjectRecord | null; selectedSpot: number; network: (NetworkScanResult & { at: number }) | null };
 
-let state: State = { objects: [], current: null, selectedSpot: 0 };
+let state: State = { objects: [], current: null, selectedSpot: 0, network: null };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
@@ -40,8 +40,12 @@ export const store = {
     state = { ...state, selectedSpot: i };
     emit();
   },
+  setNetwork(n: NetworkScanResult) {
+    state = { ...state, network: { ...n, at: Date.now() } };
+    emit();
+  },
   clear() {
-    state = { objects: [], current: null, selectedSpot: 0 };
+    state = { objects: [], current: null, selectedSpot: 0, network: null };
     emit();
   },
   nextName() {

@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,10 +11,13 @@ import { C, T } from '@/ui/theme';
 export default function Splash() {
   const insets = useSafeAreaInsets();
   const go = () => router.replace(settings.get().onboarded ? '/scan' : '/intro');
-  useEffect(() => {
-    const t = setTimeout(go, 1100);
-    return () => clearTimeout(t);
-  }, []);
+  // Only while the splash is on screen: a deep link (e.g. glintguard://wifi) must not be replaced.
+  useFocusEffect(
+    useCallback(() => {
+      const t = setTimeout(go, 1100);
+      return () => clearTimeout(t);
+    }, []),
+  );
   return (
     <Pressable style={styles.root} onPress={go} accessibilityLabel="GlintGuard. Tap to continue">
       <View style={styles.center}>

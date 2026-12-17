@@ -51,8 +51,10 @@ object NetScanner {
     try {
       progress(mapOf("step" to "discover", "message" to "Asking devices to identify themselves…"))
       val disco = Executors.newFixedThreadPool(2)
-      disco.submit { runCatching { wsDiscovery(::h) } }
-      disco.submit { runCatching { ssdp(::h) } }
+      // multicast must leave through the Wi-Fi / hotspot interface, not the default (mobile data) route
+      val ni = NetworkInterface.getByName(iface)
+      disco.submit { runCatching { wsDiscovery(ni, ::h) } }
+      disco.submit { runCatching { ssdp(ni, ::h) } }
       disco.shutdown(); disco.awaitTermination(6, TimeUnit.SECONDS)
 
       progress(mapOf("step" to "sweep", "message" to "Checking 254 addresses…", "done" to 0, "total" to 254))
@@ -131,10 +133,11 @@ object NetScanner {
     return null
   }
 
-  private fun wsDiscovery(h: (String) -> Host) {
+  private fun wsDiscovery(ni: NetworkInterface?, h: (String) -> Host) {
     val probe = """<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:${UUID.randomUUID()}</w:MessageID><w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>""".toByteArray()
     MulticastSocket(null).use { s ->
       s.reuseAddress = true; s.bind(InetSocketAddress(0)); s.soTimeout = 600
+      ni?.let { s.networkInterface = it }
       val grp = InetAddress.getByName("239.255.255.250")
       repeat(2) { s.send(DatagramPacket(probe, probe.size, grp, 3702)) }
       val end = System.currentTimeMillis() + 3000; val buf = ByteArray(16384)
@@ -155,10 +158,11 @@ object NetScanner {
     }
   }
 
-  private fun ssdp(h: (String) -> Host) {
+  private fun ssdp(ni: NetworkInterface?, h: (String) -> Host) {
     val msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n".toByteArray()
-    DatagramSocket().use { s ->
-      s.soTimeout = 600
+    MulticastSocket(null).use { s ->
+      s.reuseAddress = true; s.bind(InetSocketAddress(0)); s.soTimeout = 600
+      ni?.let { s.networkInterface = it }
       val grp = InetAddress.getByName("239.255.255.250")
       repeat(2) { s.send(DatagramPacket(msg, msg.size, grp, 1900)) }
       val end = System.currentTimeMillis() + 3000; val buf = ByteArray(4096)
