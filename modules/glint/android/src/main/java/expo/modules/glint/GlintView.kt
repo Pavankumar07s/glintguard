@@ -44,7 +44,13 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
 
   private var facing = "back"
   private var previewTorch = false
+  private var irDetect = false
   private var zoom = 1f
+
+  fun setIrDetect(on: Boolean) {
+    irDetect = on
+    camera?.setIrDetect(on)
+  }
 
   fun setFacing(value: String) {
     val f = if (value == "front") "front" else "back"
@@ -75,6 +81,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     val cam = camera ?: GlintCamera(context, this).also { camera = it }
     cam.facing = facing
     cam.setPreviewTorch(previewTorch)
+    cam.setIrDetect(irDetect)
     cam.setZoom(zoom)
     cam.open(texture.surfaceTexture!!)
     main.post { fitPreview() }

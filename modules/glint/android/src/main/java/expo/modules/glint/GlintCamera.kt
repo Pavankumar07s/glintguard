@@ -133,6 +133,10 @@ class GlintCamera(
   @Volatile var facing = "back"
   /** Torch while framing (preview only; scans pulse it themselves). */
   @Volatile private var previewTorch = false
+  /** Infrared screen: analyse preview frames for IR LEDs and report marks live. */
+  @Volatile private var irDetect = false
+  private val ir = IrDetector()
+  private var lastIrMs = 0L
   /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
   @Volatile private var previewZoom = 1f
   @Volatile var hasFlash = false; private set
@@ -278,6 +282,15 @@ class GlintCamera(
     handler.post { previewTorch = on; if (mode == "preview") startPreview() }
   }
 
+  fun setIrDetect(on: Boolean) {
+    handler.post {
+      if (irDetect == on) return@post
+      irDetect = on
+      ir.reset()
+      if (mode == "preview") startPreview()
+    }
+  }
+
   fun setZoom(z: Float) {
     handler.post { previewZoom = z.coerceIn(1f, 10f); if (mode == "preview") startPreview() }
   }
@@ -341,7 +354,7 @@ class GlintCamera(
   private fun startPreview() {
     val s = session ?: return
     guard("startPreview") {
-      val b = baseRequest(withReader = false) ?: return
+      val b = baseRequest(withReader = irDetect) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
       b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
       b.set(CaptureRequest.FLASH_MODE,
@@ -564,6 +577,7 @@ class GlintCamera(
   private fun onImage(r: ImageReader) {
     val img = r.acquireLatestImage() ?: return
     try {
+      if (mode == "preview" && irDetect) { onIrFrame(img); return }
       if (mode != "scanning") return
       val ts = img.timestamp
       val phase = pendingPhase.remove(ts) ?: return
@@ -577,6 +591,23 @@ class GlintCamera(
     } finally {
       img.close()
     }
+  }
+
+  /** ~10 analyses a second are plenty for a person panning; the rest of the frames are skipped. */
+  private fun onIrFrame(img: Image) {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastIrMs < 90) return
+    lastIrMs = now
+    val w = img.width; val h = img.height
+    YuvUtil.copyY(img, scratch)
+    val marks = ir.process(scratch, w, h, img, sensorOrientation, mirror = facing == "front")
+    listener.camProgress(mapOf(
+      "ir" to marks.map { mapOf("id" to it.id, "x" to it.x, "y" to it.y, "r" to it.r,
+        "strength" to it.strength, "tint" to it.tint, "cluster" to it.cluster) },
+      "irMean" to ir.sceneMean,
+      "frameW" to (if (sensorOrientation % 180 != 0) h else w),
+      "frameH" to (if (sensorOrientation % 180 != 0) w else h),
+    ))
   }
 
   /** Keep frames clear of both torch switches (start: mid-switch; end: next state's light at the bottom rows). */
