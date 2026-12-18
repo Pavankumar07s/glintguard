@@ -1,10 +1,6 @@
 package expo.modules.glint
 
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -17,38 +13,38 @@ import kotlin.math.sqrt
  * Also turns a pixel in an upright camera frame into a world direction, so a glint found in a
  * view becomes a bearing / elevation in the room.
  */
-class OrientationTracker(context: Context) : SensorEventListener {
-  private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-  private val sensor: Sensor? = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-    ?: sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-
-  /** Row-major 3x3, device frame -> world frame (X east, Y north, Z up). */
-  @Volatile var matrix: FloatArray? = null; private set
-  var listener: ((bearing: Double, elevation: Double) -> Unit)? = null
-
-  val available get() = sensor != null
-  /** True when bearings are tied to north (rotation vector), so a later screen can point back to them. */
-  val absolute get() = sensor?.type == Sensor.TYPE_ROTATION_VECTOR
-
-  fun start() {
-    sensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-  }
-
-  fun stop() {
-    sm.unregisterListener(this)
-  }
-
-  override fun onSensorChanged(e: SensorEvent) {
-    val r = FloatArray(9)
-    SensorManager.getRotationMatrixFromVector(r, e.values)
-    matrix = r
+class OrientationTracker(private val context: Context) {
+  private var started = false
+  private val hubListener: (FloatArray) -> Unit = { r ->
     listener?.let { l ->
       val (b, el) = forward(r)
       l(b, el)
     }
   }
 
-  override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+  /** Row-major 3x3, device frame -> world frame, from the shared [OrientationHub]. */
+  val matrix: FloatArray? get() = OrientationHub.matrix
+  var listener: ((bearing: Double, elevation: Double) -> Unit)? = null
+
+  val available: Boolean get() = OrientationHub.isAvailable(context)
+  /** True when bearings are tied to north; false for the (more stable indoors) gyro-only vector. */
+  val absolute get() = OrientationHub.absolute
+  /** Current orientation epoch: directions are comparable only within the same epoch. */
+  val epoch get() = OrientationHub.epoch
+
+  fun start() {
+    if (started) return
+    started = true
+    OrientationHub.acquire(context)
+    OrientationHub.addListener(hubListener)
+  }
+
+  fun stop() {
+    if (!started) return
+    started = false
+    OrientationHub.removeListener(hubListener)
+    OrientationHub.release()
+  }
 
   companion object {
     /** Bearing (deg, 0 = north, clockwise) and elevation (deg) of the camera axis. */

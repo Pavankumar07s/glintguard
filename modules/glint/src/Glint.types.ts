@@ -3,7 +3,7 @@ import type { StyleProp, ViewStyle } from 'react-native';
 export type NetProgress = { step: 'discover' | 'sweep' | 'probe'; message: string; done?: number; total?: number };
 export type GlintModuleEvents = {
   onNetProgress: (p: NetProgress) => void;
-  onOrientation: (o: { bearing: number; elevation: number }) => void;
+  onOrientation: (o: { bearing: number; elevation: number; matrix: number[] }) => void;
 };
 export type NetDevice = {
   ip: string; name: string; category: 'review' | 'unknown' | 'ordinary'; score: number;
@@ -116,7 +116,11 @@ export type RoomResult = {
   coveredDeg: number;
   coverage: boolean[]; // 36 bins of 10 degrees, relative to the start direction
   startBearing: number;
-  absoluteBearing?: boolean; // bearings tied to north (Find it can point back)
+  absoluteBearing?: boolean; // bearings tied to north
+  epoch?: number; // orientation session the bearings belong to
+  focalPx?: number;
+  frameW?: number;
+  frameH?: number;
   error?: string | null;
 };
 

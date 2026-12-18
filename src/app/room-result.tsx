@@ -75,7 +75,7 @@ export default function RoomResult() {
                     </View>
                     <Icon name="open" color={C.muted} />
                   </Pressable>
-                  {room.absoluteBearing === false ? null : <TextButton
+                  {<TextButton
                     label="Find it"
                     icon="focus"
                     tone="focus"

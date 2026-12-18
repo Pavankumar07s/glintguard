@@ -738,7 +738,13 @@ class GlintCamera(
             mapOf("spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to 0, "windows" to 0,
               "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
           }
-          listener.camComplete(base + ("roomResult" to (result + ("absoluteBearing" to orientation.absolute))))
+          listener.camComplete(base + ("roomResult" to (result + mapOf(
+            "absoluteBearing" to orientation.absolute,
+            // what Find it needs to project a spot onto the live preview
+            "epoch" to orientation.epoch,
+            "focalPx" to focalPx, // at 1x, as the Find it preview runs
+            "frameW" to frameSize.height, "frameH" to frameSize.width,
+          ))))
         }
       }.onFailure { listener.camComplete(base) }
       return

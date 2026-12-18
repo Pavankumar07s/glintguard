@@ -61,11 +61,15 @@ class GlintModule : Module() {
         val now = System.currentTimeMillis()
         if (now - lastOrientEvent > 50) {
           lastOrientEvent = now
-          this@GlintModule.sendEvent("onOrientation", mapOf("bearing" to b, "elevation" to el))
+          val r = o.matrix
+          this@GlintModule.sendEvent("onOrientation", mapOf(
+            "bearing" to b, "elevation" to el,
+            "matrix" to (r?.map { it.toDouble() } ?: emptyList<Double>()),
+          ))
         }
       }
       o.start()
-      mapOf("available" to o.available, "absolute" to o.absolute)
+      mapOf("available" to o.available, "absolute" to o.absolute, "epoch" to o.epoch)
     }
     Function("stopOrientation") { orient?.stop(); Unit }
 
