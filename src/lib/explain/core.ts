@@ -46,7 +46,7 @@ export const FEW_SHOT_USER = [
 ].join('\n');
 
 export const FEW_SHOT_ANSWER =
-  'This point on the desk clock behaves the way a small lens often does. It got much brighter when the torch came on, showed up in 4 of 5 views, and stayed on the same point as you moved. It is tiny and round, about 6 px, and gives off no light of its own. A screw head or glossy plastic can do the same, so this is a reason to look closer, not proof. Look at it from a few angles without touching it, and save the comparison.';
+  'This point on the object behaves the way a small lens often does. It got much brighter when the torch came on, showed up in 4 of 5 views, and stayed on the same point as you moved. It is tiny and round, about 6 px, and gives off no light of its own. A screw head or glossy plastic can do the same, so this is a reason to look closer, not proof. Look at it from a few angles without touching it, and save the comparison.';
 
 /** Sentence that validate() adds to a spot explanation that has no hedge. */
 export const HEDGE_SENTENCE = 'A reflection alone can’t confirm a camera.';
@@ -861,14 +861,32 @@ function endsWithNext(last: string, f: Facts): boolean {
   return digitsOk && hit / want.size >= 0.4;
 }
 
+/** Share of the output's 4-word runs that also occur in the worked example answer. */
+function echoesExample(t: string): boolean {
+  const mine = grams(t, 4);
+  if (mine.length < 8) return false;
+  const ex = new Set(grams(FEW_SHOT_ANSWER, 4));
+  return mine.filter((g) => ex.has(g)).length / mine.length > 0.6;
+}
+
+const EXAMPLE_NAME = /\b(?:the|a|this|that)\s+desk clock\b|\bdesk clock\b/gi;
+function unleak(t: string, f: Facts): string {
+  if (f.lines.some((l) => /desk clock/i.test(l))) return t;
+  return t.replace(EXAMPLE_NAME, (m) => (/^[A-Z]/.test(m) ? 'This object' : 'this object'));
+}
+
 export function validate(raw: string, f: Facts): Verdict {
   const repairs: string[] = [];
   const c = clean(raw);
   if (c.changed) repairs.push('format');
+  // the small model sometimes copies the worked example's object name: refer to "this object" instead
+  const leak = unleak(c.text, f);
+  if (leak !== c.text) { c.text = leak; repairs.push('example-name'); }
+  // a near-verbatim copy of the worked example describes another object's measurements
+  if (!f.lines.some((l) => /desk clock/i.test(l)) && echoesExample(c.text)) return { ok: false, reason: 'example-leak' };
   const prot = protect(c.text, f.labels);
   let t = prot.text;
   if (FOREIGN.test(t)) return { ok: false, reason: 'foreign-script' };
-  if (/desk clock/i.test(c.text) && !f.lines.some((l) => /desk clock/i.test(l))) return { ok: false, reason: 'example-leak' };
   const cut = cutPartial(t);
   if (cut === null) return { ok: false, reason: 'no-sentence' };
   if (cut !== t.trim()) repairs.push('partial');
@@ -925,7 +943,7 @@ export function previewSentences(partial: string, f: Facts): string | null {
   const c = clean(partial);
   const prot = protect(c.text, f.labels);
   if (FOREIGN.test(prot.text)) return null;
-  if (/desk clock/i.test(c.text) && !f.lines.some((l) => /desk clock/i.test(l))) return null;
+  if (/desk clock/i.test(c.text) && !f.lines.some((l) => /desk clock/i.test(l))) c.text = unleak(c.text, f);
   let cut = cutPartial(prot.text);
   // a stream that ends in "about 6." may still become "about 6.5 px", so that sentence waits
   if (cut && /\d\.$/.test(cut)) cut = cutPartial(cut.slice(0, -1));

@@ -277,6 +277,8 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
           first_ms: r.firstTokenMs, tps: r.decodeTokPerSec >= 0 ? r.decodeTokPerSec.toFixed(1) : -1, out: r.outputChunks,
           finish: r.finish, backend: r.backend,
         });
+        // tuning aid (logcat only, never leaves the phone): what the model wrote when it was not used
+        if (!v.ok) console.log(`GLINT_AI_REJECTED ${JSON.stringify({ task: f.task, reason: v.reason, text: r.text.slice(0, 200) })}`);
         if (v.ok) {
           cachePut(job.key, { text: v.text, modelId: model.id });
           finish(job, base(ex, 'done', { ...meta, text: v.text, source: 'model' }));

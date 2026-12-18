@@ -321,7 +321,7 @@ test('validator rejects repeated sentences and loops', () => {
   const rep = Array(5).fill('It got much brighter when the torch came on.').join(' ');
   const v = X.validate(rep, lf);
   assert.equal(v.ok, false);
-  assert.ok(['loop', 'unsafe-or-invented'].includes(v.reason), v.reason);
+  assert.ok(['loop', 'unsafe-or-invented', 'example-leak'].includes(v.reason), v.reason);
   const loop = 'This point acts the way a small lens might act in a room. It was bright, and it acts the way a small lens might act again. Then it acts the way a small lens might act once more. Look at this spot closely and save the comparison.';
   assert.equal(X.validate(loop, lf).reason, 'loop');
 });
