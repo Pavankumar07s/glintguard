@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    // LiteRT-LM ships no R8 rules; see consumer-rules.pro.
+    consumerProguardFiles 'consumer-rules.pro'
   }
   lintOptions {
     abortOnError false
@@ -20,4 +22,6 @@ android {
 dependencies {
   // Same OpenCV version as tools/ (Python) so the on-device pipeline matches the tuned reference.
   implementation 'org.opencv:opencv:4.13.0'
+  // On-device LLM runtime (pinned; never latest.release). Needs Kotlin >= 2.3 (it pulls kotlin-reflect 2.4.0).
+  implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
 }

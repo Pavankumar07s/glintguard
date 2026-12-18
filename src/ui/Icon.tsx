@@ -28,6 +28,8 @@ const P: Record<string, (string | ['c', number, number, number])[]> = {
   wifi: ['M5 10.5a10 10 0 0 1 14 0M8 13.5a5.7 5.7 0 0 1 8 0', ['c', 12, 17, 1.2]],
   share: ['M12 4v11M8 8l4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5'],
   phone: ['M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2'],
+  spark: ['M12 3v5M12 16v5M3 12h5M16 12h5M6.5 6.5l2.8 2.8M14.7 14.7l2.8 2.8M6.5 17.5l2.8-2.8M14.7 9.3l2.8-2.8'],
+  download: ['M12 4v11M8 11l4 4 4-4M5 19h14'],
 };
 
 export type IconName = keyof typeof P;

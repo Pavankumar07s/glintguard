@@ -2,7 +2,9 @@ import { router } from 'expo-router';
 import { ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { reportTemplate, useExplanation } from '@/lib/explain';
 import { ObjectRecord, store, useStore } from '@/lib/store';
+import { AiCardView } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, PrimaryButton, Row, SectionHead, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
@@ -19,6 +21,19 @@ export default function Report() {
   const toCheck = objects.filter((o) => o.result.flaggedCount > 0);
   const uncertain = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount > 0);
   const clear = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount === 0);
+  const scanned = objects.length > 0 || devices.length > 0 || !!room;
+  // called on every render (rules of hooks); null facts when nothing was scanned
+  const summary = useExplanation(
+    () => scanned
+      ? reportTemplate({
+          objects: objects.map((o) => ({ name: o.name, flagged: o.result.flaggedCount, uncertain: o.result.uncertainCount })),
+          room: room ? { coveredDeg: room.coveredDeg, look: roomLook.length } : null,
+          wifi: network && network.ok ? { devices: devices.length, review: netReview.length } : null,
+          notChecked: NOT_CHECKED,
+        })
+      : null,
+    'report',
+  );
 
   const open = (o: ObjectRecord) => {
     store.open(o.scanId);
@@ -33,6 +48,13 @@ export default function Report() {
       '',
       room ? `Room scan: ${room.coveredDeg}° covered, ${roomLook.length} spot(s) to check${roomLook.map((s) => `\n- ${Math.round(s.relBearing)}° from start, ${Math.round(s.elevation)}° elevation: ${s.reasons[0] ?? ''}`).join('')}` : 'Room scan: not done.',
       devices.length ? `${devices.length} Wi-Fi device(s) checked on ${network && network.ok ? network.network.subnet : ''}.` : 'Wi-Fi not checked.',
+      // the model's text only once it passed validation; a draft or fallback exports the standard summary
+      '',
+      summary.template
+        ? summary.source === 'model'
+          ? `Summary (written on this phone by ${summary.modelName ?? 'the on-device model'}; the measurements below are what count):\n${summary.text}`
+          : `Summary:\n${summary.template}`
+        : '',
       '',
       toCheck.length || netReview.length
         ? `To check:\n${[...toCheck.map(line), ...netReview.map((d) => `- ${d.name} (${d.ip}): ${d.reasons[0] ?? 'camera-like device'}`)].join('\n')}`
@@ -56,6 +78,7 @@ export default function Report() {
             ? 'Nothing scanned yet in this room.'
             : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked${room ? ` · room scan ${room.coveredDeg}°` : ''}`}
         </Txt>
+        {scanned && summary.text ? <AiCardView title="SUMMARY" state={summary} onGetAi={() => router.push('/settings')} /> : null}
         <View style={{ height: 24 }} />
 
         <SectionHead title="To check" count={toCheck.length + netReview.length + (roomLook.length ? 1 : 0)} />

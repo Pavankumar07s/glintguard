@@ -2,6 +2,7 @@ package expo.modules.glint
 
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
@@ -40,7 +41,36 @@ class AnalyzeOptionsRecord : Record {
   }
 }
 
+/** docs/LLM_SPEC.md §3.5: one on-device LLM request (shape = TS AiGenerateRequest). */
+class AiGenerateRecord : Record {
+  @Field val requestId: String = ""
+  @Field val modelId: String = ""
+  @Field val preferGpu: Boolean = false
+  @Field val system: String = ""
+  @Field val examples: List<String> = emptyList() // [user, model, user, model, ...]
+  @Field val prompt: String = ""
+  @Field val maxTokens: Int = 160
+  @Field val temperature: Double = 0.3
+  @Field val topK: Int = 20
+  @Field val topP: Double = 0.9
+  @Field val seed: Int = 7
+  @Field val repetitionPenalty: Double = 1.05
+  @Field val firstTokenTimeoutMs: Int = 20000
+  @Field val totalTimeoutMs: Int = 45000
+
+  fun toRequest() = GenRequest(
+    requestId, modelId, preferGpu, system, examples, prompt, maxTokens, temperature,
+    topK, topP, seed, repetitionPenalty, firstTokenTimeoutMs.toLong(), totalTimeoutMs.toLong(),
+  )
+}
+
 class GlintModule : Module() {
+  // Process-wide AI singletons outlive this module (JS reload): only clear a listener if it is still ours (minor 8).
+  private val aiStateListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiState", it) }
+  private val aiDownloadListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiDownload", it) }
+  // Last "active" prop per camera view, so the LLM reacts only to false -> true transitions (minor 9).
+  private val cameraActive = java.util.WeakHashMap<GlintView, Boolean>()
+
   private var orient: OrientationTracker? = null
   private var lastOrientEvent = 0L
   private val prefs
@@ -52,7 +82,47 @@ class GlintModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("Glint")
 
-    Events("onNetProgress", "onOrientation")
+    Events("onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload")
+
+    // ---- On-device LLM explanations (docs/LLM_SPEC.md §3.5 + docs/LLM_CRITIQUE.md). Errors: CodedException E_AI_*. ----
+    OnCreate {
+      LlmEngine.listener = aiStateListener
+      ModelStore.listener = aiDownloadListener
+    }
+    OnDestroy {
+      val ours = LlmEngine.listener === aiStateListener
+      if (ours) LlmEngine.listener = null
+      if (ModelStore.listener === aiDownloadListener) ModelStore.listener = null
+      // A newer module (JS reload) may already be using the engine: only unload if nobody took over.
+      if (ours) LlmEngine.unloadAsync("destroy")
+    }
+    // Downloads keep running; the engine unloads 10 s after the activity pauses unless it comes back (M13).
+    OnActivityEntersBackground { LlmEngine.onBackground() }
+    OnActivityEntersForeground { LlmEngine.onForeground() }
+
+    Function("aiStatus") { ModelStore.status(context) }
+    // sourceUrl null = pinned Hugging Face URL; http://127.0.0.1:<port>/<file> = dev sideload over adb reverse
+    // (works in release builds too; the UI only offers it in the Developer section). Same sha256 check.
+    AsyncFunction("aiDownload") Coroutine { modelId: String, sourceUrl: String? ->
+      ModelStore.download(context, ModelCatalog.get(modelId), sourceUrl)
+    }
+    Function("aiCancelDownload") { ModelStore.cancel() }
+    AsyncFunction("aiDelete") Coroutine { modelId: String -> ModelStore.delete(context, ModelCatalog.get(modelId)) }
+    AsyncFunction("aiLoad") Coroutine { modelId: String, preferGpu: Boolean ->
+      val ms = LlmEngine.ensureLoaded(context, ModelCatalog.get(modelId), preferGpu)
+      mapOf("backend" to LlmEngine.backend, "loadMs" to ms.toDouble())
+    }
+    AsyncFunction("aiGenerate") Coroutine { req: AiGenerateRecord ->
+      val id = req.requestId
+      LlmEngine.generate(context, ModelCatalog.get(req.modelId), req.toRequest()) { text, n ->
+        this@GlintModule.sendEvent("onAiToken", mapOf("requestId" to id, "text" to text, "tokens" to n))
+      }
+    }
+    // null = whatever is running; also cancels a request that is still queued or loading.
+    Function("aiCancel") { requestId: String? -> LlmEngine.cancel(requestId) }
+    AsyncFunction("aiUnload") Coroutine { reason: String -> LlmEngine.unload(reason) }
+    Function("aiBudget") { DeviceBudget.read(context) }
+    Function("aiTrace") { step: String, data: String -> android.util.Log.i(LlmEngine.TAG, "step=$step $data"); Unit }
 
     // Live camera direction for the "find it" screen (absolute bearing, so it matches room scans).
     Function("startOrientation") {
@@ -162,10 +232,15 @@ class GlintModule : Module() {
     View(GlintView::class) {
       Events("onState", "onProgress", "onViewCaptured", "onScanComplete", "onCameraError")
 
-      Prop("active") { view: GlintView, value: Boolean -> view.setActive(value) }
+      Prop("active") { view: GlintView, value: Boolean ->
+        val was = cameraActive.put(view, value) ?: false
+        if (value != was) LlmEngine.onCameraActive(context, value || cameraActive.containsValue(true))
+        view.setActive(value)
+      }
       Prop("facing") { view: GlintView, value: String -> view.setFacing(value) }
       Prop("previewTorch") { view: GlintView, value: Boolean -> view.setPreviewTorch(value) }
       Prop("zoom") { view: GlintView, value: Double -> view.setZoom(value) }
+      Prop("irDetect") { view: GlintView, value: Boolean -> view.setIrDetect(value) }
 
       AsyncFunction("startScan") { view: GlintView, options: ScanOptionsRecord ->
         view.startScan(options.toOptions())
@@ -173,7 +248,10 @@ class GlintModule : Module() {
       AsyncFunction("cancelScan") { view: GlintView -> view.cancelScan() }
       AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
 
-      OnViewDestroys { view: GlintView -> view.destroy() }
+      OnViewDestroys { view: GlintView ->
+        if (cameraActive.remove(view) == true) LlmEngine.onCameraActive(context, cameraActive.containsValue(true))
+        view.destroy()
+      }
     }
   }
 }

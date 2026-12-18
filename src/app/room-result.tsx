@@ -4,7 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Line, Path, Text as SvgText } from 'react-native-svg';
 
 import type { RoomSpot } from '@glint';
+import { roomTemplate } from '@/lib/explain';
 import { store, useStore } from '@/lib/store';
+import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, PrimaryButton, SectionHead, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, F, T } from '@/ui/theme';
@@ -54,6 +56,7 @@ export default function RoomResult() {
               : 'Seen from where you stood. Up is the direction you started facing. '}
             Turning in place can’t tell every shiny surface from a lens, so use Find it and scan each spot up close.
           </Txt>
+          <AiCard title="SUMMARY" scope={`room|${room.at}`} make={() => roomTemplate(room)} />
 
           {shown.length ? (
             <>

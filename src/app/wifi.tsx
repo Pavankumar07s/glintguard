@@ -5,7 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { NetDevice, NetProgress } from '@glint';
 import { feedback } from '@/lib/feedback';
+import { wifiTemplate } from '@/lib/explain';
 import { store, useStore } from '@/lib/store';
+import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, ModeTabs, SectionHead, Tabs, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -78,6 +80,9 @@ export default function Wifi() {
             {d.details.maker || d.details.model ? <Fact k="MAKER" v={[d.details.maker, d.details.model].filter(Boolean).join(' · ')} /> : null}
             {d.details.server ? <Fact k="SERVER" v={d.details.server} /> : null}
             {d.reasons.slice(1).map((r) => <Txt key={r} v="caption" style={{ marginTop: 4 }}>• {r}</Txt>)}
+            {d.category !== 'ordinary' && ok ? (
+              <AiCard compact scope={`net|${network?.at}|${d.ip}`} make={() => wifiTemplate(d, { role: ok.network.role, isolated: ok.isolated })} />
+            ) : null}
             {d.category !== 'ordinary' ? (
               <TextButton label="Find it in the room" icon="focus" onPress={() => router.replace('/scan')} style={{ marginLeft: -12, marginTop: 4 }} />
             ) : null}

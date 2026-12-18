@@ -69,7 +69,7 @@ Score for R2: `score = w1·norm(gain) + w2·(1 − norm(drift)) + w3·persistenc
 
 ### Dec 21–25: Final prep (if shortlisted on Dec 22)
 - [ ] Train MobileNetV3-Small on the glint crops (from all scans so far) → LiteRT `.tflite`, added as `p_lens` to the score. Use the GPU delegate, with the NPU (QNN) as an extra only if it works on the Gen 6 chip.
-- [ ] Optional "AI" upgrade: an on-device small LLM writes the evidence explanation + room summary (worth points under "Use of AI and the phone").
+- [~] Optional "AI" upgrade: an on-device small LLM writes the evidence explanation + room summary (worth points under "Use of AI and the phone"). **In progress (2026-12-18):** LFM2.5 350M / 1.2B through LiteRT-LM 0.21.0, explanations for spot, room, Wi-Fi and report; the model only rewrites code-built facts and a template is always shown. Design and status: docs/AI.md; device tests T1–T16 in docs/TEST_PLAN.md.
 - [ ] Room summary + opt-in local evidence save; network check (mDNS/SSDP/RTSP) if time allows.
 - [ ] iQOO 16 adaptation checklist for finale day: run the probe screen, `CONTROL_ZOOM_RATIO = 3.0` for the periscope (fallback: crop from 50 MP), check torch strength levels, re-tune exposure, check HackTracker-friendly load (low-res processing, no frame leaks).
 - [ ] Rehearse the 60-second judge demo.
@@ -134,3 +134,9 @@ glintguard/
 - Remaining FAs: whiteboard edge, active screen region (display flicker ≠ torch), skin highlight. Keyboard handled.
 - Not tuned on these scans (kept as the honest test set). Candidate next rule: ignore spots whose brightness also
   changes between same-state frames (emissive screens/LED flicker).
+
+### 2026-12-18 — on-device LLM explanations started (see docs/AI.md)
+- Spec `docs/LLM_SPEC.md` + adversarial review `docs/LLM_CRITIQUE.md` (the review's corrections win). Work split into WP0–WP5; shared interfaces frozen.
+- Models: LFM2.5 350M int8 (Fast, 403,734,528 B) and LFM2.5 1.2B Instruct int4 `_v0200` (Detailed, 737,427,456 B), downloaded once on the phone from Hugging Face, sha256-checked. CPU default, GPU experimental, no NPU claim.
+- Note: the release build already has the INTERNET permission (Wi-Fi check, now also the model download), so the "no INTERNET permission" line in §3 no longer holds. Scans still never leave the phone.
+- Performance numbers: TBD after device test.

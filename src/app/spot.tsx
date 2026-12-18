@@ -4,7 +4,10 @@ import { Image, PanResponder, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint from '@glint';
+import { spotTemplate } from '@/lib/explain';
+import type { SpotLike } from '@/lib/explain/types';
 import { useStore } from '@/lib/store';
+import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { IconButton, PrimaryButton, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -104,6 +107,11 @@ export default function SpotScreen() {
             <Fact k="WITHOUT TORCH" v={`${Math.round(f.unlitLevel)} / 255`} />
             <Fact k="SCORE" v={spot.score.toFixed(2)} />
           </View>
+          <AiCard
+            scope={fromRoom ? `rspot|${room?.at}|${spot.id}` : `obj|${r.scanId}|${spot.id}`}
+            make={() => spotTemplate(spot as SpotLike, { source: fromRoom ? 'room' : 'object', objectName: fromRoom ? undefined : current?.name, index: n })}
+            style={{ marginTop: 4, marginBottom: 12 }}
+          />
           <Txt v="caption">A reflection alone can’t confirm a camera. Don’t take the object apart.</Txt>
 
           <View style={styles.actions}>

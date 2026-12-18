@@ -48,7 +48,22 @@ Held-out test on the phone (Samsung A52s, pipeline frozen before the scans were 
 
 ## Tech stack line (deck currently says Kotlin + Compose)
 
-React Native (Expo) UI · native Kotlin module for Camera2 (torch pulsing, locked exposure, per-frame torch state) · OpenCV on-device vision · gyroscope-guided views · haptics + voice · everything on the phone.
+React Native (Expo) UI · native Kotlin module for Camera2 (torch pulsing, locked exposure, per-frame torch state) · OpenCV on-device vision · gyroscope-guided views · haptics + voice · on-device LLM explanations (Liquid AI LFM2.5 through Google LiteRT-LM) · everything on the phone.
+
+## Use of AI and the phone
+
+GlintGuard's detection is measurement, not guesswork: the torch-pulse pipeline (OpenCV, in Kotlin on the phone) decides
+every flag and ranks it Look closer or Uncertain. On top of that, a small language model running **on the phone**
+(Liquid AI's LFM2.5, 350M on 8 GB phones like our A52s and 1.2B on larger phones, through Google's LiteRT-LM runtime)
+turns those measurements into a short plain-language explanation for each spot, room sweep, Wi-Fi device and room
+report. **The AI explains; the measured pipeline decides.** The model never sees the score, never changes a band or a
+count, and never picks the next step; code checks every sentence it writes (no "safe", no invented numbers, no
+over-claims) and falls back to a fixed template if anything fails. It runs on the CPU by default, with an experimental
+GPU path (smoke-tested, CPU fallback) that we will test on the iQOO 16; we do not claim NPU use. It loads only when
+needed, unloads when the camera opens or after 60 s idle, pauses on low battery or heat, and logs each step
+(load, generate, validate, fallback) under one logcat tag, so its cost to battery, heat and CPU can be audited. The
+model is downloaded once from Hugging Face; after that it works offline, and scans never leave the phone.
+Speed and memory figures: TBD after device test (docs/AI.md).
 
 ---
 
