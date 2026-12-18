@@ -9,7 +9,7 @@ import type {
   ExplainTask, Explained, Facts, ReportInput, SpotContext, SpotLike, Verdict, WifiContext,
 } from './types';
 
-export const PROMPT_VERSION = 'g1';
+export const PROMPT_VERSION = 'g2';
 
 /** Word ranges per task: [min, max]. validate() accepts min-15 .. max+15. */
 export const WORDS: Record<ExplainTask, [number, number]> = {
@@ -25,6 +25,8 @@ export const SYSTEM_PROMPT = [
   '- Use only the given facts. Do not add numbers, places, brands, people or events that are not in the facts.',
   '- Never say a camera is there for sure. Never say a room or device is safe or free of cameras. Use words like "could", "may" and "worth checking".',
   '- Be calm and practical. Write one paragraph in plain sentences, speaking to "you". No lists, headings, symbols or exclamation marks.',
+  '- Do not guess what the object is or what device it could be. Do not mention any object that is not in the facts.',
+  '- The spot reflects the torch. It is not a light source.',
   '- Finish with the NEXT STEP from the facts, in your own words.',
   'Background you may use: glass, metal, screws, glossy plastic and screen edges can also reflect a torch. A lens that faces away, or sits behind dark glass, may not reflect at all.',
 ].join('\n');
@@ -723,7 +725,26 @@ function matchOutside(re: RegExp, t: string, spans: [number, number][]): RegExpE
 }
 
 /** Checks one sentence whose quoted labels are masked: the rules run on the restored text, labels exempt. */
-function probe(s: string, f: Facts): 'banned' | 'overclaim' | 'number' | null {
+/**
+ * Grounding (device test 2026-12-18: the 350M model wrote "likely a flashlight or similar device" and "giving no
+ * light to reflect"). Sentences that guess what the object is, call a reflection a light source, or name an
+ * object the facts don't mention are dropped.
+ */
+const INVENTED: RegExp[] = [
+  /\b(?:likely|probably|possibly|perhaps|maybe)\s+(?:a|an|some)\s+(?!(?:small |tiny |camera |hidden )?(?:lens|camera)\b|reflection\b)/i,
+  /\b(?:resembles|looks like|seems to be|appears to be|is probably|is likely)\s+(?:a|an)\s+(?!(?:small |tiny |camera |hidden )?(?:lens|camera)\b)/i,
+  /\b(?:or|and)\s+(?:a\s+|any\s+)?similar\s+(?:device|object|gadget|item)s?\b/i,
+  /\bno light to reflect\b|\bnothing to reflect\b/i,
+];
+const LIGHT_SOURCE = /\b(?:source of light|light source|emits? light|produces light|gives off light|shines on its own|glows on its own)\b/i;
+const OBJECT_NOUNS = /\b(flashlights?|phones?|smartphones?|bulbs?|leds?|lasers?|stickers?|buttons?|batter(?:y|ies)|chargers?|cables?|wires?|speakers?|microphones?|mirrors?|windows?|tvs?|televisions?|remotes?|routers?|clocks?|lamps?|smoke detectors?|vents?|sockets?|books?|toys?|frames?|plants?|bottles?|jewell?e?ry|watch(?:es)?|keys?|coins?|beads?|eyes?|insects?|reflectors?)\b/gi;
+/** Words of the facts (and the background the system prompt allows), for the object-noun check. */
+function factWords(f: Facts): string {
+  return `${f.lines.join(' ')} ${f.next} ${f.labels.join(' ')} glass metal screw glossy plastic screen`.toLowerCase();
+}
+const stem = (w: string) => w.toLowerCase().replace(/(?:es|s)$/, '');
+
+function probe(s: string, f: Facts): 'banned' | 'overclaim' | 'number' | 'invented' | null {
   const { text, spans } = unmask(s, f.labels);
   // hedges are blanked to spaces of the same length, so the label spans stay where they are
   let p = apos(text);
@@ -735,6 +756,14 @@ function probe(s: string, f: Facts): 'banned' | 'overclaim' | 'number' | null {
   }
   if (BANNED.some((re) => matchOutside(re, p, spans))) return 'banned';
   if (OVERCLAIM.some((re) => matchOutside(re, p, spans))) return 'overclaim';
+  if (INVENTED.some((re) => matchOutside(re, p, spans))) return 'invented';
+  const fw = factWords(f);
+  if (!/light source|source of light/.test(fw) && matchOutside(LIGHT_SOURCE, p, spans)) return 'invented';
+  for (const m of p.matchAll(OBJECT_NOUNS)) {
+    const a = m.index ?? 0, b = a + m[0].length;
+    if (spans.some(([x, y]) => a >= x && b <= y)) continue;
+    if (!fw.includes(stem(m[0]))) return 'invented';
+  }
   const factUnits = factUnitSet(f);
   const outside = (re: RegExp) => {
     const out: RegExpExecArray[] = [];
@@ -771,7 +800,7 @@ function factUnitSet(f: Facts): Set<string> {
   return set;
 }
 
-export function checkSentence(s: string, f: Facts): 'banned' | 'overclaim' | 'number' | null {
+export function checkSentence(s: string, f: Facts): 'banned' | 'overclaim' | 'number' | 'invented' | null {
   return probe(protect(s, f.labels).text, f);
 }
 
@@ -856,7 +885,9 @@ export function validate(raw: string, f: Facts): Verdict {
     if (why) { repairs.push(`drop:${why}`); dropped++; continue; }
     kept.push(s);
   }
-  if (kept.length < 2 || dropped > 1) return { ok: false, reason: 'unsafe-or-invented' };
+  // more than one unsafe claim rejects outright; invented content may lose two sentences if enough remains
+  const unsafe = repairs.filter((r) => r === 'drop:banned' || r === 'drop:overclaim').length;
+  if (kept.length < 2 || unsafe > 1 || dropped > 2 || (dropped === 2 && kept.length < 3)) return { ok: false, reason: 'unsafe-or-invented' };
   if (hasLoop(kept.join(' '), f, (s) => protect(s, f.labels).text)) return { ok: false, reason: 'loop' };
 
   if (!endsWithNext(kept[kept.length - 1], f)) { kept.push(f.next); repairs.push('add-next'); }

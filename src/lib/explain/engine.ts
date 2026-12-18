@@ -12,7 +12,7 @@ import type { ExplainState, ExplainStatus, Explained } from './types';
 
 /** Tune after the A52s measurements (spec §6.3 T3). */
 export const SAMPLING = {
-  maxTokens: 160, temperature: 0.3, topK: 20, topP: 0.9, seed: 7, repetitionPenalty: 1.05,
+  maxTokens: 160, temperature: 0.2, topK: 10, topP: 0.9, seed: 7, repetitionPenalty: 1.05,
   firstTokenTimeoutMs: 20000, totalTimeoutMs: 45000,
 };
 export const GUARD_MS = 90_000; // JS-side guard over the native timeouts

@@ -620,3 +620,21 @@ test('coreCheck passes under Node', () => {
   assert.equal(r.ok, true);
   assert.ok(r.total >= 6);
 });
+
+test('grounding (device test 2026-12-18): guesses, light-source claims and unseen objects are dropped', () => {
+  for (const s of [
+    'This spot resembles a small lens, likely a flashlight or similar device.',
+    'Its shape contrasts with its dark appearance, giving no light to reflect.',
+    'It is a quiet, consistent source of light.',
+    'It could be the edge of a phone charger.',
+  ]) assert.equal(X.checkSentence(s, lf), 'invented', s);
+  for (const s of [
+    'This point behaves the way a small lens often does.',
+    'If it still looks like a camera, leave it untouched.',
+    'A screw head or glossy plastic can do the same.',
+    'It gives off no light of its own.',
+  ]) assert.equal(X.checkSentence(s, lf), null, s);
+  // the phone's 350M output: three off-fact sentences out of five -> template
+  const phone = 'This spot on the desk lamp resembles a small lens, likely a flashlight or similar device. It brightens when the torch is on and reflects it in 4 out of 5 views, staying steady as you move. Its tiny, sharp, round shape (9 px) contrasts with its dark appearance, giving no light to reflect. No glowing light appears next to it, and it’s not part of a shiny edge. Unlike a screen, it doesn’t have similar glints, making it a quiet, consistent source of light.';
+  assert.equal(X.validate(phone, lf).ok, false);
+});
