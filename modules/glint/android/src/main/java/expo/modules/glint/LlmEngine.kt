@@ -60,6 +60,10 @@ object LlmEngine {
   private const val CANCEL_GRACE_MS = 5_000L
   private const val LOAD_HEADROOM = 900_000_000L
   private const val CPU_THREADS = 4
+  /** Cancel reason when the GPU streams only special tokens; never returned to JS (the request retries on CPU). */
+  private const val GPU_GARBAGE = "gpu_garbage"
+  private const val GARBAGE_CHECK_CHUNKS = 12
+  private val SPECIAL_TOKENS = Regex("<\\|[^|<>]{0,40}\\|>|</?(?:start_of_turn|end_of_turn|bos|eos|s|pad)>")
 
   private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "glint-llm") }
   private val dispatcher = exec.asCoroutineDispatcher()
@@ -152,6 +156,20 @@ object LlmEngine {
     "1" -> true
     "auto" -> null
     else -> false
+  }
+
+  /** Text with the model's special tokens (<|pad|>, <|im_end|>, <eos>...) removed. */
+  private fun readable(s: CharSequence): String =
+    SPECIAL_TOKENS.replace(s, " ").trim()
+
+  /**
+   * Some GPUs (Adreno 642L / A52s) run the model but emit only <|pad|>. Once seen, this phone uses the CPU for
+   * that model from then on; the GPU switch hides itself (ModelStore reports gpu=false).
+   */
+  fun gpuBad(ctx: Context, id: String): Boolean = pref(ctx, "ai.gpuBad.$id") == "1"
+
+  private fun markGpuBad(ctx: Context, id: String) {
+    runCatching { ctx.getSharedPreferences("glintguard", Context.MODE_PRIVATE).edit().putString("ai.gpuBad.$id", "1").apply() }
   }
 
   private fun freshEngine(ctx: Context, spec: ModelSpec): Boolean = when (pref(ctx, "ai.fresh.${spec.id}")) {
@@ -257,7 +275,9 @@ object LlmEngine {
       ExperimentalFlags.enableYnnpack = ynn
       var eng: Engine? = null
       var be = "CPU"
-      if (preferGpu && spec.gpu && !cameraOn) {
+      if (preferGpu && gpuBad(ctx, spec.id)) {
+        log("model.gpu_fallback", "model" to spec.id, "why" to "gpu_bad_output")
+      } else if (preferGpu && spec.gpu && !cameraOn) {
         eng = tryGpu(spec, path, cache, reinit = freshEngine(ctx, spec))
         if (eng != null) be = "GPU"
       } else if (preferGpu) {
@@ -308,7 +328,8 @@ object LlmEngine {
       val out = e.createConversation(ConversationConfig(samplerConfig = SamplerConfig(1, 1.0, 0.0), maxOutputToken = 8)).use {
         it.sendMessage("Reply with the word OK.").toString()
       }
-      if (Regex("[A-Za-z]{2}").containsMatchIn(out) && !out.contains('\uFFFD')) {
+      // special tokens like <|pad|> contain letters too: judge only the readable part
+      if (Regex("\\b[A-Za-z]{2,}\\b").containsMatchIn(readable(out)) && !out.contains('\uFFFD')) {
         if (!reinit) return e
         val smoked: Engine = e
         e = null
@@ -460,7 +481,18 @@ object LlmEngine {
           val fresh = freshEngine(ctx, spec) && engineUses > 0
           val loadMs = loadLocked(ctx, spec, req.preferGpu, fresh)
           if (isCancelled(id)) return@withLock cancelledResult(req, loadMs, t0)
-          runLocked(spec, req, loadMs, t0, onPartial)
+          val res = runLocked(spec, req, loadMs, t0, onPartial)
+          val unreadable = res["backend"] == "GPU" &&
+            (res["finish"] == GPU_GARBAGE || ((res["outputChunks"] as? Double ?: 0.0) > 0 && readable(res["text"] as? String ?: "").isEmpty()))
+          if (!unreadable) return@withLock res
+          // The GPU produced only special tokens: remember it, then answer this request on the CPU.
+          markGpuBad(ctx, spec.id)
+          log("model.gpu_fallback", "model" to spec.id, "why" to "bad_output", "id" to id)
+          closeLocked("gpu_bad")
+          if (isCancelled(id)) return@withLock cancelledResult(req, 0L, t0)
+          val cpuLoad = loadLocked(ctx, spec, preferGpu = false, fresh = false)
+          if (isCancelled(id)) return@withLock cancelledResult(req, cpuLoad, t0)
+          runLocked(spec, req, loadMs + cpuLoad, t0, onPartial)
         } finally {
           lastUsedAt = SystemClock.elapsedRealtime()
           if (engine != null) {
@@ -525,6 +557,7 @@ object LlmEngine {
           val piece = message.toString()
           if (piece.isEmpty()) return
           var emitText: String? = null
+          var garbage = false
           var n = 0
           var first = false
           val now = SystemClock.elapsedRealtime()
@@ -532,6 +565,7 @@ object LlmEngine {
             if (run.tFirst < 0) { run.tFirst = now; first = true }
             run.sb.append(piece)
             run.chunks++
+            if (run.chunks == GARBAGE_CHECK_CHUNKS && backend == "GPU" && readable(run.sb).isEmpty()) garbage = true
             if (now - run.lastEmit >= 100) {
               run.lastEmit = now
               emitText = run.sb.toString()
@@ -539,6 +573,7 @@ object LlmEngine {
             }
           }
           if (first) log("generate.first_token", "id" to id, "ms" to now - t0)
+          if (garbage) { cancelWith(id, GPU_GARBAGE); return }
           emitText?.let { onPartial(it, n) }
         } catch (_: Throwable) {
           // Never throw on the native callback thread.

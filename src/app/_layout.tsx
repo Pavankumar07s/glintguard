@@ -14,7 +14,7 @@ export default function RootLayout() {
     'IBMPlexMono-Medium': require('../../assets/fonts/IBMPlexMono-Medium.ttf'),
   });
   if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
-  const dev = { headerShown: true, headerStyle: { backgroundColor: '#FFFFFF' }, contentStyle: { backgroundColor: '#FFFFFF' } };
+  const dev = { headerShown: false };
   return (
     <>
       <StatusBar style="light" />

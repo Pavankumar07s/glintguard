@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 
 import Glint, { CameraInfo, CameraProbeResult } from '@glint';
-import { colors } from '@/lib/theme';
+import { Check, DevCard, DevScreen, DEV, KV, LogLine } from '@/ui/Dev';
+import { SectionHead } from '@/ui/controls';
+import { C, T } from '@/ui/theme';
 
 /** What GlintGuard needs from a camera, as pass / fail / unknown lines. */
 function checks(c: CameraInfo): [string, boolean | undefined, string?][] {
@@ -14,35 +16,28 @@ function checks(c: CameraInfo): [string, boolean | undefined, string?][] {
     ['Manual ISO + shutter', manual, manual ? `ISO ${c.isoRange?.join('–')}` : undefined],
     ['Torch strength levels', (c.torchStrengthMax ?? 1) > 1, `max ${c.torchStrengthMax ?? 'n/a'}`],
     ['Zoom ratio', c.zoomRatioRange ? c.zoomRatioRange[1] > 1 : undefined, c.zoomRatioRange?.join('–')],
-    ['Logical multi-camera', c.capabilities.includes('LOGICAL_MULTI_CAMERA'), c.physicalIds?.join(',')],
+    ['Logical multi-camera', c.capabilities.includes('LOGICAL_MULTI_CAMERA'), c.physicalIds?.join(', ')],
   ];
 }
 
 function CameraCard({ c }: { c: CameraInfo }) {
+  const list = checks(c);
+  const passed = list.filter(([, ok]) => ok).length;
   return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>
-        Camera {c.id} · {c.facing} {c.parentId ? `(physical of ${c.parentId})` : ''}
-      </Text>
-      <Text style={styles.meta}>
-        {c.hardwareLevel} · {c.pixelArray} · f={c.focalLengthsMm?.join('/')}mm
-      </Text>
-      {c.error ? <Text style={{ color: colors.bad }}>{c.error}</Text> : null}
-      {checks(c).map(([label, ok, note]) => (
-        <Text key={label} style={styles.line}>
-          <Text style={{ color: ok === undefined ? colors.muted : ok ? colors.ok : colors.bad }}>
-            {ok === undefined ? '?' : ok ? '✓' : '✗'}
-          </Text>{' '}
-          {label}
-          {note ? <Text style={styles.meta}>  {note}</Text> : null}
-        </Text>
-      ))}
-      <Text style={styles.meta}>YUV: {c.yuvSizes?.slice(0, 4).join(', ')}</Text>
-      <Text style={styles.meta}>FPS: {c.fpsRanges?.join(', ')}</Text>
-    </View>
+    <DevCard
+      title={`Camera ${c.id} · ${c.facing}${c.parentId ? ` · physical of ${c.parentId}` : ''}`}
+      meta={`${c.hardwareLevel} · ${c.pixelArray} · f ${c.focalLengthsMm?.join('/')} mm · ${passed}/${list.length} checks`}
+    >
+      {c.error ? <LogLine text={c.error} level="bad" /> : null}
+      {list.map(([label, ok, note]) => <Check key={label} label={label} ok={ok} note={note} />)}
+      <View style={{ height: 8 }} />
+      <KV k="YUV sizes" v={c.yuvSizes?.slice(0, 4).join(', ') ?? '—'} />
+      <KV k="FPS ranges" v={c.fpsRanges?.join(', ') ?? '—'} />
+    </DevCard>
   );
 }
 
+/** Dev: what each camera on this phone can do (Camera2), plus a full JSON dump to logcat as GLINT_PROBE. */
 export default function ProbeScreen() {
   const [result, setResult] = useState<CameraProbeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,41 +46,37 @@ export default function ProbeScreen() {
     Glint.probeCameras()
       .then((r) => {
         setResult(r);
-        // Full dump to logcat (tag ReactNativeJS) so it can be read with `adb logcat`.
-        console.log('GLINT_PROBE ' + JSON.stringify(r));
+        console.log('GLINT_PROBE ' + JSON.stringify(r)); // adb logcat -s ReactNativeJS
       })
       .catch((e) => setError(String(e)));
   }, []);
 
+  const back = result?.cameras.find((c) => c.facing === 'back');
   return (
-    <ScrollView contentContainerStyle={styles.root}>
-      {error ? <Text style={{ color: colors.bad }}>{error}</Text> : null}
-      {!result && !error ? <Text>Probing cameras…</Text> : null}
+    <DevScreen title="Camera probe" tag="DEV" log={result ? () => JSON.stringify(result, null, 1) : undefined}>
+      {error ? <LogLine text={error} level="bad" /> : null}
+      {!result && !error ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 24 }}>
+          <ActivityIndicator color={C.muted} />
+          <Text style={T.caption}>Probing cameras…</Text>
+        </View>
+      ) : null}
       {result ? (
         <>
-          <Text style={styles.meta}>
-            {String(result.device.manufacturer)} {String(result.device.model)} · {String(result.device.soc)} · Android{' '}
-            {String(result.device.release)} (SDK {String(result.device.sdk)})
-          </Text>
-          <Text style={styles.meta}>
-            Gyro {result.sensors.gyroscope ? '✓' : '✗'} · Rotation vector {result.sensors.rotationVector ? '✓' : '✗'}
-          </Text>
-          {result.cameras.map((c) => (
-            <CameraCard key={c.id} c={c} />
-          ))}
-          {result.physicalCameras.map((c) => (
-            <CameraCard key={`p${c.id}`} c={c} />
-          ))}
+          <DevCard title={`${String(result.device.manufacturer)} ${String(result.device.model)}`}>
+            <KV k="Chip" v={String(result.device.soc)} />
+            <KV k="Android" v={`${String(result.device.release)} (SDK ${String(result.device.sdk)})`} />
+            <Check label="Gyroscope" ok={!!result.sensors.gyroscope} />
+            <Check label="Rotation vector" ok={!!result.sensors.rotationVector} />
+            <Check label="Rear torch for the glint scan" ok={back ? !!back.flashAvailable : false} />
+          </DevCard>
+          <SectionHead title="Cameras" count={result.cameras.length} />
+          {result.cameras.map((c) => <CameraCard key={c.id} c={c} />)}
+          {result.physicalCameras.length ? <SectionHead title="Physical cameras" count={result.physicalCameras.length} /> : null}
+          {result.physicalCameras.map((c) => <CameraCard key={`p${c.id}`} c={c} />)}
+          <Text style={[T.caption, { color: DEV.unknown }]}>Full dump in logcat as GLINT_PROBE.</Text>
         </>
       ) : null}
-    </ScrollView>
+    </DevScreen>
   );
 }
-
-const styles = StyleSheet.create({
-  root: { padding: 16, gap: 12 },
-  card: { backgroundColor: colors.card, borderRadius: 14, padding: 14, gap: 4, borderWidth: 1, borderColor: colors.border },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
-  line: { fontSize: 14, color: colors.text },
-  meta: { fontSize: 12, color: colors.muted },
-});

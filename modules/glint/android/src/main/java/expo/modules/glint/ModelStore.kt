@@ -116,7 +116,7 @@ object ModelStore {
       mapOf(
         "id" to s.id, "name" to s.name, "maker" to s.maker, "file" to s.file,
         "bytes" to s.bytes.toDouble(), "sha256" to s.sha256, "license" to s.license, "licenseUrl" to s.licenseUrl,
-        "fewShot" to s.fewShot, "gpu" to s.gpu, "installed" to isInstalled(ctx, s),
+        "fewShot" to s.fewShot, "gpu" to (s.gpu && !LlmEngine.gpuBad(ctx, s.id)), "installed" to isInstalled(ctx, s),
         "partialBytes" to partialBytes(ctx, s).toDouble(), "recommended" to (s.id == rec),
       )
     }
