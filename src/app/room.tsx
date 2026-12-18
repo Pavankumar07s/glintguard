@@ -52,7 +52,8 @@ export default function RoomScan() {
     setHint(null);
     try {
       await cam.current?.startScan({
-        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180,
+        // 0 EV (not -1): at room distances the torch is weak, so keep lens glints bright enough
+        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180, evBias: 0,
         sensitivity: settings.get().sensitivity, export: false,
       });
     } catch {
