@@ -52,9 +52,9 @@ export default function Report() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
         <Txt v="title" style={{ marginTop: 12 }}>Room report</Txt>
         <Txt v="caption" style={{ marginTop: 6 }}>
-          {objects.length === 0 && devices.length === 0
+          {objects.length === 0 && devices.length === 0 && !room
             ? 'Nothing scanned yet in this room.'
-            : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked`}
+            : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked${room ? ` · room scan ${room.coveredDeg}°` : ''}`}
         </Txt>
         <View style={{ height: 24 }} />
 
@@ -123,7 +123,7 @@ export default function Report() {
         <Txt v="caption" style={{ marginBottom: 12 }}>This can’t confirm a room is free of cameras.</Txt>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextButton label="Keep scanning" icon="rescan" onPress={() => router.dismissTo('/scan')} style={{ marginLeft: -12 }} />
-          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0 && devices.length === 0} style={{ flex: 1, marginLeft: 8 }} />
+          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0 && devices.length === 0 && !room} style={{ flex: 1, marginLeft: 8 }} />
         </View>
       </View>
     </View>

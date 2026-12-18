@@ -50,8 +50,9 @@ export default function RoomResult() {
           <Txt v="heading">{heading}</Txt>
           <Txt v="caption" style={{ marginTop: 6 }}>
             {room.coveredDeg < 300
-              ? `Only ${room.coveredDeg}° of the room was covered. Spots outside the shaded area weren’t checked.`
-              : 'Seen from where you stood. Up is the direction you started facing.'}
+              ? `Only ${room.coveredDeg}° of the room was covered. Spots outside the shaded area weren’t checked. `
+              : 'Seen from where you stood. Up is the direction you started facing. '}
+            Turning in place can’t tell every shiny surface from a lens, so use Find it and scan each spot up close.
           </Txt>
 
           {shown.length ? (
@@ -74,13 +75,13 @@ export default function RoomResult() {
                     </View>
                     <Icon name="open" color={C.muted} />
                   </Pressable>
-                  <TextButton
+                  {room.absoluteBearing === false ? null : <TextButton
                     label="Find it"
                     icon="focus"
                     tone="focus"
                     onPress={() => { store.selectRoomSpot(i); router.push('/find'); }}
                     style={{ marginLeft: 64, marginTop: -8 }}
-                  />
+                  />}
                   <Divider />
                 </View>
               ))}
@@ -106,10 +107,10 @@ function Radar({ size, spots, coverage, startBearing }: { size: number; spots: R
     const a = ((rel - 90) * Math.PI) / 180;
     return [c + rad * Math.cos(a), c + rad * Math.sin(a)];
   };
-  // coverage bins are absolute (10° each); draw them relative to the start bearing
+  // coverage bins are relative to the start direction (10° each)
   const sectors = coverage.map((on, i) => {
     if (!on) return null;
-    const r0 = i * 10 - startBearing, r1 = r0 + 10;
+    const r0 = i * 10, r1 = r0 + 10;
     const [x0, y0] = pt(r0, R), [x1, y1] = pt(r1, R);
     return <Path key={i} d={`M ${c} ${c} L ${x0} ${y0} A ${R} ${R} 0 0 1 ${x1} ${y1} Z`} fill="rgba(69,107,238,0.14)" />;
   });
@@ -130,7 +131,7 @@ function Radar({ size, spots, coverage, startBearing }: { size: number; spots: R
       <Path d={`M ${c} ${c - 16} L ${c - 5} ${c - 7} L ${c + 5} ${c - 7} Z`} fill={C.brand} />
       {spots.map((s, i) => {
         // spots higher up sit nearer the centre (ceiling), lower ones nearer the edge (floor)
-        const rad = R * (0.82 - Math.max(-60, Math.min(60, s.elevation)) / 60 * 0.32);
+        const rad = R * (0.62 - (Math.max(-60, Math.min(60, s.elevation)) / 60) * 0.28); // 0.34R (up) .. 0.90R (down)
         const [x, y] = pt(s.relBearing, rad);
         const look = s.band === 'look_closer';
         return (

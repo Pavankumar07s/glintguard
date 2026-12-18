@@ -27,6 +27,8 @@ class OrientationTracker(context: Context) : SensorEventListener {
   var listener: ((bearing: Double, elevation: Double) -> Unit)? = null
 
   val available get() = sensor != null
+  /** True when bearings are tied to north (rotation vector), so a later screen can point back to them. */
+  val absolute get() = sensor?.type == Sensor.TYPE_ROTATION_VECTOR
 
   fun start() {
     sensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }

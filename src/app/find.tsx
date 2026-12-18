@@ -26,27 +26,36 @@ export default function Find() {
   const spot = room?.spots.filter((s) => s.band !== undefined)[roomSpot];
   const [focused, setFocused] = useState(true);
   const [o, setO] = useState<{ bearing: number; elevation: number } | null>(null);
+  const [avail, setAvail] = useState(true);
   const wasOn = useRef(false);
 
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   useEffect(() => {
-    const ok = Glint.startOrientation();
+    const st = Glint.startOrientation();
+    setAvail(st.available);
     const sub = Glint.addListener('onOrientation', setO);
-    if (!ok) setO(null);
     return () => { sub.remove(); Glint.stopOrientation(); };
   }, []);
 
   if (!spot) return <View style={styles.root} />;
   const db = o ? diff(spot.bearing, o.bearing) : 0;
   const de = o ? spot.elevation - o.elevation : 0;
-  const onTarget = !!o && Math.abs(db) < ON_TARGET && Math.abs(de) < ON_TARGET;
+  // true angle between where the camera points and the spot (bearing shrinks by cos(elevation))
+  const rad = Math.PI / 180;
+  const sep = o
+    ? Math.acos(Math.min(1, Math.max(-1,
+        Math.sin(spot.elevation * rad) * Math.sin(o.elevation * rad) +
+        Math.cos(spot.elevation * rad) * Math.cos(o.elevation * rad) * Math.cos(db * rad)))) / rad
+    : 180;
+  const dbS = db * Math.cos(((spot.elevation + (o?.elevation ?? 0)) / 2) * rad);
+  const onTarget = !!o && sep < ON_TARGET;
   if (onTarget !== wasOn.current) {
     wasOn.current = onTarget;
     if (onTarget) { feedback.alert(); feedback.say('You are facing it. Look closely at the centre.'); }
   }
-  const turn = Math.abs(db) < ON_TARGET ? '' : `Turn ${Math.round(Math.abs(db))}° ${db > 0 ? 'right' : 'left'}`;
+  const turn = Math.abs(dbS) < ON_TARGET / 2 ? '' : `Turn ${Math.round(Math.abs(db))}° ${db > 0 ? 'right' : 'left'}`;
   const tilt = Math.abs(de) < ON_TARGET ? '' : `tilt ${de > 0 ? 'up' : 'down'} ${Math.round(Math.abs(de))}°`;
-  const angle = (Math.atan2(-de, db) * 180) / Math.PI; // screen angle for the arrow (0 = right)
+  const angle = (Math.atan2(-de, dbS) * 180) / Math.PI; // screen angle for the arrow (0 = right)
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -69,8 +78,10 @@ export default function Find() {
         </View>
       </CameraStage>
       <View style={styles.rail}>
-        {!o ? (
+        {!avail ? (
           <Txt v="body" style={{ color: C.muted, textAlign: 'center' }}>This phone has no orientation sensor, so it can’t point the way.</Txt>
+        ) : !o ? (
+          <Txt v="body" style={{ color: C.muted, textAlign: 'center' }}>Finding direction…</Txt>
         ) : onTarget ? (
           <>
             <Txt v="heading" style={{ textAlign: 'center' }}>You’re facing it</Txt>

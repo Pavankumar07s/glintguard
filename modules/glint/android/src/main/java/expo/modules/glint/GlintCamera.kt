@@ -82,6 +82,10 @@ class GlintCamera(
   private val orientation = OrientationTracker(context)
   private var room: RoomProcessor? = null
   private var roomViews = 0
+  /** Orientation when the chosen torch-on frame of this cycle arrived (glint pixels live in that frame). */
+  private var bestLitMatrix: FloatArray? = null
+  /** Camera bearing of the last room view: steps are measured as the real turn, not gyro yaw. */
+  private var lastViewBearing: Double? = null
   /** Focal length in px for the 1280-wide sensor stream (same for the upright frame). */
   @Volatile private var focalPx = 1000.0
 
@@ -242,6 +246,7 @@ class GlintCamera(
   /** Single teardown path for close, disconnect, errors. Camera thread only. */
   private fun teardown(reason: String?) {
     orientation.stop()
+    room?.cancel()
     room = null
     gen++
     scanGen++ // stale metering/timeout timers become no-ops (don't clear the queue: a pending open() may be in it)
@@ -363,12 +368,23 @@ class GlintCamera(
     return true
   }
 
+  /** Ends a running scan now and returns what it has (room scan: builds the map so far). */
+  fun finishNow() {
+    handler.post {
+      when (mode) {
+        "scanning" -> finishScan("user")
+        "metering" -> cancelScan()
+      }
+    }
+  }
+
   fun cancelScan() {
     handler.post {
       if (mode == "metering" || mode == "scanning") {
         scanGen++
         motion.stop()
         orientation.stop()
+        room?.cancel()
         room = null
         scan = null
         startPreview()
@@ -499,15 +515,23 @@ class GlintCamera(
     scanStartNs = System.nanoTime()
     motion.start(); motion.mark()
     roomViews = 0
+    lastViewBearing = null
+    bestLitMatrix = null
     room = if (opts.room) {
+      if (!orientation.available) {
+        listener.camError("Room scan needs a rotation sensor, which this phone doesn't have. Use the object scan.")
+        motion.stop()
+        startPreview()
+        return
+      }
       orientation.start()
       val params = when (opts.sensitivity) {
         "low" -> GlintPipeline.Params(bandLook = 0.78, minPeakLook = 110.0)
         "high" -> GlintPipeline.Params(bandLook = 0.62, minPeakLook = 70.0)
         else -> GlintPipeline.Params()
       }
-      RoomProcessor(focalPx * opts.zoomRatio, params) { look, unsure ->
-        listener.camProgress(mapOf("roomLook" to look, "roomUncertain" to unsure))
+      RoomProcessor(focalPx * opts.zoomRatio, params.copy(persistenceInFrame = true)) { look ->
+        listener.camProgress(mapOf("roomLook" to look))
       }
     } else null
     mode = "scanning"
@@ -611,6 +635,7 @@ class GlintCamera(
       if (bestLitScore >= 0) { System.arraycopy(bestLit, 0, litAlt, 0, ySize); haveLitAlt = true }
       YuvUtil.toNv21(img, bestLit); bestLitScore = sharp
       bestLitMeta = frameMeta(ts, luma, sharp, flashState)
+      if (room != null) bestLitMatrix = orientation.matrix?.copyOf()
     } else if (lit) {
       System.arraycopy(scratch, 0, litAlt, 0, ySize); haveLitAlt = true
     } else if (!lit && sharp > bestUnlitScore) {
@@ -626,16 +651,25 @@ class GlintCamera(
   private fun resetCycle() {
     bestLitScore = -1f; bestUnlitScore = -1f; bestLitMeta = null; bestUnlitMeta = null; cycleMaxSpeed = 0.0
     haveLitAlt = false
+    bestLitMatrix = null
   }
 
   private fun closeCycle(w: Int, h: Int) {
     val s = scan ?: return
     val haveBoth = bestLitScore >= 0 && bestUnlitScore >= 0
     val steady = cycleMaxSpeed < opts.stableRadPerSec
-    val turned = motion.yawDegreesSinceMark()
+    val nowBearing = if (opts.room) orientation.matrix?.let { OrientationTracker.forward(it).first } else null
+    val turned = if (nowBearing != null && lastViewBearing != null) kotlin.math.abs(OrientationTracker.angleDiff(nowBearing, lastViewBearing!!))
+      else motion.yawDegreesSinceMark()
     val nViews = if (opts.room) roomViews else s.views.size
     val needView = nViews == 0 || turned >= opts.stepDeg || !motion.available
 
+    val behind = room?.let { it.pending() > RoomProcessor.MAX_PENDING } ?: false
+    if (haveBoth && steady && needView && behind) {
+      listener.camProgress(mapOf("steady" to false, "hint" to "Hold on, catching up"))
+      resetCycle()
+      return
+    }
     if (haveBoth && steady && needView) {
       val (litUp, uw, uh) = YuvUtil.rotateNv21(bestLit, w, h, sensorOrientation)
       val (unlitUp, _, _) = YuvUtil.rotateNv21(bestUnlit, w, h, sensorOrientation)
@@ -644,18 +678,20 @@ class GlintCamera(
         .put("gyroMaxSpeed", cycleMaxSpeed)
         .put("lit", bestLitMeta)
         .put("unlit", bestUnlitMeta)
-      val lit2Up = if (haveLitAlt) YuvUtil.rotateNv21(litAlt, w, h, sensorOrientation).first else null
+      // room views skip the second torch-on frame: it would add 1.8 MB per view while turning
+      val lit2Up = if (haveLitAlt && room == null) YuvUtil.rotateNv21(litAlt, w, h, sensorOrientation).first else null
       val rp = room
       if (rp != null) {
         // room scan: stream the view (with where the camera pointed) into the processor
-        val m = orientation.matrix?.copyOf()
-        rp.add(ViewPair(roomViews, uw, uh, litUp, unlitUp, vMeta, lit2Up), m)
+        val m = bestLitMatrix ?: orientation.matrix?.copyOf()
+        val bin = rp.add(ViewPair(roomViews, uw, uh, litUp, unlitUp, vMeta, lit2Up), m)
         roomViews++
         motion.mark()
         val bearing = m?.let { OrientationTracker.forward(it).first }
+        lastViewBearing = bearing ?: lastViewBearing
         val rel = if (bearing != null && rp.startBearing != null) OrientationTracker.angleDiff(bearing, rp.startBearing!!) else 0.0
         listener.camView(mapOf("index" to roomViews - 1, "count" to roomViews, "target" to 0,
-          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel))
+          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel, "bin" to bin))
         if (rp.coveredBins() >= 36) { finishScan("done"); return }
       } else {
         val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
@@ -698,8 +734,11 @@ class GlintCamera(
       // windows still queued are analysed off the camera thread
       runCatching {
         exportExecutor.execute {
-          val result = runCatching { rp.finish() }.getOrElse { mapOf("error" to (it.message ?: "failed")) }
-          listener.camComplete(base + ("roomResult" to result))
+          val result = runCatching { rp.finish() }.getOrElse {
+            mapOf("spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to 0, "windows" to 0,
+              "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
+          }
+          listener.camComplete(base + ("roomResult" to (result + ("absoluteBearing" to orientation.absolute))))
         }
       }.onFailure { listener.camComplete(base) }
       return

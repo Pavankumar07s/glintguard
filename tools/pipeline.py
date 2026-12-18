@@ -45,7 +45,10 @@ PARAMS = {
     "max_isolation": 4.0,       # raw-residual region / blob area; edges & glossy strips are >> this
     "min_aligned_views": 2,     # fewer aligned views -> persistence is meaningless -> cap at "uncertain"
     "nms_radius": 12.0,
-    "max_instability": 0.5,     # share of the glint that changes between two torch-on frames (screens, flicker)
+    "max_instability": 0.5,
+    "persistence_in_frame": False,  # room scans: count only views where the glint is inside the frame
+    "near_radius": 8,           # work-scale px around a glint checked in the torch-off frame
+    "max_unlit_near": 150,      # a light source next to it (lamp, LED, screen) -> not a reflection (lenses: <= 17)     # share of the glint that changes between two torch-on frames (screens, flicker)
     "max_area_look": 75,        # work-scale px (~300 full-res px): bigger blobs are never "look closer"         # px at work scale: overlapping tracks are merged (keep the best)
 }
 
@@ -62,6 +65,7 @@ class Blob:
     unlit_mean: float
     circularity: float
     instability: float = -1.0  # -1 = unknown (no second torch-on frame)
+    unlit_near: float = 0.0    # brightest torch-off pixel around the glint
     region: int = 0   # area of the surrounding raw-residual region (big = glossy surface)
     x0: float = 0.0   # mapped into view-0 coords
     y0: float = 0.0
@@ -183,6 +187,8 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
             circularity=min(circ, 1.0),
             region=int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area,
             instability=(float(lost[ys, xs].mean()) / max(float(diff[ys, xs].mean()), 1.0)) if lost is not None else -1.0,
+            unlit_near=float(unlit[max(0, int(cy) - p["near_radius"]):int(cy) + p["near_radius"] + 1,
+                                   max(0, int(cx) - p["near_radius"]):int(cx) + p["near_radius"] + 1].max()),
         ))
     return blobs, thr
 
@@ -294,15 +300,19 @@ def analyze(views, p=PARAMS) -> Result:
     for t in tracks:
         # re-probe the track in every aligned view (detection threshold can miss weak repeats)
         seen = 0
+        in_view = 0  # views where the glint's position is inside the frame (edge glints aren't penalised)
         probes = []
         for i in aligned:
             Hinv = np.linalg.inv(Hs[i])
             x, y = _map(Hinv, t.x0, t.y0)
             val = _probe(tophats[i], x, y, p["probe_radius"])
             probes.append(val)
+            if val < 0 and p["persistence_in_frame"]:
+                continue
+            in_view += 1
             if val >= p["probe_thresh_frac"] * thresholds[i]:
                 seen += 1
-        persistence = seen / n_aligned
+        persistence = seen / max(1, in_view)
         pts = np.array([[b.x0, b.y0] for b in t.blobs])
         drift = float(np.linalg.norm(pts - pts.mean(0), axis=1).mean()) if len(pts) > 1 else 0.0
         gain = float(np.median([b.gain for b in t.blobs]))
@@ -312,6 +322,7 @@ def analyze(views, p=PARAMS) -> Result:
         region = float(np.median([b.region for b in t.blobs]))
         peak = float(np.median([b.peak for b in t.blobs]))
         isolation = region / max(area, 1.0)
+        unlit_near = float(np.median([b.unlit_near for b in t.blobs]))
         inst_vals = [b.instability for b in t.blobs if b.instability >= 0]
         instability = float(np.median(inst_vals)) if inst_vals else -1.0
         # a lens is small and round; big patches are glossy surfaces
@@ -335,7 +346,7 @@ def analyze(views, p=PARAMS) -> Result:
             "drift_px": round(drift / p["work_scale"], 2),
             "persistence": round(persistence, 2),
             "views_seen": seen,
-            "views_total": n_aligned,
+            "views_total": in_view,
             "area_px": round(area / (p["work_scale"] ** 2), 1),
             "circularity": round(circ, 2),
             "unlit_level": round(unlit_level, 1),
@@ -349,7 +360,7 @@ def analyze(views, p=PARAMS) -> Result:
         t.score = round(float(score), 3)
         t.reasons = [
             f"brightens by {gain:.0f}/255 with the torch on",
-            f"seen in {seen} of {n_aligned} views",
+            f"seen in {seen} of {in_view} views",
             drift_note,
             f"{'small and round' if shape > 0.7 else 'large or irregular'} ({area / p['work_scale'] ** 2:.0f} px)",
         ]
@@ -359,14 +370,14 @@ def analyze(views, p=PARAMS) -> Result:
             t.dropped = "part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         elif instability > p["max_instability"]:
             t.dropped = "changes brightness on its own (a screen or flickering light, not a reflection)"
-        elif dark_term < 1:
+        elif dark_term < 1 or unlit_near > p["max_unlit_near"]:
             t.dropped = "bright even without the torch (a light or LED, not a reflection)"
         elif persistence < p["min_persistence"]:
             t.dropped = "appears in too few views (glare from a shiny surface)"
         t.band = (
             "ordinary" if t.dropped else
             "look_closer" if t.score >= p["band_look"] and peak >= p["min_peak_look"]
-            and len(aligned) >= p["min_aligned_views"] and area <= p["max_area_look"] else
+            and len(aligned) >= p["min_aligned_views"] and (in_view >= p["min_aligned_views"] or not p["persistence_in_frame"]) and area <= p["max_area_look"] else
             "uncertain" if t.score >= p["band_uncertain"] else "ordinary"
         )
 

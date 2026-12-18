@@ -107,6 +107,10 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.cancelScan()
   }
 
+  fun finishScan() {
+    camera?.finishNow()
+  }
+
   fun destroy() {
     camera?.release()
     camera = null

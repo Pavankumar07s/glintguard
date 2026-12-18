@@ -67,12 +67,17 @@ object GlintPipeline {
     val nmsRadius: Double = 12.0,
     val maxAreaLook: Double = 75.0,
     val maxInstability: Double = 0.5,
+    /** Room scans turn far between views: count only views where the glint is inside the frame. */
+    val persistenceInFrame: Boolean = false,
+    val nearRadius: Int = 8,
+    val maxUnlitNear: Double = 150.0,
   )
 
   class Blob(
     val view: Int, val x: Double, val y: Double, val area: Int, val peak: Double, val gain: Double,
     val litPeak: Double, val unlitMean: Double, val circularity: Double, val region: Int,
     val instability: Double = -1.0, // -1 = unknown (no second torch-on frame)
+    val unlitNear: Double = 0.0,    // brightest torch-off pixel around the glint (light sources)
   ) { var x0 = 0.0; var y0 = 0.0 }
 
   class Track(val id: Int, var x0: Double, var y0: Double) {
@@ -226,7 +231,12 @@ object GlintPipeline {
       val rl = rlab[ci]
       val region = if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
       val instability = if (lit2Max != null) (lostSum / cnt) / max(gsum / cnt, 1.0) else -1.0
-      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability))
+      var near = 0
+      val r = p.nearRadius; val icx = cx.toInt(); val icy = cy.toInt()
+      for (yy in max(0, icy - r)..min(h - 1, icy + r)) for (xx in max(0, icx - r)..min(w - 1, icx + r)) {
+        near = max(near, unB[yy * w + xx].toInt() and 0xFF)
+      }
+      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability, near.toDouble()))
     }
     listOf(mask, rmask, rLabels, rStats, rCents, labels, stats, cents).forEach { it.release() }
     return blobs to thr
@@ -368,14 +378,17 @@ object GlintPipeline {
     val sq = s * s
     for (t in tracks) {
       var seen = 0
+      var inView = 0 // views where the glint's position is inside the frame (edge glints aren't penalised)
       val probes = ArrayList<Double>()
       for (i in aligned) {
         val (x, y) = mapPt(invs[i]!!, t.x0, t.y0)
         val v = probe(tophats[i], w, h, x, y, p.probeRadius)
         probes.add(v)
+        if (v < 0 && p.persistenceInFrame) continue
+        inView++
         if (v >= p.probeThreshFrac * thresholds[i]) seen++
       }
-      val persistence = seen.toDouble() / nAligned
+      val persistence = seen.toDouble() / max(1, inView)
       val mx = t.blobs.map { it.x0 }.average(); val my = t.blobs.map { it.y0 }.average()
       val drift = if (t.blobs.size > 1) t.blobs.map { hypot(it.x0 - mx, it.y0 - my) }.average() else 0.0
       val gain = median(t.blobs.map { it.gain })
@@ -386,6 +399,7 @@ object GlintPipeline {
       val peak = median(t.blobs.map { it.peak })
       val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
       val isolation = region / max(area, 1.0)
+      val unlitNear = median(t.blobs.map { it.unlitNear })
       val instVals = t.blobs.map { it.instability }.filter { it >= 0 }
       val instability = if (instVals.isEmpty()) -1.0 else median(instVals)
       val shape = 0.5 * circ + 0.5 * sizeTerm
@@ -398,7 +412,7 @@ object GlintPipeline {
         "driftPx" to round1(drift / s),
         "persistence" to round1(persistence * 100) / 100,
         "viewsSeen" to seen,
-        "viewsTotal" to nAligned,
+        "viewsTotal" to inView,
         "areaPx" to round1(area / sq),
         "circularity" to round1(circ * 100) / 100,
         "unlitLevel" to round1(unlitLevel),
@@ -410,7 +424,7 @@ object GlintPipeline {
       )
       t.reasons = listOf(
         "Brightens by ${gain.roundToInt()}/255 with the torch on",
-        "Seen in $seen of $nAligned views",
+        "Seen in $seen of $inView views",
         if (t.blobs.size == 1 && nAligned > 1) "Detected as a clear spot in one view only"
         else "Stayed within ${"%.1f".format(drift / s)} px on the object while you moved",
         if (shape > 0.7) "Small and round (${(area / sq).roundToInt()} px)" else "Large or irregular (${(area / sq).roundToInt()} px)",
@@ -419,13 +433,13 @@ object GlintPipeline {
         region > p.maxRegion -> "Part of a larger shiny area (glossy surface, not a pinpoint)"
         isolation > p.maxIsolation -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         instability > p.maxInstability -> "Changes brightness on its own (a screen or flickering light, not a reflection)"
-        darkTerm < 1 -> "Bright even without the torch (a light or LED, not a reflection)"
+        darkTerm < 1 || unlitNear > p.maxUnlitNear -> "Bright even without the torch (a light or LED, not a reflection)"
         persistence < p.minPersistence -> "Appeared in too few views (glare from a shiny surface)"
         else -> null
       }
       t.band = when {
         t.dropped != null -> "ordinary"
-        t.score >= p.bandLook && peak >= p.minPeakLook && aligned.size >= p.minAlignedViews &&
+        t.score >= p.bandLook && peak >= p.minPeakLook && aligned.size >= p.minAlignedViews && (inView >= p.minAlignedViews || !p.persistenceInFrame) &&
           area <= p.maxAreaLook -> "look_closer"
         t.score >= p.bandUncertain -> "uncertain"
         else -> "ordinary"

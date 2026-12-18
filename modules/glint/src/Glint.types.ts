@@ -75,14 +75,13 @@ export type ProgressEvent = {
   hint?: string;
   warning?: string;
   roomLook?: number;
-  roomUncertain?: number;
 };
-export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number };
+export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number };
 export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
 export type ScanCompleteEvent = {
   scanId: string;
   views: number;
-  reason: 'done' | 'timeout';
+  reason: 'done' | 'timeout' | 'user';
   exportedTo?: string | null;
   torchLag: number;
   exposureNs: number;
@@ -115,9 +114,10 @@ export type RoomResult = {
   views: number;
   windows: number;
   coveredDeg: number;
-  coverage: boolean[]; // 36 bins of 10 degrees (absolute)
+  coverage: boolean[]; // 36 bins of 10 degrees, relative to the start direction
   startBearing: number;
-  error?: string;
+  absoluteBearing?: boolean; // bearings tied to north (Find it can point back)
+  error?: string | null;
 };
 
 type Ev<T> = (event: { nativeEvent: T }) => void;
@@ -141,6 +141,8 @@ export type GlintCameraViewProps = {
 export type GlintCameraViewRef = {
   startScan: (options: ScanOptions) => Promise<void>;
   cancelScan: () => Promise<void>;
+  /** end now and return what was captured (room scan: build the map so far) */
+  finishScan: () => Promise<void>;
 };
 
 export type SpotBand = 'look_closer' | 'uncertain' | 'ordinary';

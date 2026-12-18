@@ -35,6 +35,7 @@ export default function RoomScan() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (phase === 'metering' || phase === 'sweep') { cam.current?.cancelScan(); return true; }
+      if (phase === 'analysing') return true; // the map is being built; leaving would lose it
       return false;
     });
     return () => sub.remove();
@@ -51,7 +52,7 @@ export default function RoomScan() {
     setHint(null);
     try {
       await cam.current?.startScan({
-        room: true, stepDeg: 6, stableRadPerSec: 0.35, maxSeconds: 180,
+        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180,
         sensitivity: settings.get().sensitivity, export: false,
       });
     } catch {
@@ -63,10 +64,11 @@ export default function RoomScan() {
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <TopBar
         left={
-          sweeping ? <IconButton icon="close" label="Stop room scan" onPress={() => cam.current?.cancelScan()} />
+          sweeping ? <IconButton icon="close" label="Cancel room scan" onPress={() => cam.current?.cancelScan()} />
+            : phase === 'analysing' ? null
             : <IconButton icon="help" label="How room scan works" onPress={() => router.push('/intro')} />
         }
-        right={sweeping ? <Tag text="TORCH PULSING" style={{ marginRight: 12 }} /> : <IconButton icon="settings" label="Settings" onPress={() => router.push('/settings')} />}
+        right={sweeping ? <Tag text="TORCH PULSING" style={{ marginRight: 12 }} /> : phase === 'analysing' ? null : <IconButton icon="settings" label="Settings" onPress={() => router.push('/settings')} />}
       />
       <CameraStage grid={st.grid}>
         <GlintCameraView
@@ -88,7 +90,7 @@ export default function RoomScan() {
             if (p.steady !== undefined) setSlow(!p.steady);
             if (p.steady === false) feedback.say('Slower.');
             if (p.roomLook !== undefined) {
-              setFound({ look: p.roomLook, unsure: p.roomUncertain ?? 0 });
+              setFound({ look: p.roomLook, unsure: 0 });
               if (p.roomLook > lastLook.current) { lastLook.current = p.roomLook; feedback.alert(); }
             }
           }}
@@ -96,19 +98,16 @@ export default function RoomScan() {
             const v = e.nativeEvent;
             const rel = v.relBearing ?? 0;
             setHeading(rel);
-            setBins((b) => {
-              const n = b.slice();
-              n[Math.floor((((rel % 360) + 360) % 360) / 10) % 36] = true;
-              return n;
-            });
+            // same 10° grid native uses for auto-finish and the map
+            if (v.bin !== undefined && v.bin >= 0) setBins((b) => { const n = b.slice(); n[v.bin!] = true; return n; });
             setSlow(false);
             feedback.tick();
           }}
           onScanComplete={(e) => {
             const r = e.nativeEvent;
-            if (!r.roomResult || r.views < 3) {
+            if (!r.roomResult || !Array.isArray(r.roomResult.spots) || r.roomResult.error || r.views < 3) {
               setPhase('frame');
-              setHint('Not enough of the room was captured. Turn slowly and pause briefly every step.');
+              setHint(r.roomResult?.error ? `Couldn’t build the room map: ${r.roomResult.error}.` : 'Not enough of the room was captured. Turn slowly and pause briefly every step.');
               return;
             }
             store.setRoom(r.roomResult);
@@ -138,7 +137,7 @@ export default function RoomScan() {
               <Txt v="bodyStrong">{phase === 'metering' ? 'Hold still' : slow ? 'Slow down' : 'Turn slowly'}</Txt>
               <Txt v="mono" style={{ marginTop: 4 }}>{covered}° OF 360°</Txt>
               <Txt v="caption" style={{ marginTop: 2, color: found.look ? C.focus : C.muted }}>
-                {found.look ? `${found.look} spot${found.look > 1 ? 's' : ''} to check so far` : found.unsure ? `${found.unsure} uncertain so far` : 'Nothing flagged so far'}
+                {found.look ? `${found.look} spot${found.look > 1 ? 's' : ''} to check so far` : 'Nothing flagged so far'}
               </Txt>
             </View>
           </View>
@@ -160,7 +159,7 @@ export default function RoomScan() {
             mode={sweeping ? 'stop' : 'start'}
             label={sweeping ? 'Finish room scan' : 'Start room scan'}
             disabled={!ready && !sweeping}
-            onPress={sweeping ? () => cam.current?.cancelScan() : start}
+            onPress={phase === 'sweep' ? () => cam.current?.finishScan() : phase === 'metering' ? () => cam.current?.cancelScan() : start}
           />
         )}
         <View style={styles.side} />

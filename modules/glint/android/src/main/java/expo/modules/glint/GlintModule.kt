@@ -65,7 +65,7 @@ class GlintModule : Module() {
         }
       }
       o.start()
-      o.available
+      mapOf("available" to o.available, "absolute" to o.absolute)
     }
     Function("stopOrientation") { orient?.stop(); Unit }
 
@@ -167,6 +167,7 @@ class GlintModule : Module() {
         view.startScan(options.toOptions())
       }
       AsyncFunction("cancelScan") { view: GlintView -> view.cancelScan() }
+      AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
 
       OnViewDestroys { view: GlintView -> view.destroy() }
     }
