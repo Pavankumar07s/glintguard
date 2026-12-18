@@ -140,3 +140,28 @@ glintguard/
 - Models: LFM2.5 350M int8 (Fast, 403,734,528 B) and LFM2.5 1.2B Instruct int4 `_v0200` (Detailed, 737,427,456 B), downloaded once on the phone from Hugging Face, sha256-checked. CPU default, GPU experimental, no NPU claim.
 - Note: the release build already has the INTERNET permission (Wi-Fi check, now also the model download), so the "no INTERNET permission" line in §3 no longer holds. Scans still never leave the phone.
 - Performance numbers: TBD after device test.
+
+### 2026-12-18 (evening) — status before the walk
+Done today, all on the A52s:
+- Room scan: review fixes plus Find it.
+  - Find it uses the gyro heading, a ring on the live preview, and a visual lock: it matches the saved crop and turns into a blue "LOCKED ON" ring.
+- Live infrared detection on the Infrared screen: rings with hold/fade, hysteresis, smoothing and stable numbers.
+- On-device AI explanations (LiteRT-LM 0.21 + LFM2.5-350M on CPU):
+  - Validator covers grounding, overclaims and example leaks, with template fallback; 44 tests.
+  - The A52s GPU outputs only `<|pad|>` tokens, so the engine falls back to CPU automatically.
+  - Warm timing: ~0.5 s load, ~4 s first token, 15–17 tok/s, 7–11 s per explanation. Report summaries pass; spot and room texts often fall back to the template.
+- Dev pages (probe / sync / parity) moved to the dark kit.
+- Original split-circle design kept (the redesign was rejected).
+  - Icon follows the Logo.dc.html spec.
+  - Splash slide animation, intro storyboard motion and welcome orbit implemented.
+- Research: docs/INNOVATION.md (ranked new ideas; Dark Trigger is next).
+
+Pending, in order:
+1. Phone test with the tuning logs. `adb logcat | grep -E "GLINT_LOCK|GLINT_FIND|GLINT_IR|GlintAI"` while the user does:
+   - Room scan → Find it, watching for the blue LOCKED ON ring.
+   - Infrared with a TV remote, rings should not blink.
+   Then tune LOCK_SCORE / LOCK_MARGIN and the IR thresholds.
+2. Optional: a "Show intro again" setting.
+3. Object-scan the backpack with "Save scans on this phone" on, label it, then tune the false alarms on embossed leather.
+4. Dark Trigger (lights off → IR on + click, torch → IR off) for Round 2 if time allows.
+5. Round 2 submission (Dec 20): demo video, README, deck update, push the repo. Pushing needs the user's own `gh auth login`: gh is logged in as a different account.
