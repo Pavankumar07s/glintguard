@@ -58,7 +58,7 @@ export default function Report() {
         </Txt>
         <View style={{ height: 24 }} />
 
-        <SectionHead title="To check" count={toCheck.length + netReview.length + roomLook.length} />
+        <SectionHead title="To check" count={toCheck.length + netReview.length + (roomLook.length ? 1 : 0)} />
         <Divider />
         {roomLook.length ? (
           <View>
