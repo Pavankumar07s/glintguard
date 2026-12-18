@@ -65,12 +65,17 @@ export default function Find() {
   const frame = useRef({ w: 960, h: 1280 });
   const sepRef = useRef(180);
   const wasLocked = useRef(false);
+  const lastLog = useRef(0);
   const onProgress = useCallback((e: { nativeEvent: ProgressEvent }) => {
     const p = e.nativeEvent;
     if (p.lock === undefined) return;
     if (p.frameW && p.frameH) frame.current = { w: p.frameW, h: p.frameH };
     const l = p.lock;
     const now = Date.now();
+    if (l && now - lastLog.current > 1000) { // ~1/s: match quality for tuning
+      lastLog.current = now;
+      console.log(`GLINT_LOCK ${JSON.stringify({ s: +l.score.toFixed(2), m: +l.margin.toFixed(2), sc: l.scale, sep: Math.round(sepRef.current), ms: p.lockMs })}`);
+    }
     if (l && l.score >= LOCK_SCORE && l.margin >= LOCK_MARGIN && sepRef.current < LOCK_GATE_DEG) {
       // glide towards the new match so the ring doesn't jump
       setLock((prev) => (prev && now - prev.at < LOCK_HOLD_MS
@@ -112,6 +117,7 @@ export default function Find() {
   const locked = !!lockPt;
   if (locked !== wasLocked.current) {
     wasLocked.current = locked;
+    console.log(`GLINT_FIND ${JSON.stringify({ spot: roomSpot, locked, sep: Math.round(sep), lock })}`);
     if (locked) feedback.say('Locked on. Centre the blue ring.');
   }
   const onTarget = locked

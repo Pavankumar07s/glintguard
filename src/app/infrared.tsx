@@ -39,6 +39,7 @@ export default function Infrared() {
     setDark((d) => (p.irMean === undefined ? d : d ? p.irMean < 110 : p.irMean < 90));
     const fresh = p.ir.filter((m) => !seen.current.has(m.id));
     fresh.forEach((m) => seen.current.add(m.id));
+    if (fresh.length) console.log(`GLINT_IR ${JSON.stringify({ mean: Math.round(p.irMean ?? -1), marks: p.ir.map((m) => ({ n: m.n, s: m.strength, t: m.tint, miss: m.misses })) })}`);
     const now = Date.now();
     if (fresh.length && now - lastCue.current > 4000) {
       lastCue.current = now;
