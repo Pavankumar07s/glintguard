@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { Animated, Dimensions, Image, PermissionsAndroid, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Image, PermissionsAndroid, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { settings } from '@/lib/settings';
@@ -22,10 +22,19 @@ export default function Welcome() {
   const insets = useSafeAreaInsets();
   const s = Dimensions.get('window').width / DESIGN_W;
   const appear = useRef(ORBIT.map(() => new Animated.Value(0))).current;
+  // storyboard: "The objects orbit slowly" — one turn a minute around the group's centre, each object upright
+  const orbit = useRef(new Animated.Value(0)).current;
+  const cx = ORBIT.reduce((a, [, l, , d]) => a + l + d / 2, 0) / ORBIT.length;
+  const cy = ORBIT.reduce((a, [, , t, d]) => a + t + d / 2, 0) / ORBIT.length;
 
   useEffect(() => {
     Animated.stagger(90, appear.map((v) => Animated.timing(v, { toValue: 1, duration: 420, useNativeDriver: true }))).start();
+    const loop = Animated.loop(Animated.timing(orbit, { toValue: 1, duration: 60000, easing: Easing.linear, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
   }, []);
+  const spin = orbit.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const unspin = orbit.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-360deg'] });
 
   const finish = () => {
     settings.set({ onboarded: true });
@@ -40,16 +49,20 @@ export default function Welcome() {
     <View style={styles.root}>
       <Image source={require('../../assets/images/welcome-bg.jpg')} style={StyleSheet.absoluteFill} resizeMode="cover" />
       <Text style={[T.bodyStrong, { fontSize: 15, position: 'absolute', top: insets.top + 32, alignSelf: 'center' }]}>GlintGuard</Text>
-      {ORBIT.map(([src, l, t, d], k) => (
-        <Animated.Image
-          key={k}
-          source={src}
-          style={{
-            position: 'absolute', left: l * s, top: t * s, width: d * s, height: d * s, borderRadius: (d * s) / 2,
-            opacity: appear[k], transform: [{ scale: appear[k].interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
-          }}
-        />
-      ))}
+      {/* a zero-size pivot at the group's centre: rotating it carries the objects around that point */}
+      <Animated.View style={{ position: 'absolute', left: cx * s, top: cy * s, width: 0, height: 0, transform: [{ rotate: spin }] }}>
+        {ORBIT.map(([src, l, t, d], k) => (
+          <Animated.Image
+            key={k}
+            source={src}
+            style={{
+              position: 'absolute', left: (l - cx) * s, top: (t - cy) * s, width: d * s, height: d * s, borderRadius: (d * s) / 2,
+              opacity: appear[k],
+              transform: [{ rotate: unspin }, { scale: appear[k].interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
+            }}
+          />
+        ))}
+      </Animated.View>
       <View style={[styles.bottom, { bottom: insets.bottom + 24 }]}>
         <Text style={[T.caption, { textAlign: 'center', marginBottom: 32 }]}>
           Used only while you scan. Nothing leaves this phone unless you export a report.
