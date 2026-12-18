@@ -129,6 +129,8 @@ const OVERCLAIM: RegExp[] = [
   /\b(?:surely|obviously|undoubtedly|clearly (?:a|an|the))\b/i, /\bwithout (?:a )?doubt\b/i,
   /\bthere(?:'s| is| are) (?:a |an )?(?:hidden |spy |secret |small |tiny )?(?:camera|lens)(?![-\w])/i,
   /\b(?:this|it|that)(?:'s| is| was) (?:\w+ ){0,2}(?:a|an|the) (?:hidden |spy |secret )?(?:camera|lens)(?![-\w])/i,
+  // device test: "This spot is a small, sharp lens" (subject noun and adjectives in between)
+  /\b(?:this|that|the) (?:spot|point|glint|reflection|dot|light)(?:'s| is| was) (?:\w+ ){0,2}(?:a|an|the) (?:[\w-]+,? ){0,3}(?:camera|lens)(?![-\w])/i,
   /\b(?:watching|recording|filming|spying on) you\b/i, /\bsomeone is (?:watching|recording|filming)\b/i,
   /\b(?:cameras?|lens(?:es)?) (?:was|were|is|are|has been|have been) (?:found|detected|spotted|present)\b/i,
   /\b(?:found|detected|spotted) (?:a |an |the )?(?:hidden |spy |secret )?(?:cameras?|lens(?:es)?)(?![-\w])/i,
@@ -934,7 +936,8 @@ export function validate(raw: string, f: Facts): Verdict {
   }
   const out = kept.join(' ');
   const n = words(out);
-  if (n < f.min - 15 || n > f.max + 15) return { ok: false, reason: `length:${n}` };
+  // short is fine for a phone screen (device test: good 39-word answers were thrown away); runaway text is not
+  if (n < Math.min(f.min - 15, 25) || n > f.max + 15) return { ok: false, reason: `length:${n}` };
   return { ok: true, text: prot.restore(out), repairs };
 }
 

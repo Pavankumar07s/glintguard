@@ -499,6 +499,13 @@ object GlintPipeline {
 
   private fun dataUri(jpeg: ByteArray) = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
 
+  /** Where the point (cx, cy) lands inside the crop that [crop] makes (crops clamp at the frame edges). */
+  fun cropOffset(w: Int, h: Int, cx: Int, cy: Int, half: Int): Pair<Int, Int> {
+    var x0 = (cx - half).coerceIn(0, max(0, w - 2 * half)); var y0 = (cy - half).coerceIn(0, max(0, h - 2 * half))
+    x0 = x0 and 1.inv(); y0 = y0 and 1.inv()
+    return (cx - x0) to (cy - y0)
+  }
+
   fun crop(nv21: ByteArray, w: Int, h: Int, cx: Int, cy: Int, half: Int): String {
     var x0 = (cx - half).coerceIn(0, max(0, w - 2 * half)); var y0 = (cy - half).coerceIn(0, max(0, h - 2 * half))
     x0 = x0 and 1.inv(); y0 = y0 and 1.inv() // YuvImage needs even offsets

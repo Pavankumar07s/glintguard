@@ -18,17 +18,21 @@ import kotlin.math.sqrt
  * It only points; the user still looks. Positions are normalised to the UPRIGHT preview (0..1).
  */
 class IrDetector {
-  data class Mark(val id: Int, val x: Double, val y: Double, val r: Double, val strength: Int, val tint: String, val cluster: Int)
+  /** [n] is a stable display number; [misses] > 0 means it was not seen in the latest frames (fade it). */
+  data class Mark(val id: Int, val n: Int, val x: Double, val y: Double, val r: Double, val strength: Int, val tint: String,
+                  val cluster: Int, val misses: Int)
 
   private class Track(var id: Int, var x: Double, var y: Double, var r: Double, var strength: Int, var tint: String) {
     var hits = 1
     var misses = 0
     var age = 1
     var shown = false
+    var n = 0
   }
 
   private val tracks = ArrayList<Track>()
   private var nextId = 1
+  private var nextNumber = 1
   private var pool = IntArray(0)
   private var pw = 0
   private var ph = 0
@@ -66,7 +70,7 @@ class IrDetector {
     val cands = ArrayList<IntArray>() // bx, by, peak, area, ring
     for (by in RING_OUT until nh - RING_OUT) for (bx in RING_OUT until nw - RING_OUT) {
       val p = pool[by * nw + bx]
-      if (p < MIN_PEAK) continue
+      if (p < WEAK_PEAK) continue
       var isMax = true
       loop@ for (dy in -1..1) for (dx in -1..1) {
         if (dx == 0 && dy == 0) continue
@@ -75,18 +79,19 @@ class IrDetector {
       }
       if (!isMax) continue
       val ring = ringMedian(bx, by)
-      if (p - ring < MIN_CONTRAST) continue
+      if (p - ring < WEAK_CONTRAST) continue
       val half = (p + ring) / 2
       var area = 0
       for (dy in -2..2) for (dx in -2..2) if (pool[(by + dy) * nw + bx + dx] >= half) area++
       if (area > MAX_AREA) continue // bigger than a point source
-      cands.add(intArrayOf(bx, by, p, area, ring))
+      val strong = if (p >= MIN_PEAK && p - ring >= MIN_CONTRAST) 1 else 0
+      cands.add(intArrayOf(bx, by, p, area, ring, strong))
     }
     cands.sortByDescending { it[2] - it[4] }
     val top = cands.take(MAX_CANDIDATES)
 
     // 3) tint at each candidate from the chroma planes (sensor coordinates)
-    val dets = ArrayList<Triple<DoubleArray, Int, String>>() // [xn, yn, rn], strength, tint
+    val dets = ArrayList<Triple<DoubleArray, Int, String>>() // [xn, yn, rn, strong], strength, tint
     for (c in top) {
       val sx = c[0] * s + s / 2; val sy = c[1] * s + s / 2
       val tint = tintAt(image, sx, sy) ?: continue
@@ -95,7 +100,7 @@ class IrDetector {
       val xn = if (mirror) 1.0 - ux / uw else ux / uw
       val yn = uy / uh
       val rn = (sqrt(c[3].toDouble()) * s * 1.6 + 10) / uw
-      dets.add(Triple(doubleArrayOf(xn, yn, rn), c[2] - c[4], tint))
+      dets.add(Triple(doubleArrayOf(xn, yn, rn, c[5].toDouble()), c[2] - c[4], tint))
     }
 
     // 4) track across frames (the user pans, so match generously)
@@ -105,37 +110,41 @@ class IrDetector {
       var best = -1; var bd = MATCH_RADIUS
       for ((i, d) in dets.withIndex()) {
         if (used[i]) continue
+        if (d.first[3] < 0.5 && !t.shown) continue // weak glows only keep a confirmed ring alive (hysteresis)
         val dist = hypot(d.first[0] - t.x, d.first[1] - t.y)
         if (dist < bd) { bd = dist; best = i }
       }
       if (best >= 0) {
         used[best] = true
         val d = dets[best]
-        t.x = d.first[0]; t.y = d.first[1]; t.r = d.first[2]; t.strength = d.second; t.tint = d.third
+        // smooth the ring so it glides instead of jittering
+        t.x += SMOOTH * (d.first[0] - t.x); t.y += SMOOTH * (d.first[1] - t.y); t.r += SMOOTH * (d.first[2] - t.r)
+        t.strength = d.second; t.tint = d.third
         t.hits = min(t.hits + 1, 20); t.misses = 0
       } else {
         t.misses++
         t.hits = max(0, t.hits - 1)
       }
     }
-    tracks.removeAll { it.misses > MAX_MISSES }
-    for ((i, d) in dets.withIndex()) if (!used[i] && tracks.size < MAX_TRACKS) {
+    // a confirmed ring is held (fading) for about a second, so a missed frame never makes it blink
+    tracks.removeAll { it.misses > (if (it.shown) HOLD_MISSES else MAX_MISSES) }
+    for ((i, d) in dets.withIndex()) if (!used[i] && d.first[3] >= 0.5 && tracks.size < MAX_TRACKS) {
       tracks.add(Track(nextId++, d.first[0], d.first[1], d.first[2], d.second, d.third))
     }
 
     // 5) confirmed = seen in most recent frames; keep showing briefly through a missed frame
     val out = ArrayList<Mark>()
     for (t in tracks) {
-      if (!t.shown && t.hits >= CONFIRM_HITS) t.shown = true
-      if (t.shown && t.misses <= 2) out.add(Mark(t.id, t.x, t.y, t.r, t.strength, t.tint, 0))
+      if (!t.shown && t.hits >= CONFIRM_HITS) { t.shown = true; t.n = nextNumber++ }
+      if (t.shown) out.add(Mark(t.id, t.n, t.x, t.y, t.r, t.strength, t.tint, 0, t.misses))
     }
     // IR illuminators are often a ring of LEDs: count neighbours as a confidence cue
     return out.map { m ->
       m.copy(cluster = out.count { o -> o.id != m.id && hypot(o.x - m.x, o.y - m.y) < CLUSTER_RADIUS })
-    }.sortedByDescending { it.strength }.take(MAX_SHOWN)
+    }.sortedBy { it.n }.take(MAX_SHOWN)
   }
 
-  fun reset() { tracks.clear() }
+  fun reset() { tracks.clear(); nextNumber = 1 }
 
   private fun ringMedian(bx: Int, by: Int): Int {
     val vals = IntArray(RING_SAMPLES.size / 2)
@@ -192,6 +201,11 @@ class IrDetector {
     const val MAX_SHOWN = 6
     const val MATCH_RADIUS = 0.07
     const val MAX_MISSES = 4
+    /** ~1.2 s at ~10 analyses/s */
+    const val HOLD_MISSES = 12
+    const val WEAK_PEAK = 115
+    const val WEAK_CONTRAST = 45
+    const val SMOOTH = 0.45
     const val CONFIRM_HITS = 3
     const val CLUSTER_RADIUS = 0.06
     /** (dx, dy) cells on a ring 4 out: background level around a candidate. */

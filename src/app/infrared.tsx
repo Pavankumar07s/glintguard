@@ -78,10 +78,18 @@ export default function Infrared() {
           />
         ) : null}
         <View pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={(e) => setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-          {shown.map(({ m, x, y, r }, i) => (
-            <View key={m.id} style={{ position: 'absolute', left: x - r, top: y - r, width: r * 2, height: r * 2, borderRadius: r, borderWidth: 3, borderColor: C.danger }}>
+          {shown.map(({ m, x, y, r }) => (
+            <View
+              key={m.id}
+              style={{
+                position: 'absolute', left: x - r, top: y - r, width: r * 2, height: r * 2, borderRadius: r,
+                borderWidth: 3, borderColor: C.danger,
+                // held for ~1 s after the glow was last seen, fading out instead of blinking
+                opacity: m.misses <= 2 ? 1 : Math.max(0.3, 1 - (m.misses - 2) / 12),
+              }}
+            >
               <View style={[styles.badge, { left: r * 2 - 4, top: -10 }]}>
-                <Txt v="mono" style={{ color: C.ink, fontSize: 11 }}>{i + 1}</Txt>
+                <Txt v="mono" style={{ color: C.ink, fontSize: 11 }}>{m.n}</Txt>
               </View>
             </View>
           ))}

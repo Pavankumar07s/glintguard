@@ -67,7 +67,8 @@ export type ScanOptions = {
   sensitivity?: 'low' | 'standard' | 'high';
 };
 
-export type IrMark = { id: number; x: number; y: number; r: number; strength: number; tint: 'purple' | 'white'; cluster: number };
+/** [n] stays the same for a glow while it is tracked; [misses] > 0: not seen in the latest frames (fading). */
+export type IrMark = { id: number; n: number; x: number; y: number; r: number; strength: number; tint: 'purple' | 'white'; cluster: number; misses: number };
 
 export type CameraState = 'ready' | 'metering' | 'scanning' | 'cancelled' | 'analysing';
 export type StateEvent = { state: CameraState; message: string };
@@ -83,6 +84,9 @@ export type ProgressEvent = {
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
   ir?: IrMark[];
   irMean?: number;
+  /** Find it: where the saved spot crop matched in the preview (normalised, upright), or null */
+  lock?: { x: number; y: number; score: number; margin: number; scale: number } | null;
+  lockMs?: number;
   frameW?: number;
   frameH?: number;
 };
@@ -116,6 +120,9 @@ export type RoomSpot = {
   reasons: string[];
   cropLit: string | null;
   cropUnlit: string | null;
+  /** glint position inside cropLit (px) */
+  cropGx?: number;
+  cropGy?: number;
 };
 export type RoomResult = {
   spots: RoomSpot[];
@@ -146,6 +153,9 @@ export type GlintCameraViewProps = {
   zoom?: number;
   /** analyse the preview for infrared LEDs and send marks in onProgress (Infrared screen) */
   irDetect?: boolean;
+  /** Find it: room spot crop (data URI) to look for in the preview, and the glint inside it (px) */
+  findTarget?: string | null;
+  findTargetPos?: number[] | null;
   onState?: Ev<StateEvent>;
   onProgress?: Ev<ProgressEvent>;
   onViewCaptured?: Ev<ViewCapturedEvent>;

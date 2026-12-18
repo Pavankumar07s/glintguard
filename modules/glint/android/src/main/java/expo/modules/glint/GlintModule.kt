@@ -241,6 +241,8 @@ class GlintModule : Module() {
       Prop("previewTorch") { view: GlintView, value: Boolean -> view.setPreviewTorch(value) }
       Prop("zoom") { view: GlintView, value: Double -> view.setZoom(value) }
       Prop("irDetect") { view: GlintView, value: Boolean -> view.setIrDetect(value) }
+      Prop("findTarget") { view: GlintView, value: String? -> view.setFindTarget(value) }
+      Prop("findTargetPos") { view: GlintView, value: List<Double>? -> view.setFindTargetPos(value) }
 
       AsyncFunction("startScan") { view: GlintView, options: ScanOptionsRecord ->
         view.startScan(options.toOptions())

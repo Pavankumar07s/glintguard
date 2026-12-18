@@ -55,6 +55,8 @@ class RoomProcessor(
     var features: Map<String, Any>, var reasons: List<String>,
     var cropLit: String?, var cropUnlit: String?,
     var lastWindow: Int,
+    /** glint position inside cropLit (px), for Find it's visual lock */
+    var cropGx: Int = 120, var cropGy: Int = 120,
   ) {
     var windows = 1
     var lookWindows = 0
@@ -156,12 +158,18 @@ class RoomProcessor(
         near.score = t.score; near.features = t.features; near.reasons = t.reasons
         near.cropLit = GlintPipeline.crop(v.lit, v.width, v.height, x.toInt(), y.toInt(), 120)
         near.cropUnlit = GlintPipeline.crop(v.unlit, v.width, v.height, x.toInt(), y.toInt(), 120)
+        val (gx, gy) = GlintPipeline.cropOffset(v.width, v.height, x.toInt(), y.toInt(), 120)
+        near.cropGx = gx; near.cropGy = gy
         near.bearing = b; near.elevation = el
       }
     } else {
       spots.add(Spot(b, el, t.score, t.features, t.reasons,
         GlintPipeline.crop(v.lit, v.width, v.height, x.toInt(), y.toInt(), 120),
-        GlintPipeline.crop(v.unlit, v.width, v.height, x.toInt(), y.toInt(), 120), window).also { if (look) it.lookWindows = 1 })
+        GlintPipeline.crop(v.unlit, v.width, v.height, x.toInt(), y.toInt(), 120), window).also {
+        if (look) it.lookWindows = 1
+        val (gx, gy) = GlintPipeline.cropOffset(v.width, v.height, x.toInt(), y.toInt(), 120)
+        it.cropGx = gx; it.cropGy = gy
+      })
     }
   }
 
@@ -222,6 +230,7 @@ class RoomProcessor(
         "reasons" to s.reasons + listOfNotNull(if (s.windows > 1) "Found again in ${s.windows} overlapping parts of the sweep" else null),
         "cropLit" to s.cropLit,
         "cropUnlit" to s.cropUnlit,
+        "cropGx" to s.cropGx, "cropGy" to s.cropGy,
       )
     }
     return mapOf(

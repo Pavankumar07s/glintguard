@@ -638,3 +638,11 @@ test('grounding (device test 2026-12-18): guesses, light-source claims and unsee
   const phone = 'This spot on the desk lamp resembles a small lens, likely a flashlight or similar device. It brightens when the torch is on and reflects it in 4 out of 5 views, staying steady as you move. Its tiny, sharp, round shape (9 px) contrasts with its dark appearance, giving no light to reflect. No glowing light appears next to it, and it’s not part of a shiny edge. Unlike a screen, it doesn’t have similar glints, making it a quiet, consistent source of light.';
   assert.equal(X.validate(phone, lf).ok, false);
 });
+
+test('device test 2: "this spot is a small, sharp lens" is an overclaim; short grounded answers are kept', () => {
+  assert.equal(X.checkSentence('This spot is a small, sharp lens about 9 px in size.', lf), 'overclaim');
+  assert.equal(X.checkSentence('This spot behaves like a small lens.', lf), null);
+  const short = 'This point on the desk lamp got much brighter when the torch came on and reflected the torch in 4 of 5 views. It could be a lens or a glossy edge. Look at this spot closely from a few angles without touching it, and save the comparison.';
+  const v = X.validate(short, lf);
+  assert.ok(v.ok, v.reason);
+});

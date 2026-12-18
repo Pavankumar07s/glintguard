@@ -137,6 +137,9 @@ class GlintCamera(
   @Volatile private var irDetect = false
   private val ir = IrDetector()
   private var lastIrMs = 0L
+  /** Find it: the saved crop of a room spot, matched against the preview. */
+  @Volatile private var lock: TargetLock? = null
+  private var lastLockMs = 0L
   /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
   @Volatile private var previewZoom = 1f
   @Volatile var hasFlash = false; private set
@@ -282,6 +285,14 @@ class GlintCamera(
     handler.post { previewTorch = on; if (mode == "preview") startPreview() }
   }
 
+  fun setFindTarget(dataUri: String?, gx: Int, gy: Int) {
+    handler.post {
+      lock?.release()
+      lock = dataUri?.let { TargetLock(it, gx, gy) }?.takeIf { it.valid }
+      if (mode == "preview") startPreview()
+    }
+  }
+
   fun setIrDetect(on: Boolean) {
     handler.post {
       if (irDetect == on) return@post
@@ -354,7 +365,7 @@ class GlintCamera(
   private fun startPreview() {
     val s = session ?: return
     guard("startPreview") {
-      val b = baseRequest(withReader = irDetect) ?: return
+      val b = baseRequest(withReader = irDetect || lock != null) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
       b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
       b.set(CaptureRequest.FLASH_MODE,
@@ -577,6 +588,7 @@ class GlintCamera(
   private fun onImage(r: ImageReader) {
     val img = r.acquireLatestImage() ?: return
     try {
+      if (mode == "preview" && lock != null) { onLockFrame(img); return }
       if (mode == "preview" && irDetect) { onIrFrame(img); return }
       if (mode != "scanning") return
       val ts = img.timestamp
@@ -593,6 +605,23 @@ class GlintCamera(
     }
   }
 
+  /** Find it: ~5 matches a second; reports where the saved spot is in the preview, or a low score. */
+  private fun onLockFrame(img: Image) {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (now - lastLockMs < 180) return
+    lastLockMs = now
+    val l = lock ?: return
+    val w = img.width; val h = img.height
+    YuvUtil.copyY(img, scratch)
+    val hit = runCatching { l.process(scratch, w, h, sensorOrientation) }.getOrNull()
+    listener.camProgress(mapOf(
+      "lock" to hit?.let { mapOf("x" to it.x, "y" to it.y, "score" to it.score, "margin" to it.margin, "scale" to it.scale) },
+      "lockMs" to (android.os.SystemClock.elapsedRealtime() - now),
+      "frameW" to (if (sensorOrientation % 180 != 0) h else w),
+      "frameH" to (if (sensorOrientation % 180 != 0) w else h),
+    ))
+  }
+
   /** ~10 analyses a second are plenty for a person panning; the rest of the frames are skipped. */
   private fun onIrFrame(img: Image) {
     val now = android.os.SystemClock.elapsedRealtime()
@@ -602,8 +631,8 @@ class GlintCamera(
     YuvUtil.copyY(img, scratch)
     val marks = ir.process(scratch, w, h, img, sensorOrientation, mirror = facing == "front")
     listener.camProgress(mapOf(
-      "ir" to marks.map { mapOf("id" to it.id, "x" to it.x, "y" to it.y, "r" to it.r,
-        "strength" to it.strength, "tint" to it.tint, "cluster" to it.cluster) },
+      "ir" to marks.map { mapOf("id" to it.id, "n" to it.n, "x" to it.x, "y" to it.y, "r" to it.r,
+        "strength" to it.strength, "tint" to it.tint, "cluster" to it.cluster, "misses" to it.misses) },
       "irMean" to ir.sceneMean,
       "frameW" to (if (sensorOrientation % 180 != 0) h else w),
       "frameH" to (if (sensorOrientation % 180 != 0) w else h),

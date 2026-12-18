@@ -4,7 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import Glint, { GlintCameraView } from '@glint';
+import Glint, { GlintCameraView, type ProgressEvent } from '@glint';
 import { feedback } from '@/lib/feedback';
 import { useStore } from '@/lib/store';
 import { CameraStage } from '@/ui/CameraStage';
@@ -18,6 +18,12 @@ const diff = (a: number, b: number) => {
   return d;
 };
 const ON_TARGET = 5; // degrees
+/** visual lock: match quality, and how much better than the next-best place it must be */
+const LOCK_SCORE = 0.55;
+const LOCK_MARGIN = 0.05;
+/** only trust a match when the camera already points roughly at the spot */
+const LOCK_GATE_DEG = 25;
+const LOCK_HOLD_MS = 800;
 
 /**
  * Where a world direction lands on the live preview: rotate it into the phone's frame with the
@@ -54,6 +60,26 @@ export default function Find() {
   const [stale, setStale] = useState(false);
   const [stage, setStage] = useState({ w: 0, h: 0 });
   const wasOn = useRef(false);
+  // visual lock from the camera: where the saved crop of the spot matches the live preview
+  const [lock, setLock] = useState<{ x: number; y: number; at: number } | null>(null);
+  const frame = useRef({ w: 960, h: 1280 });
+  const sepRef = useRef(180);
+  const wasLocked = useRef(false);
+  const onProgress = useCallback((e: { nativeEvent: ProgressEvent }) => {
+    const p = e.nativeEvent;
+    if (p.lock === undefined) return;
+    if (p.frameW && p.frameH) frame.current = { w: p.frameW, h: p.frameH };
+    const l = p.lock;
+    const now = Date.now();
+    if (l && l.score >= LOCK_SCORE && l.margin >= LOCK_MARGIN && sepRef.current < LOCK_GATE_DEG) {
+      // glide towards the new match so the ring doesn't jump
+      setLock((prev) => (prev && now - prev.at < LOCK_HOLD_MS
+        ? { x: prev.x + 0.5 * (l.x - prev.x), y: prev.y + 0.5 * (l.y - prev.y), at: now }
+        : { x: l.x, y: l.y, at: now }));
+    } else {
+      setLock((prev) => (prev && now - prev.at > LOCK_HOLD_MS ? null : prev));
+    }
+  }, []);
 
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   useEffect(() => {
@@ -76,7 +102,21 @@ export default function Find() {
         Math.cos(spot.elevation * rad) * Math.cos(o.elevation * rad) * Math.cos(db * rad)))) / rad
     : 180;
   const dbS = db * Math.cos(((spot.elevation + (o?.elevation ?? 0)) / 2) * rad);
-  const onTarget = !!o && sep < ON_TARGET;
+  sepRef.current = sep;
+  // locked: the ring sits where the spot's picture was found, so "on target" means that ring is centred
+  const lockPt = lock && stage.w ? (() => {
+    const { w: fw, h: fh } = frame.current;
+    const k = Math.max(stage.w / fw, stage.h / fh);
+    return { x: stage.w / 2 + (lock.x - 0.5) * fw * k, y: stage.h / 2 + (lock.y - 0.5) * fh * k };
+  })() : null;
+  const locked = !!lockPt;
+  if (locked !== wasLocked.current) {
+    wasLocked.current = locked;
+    if (locked) feedback.say('Locked on. Centre the blue ring.');
+  }
+  const onTarget = locked
+    ? Math.hypot(lockPt!.x - stage.w / 2, lockPt!.y - stage.h / 2) < Math.min(stage.w, stage.h) * 0.1
+    : !!o && sep < ON_TARGET;
   if (onTarget !== wasOn.current) {
     wasOn.current = onTarget;
     if (onTarget) { feedback.alert(); feedback.say('You are facing it. Look closely at the centre.'); }
@@ -84,7 +124,7 @@ export default function Find() {
   const turn = Math.abs(dbS) < ON_TARGET / 2 ? '' : `Turn ${Math.round(Math.abs(db))}° ${db > 0 ? 'right' : 'left'}`;
   const tilt = Math.abs(de) < ON_TARGET ? '' : `tilt ${de > 0 ? 'up' : 'down'} ${Math.round(Math.abs(de))}°`;
   const angle = (Math.atan2(-de, dbS) * 180) / Math.PI; // screen angle for the arrow (0 = right)
-  const mark = o && room ? project(o.matrix, spot.bearing, spot.elevation, room, stage) : null;
+  const mark = lockPt ?? (o && room ? project(o.matrix, spot.bearing, spot.elevation, room, stage) : null);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -94,7 +134,15 @@ export default function Find() {
         right={<Tag text={spot.band === 'look_closer' ? 'LOOK CLOSER' : 'UNCERTAIN'} style={{ marginRight: 12 }} />}
       />
       <CameraStage>
-        <GlintCameraView style={StyleSheet.absoluteFill} active={focused} facing="back" previewTorch />
+        <GlintCameraView
+          style={StyleSheet.absoluteFill}
+          active={focused}
+          facing="back"
+          previewTorch
+          findTarget={spot.cropLit}
+          findTargetPos={spot.cropGx !== undefined && spot.cropGy !== undefined ? [spot.cropGx, spot.cropGy] : null}
+          onProgress={onProgress}
+        />
         <View
           pointerEvents="none"
           onLayout={(e) => setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
@@ -102,7 +150,9 @@ export default function Find() {
         >
           <View style={[styles.reticle, onTarget && { borderColor: C.focus, borderWidth: 3 }]} />
           {mark ? (
-            <View style={[styles.mark, { left: mark.x - 30, top: mark.y - 30 }, onTarget && { borderColor: C.focus }]} />
+            <View style={[styles.mark, { left: mark.x - 30, top: mark.y - 30 }, (locked || onTarget) && { borderColor: C.focus }]}>
+              {locked ? <View style={styles.lockTag}><Txt v="label" style={{ color: C.onLight, fontSize: 10 }}>LOCKED ON</Txt></View> : null}
+            </View>
           ) : null}
           {!onTarget && o && !mark ? (
             <View style={{ position: 'absolute', transform: [{ rotate: `${angle}deg` }, { translateX: 92 }] }}>
@@ -123,13 +173,15 @@ export default function Find() {
         ) : onTarget ? (
           <>
             <Txt v="heading" style={{ textAlign: 'center' }}>You’re facing it</Txt>
-            <Txt v="caption" style={{ textAlign: 'center', marginTop: 6 }}>The spot is near the centre ring. Walk closer and scan that object.</Txt>
+            <Txt v="caption" style={{ textAlign: 'center', marginTop: 6 }}>
+              {locked ? 'The blue ring is on the spot the room scan saw. Walk closer and scan that object.' : 'The spot is near the centre ring. Walk closer and scan that object.'}
+            </Txt>
           </>
         ) : (
           <>
-            <Txt v="heading" style={{ textAlign: 'center' }}>{[turn, tilt].filter(Boolean).join(' · ')}</Txt>
+            <Txt v="heading" style={{ textAlign: 'center' }}>{locked ? 'Locked on' : [turn, tilt].filter(Boolean).join(' · ') || 'Almost there'}</Txt>
             <Txt v="caption" style={{ textAlign: 'center', marginTop: 6 }}>
-              {mark ? 'The ring marks the spot. Centre it, then scan that object up close.' : 'Stand where you did the room scan.'}
+              {locked ? 'Move the phone until the blue ring is in the centre.' : mark ? 'The ring marks the spot. Centre it, then scan that object up close.' : 'Stand where you did the room scan.'}
             </Txt>
           </>
         )}
@@ -144,6 +196,7 @@ export default function Find() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.base },
   mark: { position: 'absolute', width: 60, height: 60, borderRadius: 30, borderWidth: 3, borderColor: C.danger },
+  lockTag: { position: 'absolute', top: -22, left: -12, backgroundColor: C.focus, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1 },
   reticle: { width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderColor: 'rgba(243,243,240,0.85)' },
   rail: { flex: 1, justifyContent: 'center', paddingHorizontal: 20 },
 });
