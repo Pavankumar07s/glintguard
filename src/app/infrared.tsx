@@ -7,7 +7,7 @@ import { GlintCameraView } from '@glint';
 import { settings, useSettings } from '@/lib/settings';
 import { useCameraPermission } from '@/lib/useCameraPermission';
 import { CameraStage } from '@/ui/CameraStage';
-import { IconButton, Tabs, Tag, TopBar, Txt } from '@/ui/controls';
+import { IconButton, ModeTabs, Tabs, Tag, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
 /**
@@ -41,12 +41,7 @@ export default function Infrared() {
       </CameraStage>
       <View style={styles.rail}>
         <Txt v="bodyStrong" style={{ textAlign: 'center', paddingHorizontal: 20 }}>Turn the lights off. Look for a small purple glow.</Txt>
-        <Tabs
-          centered
-          value="infrared"
-          onChange={(k) => k !== 'infrared' && router.replace(k === 'object' ? '/scan' : '/wifi')}
-          items={[{ key: 'infrared', label: 'Infrared' }, { key: 'object', label: 'Object' }, { key: 'wifi', label: 'Wi-Fi' }]}
-        />
+        <ModeTabs value="infrared" />
       </View>
       <View style={[styles.controls, { marginBottom: insets.bottom + 16 }]}>
         <IconButton icon="room" label="Room report" filled onPress={() => router.push('/report')} />

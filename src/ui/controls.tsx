@@ -270,3 +270,20 @@ const styles = StyleSheet.create({
   row: { minHeight: 56, paddingVertical: 10, flexDirection: 'row', alignItems: 'center' },
   topbar: { height: 56, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center' },
 });
+
+const MODE_ROUTES = { infrared: '/infrared', object: '/scan', room: '/room', wifi: '/wifi' } as const;
+export type Mode = keyof typeof MODE_ROUTES;
+
+/** Infrared · Object · Room · Wi-Fi switcher shared by the camera screens. */
+export function ModeTabs({ value }: { value: Mode }) {
+  // late import keeps controls.tsx free of router side effects at module load
+  const { router } = require('expo-router') as typeof import('expo-router');
+  return (
+    <Tabs
+      centered
+      value={value}
+      onChange={(k) => k !== value && router.replace(MODE_ROUTES[k as Mode])}
+      items={[{ key: 'infrared', label: 'Infrared' }, { key: 'object', label: 'Object' }, { key: 'room', label: 'Room' }, { key: 'wifi', label: 'Wi-Fi' }]}
+    />
+  );
+}

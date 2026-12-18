@@ -11,6 +11,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   deleteAllData(): boolean;
   scanNetwork(): Promise<NetworkScanResult>;
   listSavedScans(): string[];
+  startOrientation(): boolean;
+  stopOrientation(): void;
   analyzeSavedScan(id: string, options: { sensitivity: 'low' | 'standard' | 'high' }): Promise<AnalysisResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;

@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Image, PanResponder, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +12,9 @@ import { C, T } from '@/ui/theme';
 /** 08 Evidence: the same spot with the torch on and off, side by side, and why it was flagged. */
 export default function SpotScreen() {
   const insets = useSafeAreaInsets();
-  const { current, selectedSpot } = useStore();
+  const { current, selectedSpot, room, roomSpot } = useStore();
+  const { source } = useLocalSearchParams<{ source?: string }>();
+  const fromRoom = source === 'room';
   const [view, setView] = useState('compare');
   const [split, setSplit] = useState(0.5);
   const [saved, setSaved] = useState<string | null>(null);
@@ -28,10 +30,14 @@ export default function SpotScreen() {
     }),
   ).current;
 
-  if (!current) return null;
-  const r = current.result;
+  // object scan spot, or a spot from the room map (same shape where it matters)
+  const r = fromRoom
+    ? (room ? { scanId: `room_${room.at}`, spots: room.spots.map((x) => ({ ...x, dropped: null as string | null })) } : null)
+    : current ? current.result : null;
+  if (!r) return null;
+  const title = fromRoom ? 'Room' : current?.name ?? '';
   const shown = r.spots.filter((s) => !s.dropped && s.band !== 'ordinary');
-  const spot = shown[Math.min(selectedSpot, shown.length - 1)];
+  const spot = shown[Math.min(fromRoom ? roomSpot : selectedSpot, shown.length - 1)];
   if (!spot || !spot.cropLit || !spot.cropUnlit) {
     return (
       <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -53,7 +59,7 @@ export default function SpotScreen() {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      <TopBar left={<IconButton icon="back" label="Back to result" onPress={() => router.back()} />} title={`Spot ${n} · ${current.name}`} />
+      <TopBar left={<IconButton icon="back" label="Back to result" onPress={() => router.back()} />} title={`Spot ${n} · ${title}`} />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
         <View
           style={styles.compare}

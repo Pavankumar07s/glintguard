@@ -18,11 +18,14 @@ class ScanOptionsRecord : Record {
   @Field val export: Boolean = true
   @Field val diagnostic: Boolean = false
   @Field val zoomRatio: Double = 1.0
+  @Field val room: Boolean = false
+  @Field val sensitivity: String = "standard"
 
   fun toOptions() = GlintCamera.ScanOptions(
     views = views, stepDeg = stepDeg, runLength = runLength, dropFirst = dropFirst,
     evBias = evBias, maxSeconds = maxSeconds, stableRadPerSec = stableRadPerSec,
     export = export, diagnostic = diagnostic, zoomRatio = zoomRatio.toFloat(),
+    room = room, sensitivity = sensitivity,
   )
 }
 
@@ -38,6 +41,8 @@ class AnalyzeOptionsRecord : Record {
 }
 
 class GlintModule : Module() {
+  private var orient: OrientationTracker? = null
+  private var lastOrientEvent = 0L
   private val prefs
     get() = context.getSharedPreferences("glintguard", android.content.Context.MODE_PRIVATE)
 
@@ -47,7 +52,22 @@ class GlintModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("Glint")
 
-    Events("onNetProgress")
+    Events("onNetProgress", "onOrientation")
+
+    // Live camera direction for the "find it" screen (absolute bearing, so it matches room scans).
+    Function("startOrientation") {
+      val o = orient ?: OrientationTracker(context).also { orient = it }
+      o.listener = { b, el ->
+        val now = System.currentTimeMillis()
+        if (now - lastOrientEvent > 50) {
+          lastOrientEvent = now
+          this@GlintModule.sendEvent("onOrientation", mapOf("bearing" to b, "elevation" to el))
+        }
+      }
+      o.start()
+      o.available
+    }
+    Function("stopOrientation") { orient?.stop(); Unit }
 
     // Local-network camera check (ONVIF, SSDP, port sweep, RTSP/HTTP probes). Blocks ~15 s on a background queue.
     AsyncFunction("scanNetwork") {

@@ -58,14 +58,16 @@ class GlintCamera(
     val export: Boolean = true,
     val diagnostic: Boolean = false, // also return per-frame records
     val zoomRatio: Float = 1f,
+    val room: Boolean = false,       // room scan: turn in place, views stream into RoomProcessor
+    val sensitivity: String = "standard",
   ) {
     fun validated() = copy(
-      views = views.coerceIn(1, 12),
+      views = if (room) 1000 else views.coerceIn(1, 12),
       stepDeg = stepDeg.coerceIn(0.0, 30.0),
       runLength = runLength.coerceIn(2, 15),
       dropFirst = dropFirst.coerceIn(0, runLength.coerceIn(2, 15) - 1),
       evBias = evBias.coerceIn(-4.0, 2.0),
-      maxSeconds = maxSeconds.coerceIn(2.0, 120.0),
+      maxSeconds = maxSeconds.coerceIn(2.0, 240.0),
       stableRadPerSec = stableRadPerSec.coerceIn(0.01, 5.0),
       zoomRatio = zoomRatio.coerceIn(1f, 10f),
     )
@@ -77,6 +79,11 @@ class GlintCamera(
   private val handler = Handler(thread.looper)
   private val exportExecutor = Executors.newSingleThreadExecutor()
   private val motion = MotionTracker(context)
+  private val orientation = OrientationTracker(context)
+  private var room: RoomProcessor? = null
+  private var roomViews = 0
+  /** Focal length in px for the 1280-wide sensor stream (same for the upright frame). */
+  @Volatile private var focalPx = 1000.0
 
   private var chars: CameraCharacteristics? = null
   private var device: CameraDevice? = null
@@ -160,6 +167,11 @@ class GlintCamera(
         hasFlash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         perFrameControl = ch.get(CameraCharacteristics.SYNC_MAX_LATENCY) == CameraMetadata.SYNC_MAX_LATENCY_PER_FRAME_CONTROL
         frameSize = pickSize(ch)
+        run {
+          val fmm = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+          val phys = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+          if (fmm != null && phys != null && phys.width > 0) focalPx = (fmm / phys.width * frameSize.width).toDouble()
+        }
         texture.setDefaultBufferSize(frameSize.width, frameSize.height)
         previewSurface?.release()
         previewSurface = Surface(texture)
@@ -229,6 +241,8 @@ class GlintCamera(
 
   /** Single teardown path for close, disconnect, errors. Camera thread only. */
   private fun teardown(reason: String?) {
+    orientation.stop()
+    room = null
     gen++
     scanGen++ // stale metering/timeout timers become no-ops (don't clear the queue: a pending open() may be in it)
     motion.stop()
@@ -354,6 +368,8 @@ class GlintCamera(
       if (mode == "metering" || mode == "scanning") {
         scanGen++
         motion.stop()
+        orientation.stop()
+        room = null
         scan = null
         startPreview()
         listener.camState("cancelled", "Scan cancelled")
@@ -482,6 +498,18 @@ class GlintCamera(
     resetCycle()
     scanStartNs = System.nanoTime()
     motion.start(); motion.mark()
+    roomViews = 0
+    room = if (opts.room) {
+      orientation.start()
+      val params = when (opts.sensitivity) {
+        "low" -> GlintPipeline.Params(bandLook = 0.78, minPeakLook = 110.0)
+        "high" -> GlintPipeline.Params(bandLook = 0.62, minPeakLook = 70.0)
+        else -> GlintPipeline.Params()
+      }
+      RoomProcessor(focalPx * opts.zoomRatio, params) { look, unsure ->
+        listener.camProgress(mapOf("roomLook" to look, "roomUncertain" to unsure))
+      }
+    } else null
     mode = "scanning"
     guard("setRepeatingBurst") { s.setRepeatingBurst(burst, scanCallback, handler) }
     if (mode != "scanning") return
@@ -605,7 +633,8 @@ class GlintCamera(
     val haveBoth = bestLitScore >= 0 && bestUnlitScore >= 0
     val steady = cycleMaxSpeed < opts.stableRadPerSec
     val turned = motion.yawDegreesSinceMark()
-    val needView = s.views.isEmpty() || turned >= opts.stepDeg || !motion.available
+    val nViews = if (opts.room) roomViews else s.views.size
+    val needView = nViews == 0 || turned >= opts.stepDeg || !motion.available
 
     if (haveBoth && steady && needView) {
       val (litUp, uw, uh) = YuvUtil.rotateNv21(bestLit, w, h, sensorOrientation)
@@ -616,11 +645,25 @@ class GlintCamera(
         .put("lit", bestLitMeta)
         .put("unlit", bestUnlitMeta)
       val lit2Up = if (haveLitAlt) YuvUtil.rotateNv21(litAlt, w, h, sensorOrientation).first else null
-      val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
-      s.views.add(v)
-      motion.mark()
-      listener.camView(mapOf("index" to v.index, "count" to s.views.size, "target" to opts.views))
-      if (s.views.size >= opts.views) { finishScan("done"); return }
+      val rp = room
+      if (rp != null) {
+        // room scan: stream the view (with where the camera pointed) into the processor
+        val m = orientation.matrix?.copyOf()
+        rp.add(ViewPair(roomViews, uw, uh, litUp, unlitUp, vMeta, lit2Up), m)
+        roomViews++
+        motion.mark()
+        val bearing = m?.let { OrientationTracker.forward(it).first }
+        val rel = if (bearing != null && rp.startBearing != null) OrientationTracker.angleDiff(bearing, rp.startBearing!!) else 0.0
+        listener.camView(mapOf("index" to roomViews - 1, "count" to roomViews, "target" to 0,
+          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel))
+        if (rp.coveredBins() >= 36) { finishScan("done"); return }
+      } else {
+        val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
+        s.views.add(v)
+        motion.mark()
+        listener.camView(mapOf("index" to v.index, "count" to s.views.size, "target" to opts.views))
+        if (s.views.size >= opts.views) { finishScan("done"); return }
+      }
     } else {
       listener.camProgress(mapOf(
         "views" to s.views.size,
@@ -630,6 +673,7 @@ class GlintCamera(
         "steady" to steady,
         "hint" to when {
           !steady -> "Too fast. Pause for a moment."
+          opts.room -> "Keep turning slowly"
           s.views.isNotEmpty() && turned < opts.stepDeg -> "Keep stepping right, keep the object in the frame"
           else -> "Hold still"
         },
@@ -645,6 +689,21 @@ class GlintCamera(
     startPreview()
     val s = scan ?: return
     scan = null
+    val rp = room
+    room = null
+    if (rp != null) {
+      orientation.stop()
+      val base = mapOf<String, Any?>("scanId" to s.id, "views" to roomViews, "reason" to reason, "room" to true, "frames" to frameIdx)
+      listener.camState("analysing", "Finishing the room map…")
+      // windows still queued are analysed off the camera thread
+      runCatching {
+        exportExecutor.execute {
+          val result = runCatching { rp.finish() }.getOrElse { mapOf("error" to (it.message ?: "failed")) }
+          listener.camComplete(base + ("roomResult" to result))
+        }
+      }.onFailure { listener.camComplete(base) }
+      return
+    }
     s.info.put("endReason", reason)
     s.info.put("frames", frameIdx)
     if (s.views.isNotEmpty()) ScanStore.put(s)

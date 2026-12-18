@@ -442,9 +442,10 @@ object GlintPipeline {
     for (t in cands) {
       val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius }
       t.features = t.features + ("crowd" to crowd)
-      if (crowd > p.maxCrowd && t.band == "look_closer") {
-        t.band = "uncertain"
-        t.reasons = t.reasons + "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
+      if (crowd > p.maxCrowd && t.band != "ordinary") {
+        // keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+        t.band = "ordinary"
+        t.dropped = "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
       }
     }
     tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
@@ -484,7 +485,7 @@ object GlintPipeline {
 
   private fun dataUri(jpeg: ByteArray) = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
 
-  private fun crop(nv21: ByteArray, w: Int, h: Int, cx: Int, cy: Int, half: Int): String {
+  fun crop(nv21: ByteArray, w: Int, h: Int, cx: Int, cy: Int, half: Int): String {
     var x0 = (cx - half).coerceIn(0, max(0, w - 2 * half)); var y0 = (cy - half).coerceIn(0, max(0, h - 2 * half))
     x0 = x0 and 1.inv(); y0 = y0 and 1.inv() // YuvImage needs even offsets
     val r = Rect(x0, y0, min(w, x0 + 2 * half), min(h, y0 + 2 * half))

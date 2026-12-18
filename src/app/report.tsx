@@ -12,7 +12,8 @@ const NOT_CHECKED = 'Bathroom, wardrobe, air vent, ceiling corners';
 /** 11 Room report: what was checked this session, what needs a look, what is still unchecked. */
 export default function Report() {
   const insets = useSafeAreaInsets();
-  const { objects, network } = useStore();
+  const { objects, network, room } = useStore();
+  const roomLook = room ? room.spots.filter((s) => s.band === 'look_closer') : [];
   const devices = network && network.ok ? network.devices : [];
   const netReview = devices.filter((d) => d.category === 'review');
   const toCheck = objects.filter((o) => o.result.flaggedCount > 0);
@@ -30,6 +31,7 @@ export default function Report() {
       `GlintGuard room report — ${new Date().toLocaleString()}`,
       `${objects.length} object(s) checked on this phone.`,
       '',
+      room ? `Room scan: ${room.coveredDeg}° covered, ${roomLook.length} spot(s) to check${roomLook.map((s) => `\n- ${Math.round(s.relBearing)}° from start, ${Math.round(s.elevation)}° elevation: ${s.reasons[0] ?? ''}`).join('')}` : 'Room scan: not done.',
       devices.length ? `${devices.length} Wi-Fi device(s) checked on ${network && network.ok ? network.network.subnet : ''}.` : 'Wi-Fi not checked.',
       '',
       toCheck.length || netReview.length
@@ -56,8 +58,14 @@ export default function Report() {
         </Txt>
         <View style={{ height: 24 }} />
 
-        <SectionHead title="To check" count={toCheck.length + netReview.length} />
+        <SectionHead title="To check" count={toCheck.length + netReview.length + roomLook.length} />
         <Divider />
+        {roomLook.length ? (
+          <View>
+            <Row title="Room scan" subtitle={`${roomLook.length} spot${roomLook.length > 1 ? 's' : ''} to check · ${room?.coveredDeg}° covered`} subtitleTone="focus" onPress={() => router.push('/room-result')} trailing={<Icon name="open" color={C.muted} />} />
+            <Divider />
+          </View>
+        ) : null}
         {netReview.map((d) => (
           <View key={d.ip}>
             <Row title={d.name} subtitle={d.reasons[0] ?? 'Camera-like device on this Wi-Fi'} subtitleTone="focus" onPress={() => router.push('/wifi')} trailing={<Icon name="open" color={C.muted} />} />

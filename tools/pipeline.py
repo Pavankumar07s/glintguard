@@ -383,9 +383,10 @@ def analyze(views, p=PARAMS) -> Result:
     for t in cands:
         crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
         t.features["crowd"] = crowd
-        if crowd > p["max_crowd"] and t.band == "look_closer":
-            t.band = "uncertain"
-            t.reasons = t.reasons + [f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"]
+        if crowd > p["max_crowd"] and t.band != "ordinary":
+            # keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+            t.band = "ordinary"
+            t.dropped = f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
     tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
 
     return Result(

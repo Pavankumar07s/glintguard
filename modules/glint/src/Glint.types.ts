@@ -1,7 +1,10 @@
 import type { StyleProp, ViewStyle } from 'react-native';
 
 export type NetProgress = { step: 'discover' | 'sweep' | 'probe'; message: string; done?: number; total?: number };
-export type GlintModuleEvents = { onNetProgress: (p: NetProgress) => void };
+export type GlintModuleEvents = {
+  onNetProgress: (p: NetProgress) => void;
+  onOrientation: (o: { bearing: number; elevation: number }) => void;
+};
 export type NetDevice = {
   ip: string; name: string; category: 'review' | 'unknown' | 'ordinary'; score: number;
   reasons: string[]; ports: number[]; details: Record<string, string>; kind: string;
@@ -56,9 +59,12 @@ export type ScanOptions = {
   export?: boolean;
   diagnostic?: boolean;
   zoomRatio?: number;
+  /** room scan: turn in place, the whole room is mapped */
+  room?: boolean;
+  sensitivity?: 'low' | 'standard' | 'high';
 };
 
-export type CameraState = 'ready' | 'metering' | 'scanning' | 'cancelled';
+export type CameraState = 'ready' | 'metering' | 'scanning' | 'cancelled' | 'analysing';
 export type StateEvent = { state: CameraState; message: string };
 export type ProgressEvent = {
   views?: number;
@@ -68,8 +74,10 @@ export type ProgressEvent = {
   steady?: boolean;
   hint?: string;
   warning?: string;
+  roomLook?: number;
+  roomUncertain?: number;
 };
-export type ViewCapturedEvent = { index: number; count: number; target: number };
+export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number };
 export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
 export type ScanCompleteEvent = {
   scanId: string;
@@ -82,6 +90,34 @@ export type ScanCompleteEvent = {
   manualSensor: boolean;
   frames: number;
   diagnostics?: DiagnosticFrame[] | null;
+  room?: boolean;
+  roomResult?: RoomResult;
+};
+
+export type RoomSpot = {
+  id: number;
+  bearing: number; // absolute, degrees from north
+  relBearing: number; // relative to where the sweep started, -180..180 (right = positive)
+  elevation: number; // degrees above the horizon
+  score: number;
+  band: 'look_closer' | 'uncertain';
+  windows: number;
+  lookWindows: number;
+  features: Spot['features'];
+  reasons: string[];
+  cropLit: string | null;
+  cropUnlit: string | null;
+};
+export type RoomResult = {
+  spots: RoomSpot[];
+  flaggedCount: number;
+  uncertainCount: number;
+  views: number;
+  windows: number;
+  coveredDeg: number;
+  coverage: boolean[]; // 36 bins of 10 degrees (absolute)
+  startBearing: number;
+  error?: string;
 };
 
 type Ev<T> = (event: { nativeEvent: T }) => void;

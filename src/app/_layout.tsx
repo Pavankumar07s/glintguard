@@ -25,6 +25,9 @@ export default function RootLayout() {
         <Stack.Screen name="scan" />
         <Stack.Screen name="infrared" />
         <Stack.Screen name="wifi" />
+        <Stack.Screen name="room" />
+        <Stack.Screen name="room-result" options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="find" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="result" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="spot" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />

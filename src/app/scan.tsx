@@ -10,7 +10,7 @@ import { store } from '@/lib/store';
 import { useCameraPermission } from '@/lib/useCameraPermission';
 import { CameraStage } from '@/ui/CameraStage';
 import { ScanSettingsSheet } from '@/ui/ScanSettingsSheet';
-import { IconButton, PrimaryButton, ProgressDots, Shutter, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
+import { IconButton, ModeTabs, PrimaryButton, ProgressDots, Shutter, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
 type Phase = 'frame' | 'metering' | 'sweep' | 'analysing';
@@ -177,12 +177,7 @@ export default function ScanScreen() {
       <View style={styles.rail}>
         {phase === 'frame' ? (
           <>
-            <Tabs
-              centered
-              value="object"
-              onChange={(k) => k !== 'object' && router.replace(k === 'infrared' ? '/infrared' : '/wifi')}
-              items={[{ key: 'infrared', label: 'Infrared' }, { key: 'object', label: 'Object' }, { key: 'wifi', label: 'Wi-Fi' }]}
-            />
+            <ModeTabs value="object" />
             {hint ? <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 20 }}>{hint}</Txt> : null}
           </>
         ) : null}

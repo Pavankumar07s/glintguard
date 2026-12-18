@@ -7,7 +7,7 @@ import Glint, { NetDevice, NetProgress } from '@glint';
 import { feedback } from '@/lib/feedback';
 import { store, useStore } from '@/lib/store';
 import { Icon } from '@/ui/Icon';
-import { Divider, IconButton, SectionHead, Tabs, TextButton, TopBar, Txt } from '@/ui/controls';
+import { Divider, IconButton, ModeTabs, SectionHead, Tabs, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
 
 /** 10 Wi-Fi devices: who is on this network, and which ones behave like cameras. */
@@ -162,12 +162,7 @@ export default function Wifi() {
         </Txt>
       </ScrollView>
       <View style={{ paddingBottom: insets.bottom + 16 }}>
-        <Tabs
-          centered
-          value="wifi"
-          onChange={(k) => k !== 'wifi' && router.replace(k === 'object' ? '/scan' : '/infrared')}
-          items={[{ key: 'infrared', label: 'Infrared' }, { key: 'object', label: 'Object' }, { key: 'wifi', label: 'Wi-Fi' }]}
-        />
+        <ModeTabs value="wifi" />
       </View>
     </View>
   );
