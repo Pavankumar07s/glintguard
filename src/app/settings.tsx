@@ -19,6 +19,8 @@ export default function SettingsScreen() {
   const st = useSettings();
   const [asking, setAsking] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  const [replay, setReplay] = useState<string | null>(null);
+  const [replayIdx, setReplayIdx] = useState(0);
   const value = (v: string) => <Text style={[T.body, { color: C.muted, marginLeft: 16 }]}>{v}</Text>;
   const sens = { low: 'Low', standard: 'Standard', high: 'High' }[st.sensitivity];
 
@@ -54,6 +56,27 @@ export default function SettingsScreen() {
 
         <View style={{ height: 24 }} />
         <SectionHead title="Developer" />
+        <Divider />
+        <Row
+          title="Replay a saved scan"
+          subtitle={replay ?? 'Re-analyse a scan saved on this phone'}
+          onPress={async () => {
+            const ids = Glint.listSavedScans();
+            if (!ids.length) { setReplay('No saved scans on this phone'); return; }
+            const id = ids[replayIdx % ids.length];
+            setReplayIdx(replayIdx + 1);
+            setReplay(`Analysing ${id}…`);
+            try {
+              const result = await Glint.analyzeSavedScan(id, { sensitivity: st.sensitivity });
+              store.setCurrent({ scanId: result.scanId, name: `Replay ${id.slice(-6)}`, at: Date.now(), result });
+              setReplay(`${id} (tap again for the next one)`);
+              router.push('/result');
+            } catch (e) {
+              setReplay(`Failed: ${String(e).slice(0, 80)}`);
+            }
+          }}
+          trailing={<Icon name="rescan" color={C.muted} />}
+        />
         <Divider />
         {[['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (
           <View key={href}>

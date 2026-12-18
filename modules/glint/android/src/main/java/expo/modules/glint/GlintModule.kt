@@ -93,6 +93,18 @@ class GlintModule : Module() {
         .filter { it.isDirectory }.map { it.name }.sorted()
     }
 
+    // Dev/QA: names of exported scans on this phone (files/scans/<id>/meta.json).
+    Function("listSavedScans") {
+      (java.io.File(context.getExternalFilesDir(null), "scans").listFiles() ?: emptyArray())
+        .filter { java.io.File(it, "meta.json").exists() }.map { it.name }.sorted().reversed()
+    }
+
+    // Dev/QA: re-run the full analysis on an exported scan, as if it was just captured.
+    AsyncFunction("analyzeSavedScan") { id: String, options: AnalyzeOptionsRecord ->
+      val scan = ScanStore.load(java.io.File(java.io.File(context.getExternalFilesDir(null), "scans"), id))
+      GlintPipeline.toJs(scan, GlintPipeline.analyze(scan, options.toParams()))
+    }
+
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
 

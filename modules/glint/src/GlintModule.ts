@@ -10,6 +10,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   saveEvidence(name: string, dataUri: string): string;
   deleteAllData(): boolean;
   scanNetwork(): Promise<NetworkScanResult>;
+  listSavedScans(): string[];
+  analyzeSavedScan(id: string, options: { sensitivity: 'low' | 'standard' | 'high' }): Promise<AnalysisResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;
   listSynth(): string[];
