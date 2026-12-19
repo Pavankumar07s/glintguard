@@ -1,7 +1,7 @@
 # GlintGuard: on-device AI explanations
 
 Status 2026-12-18: in progress. Design: `docs/LLM_SPEC.md`, corrected by `docs/LLM_CRITIQUE.md` (where they differ, the critique wins).
-Performance numbers are **TBD after device test** (see the table at the end and `docs/TEST_PLAN.md`, T1–T16).
+Measured on the A52s (Fast model, CPU, warm): ~0.5 s load, ~4 s to the first word, 15–17 tok/s, 7–11 s per explanation. iQOO 16 numbers come at the Final (table at the end).
 
 ## In one paragraph
 
@@ -121,7 +121,7 @@ commit. The phone downloads them directly; GlintGuard does not redistribute the 
 - **CPU** with 4 threads is the default on every phone.
 - **GPU** is an experimental developer switch. Before using it the app runs a short smoke test and falls back to CPU on
   any failure. It is never used while the camera is open. Expect the display to freeze for about 2 s while the GPU
-  initialises. GPU results on the iQOO 16 are TBD after device test.
+  initialises. GPU results on the iQOO 16 will be measured at the Final. On the A52s (Adreno 642L) the GPU emits only `<|pad|>` tokens; the engine detects this, falls back to CPU and remembers it.
 - **NPU: not used and not promised.** The only NPU build in the model repo (`_Qualcomm_SM8850`) targets the
   Snapdragon 8 Elite Gen 5, not the Gen 6 in the iQOO 16.
 - Native libraries add about 23 MB uncompressed (about 10.5 MB in the APK). Hackathon builds are arm64-v8a only. On
@@ -186,18 +186,18 @@ keeps the template text; Settings shows a short message (for example "Not enough
 
 ## Measured performance
 
-TBD after device test (T2–T4, T9, T16). Fill in from the `GlintAI` logs; do not quote targets as results.
+A52s numbers from the `GlintAI` logs and the Settings self-test (2026-12-18). iQOO 16 columns are measured at the
+Final (Dec 26–27) on the loaned phone; nothing there is quoted before then.
 
 | Measure | A52s · Fast · CPU | iQOO 16 · Detailed · CPU | iQOO 16 · Detailed · GPU |
 |---|---|---|---|
-| Model load, first ever (builds cache) | TBD after device test | TBD after device test | TBD after device test |
-| Model load, cold / warm | TBD after device test | TBD after device test | TBD after device test |
-| First word (s) | TBD after device test | TBD after device test | TBD after device test |
-| Total time per explanation (s) | TBD after device test | TBD after device test | TBD after device test |
-| Decode speed (tok/s) | TBD after device test | TBD after device test | TBD after device test |
-| Validator pass rate (20 runs) | TBD after device test | TBD after device test | TBD after device test |
-| Extra memory with model loaded (PSS) | TBD after device test | TBD after device test | TBD after device test |
-| YNNPACK on vs off | TBD after device test | n/a | n/a |
+| Model load, warm | ~0.5 s | at the Final | at the Final |
+| First word | ~4 s | at the Final | at the Final |
+| Total time per explanation | 7–11 s | at the Final | at the Final |
+| Decode speed | 15–17 tok/s | at the Final | at the Final |
+| Validator | report summaries pass; spot and room texts often fall back to the template | at the Final | at the Final |
+| GPU | unusable (`<|pad|>` output), automatic CPU fallback | n/a | at the Final |
+| Extra memory with model loaded (PSS) | not measured yet | at the Final | at the Final |
 
 Targets (not results): A52s with Fast, load ≤ 8 s, first word ≤ 10 s, total ≤ 30 s, pass rate ≥ 70%, PSS increase
 ≤ 1.3 GB and back within 150 MB of baseline after idle unload.

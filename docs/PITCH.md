@@ -63,7 +63,7 @@ GPU path (smoke-tested, CPU fallback) that we will test on the iQOO 16; we do no
 needed, unloads when the camera opens or after 60 s idle, pauses on low battery or heat, and logs each step
 (load, generate, validate, fallback) under one logcat tag, so its cost to battery, heat and CPU can be audited. The
 model is downloaded once from Hugging Face; after that it works offline, and scans never leave the phone.
-Speed and memory figures: TBD after device test (docs/AI.md).
+On the A52s (Fast model, CPU): ~4 s to the first word, 15–17 tokens/s, 7–11 s per explanation, while the measured result is on screen at once (docs/AI.md).
 
 ---
 

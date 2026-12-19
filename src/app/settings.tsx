@@ -199,6 +199,9 @@ export default function SettingsScreen() {
         <Divider />
         <Row icon="sound" title="Voice prompts" subtitle="Spoken guidance while you scan" trailing={<Switch label="Voice prompts" value={st.voice} onChange={(v) => settings.set({ voice: v })} />} />
         <Divider />
+        {/* intro.tsx goes back here when it ends, because the user is already onboarded */}
+        <Row icon="help" title="Show intro again" subtitle="How GlintGuard finds a lens, in 20 seconds" onPress={() => router.push('/intro')} trailing={<Icon name="open" color={C.muted} />} />
+        <Divider />
 
         <View style={{ height: 24 }} />
         <SectionHead title="Detection" />

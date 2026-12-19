@@ -10,7 +10,30 @@ is small, isolated and strong. Screws, glossy plastic, glass and LEDs behave dif
 ignored. Everything runs on the phone: no upload, no account. GlintGuard ranks spots worth
 checking; it never says a room is safe.
 
-## How it works
+## What it does
+
+| Feature | How | Status on the Samsung A52s |
+|---|---|---|
+| **Object scan** | Torch pulses on and off while you take a few small steps; the glint that appears only with the torch and stays pinned to the object is flagged | Working; results below |
+| **Room scan + Find it** | Turn a full circle; every lens-like glint is placed on a 360° map. *Find it* turns you back to a spot by gyro heading, then visually locks onto the saved crop ("LOCKED ON") | Working |
+| **Infrared** | Live rings on night-vision IR LEDs seen through the camera, with hold/fade so they don't blink | Working |
+| **Wi-Fi check** | Looks for cameras on the same network (ONVIF, SSDP, RTSP, HTTP) | Working |
+| **Room report** | One list of every spot to check, with next steps | Working |
+| **On-device AI** | A small LLM on the phone explains each result in plain words; it never decides what is flagged | Working (CPU) |
+
+## Results (measured, not targets)
+
+Held-out test on the phone: the pipeline was frozen before these scans were taken (details: `docs/RESULTS.md`).
+
+| | Lenses found | False alarms per scan |
+|---|---|---|
+| Plain torch (10 brightest spots) | 3 / 5 | 9.5 |
+| **GlintGuard on the A52s** | **4 / 5** | **2.5 (−74%)** |
+
+- Analysis takes 0.14–0.75 s per scan on the phone. 0 bytes are uploaded.
+- The sample is small: 10 scans, one room at night, two lens types. Misses are reported, not hidden.
+
+## How the object scan works
 
 | Stage | What happens | Where |
 |---|---|---|
@@ -24,7 +47,7 @@ The Python pipeline in `tools/` is the reference used for tuning; the Kotlin por
 and is checked against it (`/parity` dev screen). On a Samsung A52s a 5-view scan is analysed in
 ~0.3–0.5 s.
 
-## On-device AI (in progress)
+## On-device AI
 
 GlintGuard can explain each result in plain language with a small language model that runs on the phone:
 Liquid AI's LFM2.5 (350M int8 "Fast", 404 MB; 1.2B int4 "Detailed", 737 MB) through Google's LiteRT-LM runtime,
@@ -36,7 +59,7 @@ step. A deterministic template is shown at once and stays whenever the model is 
   then works offline. That download is the only internet request; scans and results never leave the phone.
 - Steps are logged under the logcat tag `GlintAI` (`adb logcat -s GlintAI:I`).
 - Details, model card and privacy: `docs/AI.md`. Device tests: `docs/TEST_PLAN.md` (T1–T16).
-  Performance numbers: TBD after device test.
+  Measured on the A52s (Fast, CPU, warm): ~0.5 s load, ~4 s to the first word, 15–17 tok/s, 7–11 s per explanation.
 
 ## Run it
 
@@ -73,5 +96,6 @@ Raw scans (`data/`) are never committed: they are photos of real rooms.
 - `docs/PLAN.md`: build plan and status log
 - `docs/RESULTS.md`: measured results; `docs/TEST_PLAN.md`: remaining tests
 - `docs/AI.md`: on-device AI explanations (architecture, model card, privacy)
+- `docs/INNOVATION.md`: what is new versus existing apps and research, and what we don't claim
 - `docs/PITCH.md`: Round 2 pitch material
 - `docs/GlintGuard_iQOO_Hack.pdf`: idea-round deck
