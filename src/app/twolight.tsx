@@ -42,7 +42,11 @@ export default function TwoLight() {
   const spokeStart = useRef(false);
   const lastTick = useRef(0);
   const buzzed = useRef(false);
-  const ignoreResult = useRef(false);
+  // Back while analysing: that run's result still arrives and is dropped. Start stays off until it has, so an old
+  // result can never be taken for a new run's (native also drops results tagged with an older light gen).
+  const pendingRef = useRef(0);
+  const [pending, setPendingState] = useState(0);
+  const setPending = useCallback((n: number) => { pendingRef.current = n; setPendingState(n); }, []);
 
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
@@ -53,18 +57,18 @@ export default function TwoLight() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       const p = phaseRef.current;
       if (p === 'running') { cam.current?.cancelTwoLight().catch(() => {}); setPhase('aim'); return true; }
-      if (p === 'analysing') { ignoreResult.current = true; cam.current?.cancelTwoLight().catch(() => {}); setPhase('aim'); return true; }
+      if (p === 'analysing') { setPending(pendingRef.current + 1); cam.current?.cancelTwoLight().catch(() => {}); setPhase('aim'); return true; }
       if (p === 'aim') { setPhase('intro'); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [setPhase]);
+  }, [setPhase, setPending]);
 
   const start = async () => {
     spokeStart.current = false;
     lastTick.current = 0;
     buzzed.current = false;
-    ignoreResult.current = false;
+    if (pendingRef.current > 0) return;
     setHint(null);
     setPhase('running');
     try {
@@ -97,7 +101,7 @@ export default function TwoLight() {
 
   const onComplete = useCallback((e: { nativeEvent: TwoLightCompleteEvent }) => {
     const r = e.nativeEvent;
-    if (ignoreResult.current) { ignoreResult.current = false; return; }
+    if (pendingRef.current > 0) { setPending(pendingRef.current - 1); return; }
     if (!r.ok && r.reason === 'cancelled') { setPhase('aim'); return; } // silent
     const d = decideTest(r);
     try { Glint.twoLightTrace(traceJson(r, d)); } catch {}
@@ -106,7 +110,7 @@ export default function TwoLight() {
     feedback.say(d.speak);
     setRes({ r, d });
     setPhase(r.ok ? 'result' : 'failed');
-  }, [setPhase]);
+  }, [setPhase, setPending]);
 
   const cue = st.voice
     ? 'GlintGuard speaks when it starts and when it\'s done.'
@@ -152,13 +156,19 @@ export default function TwoLight() {
   }
 
   return <AimView
-    cam={cam} focused={focused} ready={ready} phase={phase} hint={hint}
+    cam={cam} focused={focused} ready={ready && pending === 0} phase={phase} hint={hint}
     onBack={() => setPhase('intro')}
     onStart={start}
     onState={(s) => { if (s === 'ready') setReady(true); }}
     onProgress={onProgress}
     onComplete={onComplete}
-    onError={(m) => { setHint(m); if (phaseRef.current !== 'aim') setPhase('aim'); }}
+    onError={(m) => {
+      // only leave a live-camera phase: a run's own failure screen ('Camera stopped') must stay up
+      const p = phaseRef.current;
+      if (p === 'result' || p === 'failed') return;
+      setHint(m);
+      if (p === 'running' || p === 'analysing') setPhase('aim');
+    }}
   />;
 }
 

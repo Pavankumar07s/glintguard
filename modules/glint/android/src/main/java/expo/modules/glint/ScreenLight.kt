@@ -247,6 +247,12 @@ class ScreenLight(private val activity: Activity) {
     chor.postFrameCallback(f)
   }
 
+  /** hide() only if [ifGen] is still the current run: a late hide from an earlier run must not end a newer one. */
+  fun hide(ifGen: Int) {
+    if (ifGen != gen) return
+    hide()
+  }
+
   /** Idempotent: removes the panel, restores the window attributes, bumps gen. Safe from any trigger (main thread). */
   fun hide() {
     gen++

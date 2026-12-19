@@ -179,6 +179,8 @@ export type TwoLightSpot = {
   g: number; gRaw: number; // (per review 2) gRaw before the 0.3–1.5 clamp
   q: number; qCycles: number[];
   areaPx: number; crowd: number; darkSum: number; darkPeak: number; clipped: boolean; cv: number;
+  /** The far strip search ran out of the frame along the long axis: a moved highlight may be out of view, so never lens. */
+  edgeClipped?: boolean;
   cropNear: string; cropFar: string; // data: URIs, same brightness scale
 };
 /** (per review 4) Emitters found on the dark frame: steady LEDs never survive the dark subtraction as near candidates. */

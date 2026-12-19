@@ -63,11 +63,14 @@ export const DT = {
   VALID_DARK_FRAC: 0.7,
   MIN_WIN_MS: 1500,
   STIM_RISE_MIN: 12,
+  /** not in §6.3: ae-lock locked in an already-dark room (judged at the reference exposure): a dark window counts as
+   *  lit once the picture is this many times the baseline (room light at that gain clips toward 255) */
+  LIT_AE_REL: 2,
 } as const;
 export type Params = { [K in keyof typeof DT]: number };
 
 export type TraceEvent =
-  | { kind: 'baseline'; t: number; meanOn: number; luxOn: number | null; alreadyDark: boolean }
+  | { kind: 'baseline'; t: number; meanOn: number; luxOn: number | null; alreadyDark: boolean; meanRef?: number }
   | { kind: 'lightsOff'; t: number; source: 'camera' | 'als' }
   | { kind: 'stim'; k: 1 | 2; on: boolean; t: number; source: 'torch' | 'screen'; perFrame: boolean }
   | { kind: 'end'; t: number; reason: EndReason };
@@ -221,7 +224,14 @@ export function darkWindows(tr: Trace, p: Params = P0): DarkWin[] {
   const lastT = tr.samples.length ? tr.samples[tr.samples.length - 1].t : 0;
   const endT = Math.min(end ? end.t : lastT, lastT);
   const meanOn = base?.meanOn ?? 0;
-  const dThr = darkThr(meanOn, p), lThr = litThr(meanOn, p);
+  let dThr = darkThr(meanOn, p), lThr = litThr(meanOn, p);
+  // ae-lock metered an already-dark room up to a normal picture: judge darkness at the manual reference exposure
+  // (meanRef), and a relit room by the picture jumping well above the baseline
+  if (base?.alreadyDark && base.meanRef != null && base.meanRef < p.DARK_ABS && meanOn >= p.DARK_ABS && base.meanRef > 0) {
+    const scale = base.meanRef / meanOn;
+    dThr = darkThr(base.meanRef, p) / scale;
+    lThr = Math.min(litThr(base.meanRef, p) / scale, p.LIT_AE_REL * meanOn);
+  }
 
   const absent = (name: DarkWin['name']): DarkWin => ({ name, change: NaN, t0: NaN, t1: NaN, valid: false, why: 'short' });
   const mk = (name: DarkWin['name'], change: number, t0: number, t1: number, minMs: number): DarkWin => {
@@ -379,10 +389,14 @@ export function analyze(tr: Trace, p: Params = P0): Verdict {
   if (!end || end.reason !== 'done') { band = 'inconclusive'; reason = end?.reason === 'no_dark' ? 'no_dark' : 'stopped'; }
   else if (bad) {
     band = 'inconclusive';
-    // 'short' in a finished run only comes from the exposure moving (ex = 1): closest user-facing reason is a retry
-    reason = bad.why === 'lit' ? 'not_dark' : 'moved';
+    reason = windowReason(bad.why);
   } else if (!best) band = 'none';
-  else { band = best.band; reason = band === 'inconclusive' ? 'mixed' : null; }
+  else {
+    band = best.band;
+    reason = band === 'inconclusive' ? 'mixed' : null;
+    // a bad D1 leaves L, S1 and R1 n/a, so a clean D2 -> D3 echo reads as "mixed": name what was measured instead
+    if (reason === 'mixed' && !wins[0].valid) reason = windowReason(wins[0].why);
+  }
 
   const otherSteady = scores.filter((s) => s !== best && s.band === 'steady').length;
   const transitions: Transition[] = best?.transitions ?? (['L', 'S1', 'R1', 'S2', 'R2'] as const).map((name) => ({ name, result: 'n/a' as const, delayMs: null }));
@@ -395,6 +409,24 @@ export function analyze(tr: Trace, p: Params = P0): Verdict {
   };
   v.facts = factsFor(v, wins, !!base?.alreadyDark, p);
   return v;
+}
+
+/**
+ * The reason for an invalid dark window. 'short' in a finished run comes from the exposure moving (ex = 1, review 8)
+ * or from dropped frames, not from the gyro, so it must not say the phone moved: "The test stopped early." is the
+ * closest copy the spec has. The ex share is in the window log.
+ */
+function windowReason(why: DarkWin['why']): Reason {
+  return why === 'lit' ? 'not_dark' : why === 'moved' ? 'moved' : 'stopped';
+}
+
+/** Per window: judged time and the share of samples with the exposure moved (for the verdict log, not the screen). */
+export function windowLog(tr: Trace, wins: DarkWin[]): { name: string; valid: boolean; why: string | null; exFrac: number | null }[] {
+  return wins.map((w) => {
+    const all = Number.isFinite(w.t0) ? tr.samples.filter((x) => x.t >= w.t0 && x.t <= w.t1) : [];
+    const ex = all.filter((x) => x.ex !== 0).length;
+    return { name: w.name, valid: w.valid, why: w.why, exFrac: all.length ? Math.round((ex / all.length) * 100) / 100 : null };
+  });
 }
 
 /** §3 evidence facts. Only measured values; a fact whose window was never reached is left out. */

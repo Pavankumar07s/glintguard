@@ -188,6 +188,73 @@ test('exposure_moved: ex = 1 on 40% of D2 makes D2 invalid -> inconclusive, neve
   for (const r of runs(() => ({ roomOffAt: OFF_AT, sources: [F.nightCamera(CAM)], ex }))) {
     assert.equal(r.verdict.band, 'inconclusive');
     assert.equal(Core.darkWindows(r.trace)[1].valid, false);
+    // the gyro was still: the copy must not say the phone moved
+    assert.notEqual(r.verdict.reason, 'moved');
+    assert.equal(r.verdict.reason, 'stopped');
+    assert.ok(Core.windowLog(r.trace, Core.darkWindows(r.trace))[1].exFrac > 0.3);
+  }
+});
+
+test('lights_off_during_arming: the room goes dark before ready -> already dark, real D1, the camera still echoes', () => {
+  const b = runs(() => ({ roomOffAt: 1000, sources: [F.nightCamera({ ...CAM, night: 2000, day: 1500 })] }));
+  for (const r of b) {
+    assert.equal(r.trace.events.find((e) => e.kind === 'baseline').alreadyDark, true);
+    assert.ok(r.phases.some((p) => p.p === 'D1'), r.phases.map((p) => p.p).join(','));
+    assert.equal(r.verdict.transitions.find((t) => t.name === 'L').result, 'n/a');
+    assert.notEqual(r.verdict.reason, 'mixed', `seed ${r.seed}: ${r.verdict.band}/${r.verdict.reason}`);
+  }
+  assert.ok(count(b, 'possible') >= 18, bands(b).join(','));
+});
+
+test('lights_off_during_baseline: a drop inside the baseline is the lights-off -> reacted, L followed', () => {
+  const b = runs(() => ({ roomOffAt: 2000, sources: [F.nightCamera({ ...CAM, night: 2000, day: 1500 })] }));
+  for (const r of b) {
+    const base = r.trace.events.find((e) => e.kind === 'baseline');
+    assert.equal(base.alreadyDark, false);
+    assert.ok(base.meanOn > 100, `meanOn ${base.meanOn} is the lit part`);
+    const lo = r.trace.events.find((e) => e.kind === 'lightsOff');
+    assert.ok(lo && Math.abs(lo.t - (F.T0 + 2000)) <= 70, `lightsOff ${lo && lo.t - F.T0}`);
+    assert.ok(!r.phases.some((p) => p.p === 'waitDark'));
+  }
+  assert.ok(count(b, 'reacted') >= 18, bands(b).join(','));
+});
+
+test('ae_lock_already_dark: AE metered the dark room up; judged at the reference exposure -> already dark', () => {
+  // the locked 33 ms at ISO 3200 shows the dark room at ~110; at 20 ms ISO 800 that is ~17
+  for (const r of runs(() => ({
+    roomOffAt: 'dark', exposure: 'ae-lock', readyExposureNs: 33_000_000, readyIso: 3200, meanDark: 110, meanStim: 230,
+    sources: [F.nightCamera({ ...CAM, night: 2000 })],
+  }))) {
+    const base = r.trace.events.find((e) => e.kind === 'baseline');
+    assert.equal(base.alreadyDark, true, JSON.stringify(base));
+    assert.ok(base.meanRef < DT.DARK_ABS);
+    assert.ok(!r.phases.some((p) => p.p === 'waitDark'));
+    assert.notEqual(r.verdict.reason, 'no_dark');
+    assert.notEqual(r.verdict.reason, 'not_dark', `seed ${r.seed}: ${r.verdict.band}/${r.verdict.reason}`);
+    assert.equal(r.verdict.band, 'possible', `seed ${r.seed}: ${r.verdict.band}/${r.verdict.reason}`);
+  }
+  // the room lit again at that gain clips the picture: still not_dark
+  const relight = (w) => phaseIn(w, 'D2') && w.t >= w.phaseAt + 3000;
+  for (const r of runs(() => ({
+    roomOffAt: 'dark', exposure: 'ae-lock', meanDark: 110, meanStim: 230, meanLit: 250, relight,
+    sources: [F.nightCamera({ ...CAM, night: 2000 })],
+  }))) assert.equal(r.verdict.reason, 'not_dark', `seed ${r.seed}: ${r.verdict.band}/${r.verdict.reason}`);
+});
+
+test('d1_moved: gyro during D1 only names the move, not "mixed" (band unchanged)', () => {
+  const gyro = (w) => (phaseIn(w, 'D1') ? 0.6 : 0.02);
+  for (const r of runs(() => ({ roomOffAt: OFF_AT, sources: [F.nightCamera({ ...CAM, night: 2000, day: 1500 })], gyro }))) {
+    assert.equal(Core.darkWindows(r.trace)[0].why, 'moved');
+    assert.notEqual(r.verdict.band, 'reacted');
+    if (r.verdict.band === 'inconclusive') assert.equal(r.verdict.reason, 'moved', `seed ${r.seed}`);
+  }
+});
+
+test('d1_exposure_moved: ex = 1 on 40% of D1 -> reason stopped, never moved or mixed', () => {
+  const ex = (w) => (phaseIn(w, 'D1') && w.rnd() < 0.4 ? 1 : 0);
+  for (const r of runs(() => ({ roomOffAt: OFF_AT, sources: [F.nightCamera({ ...CAM, night: 2000, day: 1500 })], ex }))) {
+    if (r.verdict.band === 'inconclusive') assert.equal(r.verdict.reason, 'stopped', `seed ${r.seed}`);
+    assert.notEqual(r.verdict.band, 'reacted');
   }
 });
 

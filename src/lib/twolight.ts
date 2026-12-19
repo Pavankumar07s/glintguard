@@ -110,6 +110,8 @@ export function decideSpot(s: TwoLightSpot, validCycles: number, p: Params = TL)
   const lensLike = s.q <= p.Q_LENS && s.gRaw >= p.G_MIN_LENS && agree >= need
     && s.areaPx <= p.MAX_AREA && s.crowd <= p.MAX_CROWD && s.cv <= p.MAX_CV;
   if (lensLike) {
+    // the far search ran out of the frame: rounded gloss whose highlight moved out of view looks the same
+    if (s.edgeClipped) return out('unclear', 'Too near the edge of the picture to compare the two lights. Aim it nearer the middle.');
     return out('lens', `Far light returned ${pct(s.q)} of the near light. The test counts under 30% as lens-like and over 55% as shiny.`);
   }
   if (s.q >= p.Q_SHINY) {

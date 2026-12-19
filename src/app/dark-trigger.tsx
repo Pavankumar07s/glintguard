@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { GlintCameraView, type DarkEvent, type GlintCameraViewRef } from '@glint';
 import {
-  DT, REASONS, abort, analyze, darkThr, darkWindows, guardsFor, liveSites, startRun, step,
+  DT, REASONS, abort, analyze, darkThr, darkWindows, guardsFor, liveSites, startRun, step, windowLog,
   type Action, type EndReason, type Phase, type Run, type StepInput, type Verdict,
 } from '@/lib/darkTrigger';
 import { feedback } from '@/lib/feedback';
@@ -61,11 +61,12 @@ export default function DarkTrigger() {
     if (reason === 'done') {
       const v = analyze(r.trace);
       const wins = darkWindows(r.trace);
+      const wl = windowLog(r.trace, wins);
       log('verdict', {
         band: v.band, reason: v.reason, followed: v.transitions.filter((t) => t.result === 'followed').length,
         contradicted: v.contradicted, echoes: v.echoes, delays: v.delaysMs, spread: v.delaySpreadMs, stimRise: v.stimRise, weak: v.weakLight,
         site: v.site && { x: v.site.x, y: v.site.y, hits: v.site.hits, wins: v.site.wins.map((w, i) => w && { n: `D${i + 1}`, st: w.state, on: w.onsetMs, endOn: w.endOn, frac: +w.frac.toFixed(2) }) },
-        wins: wins.map((w) => ({ n: w.name, t0: Math.round(w.t0), t1: Math.round(w.t1), valid: w.valid, why: w.why })),
+        wins: wins.map((w, i) => ({ n: w.name, t0: Math.round(w.t0), t1: Math.round(w.t1), valid: w.valid, why: w.why, exFrac: wl[i].exFrac })),
         params: DT, seed: r.seed, mode: m, exposure: r.trace.exposure,
       });
       store.setLight(v); // the report's Lights-off row (DARK_TRIGGER §9 step 9)
@@ -117,7 +118,7 @@ export default function DarkTrigger() {
     if (!r) return;
     switch (ev.kind) {
       case 'ready':
-        feed({ ready: { t: ev.t, exposure: ev.exposure, perFrame: ev.perFrame } });
+        feed({ ready: { t: ev.t, exposure: ev.exposure, perFrame: ev.perFrame, exposureNs: ev.exposureNs, iso: ev.iso } });
         break;
       case 'samples': {
         feed({ samples: ev.s });

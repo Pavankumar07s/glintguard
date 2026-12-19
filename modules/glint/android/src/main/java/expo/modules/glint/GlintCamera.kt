@@ -55,8 +55,8 @@ class GlintCamera(
     fun camError(message: String)
     /** Lights-off test events (docs/DARK_TRIGGER.md §5 DarkEvent) */
     fun camDark(data: Map<String, Any?>)
-    /** two-light test result (docs/TWO_LIGHT.md §5 TwoLightCompleteEvent) */
-    fun camTwoLight(data: Map<String, Any?>)
+    /** two-light test result (docs/TWO_LIGHT.md §5 TwoLightCompleteEvent); [gen] = the run's ScreenLight generation */
+    fun camTwoLight(gen: Int, data: Map<String, Any?>)
   }
 
   /** docs/TWO_LIGHT.md §4. Lit / dark step lengths are planned upper bounds (Choreographer is only ever late). */
@@ -1228,7 +1228,7 @@ class GlintCamera(
     val w = img.width; val h = img.height
     YuvUtil.copyY(img, scratch)
     ir.process(scratch, w, h, img, sensorOrientation, mirror = facing == "front")
-    d.add(t, ir.sceneMean, motion.speed, ir.lastDets, d.exFlag(img.timestamp))
+    d.add(img.timestamp, t, ir.sceneMean, motion.speed, ir.lastDets)
     d.noteProc((SystemClock.elapsedRealtimeNanos() - t0) / 1e6f)
     val now = clockMs()
     d.flushIfDue(now)?.let { listener.camDark(it) }
@@ -1273,6 +1273,10 @@ class GlintCamera(
     val results = LinkedHashMap<Long, LongArray>() // ts -> exp, iso, boost, skew (-1 = not reported)
     val frames = ArrayList<TlFrame>()
     val work = ShortArray((w / 2) * (h / 2))
+    /** Frames waiting for their capture result (Camera2 delivers the image and the result in either order). */
+    val pending = ArrayDeque<TlPending>()
+    val freeBufs = ArrayDeque<ShortArray>()
+    var flushed = false
     var marginNs = 12_000_000L
     var latencyNs = 0L
     var latencySource = "sync"
@@ -1303,6 +1307,10 @@ class GlintCamera(
     var lastChangeNs = 0L
   }
 
+  /** One frame's work-buffer copy and gyro reading, kept until its TotalCaptureResult is known. */
+  private class TlPending(val ts: Long, val buf: ShortArray, val meanLin: Float, val speed: Double,
+                          val ax: Double, val ay: Double, val az: Double)
+
   @Volatile private var tl: Tl? = null
 
   /** Returns false (synchronously) unless the front camera's session is open. [light] is already shown (BLACK). */
@@ -1314,19 +1322,19 @@ class GlintCamera(
       val c = caps
       val ch = chars
       if (session == null || device == null || c == null || ch == null || mode != "preview") {
-        listener.camTwoLight(tlFail(null, "camera", "Camera not ready"))
-        main.post { light.hide() }
+        listener.camTwoLight(lightGen, tlFail(null, "camera", "Camera not ready"))
+        main.post { light.hide(lightGen) }
         return@post
       }
       if (ch.get(CameraCharacteristics.LENS_FACING) != CameraMetadata.LENS_FACING_FRONT) {
-        listener.camTwoLight(tlFail(null, "no_front_camera", null))
-        main.post { light.hide() }
+        listener.camTwoLight(lightGen, tlFail(null, "no_front_camera", null))
+        main.post { light.hide(lightGen) }
         return@post
       }
       val expMode = c.twoLightMode()
       if (expMode == null) {
-        listener.camTwoLight(tlFail(null, "exposure", "No exposure lock on this camera"))
-        main.post { light.hide() }
+        listener.camTwoLight(lightGen, tlFail(null, "exposure", "No exposure lock on this camera"))
+        main.post { light.hide(lightGen) }
         return@post
       }
       val id = "tl_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
@@ -1425,6 +1433,7 @@ class GlintCamera(
       when (mode) {
         "tl_meter" -> onTlMeter(t, result, ts)
         "tl_lock" -> onTlLock(t, result)
+        "tl_sync", "tl_run" -> { drainTl(t); tlDrainFrames(t) }
       }
     }
   }
@@ -1511,22 +1520,44 @@ class GlintCamera(
     val t = tl ?: return
     drainTl(t)
     if (mode != "tl_sync" && mode != "tl_run") return
-    val ts = img.timestamp
-    val r = t.results[ts]
+    if (t.check == null) return
+    val buf = t.freeBufs.removeFirstOrNull() ?: ShortArray(t.work.size)
+    val meanLin = YuvUtil.halfLin16(img, buf, t.tonemap == "linear")
+    t.pending.addLast(TlPending(img.timestamp, buf, meanLin, motion.speed, motion.angleX, motion.angleY, motion.angleZ))
+    tlDrainFrames(t)
+  }
+
+  /**
+   * Hands the waiting frames on in order, each once its capture result is in. A result still missing after
+   * TL_RESULT_WAIT later frames (or at the end, [all]) counts as moved: the every-frame exposure check (review 8)
+   * can't pass a frame it never saw.
+   */
+  private fun tlDrainFrames(t: Tl, all: Boolean = false) {
+    while (tl === t) {
+      val p = t.pending.firstOrNull() ?: return
+      val r = t.results[p.ts]
+      if (r == null && !all && t.pending.size <= TL_RESULT_WAIT) return
+      t.pending.removeFirst()
+      tlFrame(t, p, r)
+      t.freeBufs.addLast(p.buf)
+    }
+  }
+
+  private fun tlFrame(t: Tl, p: TlPending, r: LongArray?) {
     val chk = t.check ?: return
+    val ts = p.ts
     val e = r?.get(0)?.takeIf { it > 0 } ?: chk.exposureNs
     val skew = r?.get(3)?.takeIf { it > 0 } ?: 30_000_000L
-    val meanLin = YuvUtil.halfLin16(img, t.work, t.tonemap == "linear")
-    val f = TlFrame(ts, skew + e, meanLin, motion.speed, motion.angleX, motion.angleY, motion.angleZ)
+    val f = TlFrame(ts, skew + e, p.meanLin, p.speed, p.ax, p.ay, p.az)
     t.frames.add(f)
-    val moved = r != null && chk.moved(r[0].takeIf { it >= 0 }, r[1].toInt().takeIf { it >= 0 }, r[2].toInt().takeIf { it >= 0 })
+    val moved = r == null || chk.moved(r[0].takeIf { it >= 0 }, r[1].toInt().takeIf { it >= 0 }, r[2].toInt().takeIf { it >= 0 })
     if (mode == "tl_sync") {
       if (t.changes.none { it.step >= TwoLightPlan.SYNC_STEPS } && !t.finishing) return
       if (!fitSync(t)) return
       mode = "tl_run"
       tlProgress(mapOf("phase" to "cycles", "cycle" to 0, "validCycles" to 0, "targetCycles" to t.o.targetCycles, "steady" to true))
     }
-    accumulate(t, f, moved)
+    accumulate(t, f, p.buf, moved)
     if (t.finishing && ts > t.lastChangeNs + t.latencyNs + t.marginNs) finishTwoLight(t)
   }
 
@@ -1571,9 +1602,10 @@ class GlintCamera(
         t.lumaCheck = false
       }
     }
-    // too bright: room light swamps the screen. Only judged when the screen measurably lit the scene or the room is
-    // clearly lit, so a dark room with a far wall (ratio ~1 from noise) continues as low_contrast (T0).
-    val tooBright = t.ambientRatio > 0.5f && (fit.contrast >= 1.5f || fit.darkMean >= TL_LIT_ROOM_LIN)
+    // too bright: room light swamps the screen. Same rule as tools/twolight.py sync_verdict: only when the room is
+    // clearly lit (dark-step mean >= 4 lin). A dark room seen far away or at high ISO also gives a high ratio from
+    // the black level and noise, and continues (T0).
+    val tooBright = t.ambientRatio > 0.5f && fit.darkMean >= TL_LIT_ROOM_LIN
     if (tooBright) verdict = "too_bright"
     val o = JSONObject().put("L_ms", t.latencyNs / 1_000_000L).put("L_plain", plain.latencyNs / 1_000_000L).put("plateau", JSONArray(fit.plateauMs.toList()))
       .put("contrast", fit.contrast.toDouble()).put("nearMean", fit.litMean.toDouble()).put("darkMean", fit.darkMean.toDouble())
@@ -1586,7 +1618,7 @@ class GlintCamera(
     return true
   }
 
-  private fun accumulate(t: Tl, f: TlFrame, expMoved: Boolean) {
+  private fun accumulate(t: Tl, f: TlFrame, buf: ShortArray, expMoved: Boolean) {
     val s = TwoLightLabel.label(f.ts, f.spanNs, t.changes, t.steps, t.latencyNs, t.marginNs)
     if (s < TwoLightPlan.SYNC_STEPS) return
     val st = t.steps[s]
@@ -1611,7 +1643,7 @@ class GlintCamera(
     t.gyroMax = maxOf(t.gyroMax, f.speed)
     val k = when { st.role == 'N' -> 0; st.role == 'F' -> 1; pos == 1 -> 2; else -> 3 }
     val sum = t.sums[k]
-    val w = t.work
+    val w = buf
     for (i in w.indices) sum[i] += w[i]
     t.counts[k]++
     t.lumaSums[k] += f.meanLin.toDouble()
@@ -1706,6 +1738,8 @@ class GlintCamera(
 
   private fun finishTwoLight(t: Tl) {
     if (tl !== t) return
+    // the frames still waiting for a result go in first (this may finish the run from inside)
+    if (!t.flushed) { t.flushed = true; tlDrainFrames(t, all = true); if (tl !== t) return }
     if (mode == "tl_sync" && !fitSync(t)) return
     // the open cycle counts only if all four of its steps ran and the target wasn't reached yet
     if (t.cur >= 0) closeCycle(t, complete = !t.finishAsked && t.curLastPos >= 3)
@@ -1715,7 +1749,7 @@ class GlintCamera(
     scanGen++
     motion.stop()
     startPreview()
-    main.post { t.light.hide() }
+    main.post { t.light.hide(t.lightGen) }
     if (t.o.diagnostic) tlLog("light", JSONObject().put("changes", JSONArray(t.changes.map {
       JSONArray(listOf(it.step, it.light.name, it.tNs / 1e6))
     })))
@@ -1759,9 +1793,9 @@ class GlintCamera(
         }
         out["durationMs"] = SystemClock.elapsedRealtime() - t.startMs
         tlDone(out)
-        listener.camTwoLight(out)
+        listener.camTwoLight(t.lightGen, out)
       }
-    }.onFailure { listener.camTwoLight(base + mapOf("ok" to false, "reason" to "camera", "message" to "Analysis could not start")) }
+    }.onFailure { listener.camTwoLight(t.lightGen, base + mapOf("ok" to false, "reason" to "camera", "message" to "Analysis could not start")) }
   }
 
   /** Every field of TwoLightCompleteEvent that the capture side knows. */
@@ -1802,9 +1836,9 @@ class GlintCamera(
     tlLockSeen = 0
     scanGen++
     motion.stop()
-    main.post { t.light.hide() }
+    main.post { t.light.hide(t.lightGen) }
     if (previewAfter && session != null) startPreview()
-    listener.camTwoLight(tlFail(t, reason, message))
+    listener.camTwoLight(t.lightGen, tlFail(t, reason, message))
   }
 
   private fun tlDone(out: Map<String, Any?>) {
@@ -1874,6 +1908,8 @@ class GlintCamera(
     const val TL_MAX_ROLL_DEG = 0.5
     /** dark-step mean (linear) above which the room counts as lit even when the screen barely changes the picture */
     const val TL_LIT_ROOM_LIN = 4.0f
+    /** two-light: later frames to wait for a frame's capture result before it counts as exposure-moved (~100 ms) */
+    const val TL_RESULT_WAIT = 3
 
     fun twoLightLog(event: String, json: String) {
       if (json.length <= 3500) { Log.i("GLINT_2L", "$event $json"); return }

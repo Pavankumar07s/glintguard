@@ -31,6 +31,8 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   /** ScreenLight generation of the running screen-mode Lights-off test (its darkScreen() calls must match it). */
   private var darkLightGen = -1
   private var tlRunning = false
+  /** ScreenLight generation of the last two-light run started here: results tagged with another gen are stale. */
+  private var tlGen = -1
 
   init {
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -202,6 +204,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     val gen = l.gen
     l.hold(TlLight.BLACK, gen) // countdown
     tlRunning = true
+    tlGen = gen
     if (!cam.startTwoLight(v, l, g, gen)) {
       tlRunning = false
       hideLight()
@@ -250,8 +253,11 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (data["kind"] == "stopped" && darkLightGen >= 0) hideLight()
     onDarkTrigger(clean(data))
   }.let {}
-  override fun camTwoLight(data: Map<String, Any?>) = main.post {
-    if (tlRunning) { tlRunning = false; hideLight() }
+  override fun camTwoLight(gen: Int, data: Map<String, Any?>) = main.post {
+    // A late result of an earlier run (Back while it was analysing, then Start again): it must neither end the new
+    // run's light nor reach JS as the new run's result.
+    if (gen != tlGen) return@post
+    if (tlRunning) { tlRunning = false; light?.hide(gen) }
     onTwoLightComplete(clean(data))
   }.let {}
 }

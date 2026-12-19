@@ -5,7 +5,7 @@
 import type { DarkLux, DarkSample, DarkStopReason } from '@glint';
 
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { DT, anyOnAtEnd, candidateOnMs, guardsFor, lightsOffAt, median, type EndReason, type Params, type Trace } from './core.ts';
+import { DT, anyOnAtEnd, candidateOnMs, darkThr, guardsFor, lightsOffAt, median, type EndReason, type Params, type Trace } from './core.ts';
 
 export type Phase = 'arming' | 'waitDark' | 'D1' | 'S1' | 'D2' | 'S2' | 'D3' | 'done' | 'stopped';
 export type Action =
@@ -18,7 +18,9 @@ export type Run = {
   seed: number; perFrame: boolean; startedAt: number;
   /** native `ready` time; null until it arrives */
   readyAt: number | null;
-  base: { meanOn: number; luxOn: number | null } | null;
+  base: { meanOn: number; luxOn: number | null; alreadyDark: boolean } | null;
+  /** ae-lock: brightness factor from the locked exposure to the manual reference (EXPOSURE_NS at ISO); 1 otherwise */
+  expScale: number;
   /** last light number asked for (1 before S1) */
   k: 1 | 2;
   /** change time of the current dark window (lights-off or our light's off ack) */
@@ -31,7 +33,7 @@ export type StepInput = {
   now: number; samples?: DarkSample[]; lux?: DarkLux[]; ack?: { on: boolean; t: number };
   stopped?: { reason: DarkStopReason; message?: string };
   /** not in §5's signature: the native `ready` event, which starts the baseline and carries the exposure mode */
-  ready?: { t: number; exposure: 'manual' | 'ae-lock'; perFrame: boolean };
+  ready?: { t: number; exposure: 'manual' | 'ae-lock'; perFrame: boolean; exposureNs?: number; iso?: number };
 };
 
 export const SAY_LIGHTS_OFF = 'Turn the room lights off now.';
@@ -56,7 +58,7 @@ export function startRun(o: {
   return {
     phase: 'arming', phaseAt: o.now, startedAt: o.now, seed: o.seed, perFrame: o.perFrame,
     jitter: [Math.round(rnd() * p.S_JITTER), Math.round(rnd() * p.S_JITTER)],
-    pendingStim: null, readyAt: null, base: null, k: 1, winChange: null, waitBack: false, p,
+    pendingStim: null, readyAt: null, base: null, expScale: 1, k: 1, winChange: null, waitBack: false, p,
     trace: { version: 1, mode: o.mode, exposure: o.exposure, samples: [], lux: [], events: [] },
   };
 }
@@ -93,6 +95,12 @@ export function step(r: Run, i: StepInput): { r: Run; actions: Action[] } {
     r.readyAt = i.ready.t;
     r.perFrame = i.ready.perFrame;
     tr.exposure = i.ready.exposure;
+    // ae-lock meters a dark room up to a normal picture before the lock: judge "already dark" at the manual
+    // reference exposure instead (the room's light, not the picture's brightness)
+    const { exposureNs, iso } = i.ready;
+    if (i.ready.exposure === 'ae-lock' && exposureNs && iso && exposureNs > 0 && iso > 0) {
+      r.expScale = (p.EXPOSURE_NS * p.ISO) / (exposureNs * iso);
+    }
   }
   if (i.stopped) {
     finish(r, NATIVE_STOP[i.stopped.reason] ?? 'error', now, acts);
@@ -121,14 +129,33 @@ export function step(r: Run, i: StepInput): { r: Run; actions: Action[] } {
       const bs = tr.samples.filter((s) => s.t >= from && s.ex === 0);
       if (bs.length && bs[bs.length - 1].t - bs[0].t >= p.BASELINE_MS) {
         const t = bs[bs.length - 1].t;
-        const meanOn = median(bs.map((s) => s.mean));
         const lx = tr.lux.filter((l) => l.t >= bs[0].t && l.t <= t).map((l) => l.lux);
         const luxOn = lx.length ? median(lx) : null;
-        const alreadyDark = meanOn < p.DARK_ABS && (luxOn === null || luxOn < p.LUX_DARK_ABS);
-        r.base = { meanOn, luxOn };
-        tr.events.push({ kind: 'baseline', t, meanOn: Math.round(meanOn * 10) / 10, luxOn, alreadyDark });
-        if (alreadyDark) askStim(r, 1, true, now, acts); // the L transition is not scored; best band is `possible`
-        else {
+        // the user may switch the lights off during arming or the baseline ("Tap Start, then turn the room lights
+        // off"): a lit-to-dark run inside the baseline is the lights-off itself, judged against the lit part
+        const off = baselineDrop(bs, p);
+        const meanOn = off ? off.meanOn : median(bs.map((s) => s.mean));
+        // already dark only when every baseline sample is dark, as seen or at the manual reference exposure
+        const dark = (m: number) => m < p.DARK_ABS || m * r.expScale < p.DARK_ABS;
+        const alreadyDark = !off && bs.every((s) => dark(s.mean)) && (luxOn === null || luxOn < p.LUX_DARK_ABS);
+        r.base = { meanOn, luxOn, alreadyDark };
+        tr.events.push({
+          kind: 'baseline', t, meanOn: Math.round(meanOn * 10) / 10, luxOn, alreadyDark,
+          ...(r.expScale !== 1 ? { meanRef: Math.round(meanOn * r.expScale * 10) / 10 } : {}),
+        });
+        if (off) {
+          tr.events.push({ kind: 'lightsOff', t: off.t, source: 'camera' });
+          r.phase = 'D1';
+          r.phaseAt = r.winChange = off.t;
+          r.waitBack = false;
+        } else if (alreadyDark) {
+          // a real D1 from the baseline start, so a camera that went dark just before Start can still come on
+          // and end D1 'on'. The L transition is not scored; the best band stays `possible`.
+          r.phase = 'D1';
+          r.phaseAt = now;
+          r.winChange = bs[0].t;
+          r.waitBack = false;
+        } else {
           r.phase = 'waitDark';
           r.phaseAt = now;
           acts.push({ a: 'say', text: SAY_LIGHTS_OFF });
@@ -179,6 +206,22 @@ export function step(r: Run, i: StepInput): { r: Run; actions: Action[] } {
     }
   }
   return { r, actions: acts };
+}
+
+/**
+ * A lights-off inside the baseline: the first sample from which every later one is below the dark threshold of the
+ * samples before it, for at least DARK_CONFIRM_MS, after a part that was itself lit.
+ */
+function baselineDrop(bs: DarkSample[], p: Params): { t: number; meanOn: number } | null {
+  const last = bs[bs.length - 1].t;
+  for (let i = 2; i < bs.length; i++) {
+    if (last - bs[i].t < p.DARK_CONFIRM_MS) break;
+    const lit = median(bs.slice(0, i).map((s) => s.mean));
+    if (lit < p.DARK_ABS) return null; // dark from the start: not a drop
+    const thr = darkThr(lit, p);
+    if (bs[i].mean < thr && bs.slice(i).every((s) => s.mean < thr)) return { t: bs[i].t, meanOn: lit };
+  }
+  return null;
 }
 
 /** Samples from `t` on (the trace is in time order, so scan back from the end). */

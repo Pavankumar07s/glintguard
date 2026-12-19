@@ -163,6 +163,10 @@ object TwoLightAnalyzer {
         val farLocal = winMax(sf, w, h, x, y, p.farSearch, p.farSearch)
         val (farStrip, stripShift) = stripSearch(sf, w, h, x, y, alongX, p)
         val farSum = max(farLocal, farStrip)
+        // the strip (plus the 5×5 window) runs out of the frame along the long axis: a highlight that moved under
+        // the far light may have moved out of view, so a low q here can't tell a lens from rounded gloss
+        val (pos, span) = if (alongX) x to w else y to h
+        val edgeClipped = pos - p.stripLen - p.win / 2 < 0 || pos + p.stripLen + p.win / 2 >= span
         val mn = ringMedian(rnA, w, h, x, y, ring)
         val gRaw = if (mn >= 1.0) ringMedian(rfA, w, h, x, y, ring) / mn else gGlobal
         val g = gRaw.coerceIn(p.gMin, p.gMax)
@@ -186,14 +190,15 @@ object TwoLightAnalyzer {
           "nearSum" to r2(nearSum), "nearPeak" to r2(peak), "farSum" to r2(farSum), "farLocal" to r2(farLocal),
           "farStrip" to r2(farStrip), "stripShiftPx" to stripShift, "g" to r3(g), "gRaw" to r3(gRaw), "q" to r4(q),
           "qCycles" to qc.map { r4(it) }, "areaPx" to area, "crowd" to crowd, "darkSum" to r2(sd[y * w + x].toDouble()),
-          "darkPeak" to r2(darkPeak), "clipped" to clipped, "cv" to r3(cv), "cropNear" to cn, "cropFar" to cf,
+          "darkPeak" to r2(darkPeak), "clipped" to clipped, "cv" to r3(cv), "edgeClipped" to edgeClipped,
+          "cropNear" to cn, "cropFar" to cf,
         )
         spots.add(s)
         log(p, "spot", JSONObject().put("i", i + 1).put("x", s["x"]).put("y", s["y"]).put("wx", x).put("wy", y)
           .put("nearSum", s["nearSum"]).put("nearPeak", s["nearPeak"]).put("farSum", s["farSum"]).put("farLocal", s["farLocal"])
           .put("farStrip", s["farStrip"]).put("stripShiftPx", stripShift).put("g", s["g"]).put("gRaw", s["gRaw"]).put("q", s["q"])
           .put("qc", JSONArray(qc.map { r4(it) })).put("area", area).put("crowd", crowd).put("darkSum", s["darkSum"])
-          .put("darkPeak", s["darkPeak"]).put("clip", clipped).put("cv", s["cv"]))
+          .put("darkPeak", s["darkPeak"]).put("clip", clipped).put("cv", s["cv"]).put("edge", edgeClipped))
       }
       out["spots"] = spots
 

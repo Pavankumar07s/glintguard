@@ -264,6 +264,27 @@ def main():
     v = T.sync_verdict(T.fit_latency(frames, changes, steps, 12.0), 44.0, 12.0)
     check("lcd_black", v["reason"] == "too_bright", f"ambientRatio={v['ambientRatio']:.2f}")
 
+    # the app's meta.json "changes" start with the step -1 holds (countdown BLACK, metering NEAR): the refined
+    # L must look each planned step up by its number, as TwoLightLabel.refineLatency does
+    errs = []
+    for L_true in (70.0, 110.0):
+        steps, changes, frames, _, _ = timeline(L_true=L_true, seed=1)
+        t0 = changes[0][2]
+        held = [(-1, "BLACK", t0 - 3000.0), (-1, "NEAR", t0 - 1500.0)] + changes
+        a, b = T.fit_latency(frames, changes, steps, 12.0), T.fit_latency(frames, held, steps, 12.0)
+        errs.append((L_true, a.L, b.L))
+    check("refine_with_holds", all(b is not None and abs(b - L) <= 12 and abs(b - a) <= 1 for L, a, b in errs),
+          " ".join(f"L={L:.0f}: plain={a} holds={b}" for L, a, b in errs))
+
+    # too_bright needs a visibly lit room (dark mean >= 4 lin), same rule as GlintCamera.fitSync
+    for name, lv, want in (("dim_near_ok", (3.0, 5.0, 4.0), "ok"), ("dark_room_high_iso_ok", (2.0, 3.6, 3.0), "ok"),
+                           ("lit_room_too_bright", (14.0, 20.0, 15.0), "too_bright")):
+        steps, changes, frames, _, _ = timeline(levels=lv)
+        v = T.sync_verdict(T.fit_latency(frames, changes, steps, 12.0), None, 12.0)
+        got = v.get("reason") if not v["ok"] else v["verdict"]
+        ok = got == want and (want != "ok" or v["L_source"] == "sync")
+        check(f"sync_{name}", ok, f"levels={lv} -> {got} ambientRatio={v['ambientRatio']:.2f}")
+
     steps, changes, frames, _, _ = timeline(residue=0.4)
     fit = T.fit_latency(frames, changes, steps, 12.0)
     tail = T.step_tail(frames, changes, steps, fit.L, 12.0, fit.contrast)
@@ -317,6 +338,19 @@ def main():
         if name == "convex_R10_20cm":
             ok = ok and s["q"] > 0.55
         check(name, ok, f"{fmt(s)} band={band(res, s)}")
+
+    # rounded gloss near the long-axis edge: its far highlight lands outside the frame, so it must not read lens
+    for name, x, dx in (("convex_at_edge", 630, 12.0), ("convex_at_edge_16", 625, 16.0), ("convex_at_edge_low", 10, -12.0)):
+        res, _ = run(Scene(seed=6).gloss(x, 240, rel=1.0, fdx=dx))
+        s = at(res, x, 240)
+        check(name, s is not None and band(res, s) != "lens", f"{fmt(s)} edge={s and s['edgeClipped']} band={band(res, s)}")
+    res, _ = run(Scene(seed=1).lens(630, 240))
+    s = at(res, 630, 240)
+    check("lens_at_edge", s is not None and s["edgeClipped"] and band(res, s) == "unclear"
+          and T.decide_spot(s, 4)["why"] == "edge", f"{fmt(s)} band={band(res, s)}")
+    res, _ = run(Scene(seed=1).lens(320, 240))
+    s = at(res, 320, 240)
+    check("lens_centre_not_edge", s is not None and not s["edgeClipped"] and band(res, s) == "lens", fmt(s))
 
     res, _ = run(Scene(seed=7).lens(300, 240).gloss(310, 240, n=16.0, rel=1.0))
     s = at(res, 300, 240)

@@ -64,6 +64,9 @@ const CASES = {
   flicker: [withQ(0.12, { cv: 0.9 }), 'unclear', /^Its brightness kept changing\.$/],
   convex_strip: [spot({ nearSum: 100, g: 1, gRaw: 1, farLocal: 2, farStrip: 50 }), 'unclear', /^A matching highlight moved under the far light/],
   g_clamped: [withQ(0.15, { g: 0.3, gRaw: 0.2 }), 'unclear', /^The far light barely reached it\.$/],
+  // the far strip search left the frame: a lens-like spot there is never lens; shiny stays shiny
+  lens_at_edge: [withQ(0.12, { edgeClipped: true }), 'unclear', /^Too near the edge of the picture/],
+  shiny_at_edge: [withQ(0.9, { edgeClipped: true }), 'shiny'],
 };
 
 for (const [name, [s, want, reason]] of Object.entries(CASES)) {

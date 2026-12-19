@@ -197,10 +197,26 @@ def refine_latency(frames, changes, steps, lo, hi, lit_mean, dark_mean, E, skew)
     sync = [i for i, s in enumerate(steps) if s.cycle == -1]
     if not sync or lit_mean <= dark_mean:
         return None
-    t_first = changes[sync[0]][2]
-    t_end = changes[sync[-1] + 1][2] if sync[-1] + 1 < len(changes) else changes[sync[-1]][2] + steps[sync[-1]].hold
-    lit = [(changes[i][2], changes[i + 1][2] if i + 1 < len(changes) else changes[i][2] + steps[i].hold)
-           for i in sync if steps[i].role == "N"]
+    # changes holds step -1 entries too (the app's countdown BLACK and metering NEAR come first in meta.json):
+    # find each planned step's change by its step number, as TwoLightLabel.refineLatency does (indexOfFirst)
+    ci = {}
+    for k, c in enumerate(changes):
+        if c[0] >= 0 and c[0] not in ci:
+            ci[c[0]] = k
+    if sync[0] not in ci:
+        return None
+
+    def end_of(i):
+        k = ci.get(i)
+        if k is None:
+            return None
+        return changes[k + 1][2] if k + 1 < len(changes) else changes[k][2] + steps[i].hold
+
+    t_first = changes[ci[sync[0]]][2]
+    t_end = end_of(sync[-1])
+    if t_end is None:
+        return None
+    lit = [(changes[ci[i]][2], end_of(i)) for i in sync if steps[i].role == "N" and i in ci]
     best = None
     for L in range(int(math.floor(lo)), int(math.ceil(hi)) + 1):
         err = 0.0
@@ -512,6 +528,10 @@ def analyze(cycles: list[Cycle], sensor_orientation: int = 270, p: P = P()) -> d
         far_local = float(win_max(Sf, x, y, p.farSearch, p.farSearch).max())
         far_strip, strip_shift = strip_search(Sf, x, y, along_x, p)
         far_sum = max(far_local, far_strip)
+        # the strip (plus the 5×5 window) runs out of the frame along the long axis: a highlight that moved under
+        # the far light may have moved out of view, so a low q here can't tell a lens from rounded gloss
+        pos, span = (x, w) if along_x else (y, h)
+        edge = pos - p.stripLen - p.win // 2 < 0 or pos + p.stripLen + p.win // 2 >= span
         mn = ring_median(Rn, x, y, p)
         g_raw = ring_median(Rf, x, y, p) / mn if mn >= 1.0 else g_global
         g = min(max(g_raw, p.gMin), p.gMax)
@@ -536,6 +556,7 @@ def analyze(cycles: list[Cycle], sensor_orientation: int = 270, p: P = P()) -> d
             "areaPx": area, "crowd": crowd, "darkSum": round(float(Sd[y, x]), 2),
             "darkPeak": round(float(win_max(thd, x, y, p.win // 2, p.win // 2).max()), 2),
             "clipped": bool(win_max(Nm, x, y, p.win // 2, p.win // 2).max() >= p.clipLin), "cv": round(cv, 3),
+            "edgeClipped": bool(edge),
         })
 
     # B.4 glows on the dark frame (per review 4)
@@ -571,6 +592,8 @@ def decide_spot(s: dict, valid: int, t=TL) -> dict | None:
     q_local = s["farLocal"] / (g * s["nearSum"]) if s["nearSum"] > 0 else 99.0
     if (q <= t["Q_LENS"] and s["gRaw"] >= t["G_MIN_LENS"] and agree >= need and s["areaPx"] <= t["MAX_AREA"]
             and s["crowd"] <= t["MAX_CROWD"] and s["cv"] <= t["MAX_CV"]):
+        if s.get("edgeClipped"):  # the far search left the frame: never lens (shiny stays shiny below)
+            return {"band": "unclear", "why": "edge", "agree": agree}
         return {"band": "lens", "why": "lens", "agree": agree}
     if q >= t["Q_SHINY"]:
         return {"band": "shiny", "why": "shiny", "agree": agree}

@@ -46,7 +46,9 @@ class DarkSession(val opts: GlintCamera.DarkOptions, private val tsRealtime: Boo
   val probeTs = HashMap<Long, Boolean>()
   val probeMeans = HashMap<Long, Float>()
 
-  private val samples = ArrayList<Map<String, Any?>>()
+  private val samples = ArrayList<MutableMap<String, Any?>>()
+  /** Samples whose image came before its capture result (Camera2 doesn't order them): ts -> sample, ex set later. */
+  private val waiting = HashMap<Long, MutableMap<String, Any?>>()
   private var lastFlushMs = 0.0
   private var lastStatMs = 0.0
   private val procMs = ArrayList<Float>()
@@ -71,25 +73,37 @@ class DarkSession(val opts: GlintCamera.DarkOptions, private val tsRealtime: Boo
   }
 
   fun putResult(ts: Long, exp: Long?, iso: Int?) {
-    results[ts] = longArrayOf(exp ?: -1L, (iso ?: -1).toLong())
+    val r = longArrayOf(exp ?: -1L, (iso ?: -1).toLong())
+    // the image came first: its sample is still unflushed, so set its ex now
+    waiting.remove(ts)?.let { it["ex"] = movedFlag(r); return }
+    results[ts] = r
     while (results.size > 64) results.remove(results.keys.first())
   }
 
-  /** 1 = this frame's exposure or ISO moved more than 2% from the locked value (review 8). */
-  fun exFlag(imgTs: Long): Int {
+  private fun movedFlag(r: LongArray): Int {
     val c = check ?: return 0
-    val r = results.remove(imgTs) ?: return 0
-    results.keys.removeAll { it < imgTs }
     return if (c.moved(r[0].takeIf { it >= 0 }, r[1].toInt().takeIf { it >= 0 }, null)) 1 else 0
+  }
+
+  /** 1 = this frame's exposure or ISO moved more than 2% from the locked value (review 8); null = no result yet. */
+  private fun exFlag(imgTs: Long): Int? {
+    if (check == null) return 0
+    val r = results.remove(imgTs) ?: return null
+    results.keys.removeAll { it < imgTs }
+    return movedFlag(r)
   }
 
   private fun r3(v: Double) = (v * 1000).roundToInt() / 1000.0
 
-  fun add(tMs: Double, mean: Double, gyro: Double, dets: List<IrDetector.Det>, ex: Int) {
+  fun add(imgTs: Long, tMs: Double, mean: Double, gyro: Double, dets: List<IrDetector.Det>) {
     val d = dets.sortedByDescending { it.strength }.take(6).map {
       listOf(r3(it.x), r3(it.y), it.strength, if (it.strong) 1 else 0, if (it.white) 1 else 0)
     }
-    samples.add(mapOf("t" to r3(tMs), "mean" to (mean * 10).roundToInt() / 10.0, "gyro" to r3(gyro), "ex" to ex, "d" to d))
+    val ex = exFlag(imgTs)
+    val sample = mutableMapOf<String, Any?>("t" to r3(tMs), "mean" to (mean * 10).roundToInt() / 10.0, "gyro" to r3(gyro),
+      "ex" to (ex ?: 0), "d" to d)
+    if (ex == null) waiting[imgTs] = sample
+    samples.add(sample)
     lastMean = mean
     lastDets = dets
     analysed++
@@ -105,13 +119,25 @@ class DarkSession(val opts: GlintCamera.DarkOptions, private val tsRealtime: Boo
     if (procMs.size > 120) procMs.removeAt(0)
   }
 
-  /** Every 200 ms: {kind:'samples', s:[...]}. P1 lux batches are not built (LightProbe is P1). */
+  /**
+   * Every 200 ms: {kind:'samples', s:[...]}. P1 lux batches are not built (LightProbe is P1). A sample still
+   * waiting for its capture result is held back (with the ones after it, to keep the order) for up to 250 ms;
+   * after that it goes out as ex 0, since a result that never came can't show a move.
+   */
   fun flushIfDue(nowMs: Double, force: Boolean = false): Map<String, Any?>? {
     if (samples.isEmpty()) return null
     if (!force && nowMs - lastFlushMs < 200) return null
+    var n = samples.size
+    if (!force && waiting.isNotEmpty()) {
+      val young = samples.indexOfFirst { s -> waiting.values.any { it === s } && nowMs - (s["t"] as Double) < 250.0 }
+      if (young >= 0) n = young
+    }
+    if (n == 0) return null
     lastFlushMs = nowMs
-    val out = ArrayList(samples)
-    samples.clear()
+    val out = ArrayList(samples.subList(0, n))
+    samples.subList(0, n).clear()
+    // flushed maps are on their way to JS: never touch them again
+    waiting.values.removeAll { w -> out.any { it === w } }
     return mapOf("kind" to "samples", "s" to out)
   }
 

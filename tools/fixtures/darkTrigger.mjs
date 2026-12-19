@@ -98,6 +98,7 @@ export const glowOnce = ({ x, y, afterMs = 1000, durMs = 3000 }) => ({
  * - meanStim: scene mean while our light is on in the dark (weak light: 12 + 5)
  * - hooks get the world { t, phase, phaseAt, run, rnd }: gyro(w), ex(w), relight(w), abort(w) -> reason | null
  * - noReady: the native `ready` never comes; alsLagMs: also send light-sensor values that lag the room by this much
+ * - exposure: 'manual' (default) or 'ae-lock' with the locked readyExposureNs / readyIso the `ready` event carries
  */
 export function simulate(o = {}) {
   const seed = o.seed ?? 1;
@@ -110,6 +111,7 @@ export function simulate(o = {}) {
   const meanLit = o.meanLit ?? 210, meanDark = o.meanDark ?? 12, meanStim = o.meanStim ?? 150;
   const readyDelay = o.readyDelay ?? 1500;
   const roomOffT = o.roomOffAt === 'dark' ? T0 - 600_000 : o.roomOffAt == null ? null : T0 + o.roomOffAt;
+  const exposure = o.exposure ?? 'manual';
   const run = Sch.startRun({ mode, exposure: 'manual', perFrame: true, seed, now: T0, p: o.p });
   const actions = [], phases = [{ p: run.phase, t: T0 }], asks = [], acks = [];
   let relit = false;
@@ -190,7 +192,10 @@ export function simulate(o = {}) {
       const input = { now: t };
       if (delivered.length) { input.samples = delivered; delivered = []; }
       if (luxBuf.length) { input.lux = luxBuf; luxBuf = []; }
-      if (!o.noReady && t >= T0 + readyDelay && run.readyAt === null) input.ready = { t: T0 + readyDelay, exposure: 'manual', perFrame };
+      if (!o.noReady && t >= T0 + readyDelay && run.readyAt === null) input.ready = {
+        t: T0 + readyDelay, exposure, perFrame,
+        ...(exposure === 'ae-lock' ? { exposureNs: o.readyExposureNs ?? 33_000_000, iso: o.readyIso ?? 3200 } : { exposureNs: 20_000_000, iso: 800 }),
+      };
       const ack = pendingAcks.find((a) => a.applied && !a.sent && a.deliverAt <= t);
       if (ack) { ack.sent = true; input.ack = { on: ack.on, t: ack.t }; acks.push({ on: ack.on, t: ack.t }); }
       const before = run.phase;

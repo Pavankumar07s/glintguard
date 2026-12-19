@@ -26,7 +26,8 @@ export default function Report() {
   const lightSection = !light ? null : light.band === 'reacted' || light.band === 'possible' ? 'check' : light.band === 'none' ? 'clear' : 'uncertain';
   const lightRow = light ? (
     <View>
-      <Row title="Lights-off test" subtitle={light.title} subtitleTone={lightSection === 'check' ? 'focus' : 'muted'} onPress={() => router.push('/dark-trigger')} trailing={<Icon name="open" color={C.muted} />} />
+      {/* the stored verdict isn't reopened (the test screen starts fresh), so no "open" chevron */}
+      <Row title="Lights-off test" subtitle={light.title} subtitleTone={lightSection === 'check' ? 'focus' : 'muted'} trailing={<TextButton label="Run again" onPress={() => router.push('/dark-trigger')} />} />
       <Divider />
     </View>
   ) : null;
@@ -66,8 +67,9 @@ export default function Report() {
           : `Summary:\n${summary.template}`
         : '',
       '',
-      toCheck.length || netReview.length
-        ? `To check:\n${[...toCheck.map(line), ...netReview.map((d) => `- ${d.name} (${d.ip}): ${d.reasons[0] ?? 'camera-like device'}`)].join('\n')}`
+      // never "none" while the screen lists the Lights-off test under To check
+      toCheck.length || netReview.length || lightSection === 'check'
+        ? `To check:\n${[...toCheck.map(line), ...netReview.map((d) => `- ${d.name} (${d.ip}): ${d.reasons[0] ?? 'camera-like device'}`), ...(lightSection === 'check' ? ['- Lights-off test'] : [])].join('\n')}`
         : 'To check: none',
       uncertain.length ? `Uncertain:\n${uncertain.map(line).join('\n')}` : '',
       clear.length ? `Nothing flagged:\n${clear.map(line).join('\n')}` : '',
@@ -84,9 +86,9 @@ export default function Report() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}>
         <Txt v="title" style={{ marginTop: 12 }}>Room report</Txt>
         <Txt v="caption" style={{ marginTop: 6 }}>
-          {objects.length === 0 && devices.length === 0 && !room
-            ? 'Nothing scanned yet in this room.'
-            : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked${room ? ` · room scan ${room.coveredDeg}°` : ''}`}
+          {!scanned
+            ? light ? 'Lights-off test done.' : 'Nothing scanned yet in this room.'
+            : `${objects.length} object${objects.length === 1 ? '' : 's'}${devices.length ? ` and ${devices.length} device${devices.length === 1 ? '' : 's'}` : ''} checked${room ? ` · room scan ${room.coveredDeg}°` : ''}${light ? ' · lights-off test done' : ''}`}
         </Txt>
         {scanned && summary.text ? <AiCardView title="SUMMARY" state={summary} onGetAi={() => router.push('/settings')} /> : null}
         <View style={{ height: 24 }} />
