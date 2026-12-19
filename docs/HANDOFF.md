@@ -1,60 +1,256 @@
-# GlintGuard handoff (2026-12-18, evening)
+# GlintGuard handoff (2026-12-19, evening)
 
-Read this first, then docs/PLAN.md ("Status log", newest entry last).
+Pavan built GlintGuard solo and is handing it to a friend, who continues from here. With Claude Code, open the
+repo folder and ask "where was my friend?". `CLAUDE.md` tells Claude to read this file and explain it.
 
-## Project
-- **What:** GlintGuard, a hidden-camera finder for the iQOO Builders Cup 2026 (Smart Living). Team redString, Pavan builds solo.
+Read this, then the newest entry in `docs/PLAN.md` → "Status log".
+
+---
+
+## 1. The project in one minute
+
+- **What:** GlintGuard is an Android app that helps you find hidden camera lenses with only a phone.
+  - **Torch on/off:** the torch pulses while you take small steps, and the app tracks every glint. A lens
+    reflects light straight back (the "cat's-eye" effect), so its glint appears only with the torch and stays pinned
+    to one spot on the object. Screws, glass, glossy plastic and LEDs behave differently and are ignored.
+  - **Everything runs on the phone.** Nothing is uploaded, and there is no account.
+  - **It never says "safe"**; it only ranks spots worth checking.
+- **Competition:** iQOO Builders Cup 2026, Smart Living track. Team redString.
+- **Round 2 scoring:** Technical 35, Innovation 20, Business viability 20, Phone readiness 15, Video 10.
 - **Deadlines:**
-  - Round 2 due **2026-12-20**: working APK, repo, demo video, deck.
-  - Top 15 announced Dec 22.
-  - Final Dec 26–27 in Bengaluru, on a loaned iQOO 16.
+  - **Round 2 is due 2026-12-20:** working APK, repo link, demo video, deck.
+  - Top 15 announced on Dec 22.
+  - **Final on Dec 26–27 in Bengaluru, on a loaned iQOO 16** (Snapdragon 8 Elite Gen 6). HackTracker logs
+    battery, temperature, CPU and AI steps.
 - **Stack:**
-  - Expo SDK 58 / React Native 0.88 (Expo Router, `src/app`).
-  - Local Kotlin Expo module `modules/glint`: Camera2, OpenCV 4.13, LiteRT-LM 0.21, Kotlin 2.3.21.
-- **Repo:** `/home/pavan/Desktop/IQUU/glintguard`, branch master, author pavankumar07s. Commits end with a Co-Authored-By line. All work is committed; the latest commit is `HEAD`.
-- **Test phone:** Samsung A52s, adb serial RZCR905C88K, package `com.redstring.glintguard`.
+  - Expo SDK 58 / React Native 0.88, with Expo Router screens in `src/app/`.
+  - A local Kotlin Expo module in `modules/glint`, using Camera2, OpenCV 4.13, LiteRT-LM 0.21 (on-device AI) and
+    Kotlin 2.3.21.
+  - Python reference tools in `tools/`.
+- **Test phone so far:** Samsung Galaxy A52s 5G, package `com.redstring.glintguard`. All results and tuning come from
+  this phone. A different phone may need re-tuning; see §7.
 
-## Build / install
-- **Release build:** run in the background; long foreground waits kill the session.
-  `cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a`
-- **Install:** `cp android/app/build/outputs/apk/release/app-release.apk dist/GlintGuard-round2.apk && adb install -r dist/GlintGuard-round2.apk`
-- **Prebuild:** after app.json icon or splash changes, run `npx expo prebuild --platform android --no-install`. It recreates `android/`, so the next build is a full one (2–3 min).
-- **Checks:** `npx tsc --noEmit`; `npm test` (44 node tests for `src/lib/explain`); `python3 -I tools/test_pipeline.py`; `python3 -I tools/eval.py`.
-- **Disk:** the laptop has only ~1.6 GB free. Never download model files to the laptop.
-- **Screenshots:** a scratchpad helper takes a screenshot as `adb exec-out screencap -p`, downscaled with PIL.
+## 2. Setup on a new laptop
 
-## Features (all working on the A52s)
-1. **Object scan:** torch on/off glint pipeline; eval 10/10 lenses, 1.5 false alarms per scan.
-2. **Room scan:** 360° sweep, then the room map.
-   - **Find it:** gyro heading shared through `OrientationHub`. When within 25°, a visual lock (`TargetLock.kt`) matches the spot's saved crop in the live preview and shows a blue "LOCKED ON" ring.
-3. **Infrared:** live IR-LED rings (`IrDetector.kt`) with hold/fade, hysteresis, smoothing and stable numbers.
-4. **Wi-Fi:** camera scan (ONVIF / SSDP / RTSP / HTTP).
-5. **On-device AI explanations:** LFM2.5-350M on CPU, downloaded in the app. See docs/AI.md.
-   - The model only rewrites measured facts.
-   - The validator in `src/lib/explain/core.ts` checks grounding, overclaims, example leaks and length, with a template fallback.
-   - The A52s GPU outputs `<|pad|>` garbage, so the engine falls back to CPU automatically.
-6. **Design:** the user's own design system, specs in `docs/design/*.dc.html`.
-   - Split-circle icon to the logo spec, splash slide animation, intro storyboard motion, welcome orbit.
-   - The user **rejected** a glossy "AI-looking" redesign: only refine his design, never replace it.
+Requirements: Node 22+ (24 recommended; the tests run `.ts` directly), JDK 17, the Android SDK and NDK, Python 3 with
+`numpy` and `opencv-python`, and an arm64 Android phone with USB debugging on.
 
-## Tuning logs (logcat)
-- `GLINT_LOCK` (~1/s: score s, margin m, scale sc, sep, ms)
-- `GLINT_FIND` (lock gained or lost)
-- `GLINT_IR` (new IR ring: mean, strength, tint, misses)
-- `GlintAI step=...`
-- `GLINT_AI_REJECTED` (rejected model text)
+```bash
+git clone https://github.com/Pavankumar02s/glintguard.git && cd glintguard
+npm install
+npx expo prebuild --platform android --no-install   # generates android/ (not in git)
+cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
 
-## Next steps (in order, 2026-12-19)
-1. **Phone tests for the two new features:** docs/TEST_PLAN.md, "Next on the phone". First the Two-light go/no-go
-   (Gate A), then the Lights-off test with a TV remote. Tune the thresholds from the `GLINT_2L` / `GLINT_DARK` logs.
-2. Earlier pending: the Find it lock test and the IR ring test (`GLINT_LOCK|GLINT_FIND|GLINT_IR`), backpack false alarms.
-3. **Round 2 submission (Dec 20):** demo video (script in docs/PITCH.md), deck update, push the repo (needs the user's
-   own `gh auth login`).
+- **Low RAM** (under about 12 GB, or the laptop freezes): add
+  `--no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m"`.
+- **IPv4 flag:** `-Djava.net.preferIPv4Stack=true` stops Gradle downloads from timing out over IPv6.
+- **Build time:** the first build takes a long time. After `expo prebuild` (needed after changes to the icon or splash
+  in `app.json`) the next build is a full one again.
+- **AI model:** in the app, go to Settings → On-device AI → Download. It downloads once over Wi-Fi from Hugging Face and
+  is sha256-checked. Never `adb uninstall` the app: that deletes the model. Always use `install -r`.
+- **Dev mode with live reload:** `npx expo run:android`, then `npx expo start --dev-client`.
 
-**Laptop RAM is tight (11 GB, crashes under load):** run one agent at a time, and build with
-`--no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Pkotlin.compiler.execution.strategy=in-process`.
+**Checks (all passed at handoff):**
 
-## Working style the user wants
-- Work autonomously: fix things and move to the next phase without asking.
-- Never tap the phone while the user is using it.
-- Explain results in plain words.
+```bash
+npx tsc --noEmit
+npm test                           # 107 tests: 106 pass, 1 skipped (replay_real needs device traces not in git)
+python3 -I tools/test_pipeline.py  # ALL OK
+python3 -I tools/test_twolight.py  # ALL OK
+```
+
+## 3. What is done
+
+| Feature | Where to find it | Status on the A52s |
+|---|---|---|
+| **Object scan:** torch on/off glint pipeline across 3–5 views | Home → Start object scan · `GlintCamera.kt`, `GlintPipeline.kt`, `tools/pipeline.py` | Working. Held-out test: **4/5 lenses, 2.5 false alarms per scan, against 3/5 and 9.5 for a plain torch** (`docs/RESULTS.md`) |
+| **Room scan + Find it:** 360° map of glints. Find it turns you back to a spot by gyro heading, then locks onto it visually ("LOCKED ON") | Home → Room scan · `RoomProcessor.kt`, `OrientationHub.kt`, `TargetLock.kt` | Working; lock thresholds not tuned yet |
+| **Infrared:** live rings on IR LEDs (night-vision cameras) | Home → Infrared · `IrDetector.kt` | Working; thresholds not tuned yet |
+| **Wi-Fi check:** finds cameras on the same network (ONVIF, SSDP, RTSP, HTTP) | Home → Wi-Fi · `NetScanner.kt` | Working |
+| **Room report:** one list of every spot to check | Report · `report.tsx` | Working |
+| **On-device AI:** a small LLM (LFM2.5-350M) explains results in plain words. It never decides what is flagged, and a validator rejects any claim not grounded in the measurements | Settings → On-device AI · `LlmEngine.kt`, `src/lib/explain/`, `docs/AI.md` | Working on CPU (the A52s GPU outputs garbage, so the app falls back to CPU automatically). Warm: ~0.5 s load, ~4 s to the first word, 15–17 tok/s |
+| **Lights-off test (Dark Trigger).** *New, 2026-12-19* | Infrared → **Lights-off test** · `dark-trigger.tsx`, `src/lib/darkTrigger/`, `DarkSession.kt`, `docs/DARK_TRIGGER.md` | Built, reviewed, unit-tested on simulated cameras. **Not yet tested on the phone** |
+| **Two-light lens test.** *New, 2026-12-19* | Spot → **Check with two lights**; dev capture in Settings → Developer → Torch sync test → **Two-light capture** · `twolight.tsx`, `src/lib/twolight.ts`, `TwoLight.kt`, `TwoLightAnalyzer.kt`, `tools/twolight.py`, `docs/TWO_LIGHT.md` | Built, reviewed, unit-tested. **Not yet tested on the phone (go/no-go pending)** |
+| **Design:** Pavan's own system (split-circle logo, splash, intro storyboard, welcome orbit) | `docs/design/*.dc.html`, `assets/` | Done. **Refine it; don't replace it** |
+
+### How the two new features work, in plain words
+
+**Lights-off test.**
+- Most hidden night-vision cameras have a light sensor. When the room goes dark they switch on infrared LEDs; you can't
+  see them, but a phone camera shows them as purple dots. Under bright light they switch the LEDs off again after a
+  short delay.
+- With the phone resting, you switch the room lights off. The app then flashes its own light on a timed schedule: the
+  torch with the rear camera at about 1 m, or a white screen with the front camera at 30–50 cm.
+- It checks that an IR glow switches off after our light and back on after it, twice, with the same delay.
+- The result is "reacted", "possible", "steady", "none" or "inconclusive", with timings. A TV remote, charger LED or
+  lamp does not follow our schedule, so it is never "reacted".
+- Spec and adversarial review: `docs/DARK_TRIGGER.md`. Where the two disagree, the "Review (corrections win)" section
+  wins.
+
+**Two-light lens test.**
+- Lenses retroreflect: they send light back to where it came from, in a narrow beam.
+- The front camera watches the object while the screen lights it from two places, then shows black:
+  1. A white band at the top, next to the camera.
+  2. A white band at the bottom, about 12 cm away.
+  3. An all-black screen.
+- How to read it:
+  - Bright only under the top band → "Behaves like a lens".
+  - Bright under both bands → "Shiny surface".
+  - Bright even when black → "Something glows on its own".
+- It works only at 20–40 cm, and best in the dark (the screen is a weak light).
+- **Why the screen and not the torch:** the torch is on the back and the screen on the front, so the torch can't light
+  the front camera's view.
+- Screen brightness is held at 1.0 and only the pixels switch, because brightness changes take about 1.4 s.
+- Spec and review: `docs/TWO_LIGHT.md`.
+- Kill switch: `TL_ENABLED` in `src/lib/twolight.ts` hides the user-facing entries.
+
+### Commit history (newest first, before this handoff)
+- `20123e5` Docs: status, phone test plan, handoff.
+- `4eabae4` Dark Trigger + Two-light: 14 verified review findings fixed.
+- `7630181` Dark Trigger + Two-light implemented and integrated.
+- `aff6571` Settings "Show intro again"; README features and measured results; AI numbers.
+- Before that: the object scan, room scan, Find it, infrared, Wi-Fi, AI and design work (see `docs/PLAN.md`).
+
+## 4. Exactly where Pavan stopped (2026-12-19, ~16:40)
+
+- The latest release APK (with both new features) was built and **installed on the A52s**. Laptop checks all pass.
+- Pavan was about to start the **Two-light Gate A** phone tests (step 1 below). **None of them have been run yet.**
+- A live log was being recorded over USB, but the USB connection kept dropping. Each two-light run saves its frames on
+  the phone anyway, so the cable is needed only to copy them off afterwards.
+
+## 5. What to do next, in order
+
+Full pass criteria: `docs/TEST_PLAN.md` → "Next on the phone (2026-12-19)".
+
+### Step 1: Two-light go/no-go (Gate A), about 20 minutes
+**You need:** a dark room, a second phone (its camera is the "hidden lens"), a spoon or bottle cap, and white paper.
+
+1. Start a log on the laptop:
+   `adb logcat -c && adb logcat -v time -s GLINT_2L:I GLINT_DARK:I GLINT_IR:I ReactNativeJS:I AndroidRuntime:E > twolight_log.txt`
+2. For each run:
+   - In the app, go to Settings → Developer → Torch sync test → **Two-light capture** → **Run two-light capture**.
+   - Turn the phone so the **screen faces the object**.
+   - Hold the phone by its sides, with no fingers on the screen (especially the bottom), elbows on a table.
+   - Hold still until it says it's done.
+3. The runs:
+
+   | Test | Aim the screen at | Runs | Pass |
+   |---|---|---|---|
+   | T0 | A far wall (> 2 m), then white paper at 30 cm | 1 + 1 | Wall: `low_contrast`. Paper: `L_ms` 20–80, steady exposure, `mode aeLock` |
+   | T0b | Open space or a far wall | 3 | No `spot` lines (a spot here is a flare "ghost") |
+   | T2 | The second phone's rear camera, facing our screen | 20 cm ×1, **30 cm ×3**, 40 cm ×1 | `q ≤ 0.30` on at least 2 of the 3 runs at 30 cm → "Behaves like a lens" |
+   | T10 | The back of a spoon or a bottle cap | 20 cm, 30 cm | Never "lens" |
+
+4. Copy the frames off and analyse them (**pull only, never push into that folder**):
+   ```bash
+   adb pull /sdcard/Android/data/com.redstring.glintguard/files/twolight/ data/twolight/
+   python3 -I tools/twolight.py --folder data/twolight/<id> --compare twolight_log.txt
+   ```
+5. Decide:
+   - **Go:** T2 passes, T0b has no ghosts and T10 has no lens. Keep `TL_ENABLED = true`, tune thresholds if needed,
+     and record the numbers in `docs/RESULTS.md`.
+   - **No-go:** set `TL_ENABLED = false` in `src/lib/twolight.ts`, rebuild, and write down what was measured in
+     `docs/RESULTS.md` (an honest negative result is fine for the pitch). Update the README table row.
+
+### Step 2: Lights-off test with a TV remote, about 20 minutes
+There is no real night-vision camera, so a **TV remote plays the camera**: you press it when a camera would switch its
+IR on. Use a button that does nothing, and keep any TV out of the beam. Rest the phone on a box, with the room light
+on a switch.
+
+| # | Do | Pass |
+|---|---|---|
+| D0 | Plain Infrared screen, dark room, remote held: try the rear camera (about 1 m), then the front (30–50 cm) | Note which camera shows the stronger ring; use it for the rest |
+| D1 | Infrared → Lights-off test → Start (lights **on**). When told "Turn the room lights off now", do it. Hold the remote button the whole time | Not "reacted" (`steady`) |
+| D2 | Same, but act like a camera. Two seconds after the lights go off, press and hold. **Let go when the phone's light comes on.** Two seconds after it goes dark, press and hold again. Repeat for the second flash | **"reacted"**, delays about 2 s |
+| D3 | Press at random | Not "reacted" |
+| D4 | No remote; decoys in view (phone lenses, screws, keyboard) | "none" |
+| D6 / D7 | Lights back on mid-run / pick the phone up mid-run | "inconclusive" |
+| D9 | Back, Home and screen-off during a run | Torch off at once, brightness back to normal, no white screen left |
+
+Log tag: `GLINT_DARK`. In the pitch say "timing logic tested on simulated cameras and a hand-timed remote". Only a
+real night-vision camera (D12) supports a stronger claim.
+
+### Step 3: Older tuning tests (if time allows before Dec 20)
+- **Find it lock:** Room scan → Find it on a spot, and watch for the blue "LOCKED ON" ring. Use logs
+  `GLINT_LOCK|GLINT_FIND`, then tune `LOCK_SCORE` / `LOCK_MARGIN` in `TargetLock.kt`.
+- **Infrared rings:** a TV remote in the dark; the rings should not blink. Log `GLINT_IR`, then tune the thresholds in
+  `IrDetector.kt`.
+- **Backpack false alarms:** object-scan a leather backpack with "Save scans on this phone" on, label it, then
+  `./tools/pull_scans.sh && python3 -I tools/eval.py --debug`.
+- **Before submitting:** run TEST_PLAN "must do" items 1–4: release smoke test, decoy-only scans, lights-on scans and a
+  demo rehearsal.
+
+### Step 4: Round 2 submission (due 2026-12-20)
+- [ ] **APK:** build a release and attach it to a GitHub Release, or upload it where the form asks. Last build:
+  `dist/GlintGuard-round2.apk` (79 MB, not in git).
+- [ ] **Demo video:** 60–90 s; the script is in `docs/PITCH.md`. Show the object scan finding a phone lens, the room
+  scan and Find it, Infrared, and the two new tests if they passed.
+- [ ] **Deck:** update `docs/GlintGuard_iQOO_Hack.pdf`, the idea-round deck. Its editable source file isn't in this
+  repo, so ask Pavan where it is.
+  - **Add business-viability slides** (20 points, the weakest area). Cover who pays (travellers, Airbnb guests,
+    hostels, women's safety, hotels), the free core plus paid features, B2B audits for hotels and rentals, and the
+    market.
+  - **Add the measured results** from `docs/RESULTS.md`.
+- [ ] **Repo link:** https://github.com/Pavankumar02s/glintguard. Make sure the README is current.
+
+### Step 5: Final prep (Dec 26–27, iQOO 16)
+- At check-in, run the camera probe and the torch sync test on the iQOO 16 (Settings → Developer).
+- Re-run 5–10 scans; thresholds were tuned on the A52s.
+- Download the "Detailed" AI model on venue Wi-Fi and try the GPU (TEST_PLAN AI tests T2–T4, T9).
+- Measure battery and temperature over 10 scans in a row; HackTracker scores this.
+
+## 6. Code map
+
+```
+src/app/            screens (Expo Router): index (home), scan, result, spot, room, room-result, find,
+                    infrared, dark-trigger, twolight, wifi, report, settings, guide, intro, welcome,
+                    dev: probe, sync (torch + two-light capture), parity
+src/lib/            store.ts (app state), settings.ts, theme.ts, feedback.ts (voice/haptics),
+                    explain/ (AI prompts, validator, templates), darkTrigger/ (decision logic), twolight.ts
+modules/glint/android/src/main/java/expo/modules/glint/
+                    GlintCamera.kt (Camera2 capture), GlintPipeline.kt (lens decision), GlintModule.kt (JS bridge),
+                    RoomProcessor / OrientationHub / TargetLock (room scan, Find it), IrDetector (infrared),
+                    DarkSession / ScreenLight / ExposureLock (lights-off test), TwoLight / TwoLightAnalyzer,
+                    LlmEngine / ModelStore / ModelCatalog (on-device AI), NetScanner (Wi-Fi)
+tools/              pipeline.py (Python reference), eval.py, twolight.py, test_*.py, *.test.mjs, pull_scans.sh
+docs/               PLAN (status log), TEST_PLAN, RESULTS, AI, DARK_TRIGGER, TWO_LIGHT, INNOVATION, PITCH, RESEARCH, design/
+```
+
+Logcat tags:
+- `GLINT_2L`: two-light.
+- `GLINT_DARK`: lights-off.
+- `GLINT_IR`: infrared rings.
+- `GLINT_LOCK` / `GLINT_FIND`: Find it.
+- `GlintAI`: AI steps.
+- `GLINT_AI_REJECTED`: model text the validator rejected.
+
+## 7. Lessons from the phone (save yourself the debugging)
+
+- **Torch timing:** on the A52s rear camera the torch lags 0 frames, but rolling shutter smears the **last** frame of
+  each torch run. Drop frames at both ends of every run.
+- **Dim rooms:**
+  - With exposure locked, unlit frames are nearly black, so align views on CLAHE'd **lit** frames.
+  - Meter with the torch **on**.
+- **Glossy edges** barely move between views, so isolation (residual area against blob area) rejects them, not drift.
+- **Front camera (A52s)** is LIMITED, with no manual sensor control, but AE/AWB lock works. The two-light test relies
+  on that.
+- **A52s GPU and LiteRT-LM** output only `<|pad|>` tokens. The engine detects this and uses the CPU.
+- **Room scan** uses the `GAME_ROTATION_VECTOR` sensor; the magnetometer-based one was several degrees off indoors.
+- **adb:**
+  - `adb push` of big folders can fail with EOF.
+  - **Never push into the app's files folder**: the app silently stops saving. Pull only.
+- **New phone, new thresholds.** Everything was tuned on one A52s in one room at night. On a new phone, re-run the
+  camera probe, torch sync and a few labelled scans first.
+
+## 8. Working style Pavan wanted
+
+- Work autonomously: fix problems and move to the next step without asking. Stop only for things that need a person
+  (phone handling, props, lights) or for outward actions (submitting, publishing).
+- Explain results in plain words, with measured numbers. Never overclaim.
+- Keep the docs current: tick items off here and add dated entries to the status log in `docs/PLAN.md`.
+
+## 9. Open questions for Pavan
+- Is a real night-vision camera available? With one, the Lights-off test (D12) could be proven for real.
+- Where is the deck's editable source file (PPT, Canva or Google Slides)?
