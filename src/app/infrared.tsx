@@ -8,7 +8,7 @@ import { feedback } from '@/lib/feedback';
 import { settings, useSettings } from '@/lib/settings';
 import { useCameraPermission } from '@/lib/useCameraPermission';
 import { CameraStage } from '@/ui/CameraStage';
-import { IconButton, ModeTabs, Tabs, Tag, TopBar, Txt } from '@/ui/controls';
+import { IconButton, ModeTabs, PrimaryButton, Tag, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
 /**
@@ -108,12 +108,14 @@ export default function Infrared() {
           <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 24 }}>
             Remote controls, chargers and smart devices glow too. A ring of glows aimed at the bed or shower is the warning sign.
           </Txt>
-        ) : null}
+        ) : (
+          <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 24 }}>{front ? 'Front camera sees infrared best.' : 'Pan slowly across the room.'}</Txt>
+        )}
         <ModeTabs value="infrared" />
       </View>
       <View style={[styles.controls, { marginBottom: insets.bottom + 16 }]}>
         <IconButton icon="room" label="Room report" filled onPress={() => router.push('/report')} />
-        <Txt v="caption" style={{ flex: 1, textAlign: 'center', paddingHorizontal: 8 }}>{front ? 'Front camera sees infrared best.' : 'Pan slowly across the room.'}</Txt>
+        <PrimaryButton label="Lights-off test" onPress={() => router.push('/dark-trigger')} style={{ flex: 1, marginHorizontal: 12 }} />
         <IconButton icon="switch" label={front ? 'Use rear camera' : 'Use front camera'} filled onPress={() => settings.set({ irCamera: front ? 'back' : 'front' })} />
       </View>
     </View>

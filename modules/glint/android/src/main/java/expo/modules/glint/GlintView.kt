@@ -18,12 +18,19 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   private val onViewCaptured by EventDispatcher()
   private val onScanComplete by EventDispatcher()
   private val onCameraError by EventDispatcher()
+  private val onDarkTrigger by EventDispatcher()
+  private val onTwoLightComplete by EventDispatcher()
 
   private val main = Handler(Looper.getMainLooper())
   private val texture = TextureView(context)
   private var camera: GlintCamera? = null
   private var active = true
   private var surfaceReady = false
+  /** The screen as a light (two-light bands, Lights-off FULL white). Created on first use; main thread only. */
+  private var light: ScreenLight? = null
+  /** ScreenLight generation of the running screen-mode Lights-off test (its darkScreen() calls must match it). */
+  private var darkLightGen = -1
+  private var tlRunning = false
 
   init {
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -35,6 +42,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
       override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = fitPreview()
       override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
         surfaceReady = false
+        hideLight()
         camera?.close()
         return true
       }
@@ -91,6 +99,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   fun setActive(value: Boolean) {
     if (value == active) return
     active = value
+    if (!active) hideLight() // screen blur: never leave the white panel or the brightness override behind
     if (active) maybeOpen() else camera?.close()
   }
 
@@ -137,7 +146,91 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.finishNow()
   }
 
+  // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2)
+
+  fun darkStart(o: GlintCamera.DarkOptions) {
+    val cam = camera
+    if (cam == null || !active || !surfaceReady) throw CodedException("E_NOT_READY", "Camera not ready", null)
+    if (o.stimulus == "screen") {
+      // review 2: shown from arming on (black, brightness 1.0, bars hidden) so the brightness ramp ends before dark
+      val l = ensureLight() ?: throw CodedException("E_NO_ACTIVITY", "No activity for the screen light", null)
+      l.show()
+      darkLightGen = l.gen
+      l.hold(TlLight.BLACK, darkLightGen)
+    }
+    if (!cam.startDark(o)) {
+      hideLight()
+      throw CodedException("E_NOT_READY", "Camera not ready", null)
+    }
+  }
+
+  fun darkStimulus(on: Boolean) {
+    camera?.setDarkStimulus(on)
+  }
+
+  /** Screen mode: FULL white or BLACK at the next vsync; that vsync time is the ack {kind:'screen'}. */
+  fun darkScreen(on: Boolean) {
+    val l = light ?: return
+    if (darkLightGen < 0 || l.gen != darkLightGen) return
+    l.hold(if (on) TlLight.FULL else TlLight.BLACK, darkLightGen) { ch ->
+      val t = ch.tNs / 1e6
+      onDarkTrigger(mapOf("kind" to "screen", "on" to on, "t" to t))
+      camera?.noteDarkScreen(on, t)
+    }
+  }
+
+  fun darkStop() {
+    camera?.stopDark("user")
+    if (darkLightGen >= 0) hideLight()
+  }
+
+  /** Activity paused: stop the run natively too, in case JS is already suspended. */
+  fun darkBackground() {
+    camera?.stopDark("background")
+    if (darkLightGen >= 0) hideLight()
+  }
+
+  // ---- two-light lens test (docs/TWO_LIGHT.md §4)
+
+  fun startTwoLight(o: GlintCamera.TwoLightOptions) {
+    val cam = camera
+    if (cam == null || !active || !surfaceReady) throw CodedException("E_NOT_READY", "Camera not ready", null)
+    if (facing != "front") throw CodedException("E_NOT_FRONT", "Two-light test needs the front camera", null)
+    val l = ensureLight() ?: throw CodedException("E_NO_ACTIVITY", "No activity for the screen light", null)
+    val v = o.validated()
+    val g = l.show(v.halfWidthMm, v.depthMm, v.keepOutMm)
+    val gen = l.gen
+    l.hold(TlLight.BLACK, gen) // countdown
+    tlRunning = true
+    if (!cam.startTwoLight(v, l, g, gen)) {
+      tlRunning = false
+      hideLight()
+      throw CodedException("E_NOT_READY", "Camera not ready", null)
+    }
+  }
+
+  fun cancelTwoLight() {
+    camera?.cancelTwoLight()
+    if (tlRunning) { tlRunning = false; hideLight() }
+  }
+
+  private fun ensureLight(): ScreenLight? {
+    val act = appContext.currentActivity ?: return null
+    return light ?: ScreenLight(act).also { light = it }
+  }
+
+  private fun hideLight() {
+    light?.hide()
+    darkLightGen = -1
+  }
+
+  override fun onDetachedFromWindow() {
+    hideLight()
+    super.onDetachedFromWindow()
+  }
+
   fun destroy() {
+    hideLight()
     camera?.release()
     camera = null
   }
@@ -152,5 +245,13 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   override fun camProgress(data: Map<String, Any?>) = main.post { onProgress(clean(data)) }.let {}
   override fun camView(data: Map<String, Any?>) = main.post { onViewCaptured(clean(data)) }.let {}
   override fun camComplete(data: Map<String, Any?>) = main.post { onScanComplete(clean(data)) }.let {}
-  override fun camError(message: String) = main.post { onCameraError(mapOf("message" to message)) }.let {}
+  override fun camError(message: String) = main.post { hideLight(); onCameraError(mapOf("message" to message)) }.let {}
+  override fun camDark(data: Map<String, Any?>) = main.post {
+    if (data["kind"] == "stopped" && darkLightGen >= 0) hideLight()
+    onDarkTrigger(clean(data))
+  }.let {}
+  override fun camTwoLight(data: Map<String, Any?>) = main.post {
+    if (tlRunning) { tlRunning = false; hideLight() }
+    onTwoLightComplete(clean(data))
+  }.let {}
 }

@@ -9,10 +9,13 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -32,6 +35,11 @@ import kotlin.math.roundToLong
  *            (rolling shutter bleed). Per cycle the sharpest lit + unlit frames form a pair; a pair
  *            becomes a view when the phone is steady and has turned >= stepDeg (yaw) since the last.
  *
+ * DARK     : Lights-off test (docs/DARK_TRIGGER.md): exposure fixed while arming, every frame through IrDetector,
+ *            samples batched to JS; the rear torch is switched by the request and acked at onCaptureStarted.
+ * TL_*     : two-light lens test (docs/TWO_LIGHT.md): front camera, exposure locked under the near band, the screen
+ *            (ScreenLight) steps BLACK / NEAR / FAR; frames are labelled by the recorded vsync times and averaged per cycle.
+ *
  * Every async callback carries the generation it was started in; anything stale is ignored, so
  * close / reopen / cancel / restart in any order cannot crash or leak the device.
  */
@@ -45,7 +53,44 @@ class GlintCamera(
     fun camView(data: Map<String, Any?>)
     fun camComplete(data: Map<String, Any?>)
     fun camError(message: String)
+    /** Lights-off test events (docs/DARK_TRIGGER.md §5 DarkEvent) */
+    fun camDark(data: Map<String, Any?>)
+    /** two-light test result (docs/TWO_LIGHT.md §5 TwoLightCompleteEvent) */
+    fun camTwoLight(data: Map<String, Any?>)
   }
+
+  /** docs/TWO_LIGHT.md §4. Lit / dark step lengths are planned upper bounds (Choreographer is only ever late). */
+  data class TwoLightOptions(
+    val targetCycles: Int = 4,
+    val maxCycles: Int = 6,
+    val countdownMs: Int = 3000,
+    val litMs: Int = 300,
+    val darkMs: Int = 233,
+    val evBias: Double = -1.0,
+    val halfWidthMm: Double = 25.0,
+    val depthMm: Double = 12.0,
+    val keepOutMm: Double = 4.0,
+    val export: Boolean = false,
+    val diagnostic: Boolean = false,
+  ) {
+    fun validated(): TwoLightOptions {
+      val t = targetCycles.coerceIn(1, 12)
+      return copy(
+        targetCycles = t, maxCycles = maxCycles.coerceIn(t, 16), countdownMs = countdownMs.coerceIn(0, 10_000),
+        litMs = litMs.coerceIn(100, 1000), darkMs = darkMs.coerceIn(100, 1000), evBias = evBias.coerceIn(-3.0, 1.0),
+        halfWidthMm = halfWidthMm.coerceIn(5.0, 40.0), depthMm = depthMm.coerceIn(3.0, 40.0), keepOutMm = keepOutMm.coerceIn(1.0, 15.0),
+      )
+    }
+  }
+
+  /** docs/DARK_TRIGGER.md §4.2. stimulus "torch" (rear) or "screen" (front + ScreenLight). listen: mic, Later. */
+  data class DarkOptions(
+    val stimulus: String = "torch",
+    val exposureNs: Long = 20_000_000L,
+    val iso: Int = 800,
+    val afLock: Boolean = true,
+    val listen: Boolean = false,
+  )
 
   data class ScanOptions(
     val views: Int = 5,
@@ -77,6 +122,8 @@ class GlintCamera(
   private val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
   private val thread = HandlerThread("glint-camera").apply { start() }
   private val handler = Handler(thread.looper)
+  /** ScreenLight lives on the main thread (docs/TWO_LIGHT.md review 7). */
+  private val main = Handler(Looper.getMainLooper())
   private val exportExecutor = Executors.newSingleThreadExecutor()
   private val motion = MotionTracker(context)
   private val orientation = OrientationTracker(context)
@@ -90,6 +137,8 @@ class GlintCamera(
   @Volatile private var focalPx = 1000.0
 
   private var chars: CameraCharacteristics? = null
+  private var cameraId: String? = null
+  private var caps: CamCaps? = null
   private var device: CameraDevice? = null
   private var session: CameraCaptureSession? = null
   private var reader: ImageReader? = null
@@ -108,7 +157,7 @@ class GlintCamera(
   private var lastLockedResult: TotalCaptureResult? = null
 
   // ---- scan state
-  private var mode = "idle"
+  @Volatile private var mode = "idle"
   private var opts = ScanOptions()
   private var scan: Scan? = null
   private var scanStartNs = 0L
@@ -168,9 +217,13 @@ class GlintCamera(
       if (device != null || pendingOpen) return@post
       val myGen = ++gen
       try {
-        val id = pickCamera() ?: run { listener.camError("No back camera with a torch"); return@post }
+        val id = pickCamera() ?: run {
+          listener.camError(if (facing == "front") "No front camera" else "No back camera with a torch"); return@post
+        }
         val ch = cm.getCameraCharacteristics(id)
+        cameraId = id
         chars = ch
+        caps = CamCaps(ch)
         sensorOrientation = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         manual = ch.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
           ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true
@@ -262,11 +315,20 @@ class GlintCamera(
     session = null
     runCatching { device?.close() }
     device = null
-    val busy = mode == "metering" || mode == "scanning"
+    // review 13 / dark review 12: the test modes count as busy too
+    val busy = mode == "metering" || mode == "scanning" || mode.startsWith("tl_") || mode.startsWith("dark")
+    val wasScan = mode == "metering" || mode == "scanning"
     mode = "idle"
     scan = null
+    dark?.let { d ->
+      dark = null
+      aeCbHook = null
+      listener.camDark(mapOf("kind" to "stopped", "reason" to if (reason != null) "error" else "closed", "message" to reason))
+      Log.i(DARK_TAG, "stopped {\"reason\":\"${if (reason != null) "error" else "closed"}\",\"frames\":${d.frames}}")
+    }
+    tl?.let { t -> endTwoLightNow(t, if (reason != null) "camera" else "cancelled", reason ?: "Camera closed", previewAfter = false) }
     if (reason != null) listener.camError(reason)
-    else if (busy) listener.camState("cancelled", "Scan stopped")
+    else if (busy && wasScan) listener.camState("cancelled", "Scan stopped")
   }
 
   private fun pickCamera(): String? = if (facing == "front") {
@@ -380,6 +442,7 @@ class GlintCamera(
   /** Returns false (synchronously) when the camera can't scan right now. */
   fun startScan(o: ScanOptions): Boolean {
     if (released || facing != "back") return false // scans need the rear torch
+    if (mode.startsWith("dark") || mode.startsWith("tl_")) return false
     val v = o.validated()
     handler.post {
       if (session == null || device == null) { listener.camError("Camera not ready"); return@post }
@@ -404,6 +467,7 @@ class GlintCamera(
 
   fun cancelScan() {
     handler.post {
+      tl?.let { endTwoLightNow(it, "cancelled", null) }
       if (mode == "metering" || mode == "scanning") {
         scanGen++
         motion.stop()
@@ -586,8 +650,12 @@ class GlintCamera(
   }
 
   private fun onImage(r: ImageReader) {
-    val img = r.acquireLatestImage() ?: return
+    // the two-light test wants every frame (each is a sample of a timed step); everything else wants the newest
+    val img = (if (mode.startsWith("tl_")) r.acquireNextImage() else r.acquireLatestImage()) ?: return
     try {
+      if (mode.startsWith("tl_")) { onTwoLightFrame(img); return }
+      if (mode == "dark") { onDarkFrame(img); return }
+      if (mode == "dark-arming") { onDarkProbeFrame(img); return }
       if (mode == "preview" && lock != null) { onLockFrame(img); return }
       if (mode == "preview" && irDetect) { onIrFrame(img); return }
       if (mode != "scanning") return
@@ -832,5 +900,985 @@ class GlintCamera(
         listener.camComplete(payload)
       }
     }.onFailure { listener.camComplete(payload) }
+  }
+
+  // ------------------------------------------------------------------ Lights-off test (docs/DARK_TRIGGER.md §4)
+
+  private var dark: DarkSession? = null
+  private var darkGen = 0
+
+  private fun clockMs() = SystemClock.elapsedRealtimeNanos() / 1e6
+
+  /** Returns false (synchronously) when this camera can't give the requested stimulus. */
+  fun startDark(o: DarkOptions): Boolean {
+    if (released) return false
+    if (o.stimulus == "torch" && (facing != "back" || !hasFlash)) return false
+    if (o.stimulus == "screen" && facing != "front") return false
+    if (o.stimulus != "torch" && o.stimulus != "screen") return false
+    handler.post {
+      val c = caps
+      // review 12: never fail silently on the handler, JS would wait for `ready` forever
+      if (session == null || device == null || mode != "preview" || c == null) {
+        listener.camDark(mapOf("kind" to "stopped", "reason" to "error", "message" to "Camera not ready"))
+        return@post
+      }
+      ir.reset()
+      val d = DarkSession(o, c.tsRealtime)
+      dark = d
+      motion.start()
+      mode = "dark-arming"
+      darkGen = ++scanGen
+      if (facing == "back" && canManualFocus && o.afLock) darkFocus(d) else darkExposure(d)
+    }
+    return true
+  }
+
+  /** Rear: AF once, then focus stays locked (stored for the manual request). */
+  private fun darkFocus(d: DarkSession) {
+    val s = session ?: return
+    val g = darkGen
+    val t0 = clockMs()
+    var done = false
+    val cb = object : CameraCaptureSession.CaptureCallback() {
+      override fun onCaptureCompleted(s2: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+        lastResult = result
+        if (done || g != darkGen || dark !== d || r.tag != "dark-af" || clockMs() - t0 < 250) return
+        val af = result.get(CaptureResult.CONTROL_AF_STATE)
+        if (af == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED || af == CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
+          done = true
+          d.lockedFocus = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
+          darkExposure(d)
+        }
+      }
+    }
+    guard("darkFocus") {
+      val b = baseRequest(withReader = false) ?: return
+      b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+      b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+      b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+      b.setTag("dark-af")
+      s.setRepeatingRequest(b.build(), cb, handler)
+      b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+      s.capture(b.build(), cb, handler)
+    }
+    handler.postDelayed({
+      if (!done && g == darkGen && dark === d) {
+        done = true
+        d.lockedFocus = lastResult?.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: 0f
+        darkExposure(d)
+      }
+    }, AF_LOCK_TIMEOUT_MS)
+  }
+
+  /** The shared exposure strategy (ExposureLock.kt): manual, image probe, or AE lock with the lights still on. */
+  private fun darkExposure(d: DarkSession) {
+    val c = caps ?: return
+    when (c.darkMode()) {
+      "manual" -> darkManual(d)
+      "probe" -> darkProbe(d)
+      else -> darkAeLock(d)
+    }
+  }
+
+  private fun darkManual(d: DarkSession) {
+    d.exposureMode = "manual"
+    d.lockedExpNs = d.opts.exposureNs
+    d.lockedIso = d.opts.iso
+    d.check = ExposureCheck(d.lockedExpNs, d.lockedIso, null)
+    darkGo(d)
+  }
+
+  /** review 8: 20 ms / ISO 800 alternating with 2.5 ms / ISO 100, as a repeating burst so a dropped reader frame
+   *  doesn't matter (each frame is matched to its request by timestamp). */
+  private fun darkProbe(d: DarkSession) {
+    val s = session ?: return
+    val p = ExposureProbe()
+    d.probe = p
+    val g = darkGen
+    val cb = object : CameraCaptureSession.CaptureCallback() {
+      override fun onCaptureStarted(s2: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+        val tag = r.tag as? DarkProbeTag ?: return
+        d.probeTs[timestamp] = tag.bright
+        if (d.probeTs.size > 64) d.probeTs.remove(d.probeTs.keys.min())
+      }
+      override fun onCaptureCompleted(s2: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+        lastResult = result
+        if (g != darkGen || dark !== d) return
+        val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        d.putResult(ts, result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY))
+        probeJoin(d, ts)
+      }
+    }
+    guard("darkProbe") {
+      val burst = listOf(true, false).map { bright ->
+        val b = baseRequest(withReader = true) ?: return
+        b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+        b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, if (bright) p.brightExp else p.dimExp)
+        b.set(CaptureRequest.SENSOR_SENSITIVITY, if (bright) p.brightIso else p.dimIso)
+        b.set(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
+        darkFocusKeys(b, manualExp = true)
+        b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+        b.setTag(DarkProbeTag(bright))
+        b.build()
+      }
+      s.setRepeatingBurst(burst, cb, handler)
+    }
+    handler.postDelayed({ if (g == darkGen && dark === d && d.probe === p) probeDecide(d) }, PROBE_TIMEOUT_MS)
+  }
+
+  /** Probe frames: central mean, matched to the request (onCaptureStarted) and the result (exposure echo). */
+  private fun onDarkProbeFrame(img: Image) {
+    val d = dark ?: return
+    if (d.probe == null) return
+    YuvUtil.copyY(img, scratch)
+    d.probeMeans[img.timestamp] = YuvUtil.centralMean(scratch, img.width, img.height)
+    probeJoin(d, img.timestamp)
+  }
+
+  private fun probeJoin(d: DarkSession, ts: Long) {
+    val p = d.probe ?: return
+    val mean = d.probeMeans[ts] ?: return
+    val r = d.results[ts] ?: return
+    val bright = d.probeTs.remove(ts) ?: return
+    d.probeMeans.remove(ts); d.results.remove(ts)
+    p.add(bright, mean, r[0].takeIf { it >= 0 }, r[1].toInt().takeIf { it >= 0 })
+    if (p.done) probeDecide(d)
+  }
+
+  private fun probeDecide(d: DarkSession) {
+    val p = d.probe ?: return
+    d.probe = null
+    d.probeLog = p.toMap()
+    d.probeTs.clear(); d.probeMeans.clear(); d.results.clear()
+    if (p.manualOk()) darkManual(d) else darkAeLock(d)
+  }
+
+  /** ae-lock: AE converges at maximum compensation WITH THE LIGHTS ON, then locks before waitDark (review 8). */
+  private fun darkAeLock(d: DarkSession) {
+    val s = session ?: return
+    val c = caps ?: return
+    d.exposureMode = "ae-lock"
+    val g = darkGen
+    val t0 = clockMs()
+    var phase = 0 // 0 converging, 1 locking, 2 done
+    fun lockNow() {
+      if (phase != 0) return
+      phase = 1
+      guard("darkAeLock") {
+        val b = darkArmRequest(lock = true) ?: return
+        s.setRepeatingRequest(b.build(), aeCb, handler)
+      }
+      handler.postDelayed({ if (phase == 1 && g == darkGen && dark === d) { phase = 2; aeLocked(d, lastResult) } }, 500)
+    }
+    aeCbHook = { r, result ->
+      if (g == darkGen && dark === d) {
+        val ae = result.get(CaptureResult.CONTROL_AE_STATE)
+        if (phase == 0 && r.tag == "dark-ae" && clockMs() - t0 > 250 && ae == CaptureResult.CONTROL_AE_STATE_CONVERGED) lockNow()
+        else if (phase == 1 && r.tag == "dark-ae-lock" && ae == CaptureResult.CONTROL_AE_STATE_LOCKED) { phase = 2; aeLocked(d, result) }
+      }
+    }
+    guard("darkAeConverge") {
+      val b = darkArmRequest(lock = false) ?: return
+      s.setRepeatingRequest(b.build(), aeCb, handler)
+    }
+    handler.postDelayed({ if (phase == 0 && g == darkGen && dark === d) lockNow() }, AE_CONVERGE_TIMEOUT_MS)
+    if (c.compMax() == 0) Log.i(DARK_TAG, "note {\"aeComp\":\"unsupported\"}")
+  }
+
+  private var aeCbHook: ((CaptureRequest, TotalCaptureResult) -> Unit)? = null
+  private val aeCb = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+      lastResult = result
+      aeCbHook?.invoke(r, result)
+    }
+  }
+
+  private fun darkArmRequest(lock: Boolean): CaptureRequest.Builder? {
+    val c = caps ?: return null
+    val b = baseRequest(withReader = false) ?: return null
+    b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+    b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c.compMax())
+    b.set(CaptureRequest.CONTROL_AE_LOCK, lock)
+    if (lock && c.awbLock) b.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+    darkFocusKeys(b, manualExp = false)
+    b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+    b.setTag(if (lock) "dark-ae-lock" else "dark-ae")
+    return b
+  }
+
+  private fun aeLocked(d: DarkSession, r: TotalCaptureResult?) {
+    aeCbHook = null
+    d.lockedExpNs = r?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+    d.lockedIso = r?.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+    d.check = ExposureCheck(d.lockedExpNs, d.lockedIso, null)
+    darkGo(d)
+  }
+
+  /** Focus per §4.2: manual focus distance on the rear, AF OFF on fixed-focus cameras (A52s front), else AUTO. */
+  private fun darkFocusKeys(b: CaptureRequest.Builder, manualExp: Boolean) {
+    val c = caps
+    val d = dark
+    when {
+      manualExp && canManualFocus && d != null && d.lockedFocus > 0f -> {
+        b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+        b.set(CaptureRequest.LENS_FOCUS_DISTANCE, d.lockedFocus)
+      }
+      c == null || c.afOffOnly -> b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+      else -> b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO) // stays locked after the trigger
+    }
+  }
+
+  private fun darkRequest(stim: Boolean): CaptureRequest? {
+    val d = dark ?: return null
+    val c = caps ?: return null
+    val b = baseRequest(withReader = true) ?: return null
+    if (c.awbLock) b.set(CaptureRequest.CONTROL_AWB_LOCK, true) // locked with the lights on, so tint stays stable
+    if (d.exposureMode == "manual") {
+      b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+      b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, d.lockedExpNs)
+      b.set(CaptureRequest.SENSOR_SENSITIVITY, d.lockedIso)
+      b.set(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
+    } else {
+      b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+      b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c.compMax())
+      b.set(CaptureRequest.CONTROL_AE_LOCK, true)
+    }
+    darkFocusKeys(b, manualExp = d.exposureMode == "manual")
+    b.set(CaptureRequest.FLASH_MODE,
+      if (stim && facing == "back") CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF)
+    b.setTag(DarkTag(d.seq, stim))
+    return b.build()
+  }
+
+  /** Exposure fixed: start the run request and tell JS. */
+  private fun darkGo(d: DarkSession) {
+    val s = session ?: return
+    if (dark !== d) return
+    guard("darkRequest") {
+      val r = darkRequest(false) ?: return
+      s.setRepeatingRequest(r, darkCallback, handler)
+      mode = "dark"
+    }
+    if (mode != "dark") return
+    val c = caps
+    val tsSource = if (c?.tsRealtime == true) "realtime" else "estimated"
+    val torch = facing == "back" && hasFlash
+    listener.camDark(mapOf(
+      "kind" to "ready", "t" to clockMs(), "facing" to facing, "exposure" to d.exposureMode,
+      "exposureNs" to d.lockedExpNs.toDouble(), "iso" to d.lockedIso, "tsSource" to tsSource,
+      "perFrame" to perFrameControl, "torch" to torch, "als" to false,
+    ))
+    val o = JSONObject().put("facing", facing).put("exp", d.exposureMode).put("expNs", d.lockedExpNs).put("iso", d.lockedIso)
+      .put("tsSrc", tsSource).put("perFrame", perFrameControl).put("torch", torch).put("als", false)
+      .put("frame", "${frameSize.width}x${frameSize.height}").put("stimulus", d.opts.stimulus)
+    d.probeLog?.let { o.put("probe", JSONObject(it)) }
+    Log.i(DARK_TAG, "ready $o")
+  }
+
+  private val darkCallback = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureStarted(s: CameraCaptureSession, r: CaptureRequest, timestamp: Long, frameNumber: Long) {
+      val d = dark ?: return
+      val tag = r.tag as? DarkTag ?: return
+      if (tag.seq > d.ackedSeq) {
+        // the first frame exposed with the new torch state: its start is the switch time
+        d.ackedSeq = tag.seq
+        d.ackFrame = frameNumber
+        d.ackT = d.timestampMs(timestamp)
+        d.noteStim(tag.stim, d.ackT, "torch")
+        listener.camDark(mapOf("kind" to "torch", "on" to tag.stim, "t" to d.ackT, "flashState" to -1))
+      }
+    }
+    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+      lastResult = result
+      val d = dark ?: return
+      val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+      d.putResult(ts, result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_SENSITIVITY))
+      if (result.frameNumber == d.ackFrame) {
+        d.ackFrame = -1
+        val tag = r.tag as? DarkTag
+        Log.i(DARK_TAG, "torchAck {\"on\":${tag?.stim},\"ack\":${d.ackT},\"flashState\":${result.get(CaptureResult.FLASH_STATE) ?: -1}}")
+      }
+    }
+  }
+
+  /** Torch mode only: the exact switch time comes back as {kind:'torch'} from onCaptureStarted. */
+  fun setDarkStimulus(on: Boolean) {
+    handler.post {
+      val d = dark ?: return@post
+      val s = session ?: return@post
+      if (mode != "dark" || facing != "back") return@post
+      d.seq++
+      d.stimOn = on
+      guard("darkStimulus") { s.setRepeatingRequest(darkRequest(on) ?: return@post, darkCallback, handler) }
+    }
+  }
+
+  /** Screen mode: ScreenLight's vsync time of a FULL/BLACK switch, for the stimMeasured log line. */
+  fun noteDarkScreen(on: Boolean, tMs: Double) {
+    handler.post { dark?.noteStim(on, tMs, "screen") }
+  }
+
+  private fun onDarkFrame(img: Image) {
+    val d = dark ?: return
+    d.frames++
+    d.observeOffset(img.timestamp)
+    if (d.stride > 1 && d.frames % d.stride != 0) { d.results.remove(img.timestamp); return }
+    val t0 = SystemClock.elapsedRealtimeNanos()
+    val t = d.timestampMs(img.timestamp)
+    val w = img.width; val h = img.height
+    YuvUtil.copyY(img, scratch)
+    ir.process(scratch, w, h, img, sensorOrientation, mirror = facing == "front")
+    d.add(t, ir.sceneMean, motion.speed, ir.lastDets, d.exFlag(img.timestamp))
+    d.noteProc((SystemClock.elapsedRealtimeNanos() - t0) / 1e6f)
+    val now = clockMs()
+    d.flushIfDue(now)?.let { listener.camDark(it) }
+    d.statIfDue(now)?.let { Log.i(DARK_TAG, it) }
+    d.stimLog?.let { Log.i(DARK_TAG, it); d.stimLog = null }
+  }
+
+  /** Idempotent. Final flush, `stopped`, then the normal preview (AE on, torch off unless previewTorch). */
+  fun stopDark(reason: String) {
+    handler.post { stopDarkNow(reason, null) }
+  }
+
+  private fun stopDarkNow(reason: String, message: String?) {
+    val d = dark ?: return
+    dark = null
+    aeCbHook = null
+    scanGen++
+    darkGen = scanGen
+    motion.stop()
+    d.flushIfDue(clockMs(), force = true)?.let { listener.camDark(it) }
+    listener.camDark(mapOf("kind" to "stopped", "reason" to reason, "message" to message))
+    Log.i(DARK_TAG, "stopped {\"reason\":\"$reason\",\"frames\":${d.frames},\"stride\":${d.stride}}")
+    if (session != null) startPreview()
+  }
+
+  // ------------------------------------------------------------------ two-light lens test (docs/TWO_LIGHT.md §4)
+
+  /** Camera-thread state of one two-light run. */
+  private class Tl(val id: String, val o: TwoLightOptions, val light: ScreenLight, val lightGen: Int, val geom: TlGeometry,
+                   val c: CamCaps, val expMode: String, val w: Int, val h: Int) {
+    val startMs = SystemClock.elapsedRealtime()
+    var gen = 0
+    val steps = TwoLightPlan.steps(o)
+    val changes = ArrayList<TlChange>()
+    val touches = ArrayList<TlTouch>()
+    var nearAtNs = 0L
+    var meterResult: TotalCaptureResult? = null
+    var meterStartMs = 0L
+    var check: ExposureCheck? = null
+    var held = false
+    var tonemap = "lut22"
+    val results = LinkedHashMap<Long, LongArray>() // ts -> exp, iso, boost, skew (-1 = not reported)
+    val frames = ArrayList<TlFrame>()
+    val work = ShortArray((w / 2) * (h / 2))
+    var marginNs = 12_000_000L
+    var latencyNs = 0L
+    var latencySource = "sync"
+    var fit: LatencyFit? = null
+    var syncLog: JSONObject? = null
+    var lumaCheck = true
+    var dn = 0f; var ln = 0f
+    var ambientRatio = 0f
+    var tail = false
+    var refreshHz = 0f
+    // the open cycle
+    var cur = -1
+    var curLastPos = -1
+    val sums = Array(4) { IntArray((w / 2) * (h / 2)) } // N, F, D1, D2
+    val counts = IntArray(4)
+    val lumaSums = DoubleArray(4)
+    val axes = Array(2) { DoubleArray(3) } // N, F: sum of angleX, angleY, angleZ
+    var lumaRej = 0; var lumaRejF = 0; var expMoved = 0; var shaky = 0; var gyroMax = 0.0
+    val stepClean = HashMap<Int, Int>()
+    // closed cycles
+    var closed = 0
+    val valid = ArrayList<TlCycle>()
+    val lifts = ArrayList<DoubleArray>() // per valid cycle: N-D, F-D (meanLin)
+    val why = ArrayList<String>()
+    val exportCycles = ArrayList<Pair<TlCycle, JSONObject>>()
+    var finishAsked = false
+    var finishing = false
+    var lastChangeNs = 0L
+  }
+
+  @Volatile private var tl: Tl? = null
+
+  /** Returns false (synchronously) unless the front camera's session is open. [light] is already shown (BLACK). */
+  fun startTwoLight(o: TwoLightOptions, light: ScreenLight, geom: TlGeometry, lightGen: Int): Boolean {
+    if (released || facing != "front" || session == null) return false
+    if (mode.startsWith("dark") || mode.startsWith("tl_") || mode == "metering" || mode == "scanning") return false
+    val v = o.validated()
+    handler.post {
+      val c = caps
+      val ch = chars
+      if (session == null || device == null || c == null || ch == null || mode != "preview") {
+        listener.camTwoLight(tlFail(null, "camera", "Camera not ready"))
+        main.post { light.hide() }
+        return@post
+      }
+      if (ch.get(CameraCharacteristics.LENS_FACING) != CameraMetadata.LENS_FACING_FRONT) {
+        listener.camTwoLight(tlFail(null, "no_front_camera", null))
+        main.post { light.hide() }
+        return@post
+      }
+      val expMode = c.twoLightMode()
+      if (expMode == null) {
+        listener.camTwoLight(tlFail(null, "exposure", "No exposure lock on this camera"))
+        main.post { light.hide() }
+        return@post
+      }
+      val id = "tl_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+      val t = Tl(id, v, light, lightGen, geom, c, expMode, frameSize.width, frameSize.height)
+      t.gen = ++scanGen
+      t.refreshHz = WindowLight.pinnedHz.takeIf { it > 0f } ?: displayHz()
+      // review 15: 12 ms only when the panel runs at >= 110 Hz, else one 60 Hz vsync plus the scan-out
+      t.marginNs = if (t.refreshHz >= 110f) 12_000_000L else 20_000_000L
+      tl = t
+      motion.start()
+      mode = "tl_count"
+      if (!tlRepeating(t, lock = false)) return@post
+      tlCountdown(t, v.countdownMs)
+    }
+    return true
+  }
+
+  fun cancelTwoLight() {
+    handler.post { tl?.let { endTwoLightNow(it, "cancelled", null) } }
+  }
+
+  private fun displayHz(): Float = runCatching {
+    (context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager)
+      .getDisplay(android.view.Display.DEFAULT_DISPLAY).refreshRate
+  }.getOrDefault(60f)
+
+  private fun tlProgress(m: Map<String, Any?>) = listener.camProgress(mapOf("twoLight" to m))
+
+  private fun tlCountdown(t: Tl, ms: Int) {
+    if (tl !== t) return
+    tlProgress(mapOf("phase" to "countdown", "remainingMs" to ms))
+    if (ms <= 0) { tlMeter(t); return }
+    val step = minOf(1000, ms)
+    handler.postDelayed({ if (tl === t && t.gen == scanGen && mode == "tl_count") tlCountdown(t, ms - step) }, step.toLong())
+  }
+
+  /** The two-light request: ImageReader only (review 14), processing off (review 9), AE metering or locked. */
+  private fun tlRequest(t: Tl, lock: Boolean, trigger: Boolean = false): CaptureRequest? {
+    val d = device ?: return null
+    val rd = reader ?: return null
+    val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+    b.addTarget(rd.surface)
+    b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+    b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(30, 30))
+    b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO)
+    t.c.applyTwoLightProcessing(b)
+    // review 24: fixed-focus cameras only take OFF; autofocus ones trigger once while metering, then stay locked (AUTO)
+    if (t.c.afOffOnly) b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+    else {
+      b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+      if (trigger) b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+    }
+    val chk = t.check
+    if (lock && t.expMode == "manual" && chk != null) {
+      b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+      b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, chk.exposureNs)
+      b.set(CaptureRequest.SENSOR_SENSITIVITY, chk.iso)
+      b.set(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
+      // review 8: without it the default 100 would make the run darker than metered
+      if (t.c.boostReq && chk.boost != null) b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, chk.boost)
+    } else {
+      b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+      b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, t.c.compFor(t.o.evBias))
+      b.set(CaptureRequest.CONTROL_AE_LOCK, lock)
+    }
+    if (t.c.awbLock) b.set(CaptureRequest.CONTROL_AWB_LOCK, lock)
+    b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_OFF)
+    b.setTag("tl")
+    return b.build()
+  }
+
+  private fun tlRepeating(t: Tl, lock: Boolean): Boolean {
+    val s = session ?: return false
+    var ok = false
+    guard("twoLightRequest") {
+      val r = tlRequest(t, lock) ?: return@guard
+      s.setRepeatingRequest(r, tlCallback, handler)
+      ok = true
+    }
+    if (!ok && tl === t) endTwoLightNow(t, "camera", "Camera request failed")
+    return ok
+  }
+
+  private val tlCallback = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+      lastResult = result
+      val t = tl ?: return
+      val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+      t.results[ts] = longArrayOf(
+        result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: -1L,
+        (result.get(CaptureResult.SENSOR_SENSITIVITY) ?: -1).toLong(),
+        (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1).toLong(),
+        result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: -1L,
+      )
+      while (t.results.size > 64) t.results.remove(t.results.keys.first())
+      when (mode) {
+        "tl_meter" -> onTlMeter(t, result, ts)
+        "tl_lock" -> onTlLock(t, result)
+      }
+    }
+  }
+
+  private fun drainTl(t: Tl) {
+    while (true) {
+      val ch = t.light.changes.poll() ?: break
+      t.changes.add(ch)
+      if (ch.step < 0 && ch.light == TlLight.NEAR && t.nearAtNs == 0L) t.nearAtNs = ch.tNs
+    }
+    while (true) { t.touches.add(t.light.touches.poll() ?: break) }
+  }
+
+  /** Meter under the NEAR band: lock once AE has converged >= 400 ms after the band appeared, or at 1500 ms. */
+  private fun tlMeter(t: Tl) {
+    mode = "tl_meter"
+    t.meterStartMs = SystemClock.elapsedRealtime()
+    tlProgress(mapOf("phase" to "metering"))
+    main.post { t.light.hold(TlLight.NEAR, t.lightGen) }
+    if (!t.c.afOffOnly) session?.let { s -> guard("twoLightAf") { s.capture(tlRequest(t, false, trigger = true) ?: return@guard, tlCallback, handler) } }
+    handler.postDelayed({ if (tl === t && mode == "tl_meter") tlLock(t) }, 1600)
+  }
+
+  private fun onTlMeter(t: Tl, r: TotalCaptureResult, ts: Long) {
+    drainTl(t)
+    if (t.nearAtNs == 0L || ts < t.nearAtNs) return
+    t.meterResult = r
+    if (ts - t.nearAtNs >= 400_000_000L && r.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_CONVERGED) tlLock(t)
+  }
+
+  private fun tlLock(t: Tl) {
+    if (tl !== t || mode != "tl_meter") return
+    val r = t.meterResult ?: lastResult
+    val exp = r?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+    val iso = r?.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+    val o = JSONObject().put("ms", SystemClock.elapsedRealtime() - t.meterStartMs)
+      .put("aeState", r?.get(CaptureResult.CONTROL_AE_STATE) ?: -1).put("exp", exp).put("iso", iso)
+      .put("evComp", t.c.compFor(t.o.evBias))
+      .put("aeMaxed", iso >= t.c.isoRange.upper * 0.98 && exp >= 30_000_000L)
+    tlLog("meter", o)
+    t.check = ExposureCheck.from(r, exp, iso)
+    mode = "tl_lock"
+    tlLockSeen = 0
+    if (!tlRepeating(t, lock = true)) return
+    handler.postDelayed({ if (tl === t && mode == "tl_lock") tlLocked(t, lastResult) }, 500)
+  }
+
+  private var tlLockSeen = 0
+  private fun onTlLock(t: Tl, r: TotalCaptureResult) {
+    // skip the frames already in flight with the metering request
+    if (++tlLockSeen < 3) return
+    val ok = if (t.expMode == "manual") t.check?.moved(r) == false
+      else r.get(CaptureResult.CONTROL_AE_STATE) == CaptureResult.CONTROL_AE_STATE_LOCKED
+    if (ok) tlLocked(t, r)
+  }
+
+  private fun tlLocked(t: Tl, r: TotalCaptureResult?) {
+    if (tl !== t || mode != "tl_lock") return
+    tlLockSeen = 0
+    val metered = t.check
+    val locked = ExposureCheck.from(r, metered?.exposureNs ?: 0L, metered?.iso ?: 0)
+    t.held = metered != null && !metered.moved(locked.exposureNs, locked.iso, locked.boost)
+    t.check = locked
+    t.tonemap = if (r?.get(CaptureResult.TONEMAP_MODE) == CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE) "linear" else "lut22"
+    tlLog("lock", JSONObject().put("exp", locked.exposureNs).put("iso", locked.iso).put("boost", locked.boost ?: -1)
+      .put("held", t.held).put("fallback", JSONObject.NULL).put("aeState", r?.get(CaptureResult.CONTROL_AE_STATE) ?: -1))
+    val g = t.geom
+    tlLog("start", JSONObject().put("id", t.id).put("cam", cameraId ?: "?").put("mode", t.expMode)
+      .put("tsSource", if (t.c.tsRealtime) "realtime" else "unknown").put("tonemap", t.tonemap)
+      .put("refreshHz", t.refreshHz.toDouble()).put("postRawBoost", locked.boost ?: -1).put("marginMs", t.marginNs / 1_000_000)
+      .put("geom", JSONObject().put("camX", g.camX.toDouble()).put("camY", g.camY.toDouble()).put("pxPerMm", g.pxPerMm.toDouble())
+        .put("fromCutout", g.fromCutout).put("near", JSONArray(g.nearRect.map { it.toDouble() }))
+        .put("far", JSONArray(g.farRect.map { it.toDouble() })).put("keepOut", g.keepOutPx.toDouble()))
+      .put("opts", JSONObject().put("targetCycles", t.o.targetCycles).put("maxCycles", t.o.maxCycles).put("litMs", t.o.litMs)
+        .put("darkMs", t.o.darkMs).put("evBias", t.o.evBias).put("halfWidthMm", t.o.halfWidthMm).put("depthMm", t.o.depthMm)
+        .put("keepOutMm", t.o.keepOutMm).put("export", t.o.export))
+      .put("darkMsPlanned", JSONArray(t.steps.filter { it.role == 'D' && it.cycle >= 0 }.map { it.holdMs })))
+    mode = "tl_sync"
+    tlProgress(mapOf("phase" to "sync"))
+    main.post { t.light.run(t.steps, t.lightGen) { handler.post { tlOnFinished(t) } } }
+  }
+
+  private fun onTwoLightFrame(img: Image) {
+    val t = tl ?: return
+    drainTl(t)
+    if (mode != "tl_sync" && mode != "tl_run") return
+    val ts = img.timestamp
+    val r = t.results[ts]
+    val chk = t.check ?: return
+    val e = r?.get(0)?.takeIf { it > 0 } ?: chk.exposureNs
+    val skew = r?.get(3)?.takeIf { it > 0 } ?: 30_000_000L
+    val meanLin = YuvUtil.halfLin16(img, t.work, t.tonemap == "linear")
+    val f = TlFrame(ts, skew + e, meanLin, motion.speed, motion.angleX, motion.angleY, motion.angleZ)
+    t.frames.add(f)
+    val moved = r != null && chk.moved(r[0].takeIf { it >= 0 }, r[1].toInt().takeIf { it >= 0 }, r[2].toInt().takeIf { it >= 0 })
+    if (mode == "tl_sync") {
+      if (t.changes.none { it.step >= TwoLightPlan.SYNC_STEPS } && !t.finishing) return
+      if (!fitSync(t)) return
+      mode = "tl_run"
+      tlProgress(mapOf("phase" to "cycles", "cycle" to 0, "validCycles" to 0, "targetCycles" to t.o.targetCycles, "steady" to true))
+    }
+    accumulate(t, f, moved)
+    if (t.finishing && ts > t.lastChangeNs + t.latencyNs + t.marginNs) finishTwoLight(t)
+  }
+
+  /** Latency fit on the SYNC frames (BLACK 300, NEAR 300, BLACK 500), then the early stops. false = run ended. */
+  private fun fitSync(t: Tl): Boolean {
+    val syncSteps = t.steps.subList(0, TwoLightPlan.SYNC_STEPS)
+    val (from, to) = if (t.c.tsRealtime) -60 to 200 else -100 to 250
+    val plain = TwoLightLabel.fitLatency(t.frames, t.changes, syncSteps, t.marginNs, from, to)
+    // the plateau middle alone is off by up to half a frame interval; refine it as tools/twolight.py does
+    val fit = TwoLightLabel.refineLatency(plain, t.frames, t.changes, syncSteps, t.check?.exposureNs ?: 0L)
+    t.fit = fit
+    var nN = 0; var nD = 0
+    val dAfter = ArrayList<Float>()
+    for (f in t.frames) {
+      val s = TwoLightLabel.label(f.ts, f.spanNs, t.changes, syncSteps, fit.latencyNs, t.marginNs)
+      if (s < 0) continue
+      if (syncSteps[s].role == 'N') nN++ else nD++
+      if (s == 2) dAfter.add(f.meanLin)
+    }
+    t.ambientRatio = if (fit.litMean > 0f) fit.darkMean / fit.litMean else 1f
+    var verdict = "ok"
+    val prefKey = "tl_L_${android.os.Build.MODEL}_${t.refreshHz.roundToInt()}"
+    val prefs = context.getSharedPreferences("glintguard", Context.MODE_PRIVATE)
+    if (fit.contrast >= 1.5f) {
+      t.latencyNs = fit.latencyNs
+      t.latencySource = "sync"
+      t.dn = fit.darkMean; t.ln = fit.litMean
+      if (fit.contrast >= 3f) prefs.edit().putString(prefKey, (fit.latencyNs / 1_000_000L).toString()).apply()
+      // review 9: residue of the near step in the first dark frame = temporal processing; drop one more frame per step
+      if (dAfter.size >= 3) {
+        val rest = dAfter.drop(1).average().toFloat()
+        t.tail = dAfter[0] - rest > 0.05f * fit.contrast
+      }
+    } else {
+      // review 11: a small dark object against a far background is the main target; don't stop, use the stored L
+      verdict = "low_contrast"
+      val def = prefs.getString(prefKey, null)?.toLongOrNull()
+      if (def != null) {
+        t.latencyNs = def * 1_000_000L
+        t.latencySource = "default"
+        t.marginNs = 20_000_000L
+        t.lumaCheck = false
+      }
+    }
+    // too bright: room light swamps the screen. Only judged when the screen measurably lit the scene or the room is
+    // clearly lit, so a dark room with a far wall (ratio ~1 from noise) continues as low_contrast (T0).
+    val tooBright = t.ambientRatio > 0.5f && (fit.contrast >= 1.5f || fit.darkMean >= TL_LIT_ROOM_LIN)
+    if (tooBright) verdict = "too_bright"
+    val o = JSONObject().put("L_ms", t.latencyNs / 1_000_000L).put("L_plain", plain.latencyNs / 1_000_000L).put("plateau", JSONArray(fit.plateauMs.toList()))
+      .put("contrast", fit.contrast.toDouble()).put("nearMean", fit.litMean.toDouble()).put("darkMean", fit.darkMean.toDouble())
+      .put("ambientRatio", t.ambientRatio.toDouble()).put("nN", nN).put("nD", nD).put("verdict", verdict)
+      .put("L_source", t.latencySource).put("tail", t.tail).put("marginMs", t.marginNs / 1_000_000L)
+    t.syncLog = o
+    tlLog("sync", o)
+    if (tooBright) { endTwoLightNow(t, "too_bright", null); return false }
+    if (verdict == "low_contrast" && t.latencySource != "default") { endTwoLightNow(t, "timing", null); return false }
+    return true
+  }
+
+  private fun accumulate(t: Tl, f: TlFrame, expMoved: Boolean) {
+    val s = TwoLightLabel.label(f.ts, f.spanNs, t.changes, t.steps, t.latencyNs, t.marginNs)
+    if (s < TwoLightPlan.SYNC_STEPS) return
+    val st = t.steps[s]
+    if (st.cycle != t.cur) {
+      if (t.cur >= 0) closeCycle(t, complete = true)
+      if (tl !== t || t.finishAsked) return // the target was reached: the cut-short next cycle is not used
+      t.cur = st.cycle
+    }
+    val pos = TwoLightPlan.posInCycle(s)
+    t.curLastPos = maxOf(t.curLastPos, pos)
+    if (expMoved) { t.expMoved++; return }
+    val seen = t.stepClean[s] ?: 0
+    t.stepClean[s] = seen + 1
+    if (t.tail && seen == 0) return
+    if (t.lumaCheck) {
+      val span = t.ln - t.dn
+      val ok = if (st.role == 'D') f.meanLin <= t.dn + 0.25f * span else f.meanLin >= t.dn + 0.4f * span
+      if (!ok) { t.lumaRej++; if (st.role == 'F') t.lumaRejF++; return }
+    }
+    // review 6: the scan's 0.15 rad/s gate; a 33 ms frame at 0.35 rad/s smears ~5.5 work px
+    if (f.speed > TL_STEADY_RAD_S) { t.shaky++; return }
+    t.gyroMax = maxOf(t.gyroMax, f.speed)
+    val k = when { st.role == 'N' -> 0; st.role == 'F' -> 1; pos == 1 -> 2; else -> 3 }
+    val sum = t.sums[k]
+    val w = t.work
+    for (i in w.indices) sum[i] += w[i]
+    t.counts[k]++
+    t.lumaSums[k] += f.meanLin.toDouble()
+    if (k < 2) { t.axes[k][0] += f.ax; t.axes[k][1] += f.ay; t.axes[k][2] += f.az }
+  }
+
+  private fun closeCycle(t: Tl, complete: Boolean) {
+    val c = t.cur
+    if (c < 0) return
+    t.cur = -1
+    val n = t.work.size
+    val (nN, nF, nD1, nD2) = t.counts.toList()
+    val focal = focalPx / 2 // work px
+    var dAng = 0.0; var roll = 0.0
+    val shift = floatArrayOf(0f, 0f)
+    if (nN > 0 && nF > 0) {
+      val dx = t.axes[1][0] / nF - t.axes[0][0] / nN
+      val dy = t.axes[1][1] / nF - t.axes[0][1] / nN
+      dAng = Math.toDegrees(kotlin.math.hypot(dx, dy))
+      roll = Math.toDegrees(abs(t.axes[1][2] / nF - t.axes[0][2] / nN))
+      // front camera, true (un-mirrored) upright view: u = +ωy·f, v = -ωx·f; then into sensor axes (see TlCycle)
+      val du = dy * focal; val dv = -dx * focal
+      val (sx, sy) = when ((sensorOrientation % 360 + 360) % 360) {
+        90 -> dv to -du
+        180 -> -du to -dv
+        270 -> -dv to du
+        else -> du to dv
+      }
+      // tools/twolight.py convention: the shift that moves F onto N (position in N minus position in F)
+      shift[0] = (-sx).toFloat(); shift[1] = (-sy).toFloat()
+    }
+    // review 2: a touch on either band (dilated 5 mm) during the cycle means it may have been covered
+    val cs = t.changes.filter { it.step >= 0 && it.step < t.steps.size && t.steps[it.step].cycle == c }
+    val c0 = cs.firstOrNull()?.tNs ?: 0L
+    val c1 = cs.lastOrNull()?.let { it.tNs + t.steps[it.step].holdMs * 1_000_000L } ?: 0L
+    val dil = 5f * t.geom.pxPerMm
+    fun inRect(x: Float, y: Float, r: FloatArray) = x >= r[0] - dil && x <= r[2] + dil && y >= r[1] - dil && y <= r[3] + dil
+    val touched = t.touches.count { it.tNs in c0..c1 && (inRect(it.x, it.y, t.geom.nearRect) || inRect(it.x, it.y, t.geom.farRect)) }
+    val enough = nN >= 2 && nF >= 2 && nD1 >= 1 && nD2 >= 1 && nD1 + nD2 >= 2
+    val why: String? = when {
+      !complete -> "incomplete"
+      t.expMoved > 0 -> "exposure"
+      touched > 0 -> "covered"
+      dAng > TL_MAX_ANGLE_DEG || roll > TL_MAX_ROLL_DEG -> "moved"
+      // review 2: far frames too dark to pass the luma check = the bottom band was likely covered
+      nF < 2 && t.lumaRejF >= 2 && nN >= 2 -> "covered"
+      !enough -> if (t.shaky > 0 && t.shaky >= t.lumaRej) "moved" else "timing"
+      else -> null
+    }
+    fun mean(k: Int) = ShortArray(n).also { out ->
+      val cnt = t.counts[k]
+      if (cnt > 0) { val s = t.sums[k]; for (i in 0 until n) out[i] = ((s[i] / cnt + 2) / 4).toShort() }
+    }
+    val cyc = TlCycle(c, mean(0), mean(1), mean(2), mean(3), nN, nF, nD1 + nD2, dAng, shift)
+    val ok = why == null
+    if (complete) t.closed++
+    if (ok) {
+      t.valid.add(cyc)
+      val dl = (t.lumaSums[2] + t.lumaSums[3]) / (nD1 + nD2)
+      t.lifts.add(doubleArrayOf(t.lumaSums[0] / nN - dl, t.lumaSums[1] / nF - dl))
+    } else if (why != "incomplete") t.why.add(why)
+    val log = JSONObject().put("c", c).put("order", if (c % 2 == 0) "NDFD" else "FDND")
+      .put("clean", JSONObject().put("N", nN).put("F", nF).put("D", nD1 + nD2).put("D1", nD1).put("D2", nD2))
+      .put("lumaRej", t.lumaRej).put("expMoved", t.expMoved).put("shaky", t.shaky).put("gyroMax", t.gyroMax)
+      .put("dAngDeg", dAng).put("rollDeg", roll).put("gyroShift", JSONArray(shift.map { it.toDouble() }))
+      .put("touches", touched).put("valid", ok).put("why", why ?: JSONObject.NULL)
+    tlLog("cycle", log)
+    if (t.o.export && complete) t.exportCycles.add(cyc to log)
+    // reset the sums for the next cycle (arrays reused)
+    for (k in 0 until 4) { t.sums[k].fill(0); t.counts[k] = 0; t.lumaSums[k] = 0.0 }
+    for (a in t.axes) a.fill(0.0)
+    t.lumaRej = 0; t.lumaRejF = 0; t.expMoved = 0; t.shaky = 0; t.gyroMax = 0.0; t.curLastPos = -1
+    if (complete) {
+      val steady = why != "moved"
+      tlProgress(mapOf("phase" to "cycles", "cycle" to t.closed, "validCycles" to t.valid.size,
+        "targetCycles" to t.o.targetCycles, "steady" to steady))
+      if (t.valid.size >= t.o.targetCycles && !t.finishAsked) {
+        t.finishAsked = true
+        main.post { t.light.finishSequence(t.lightGen) }
+      }
+    }
+  }
+
+  /** review 7: after the last change, wait for a frame past lastChange + L + M (frames are ~100 ms in flight), or 500 ms. */
+  private fun tlOnFinished(t: Tl) {
+    if (tl !== t || t.finishing) return
+    drainTl(t)
+    t.finishing = true
+    t.lastChangeNs = t.changes.lastOrNull()?.tNs ?: 0L
+    handler.postDelayed({ if (tl === t) finishTwoLight(t) }, 500)
+  }
+
+  private fun finishTwoLight(t: Tl) {
+    if (tl !== t) return
+    if (mode == "tl_sync" && !fitSync(t)) return
+    // the open cycle counts only if all four of its steps ran and the target wasn't reached yet
+    if (t.cur >= 0) closeCycle(t, complete = !t.finishAsked && t.curLastPos >= 3)
+    mode = "tl_analysing"
+    tlProgress(mapOf("phase" to "analysing"))
+    tl = null
+    scanGen++
+    motion.stop()
+    startPreview()
+    main.post { t.light.hide() }
+    if (t.o.diagnostic) tlLog("light", JSONObject().put("changes", JSONArray(t.changes.map {
+      JSONArray(listOf(it.step, it.light.name, it.tNs / 1e6))
+    })))
+
+    val base = tlBase(t)
+    var reason: String? = null
+    if (t.valid.size < 3) {
+      reason = t.why.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: "timing"
+    }
+    // review 16: refit L on the cycle frames; labels can't be trusted if it disagrees by more than M
+    if (reason == null) {
+      val firstCycle = t.changes.firstOrNull { it.step >= TwoLightPlan.SYNC_STEPS }?.tNs ?: Long.MAX_VALUE
+      val cycFrames = t.frames.filter { it.ts > firstCycle - 300_000_000L }
+      val (from, to) = if (t.c.tsRealtime) -60 to 200 else -100 to 250
+      val refit = TwoLightLabel.fitLatency(cycFrames, t.changes, t.steps, t.marginNs, from, to)
+      base["latencyCyclesMs"] = refit.latencyNs / 1_000_000L
+      if (refit.contrast >= 1.5f && abs(refit.latencyNs - t.latencyNs) > t.marginNs) reason = "timing"
+      tlLog("refit", JSONObject().put("L_cycles", refit.latencyNs / 1_000_000L).put("contrast", refit.contrast.toDouble())
+        .put("L_ms", t.latencyNs / 1_000_000L).put("ok", reason == null))
+    }
+    // review 2: the far band didn't light the scene (palm or thumb over the bottom of the screen)
+    val sceneLift = base["sceneLift"] as Double
+    val farLift = base["farLift"] as Double
+    if (reason == null && farLift < 0.35 * sceneLift) reason = "covered"
+
+    val doExport = t.o.export && t.exportCycles.isNotEmpty()
+    val cycles = ArrayList(t.valid)
+    runCatching {
+      exportExecutor.execute {
+        if (doExport) base["exportedTo"] = runCatching { exportTwoLight(t, base) }.onFailure { Log.e("GLINT_2L", "export failed", it) }.getOrNull()
+        val out: MutableMap<String, Any?> = if (reason != null) (base + mapOf("ok" to false, "reason" to reason)).toMutableMap()
+        else {
+          val a = runCatching {
+            // N̄ gamma-luma >= 250 counts as clipped: 244.6 lin through the 2.2 LUT, 250 with the echoed linear curve
+            val p = TwoLightAnalyzer.P(clipLin = if (t.tonemap == "linear") 250.0 else 244.6)
+            TwoLightAnalyzer.analyze(cycles, t.w / 2, t.h / 2, sensorOrientation, p)
+          }
+            .onFailure { Log.e("GLINT_2L", "analysis failed", it) }
+            .getOrElse { mapOf("ok" to false, "reason" to "camera", "message" to "Analysis failed: ${it.message}") }
+          (base + mapOf("ok" to true) + a).toMutableMap()
+        }
+        out["durationMs"] = SystemClock.elapsedRealtime() - t.startMs
+        tlDone(out)
+        listener.camTwoLight(out)
+      }
+    }.onFailure { listener.camTwoLight(base + mapOf("ok" to false, "reason" to "camera", "message" to "Analysis could not start")) }
+  }
+
+  /** Every field of TwoLightCompleteEvent that the capture side knows. */
+  private fun tlBase(t: Tl): MutableMap<String, Any?> {
+    val sceneLift = if (t.lifts.isEmpty()) 0.0 else t.lifts.map { it[0] }.average()
+    val farLift = if (t.lifts.isEmpty()) 0.0 else t.lifts.map { it[1] }.average()
+    val chk = t.check
+    return mutableMapOf(
+      "testId" to t.id, "cycles" to t.closed, "validCycles" to t.valid.size, "frames" to t.frames.size,
+      "latencyMs" to t.latencyNs / 1e6, "durationMs" to SystemClock.elapsedRealtime() - t.startMs,
+      "latencySource" to t.latencySource, "refreshHz" to t.refreshHz.toDouble(), "tonemap" to t.tonemap,
+      "exposureMode" to t.expMode, "exposureNs" to (chk?.exposureNs ?: 0L).toDouble(), "iso" to (chk?.iso ?: 0),
+      "postRawBoost" to (chk?.boost ?: 100), "sceneLift" to sceneLift, "farLift" to farLift,
+      "ambientRatio" to t.ambientRatio.toDouble(), "spots" to emptyList<Any>(), "glows" to emptyList<Any>(),
+      "geometry" to t.geom.toMap(),
+    )
+  }
+
+  /** Failure before a run exists (no Tl yet). */
+  private fun tlFail(t: Tl?, reason: String, message: String?): Map<String, Any?> {
+    val base: Map<String, Any?> = t?.let { tlBase(it) } ?: mapOf(
+      "testId" to "", "cycles" to 0, "validCycles" to 0, "frames" to 0, "latencyMs" to 0.0, "durationMs" to 0,
+      "latencySource" to "sync", "refreshHz" to 0.0, "tonemap" to "lut22", "exposureMode" to "aeLock", "exposureNs" to 0.0,
+      "iso" to 0, "postRawBoost" to 100, "sceneLift" to 0.0, "farLift" to 0.0, "ambientRatio" to 0.0,
+      "spots" to emptyList<Any>(), "glows" to emptyList<Any>(),
+      "geometry" to mapOf("camX" to 0.0, "camY" to 0.0, "pxPerMm" to 0.0, "fromCutout" to false,
+        "nearRect" to emptyList<Double>(), "farRect" to emptyList<Double>(), "keepOutPx" to 0.0),
+    )
+    val out = base + mapOf("ok" to false, "reason" to reason, "message" to message)
+    tlDone(out)
+    return out
+  }
+
+  /** Stops a run now (cancel, early stop, teardown): light hidden, preview back, result ok:false. */
+  private fun endTwoLightNow(t: Tl, reason: String, message: String?, previewAfter: Boolean = true) {
+    if (tl !== t) return
+    tl = null
+    tlLockSeen = 0
+    scanGen++
+    motion.stop()
+    main.post { t.light.hide() }
+    if (previewAfter && session != null) startPreview()
+    listener.camTwoLight(tlFail(t, reason, message))
+  }
+
+  private fun tlDone(out: Map<String, Any?>) {
+    tlLog("done", JSONObject().put("ok", out["ok"]).put("reason", out["reason"] ?: JSONObject.NULL)
+      .put("valid", out["validCycles"]).put("cycles", out["cycles"]).put("frames", out["frames"]).put("ms", out["durationMs"])
+      .put("sceneLift", out["sceneLift"]).put("farLift", out["farLift"]).put("ambientRatio", out["ambientRatio"])
+      .put("spots", (out["spots"] as? List<*>)?.size ?: 0).put("glows", (out["glows"] as? List<*>)?.size ?: 0)
+      .put("exportedTo", out["exportedTo"] ?: JSONObject.NULL))
+  }
+
+  /** files/twolight/<id>/: every closed cycle's N, F, D1, D2 means + meta.json, in the format tools/twolight.py --folder
+   *  reads (Gate A). 16-bit PGM (maxval 1020) holding the lin×4 means as they are, so no precision is lost ("scale":4).
+   *  Pictures of the user's room: deleteAllData removes the folder (review 25). */
+  private fun exportTwoLight(t: Tl, base: Map<String, Any?>): String {
+    val dir = java.io.File(context.getExternalFilesDir(null), "twolight/${t.id}").apply { mkdirs() }
+    val ww = t.w / 2; val hh = t.h / 2
+    fun pgm(name: String, a: ShortArray) {
+      val hdr = "P5\n$ww $hh\n1020\n".toByteArray()
+      val px = ByteArray(a.size * 2)
+      for (i in a.indices) { val v = a[i].toInt().coerceIn(0, 1020); px[2 * i] = (v shr 8).toByte(); px[2 * i + 1] = v.toByte() }
+      java.io.File(dir, name).outputStream().use { it.write(hdr); it.write(px) }
+    }
+    val cyc = JSONArray()
+    for ((c, log) in t.exportCycles) {
+      val p = "c${c.index}"
+      pgm("${p}_N.pgm", c.near); pgm("${p}_F.pgm", c.far); pgm("${p}_D1.pgm", c.dark1); pgm("${p}_D2.pgm", c.dark2)
+      val clean = log.optJSONObject("clean")
+      cyc.put(JSONObject(log.toString()).put("valid", log.optBoolean("valid")).put("why", log.optString("why", "").let { if (it == "null") "" else it })
+        .put("nN", c.nN).put("nF", c.nF).put("nD", c.nD).put("nD1", clean?.optInt("D1") ?: 0).put("nD2", clean?.optInt("D2") ?: 0)
+        .put("gyroDeg", c.gyroDeg).put("gyroShiftPx", JSONArray(c.gyroShiftPx.map { it.toDouble() })))
+    }
+    val meta = JSONObject()
+      .put("version", 1).put("id", t.id).put("device", android.os.Build.MODEL).put("w", ww).put("h", hh).put("scale", 4)
+      .put("sensorOrientation", sensorOrientation).put("focalPx", focalPx / 2).put("tonemap", t.tonemap)
+      .put("exposureMode", t.expMode).put("exposureNs", t.check?.exposureNs ?: 0).put("iso", t.check?.iso ?: 0)
+      .put("postRawBoost", t.check?.boost ?: -1)
+      .put("L_ms", t.latencyNs / 1e6).put("M_ms", t.marginNs / 1e6).put("L_source", t.latencySource)
+      .put("tail", t.tail).put("refreshHz", t.refreshHz.toDouble()).put("sync", t.syncLog ?: JSONObject.NULL)
+      .put("sceneLift", base["sceneLift"]).put("farLift", base["farLift"]).put("ambientRatio", t.ambientRatio.toDouble())
+      .put("geometry", JSONObject(t.geom.toMap()))
+      .put("opts", JSONObject().put("targetCycles", t.o.targetCycles).put("maxCycles", t.o.maxCycles).put("litMs", t.o.litMs)
+        .put("darkMs", t.o.darkMs).put("evBias", t.o.evBias).put("halfWidthMm", t.o.halfWidthMm).put("depthMm", t.o.depthMm)
+        .put("keepOutMm", t.o.keepOutMm))
+      .put("steps", JSONArray(t.steps.map { JSONArray(listOf(it.light.name, it.holdMs, it.cycle, it.role.toString())) }))
+      .put("changes", JSONArray(t.changes.map { JSONArray(listOf(it.step, it.light.name, it.tNs / 1e6)) }))
+      .put("frames", JSONArray(t.frames.map { f ->
+        JSONArray(listOf(f.ts / 1e6, f.spanNs / 1e6, f.meanLin.toDouble(), f.speed, f.ax, f.ay,
+          TwoLightLabel.label(f.ts, f.spanNs, t.changes, t.steps, t.latencyNs, t.marginNs), f.az))
+      }))
+      .put("touches", JSONArray(t.touches.map { JSONArray(listOf(it.x.toDouble(), it.y.toDouble(), it.tNs / 1e6)) }))
+      .put("cycles", cyc)
+    java.io.File(dir, "meta.json").writeText(meta.toString())
+    return dir.absolutePath
+  }
+
+  /** Logs one GLINT_2L line; JSON over 3.5 KB is split into numbered parts (logcat truncates at ~4 KB, review 25). */
+  private fun tlLog(event: String, o: JSONObject) = twoLightLog(event, o.toString())
+
+  companion object {
+    const val AF_LOCK_TIMEOUT_MS = 1500L
+    const val AE_CONVERGE_TIMEOUT_MS = 1500L
+    /** keeps arming (AF + probe + AE lock) inside the JS 4 s ready timeout */
+    const val PROBE_TIMEOUT_MS = 1000L
+    /** two-light: per-frame gyro gate (the scan's stableRadPerSec, review 6) */
+    const val TL_STEADY_RAD_S = 0.15
+    const val TL_MAX_ANGLE_DEG = 0.6
+    const val TL_MAX_ROLL_DEG = 0.5
+    /** dark-step mean (linear) above which the room counts as lit even when the screen barely changes the picture */
+    const val TL_LIT_ROOM_LIN = 4.0f
+
+    fun twoLightLog(event: String, json: String) {
+      if (json.length <= 3500) { Log.i("GLINT_2L", "$event $json"); return }
+      val parts = json.chunked(3500)
+      parts.forEachIndexed { i, p -> Log.i("GLINT_2L", "$event part ${i + 1}/${parts.size} $p") }
+    }
   }
 }

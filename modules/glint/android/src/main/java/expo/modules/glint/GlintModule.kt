@@ -3,6 +3,7 @@ package expo.modules.glint
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
@@ -27,6 +28,36 @@ class ScanOptionsRecord : Record {
     evBias = evBias, maxSeconds = maxSeconds, stableRadPerSec = stableRadPerSec,
     export = export, diagnostic = diagnostic, zoomRatio = zoomRatio.toFloat(),
     room = room, sensitivity = sensitivity,
+  )
+}
+
+/** docs/DARK_TRIGGER.md §5 DarkOptions */
+class DarkOptionsRecord : Record {
+  @Field val stimulus: String = "torch"
+  @Field val exposureNs: Double = 20_000_000.0
+  @Field val iso: Int = 800
+  @Field val afLock: Boolean = true
+
+  fun toOptions() = GlintCamera.DarkOptions(stimulus = stimulus, exposureNs = exposureNs.toLong(), iso = iso, afLock = afLock)
+}
+
+/** docs/TWO_LIGHT.md §5 TwoLightOptions */
+class TwoLightOptionsRecord : Record {
+  @Field val targetCycles: Int = 4
+  @Field val maxCycles: Int = 6
+  @Field val countdownMs: Int = 3000
+  @Field val litMs: Int = 300
+  @Field val darkMs: Int = 233
+  @Field val evBias: Double = -1.0
+  @Field val halfWidthMm: Double = 25.0
+  @Field val depthMm: Double = 12.0
+  @Field val keepOutMm: Double = 4.0
+  @Field val export: Boolean = false
+  @Field val diagnostic: Boolean = false
+
+  fun toOptions() = GlintCamera.TwoLightOptions(
+    targetCycles = targetCycles, maxCycles = maxCycles, countdownMs = countdownMs, litMs = litMs, darkMs = darkMs,
+    evBias = evBias, halfWidthMm = halfWidthMm, depthMm = depthMm, keepOutMm = keepOutMm, export = export, diagnostic = diagnostic,
   )
 }
 
@@ -64,6 +95,8 @@ class AiGenerateRecord : Record {
   )
 }
 
+private const val DARK_WINDOW_OWNER = "darkWindow"
+
 class GlintModule : Module() {
   // Process-wide AI singletons outlive this module (JS reload): only clear a listener if it is still ours (minor 8).
   private val aiStateListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiState", it) }
@@ -97,7 +130,14 @@ class GlintModule : Module() {
       if (ours) LlmEngine.unloadAsync("destroy")
     }
     // Downloads keep running; the engine unloads 10 s after the activity pauses unless it comes back (M13).
-    OnActivityEntersBackground { LlmEngine.onBackground() }
+    OnActivityEntersBackground {
+      LlmEngine.onBackground()
+      // Home / app switcher: stop the light tests natively and give the window back, even if JS is already suspended
+      appContext.currentActivity?.runOnUiThread {
+        cameraActive.keys.toList().forEach { it.cancelTwoLight(); it.darkBackground() }
+        WindowLight.release(appContext.currentActivity, DARK_WINDOW_OWNER)
+      }
+    }
     OnActivityEntersForeground { LlmEngine.onForeground() }
 
     Function("aiStatus") { ModelStore.status(context) }
@@ -123,6 +163,35 @@ class GlintModule : Module() {
     AsyncFunction("aiUnload") Coroutine { reason: String -> LlmEngine.unload(reason) }
     Function("aiBudget") { DeviceBudget.read(context) }
     Function("aiTrace") { step: String, data: String -> android.util.Log.i(LlmEngine.TAG, "step=$step $data"); Unit }
+
+    // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2, §5)
+    Function("clockMs") { android.os.SystemClock.elapsedRealtimeNanos() / 1e6 }
+    // Torch mode only (0.1 + keep on); screen mode's window is owned by ScreenLight. Both go through WindowLight.
+    Function("darkWindow") { brightness: Double?, keepOn: Boolean ->
+      val act = appContext.currentActivity
+      act?.runOnUiThread {
+        if (brightness == null && !keepOn) WindowLight.release(act, DARK_WINDOW_OWNER)
+        else WindowLight.acquire(act, DARK_WINDOW_OWNER,
+          WindowLight.Want(brightness?.toFloat()?.coerceIn(0f, 1f), keepOn, fullScreen = false))
+      }
+      Unit
+    }
+    Function("darkLog") { line: String ->
+      if (line.length <= 3500) android.util.Log.i(DARK_TAG, line)
+      else line.chunked(3500).forEachIndexed { i, p -> android.util.Log.i(DARK_TAG, "part ${i + 1} $p") }
+      Unit
+    }
+    // P1 dev trace (only written when "Save scans on this phone" is on; JS decides)
+    Function("writeDarkTrace") { name: String, json: String ->
+      val dir = java.io.File(context.getExternalFilesDir(null), "dark").apply { mkdirs() }
+      val safe = name.replace(Regex("[^A-Za-z0-9_.-]"), "_").let { if (it.endsWith(".json")) it else "$it.json" }
+      val f = java.io.File(dir, safe)
+      f.writeText(json)
+      f.absolutePath
+    }
+
+    // ---- two-light lens test (docs/TWO_LIGHT.md §4); review 25: lines never carry data URIs, long JSON is split
+    Function("twoLightTrace") { data: String -> GlintCamera.twoLightLog("decide", data); Unit }
 
     // Live camera direction for the "find it" screen (absolute bearing, so it matches room scans).
     Function("startOrientation") {
@@ -219,7 +288,7 @@ class GlintModule : Module() {
     // Removes every scan in RAM and every exported scan, label and evidence image on this phone.
     Function("deleteAllData") {
       ScanStore.dropAll()
-      listOf("scans", "evidence", "synth").forEach {
+      listOf("scans", "evidence", "synth", "twolight", "dark").forEach {
         java.io.File(context.getExternalFilesDir(null), it).deleteRecursively()
       }
       true
@@ -230,7 +299,7 @@ class GlintModule : Module() {
     Function("dropAllScans") { ScanStore.dropAll() }
 
     View(GlintView::class) {
-      Events("onState", "onProgress", "onViewCaptured", "onScanComplete", "onCameraError")
+      Events("onState", "onProgress", "onViewCaptured", "onScanComplete", "onCameraError", "onDarkTrigger", "onTwoLightComplete")
 
       Prop("active") { view: GlintView, value: Boolean ->
         val was = cameraActive.put(view, value) ?: false
@@ -249,6 +318,14 @@ class GlintModule : Module() {
       }
       AsyncFunction("cancelScan") { view: GlintView -> view.cancelScan() }
       AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
+
+      // review 3: these add a view to the decor view / set window attributes, which must happen on the main thread
+      AsyncFunction("darkStart") { view: GlintView, o: DarkOptionsRecord -> view.darkStart(o.toOptions()) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("darkStimulus") { view: GlintView, on: Boolean -> view.darkStimulus(on) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("darkScreen") { view: GlintView, on: Boolean -> view.darkScreen(on) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("darkStop") { view: GlintView -> view.darkStop() }.runOnQueue(Queues.MAIN)
+      AsyncFunction("startTwoLight") { view: GlintView, o: TwoLightOptionsRecord? -> view.startTwoLight((o ?: TwoLightOptionsRecord()).toOptions()) }.runOnQueue(Queues.MAIN)
+      AsyncFunction("cancelTwoLight") { view: GlintView -> view.cancelTwoLight() }.runOnQueue(Queues.MAIN)
 
       OnViewDestroys { view: GlintView ->
         if (cameraActive.remove(view) == true) LlmEngine.onCameraActive(context, cameraActive.containsValue(true))

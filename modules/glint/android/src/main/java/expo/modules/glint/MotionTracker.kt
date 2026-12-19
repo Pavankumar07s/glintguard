@@ -18,6 +18,8 @@ class MotionTracker(context: Context) : SensorEventListener {
 
   @Volatile var angleX = 0.0; private set   // rad, pitch-ish
   @Volatile var angleY = 0.0; private set   // rad, yaw-ish in portrait
+  /** rad, roll about the screen normal: the two-light test limits it per cycle (docs/TWO_LIGHT.md review 6) */
+  @Volatile var angleZ = 0.0; private set
   @Volatile var speed = 0.0; private set    // rad/s, smoothed |ω| over x/y/z
   private var lastTs = 0L
   private var markX = 0.0
@@ -50,6 +52,7 @@ class MotionTracker(context: Context) : SensorEventListener {
       val dt = (e.timestamp - lastTs) / 1e9
       angleX += e.values[0] * dt
       angleY += e.values[1] * dt
+      angleZ += e.values[2] * dt
     }
     lastTs = e.timestamp
     val w = sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble())

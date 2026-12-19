@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { reportTemplate, useExplanation } from '@/lib/explain';
 import { ObjectRecord, store, useStore } from '@/lib/store';
+import { TL_ENABLED } from '@/lib/twolight';
 import { AiCardView } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, PrimaryButton, Row, SectionHead, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -14,13 +15,21 @@ const NOT_CHECKED = 'Bathroom, wardrobe, air vent, ceiling corners';
 /** 11 Room report: what was checked this session, what needs a look, what is still unchecked. */
 export default function Report() {
   const insets = useSafeAreaInsets();
-  const { objects, network, room } = useStore();
+  const { objects, network, room, light } = useStore();
   const roomLook = room ? room.spots.filter((s) => s.band === 'look_closer') : [];
   const devices = network && network.ok ? network.devices : [];
   const netReview = devices.filter((d) => d.category === 'review');
   const toCheck = objects.filter((o) => o.result.flaggedCount > 0);
   const uncertain = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount > 0);
   const clear = objects.filter((o) => o.result.flaggedCount === 0 && o.result.uncertainCount === 0);
+  // Lights-off test: one row, filed by band (a reaction needs a look; steady or can't tell is uncertain)
+  const lightSection = !light ? null : light.band === 'reacted' || light.band === 'possible' ? 'check' : light.band === 'none' ? 'clear' : 'uncertain';
+  const lightRow = light ? (
+    <View>
+      <Row title="Lights-off test" subtitle={light.title} subtitleTone={lightSection === 'check' ? 'focus' : 'muted'} onPress={() => router.push('/dark-trigger')} trailing={<Icon name="open" color={C.muted} />} />
+      <Divider />
+    </View>
+  ) : null;
   const scanned = objects.length > 0 || devices.length > 0 || !!room;
   // called on every render (rules of hooks); null facts when nothing was scanned
   const summary = useExplanation(
@@ -48,6 +57,7 @@ export default function Report() {
       '',
       room ? `Room scan: ${room.coveredDeg}° covered, ${roomLook.length} spot(s) to check${roomLook.map((s) => `\n- ${Math.round(s.relBearing)}° from start, ${Math.round(s.elevation)}° elevation: ${s.reasons[0] ?? ''}`).join('')}` : 'Room scan: not done.',
       devices.length ? `${devices.length} Wi-Fi device(s) checked on ${network && network.ok ? network.network.subnet : ''}.` : 'Wi-Fi not checked.',
+      light ? `Lights-off test: ${light.title}` : '',
       // the model's text only once it passed validation; a draft or fallback exports the standard summary
       '',
       summary.template
@@ -81,8 +91,9 @@ export default function Report() {
         {scanned && summary.text ? <AiCardView title="SUMMARY" state={summary} onGetAi={() => router.push('/settings')} /> : null}
         <View style={{ height: 24 }} />
 
-        <SectionHead title="To check" count={toCheck.length + netReview.length + (roomLook.length ? 1 : 0)} />
+        <SectionHead title="To check" count={toCheck.length + netReview.length + (roomLook.length ? 1 : 0) + (lightSection === 'check' ? 1 : 0)} />
         <Divider />
+        {lightSection === 'check' ? lightRow : null}
         {roomLook.length ? (
           <View>
             <Row title="Room scan" subtitle={`${roomLook.length} spot${roomLook.length > 1 ? 's' : ''} to check · ${room?.coveredDeg}° covered`} subtitleTone="focus" onPress={() => router.push('/room-result')} trailing={<Icon name="open" color={C.muted} />} />
@@ -102,11 +113,12 @@ export default function Report() {
           </View>
         ))}
 
-        {uncertain.length ? (
+        {uncertain.length || lightSection === 'uncertain' ? (
           <>
             <View style={{ height: 16 }} />
-            <SectionHead title="Uncertain" count={uncertain.length} />
+            <SectionHead title="Uncertain" count={uncertain.length + (lightSection === 'uncertain' ? 1 : 0)} />
             <Divider />
+            {lightSection === 'uncertain' ? lightRow : null}
             {uncertain.map((o) => (
               <View key={o.scanId}>
                 <Row title={o.name} subtitle="Reflections with several possible causes" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
@@ -116,11 +128,12 @@ export default function Report() {
           </>
         ) : null}
 
-        {clear.length ? (
+        {clear.length || lightSection === 'clear' ? (
           <>
             <View style={{ height: 16 }} />
-            <SectionHead title="Nothing flagged" count={clear.length} />
+            <SectionHead title="Nothing flagged" count={clear.length + (lightSection === 'clear' ? 1 : 0)} />
             <Divider />
+            {lightSection === 'clear' ? lightRow : null}
             {clear.map((o) => (
               <View key={o.scanId}>
                 <Row title={o.name} subtitle="No lens-like reflections in this scan" onPress={() => open(o)} trailing={<Icon name="open" color={C.muted} />} />
@@ -140,13 +153,25 @@ export default function Report() {
             <Row title="Devices on this Wi-Fi" trailing={<TextButton label="Check" onPress={() => router.push('/wifi')} />} />
           </>
         ) : null}
+        {!light ? (
+          <>
+            <Divider />
+            <Row title="Lights-off test" trailing={<TextButton label="Check" onPress={() => router.push('/dark-trigger')} />} />
+          </>
+        ) : null}
+        {TL_ENABLED ? (
+          <>
+            <Divider />
+            <Row title="Two-light lens test" subtitle="Front camera and screen, 20–40 cm" trailing={<TextButton label="Check" onPress={() => router.push('/twolight')} />} />
+          </>
+        ) : null}
         <Divider />
       </ScrollView>
       <View style={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}>
         <Txt v="caption" style={{ marginBottom: 12 }}>This can’t confirm a room is free of cameras.</Txt>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <TextButton label="Keep scanning" icon="rescan" onPress={() => router.dismissTo('/scan')} style={{ marginLeft: -12 }} />
-          <PrimaryButton label="Export report" onPress={exportReport} disabled={objects.length === 0 && devices.length === 0 && !room} style={{ flex: 1, marginLeft: 8 }} />
+          <PrimaryButton label="Export report" onPress={exportReport} disabled={!scanned && !light} style={{ flex: 1, marginLeft: 8 }} />
         </View>
       </View>
     </View>

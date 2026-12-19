@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-import type { AnalysisResult, NetworkScanResult, RoomResult } from '@glint';
+import type { AnalysisResult, NetworkScanResult, RoomResult, TwoLightCompleteEvent } from '@glint';
+import type { Verdict } from '@/lib/darkTrigger';
 
 /** In-memory session state for this room (nothing is persisted: privacy by default). */
 export type ObjectRecord = {
@@ -10,9 +11,20 @@ export type ObjectRecord = {
   result: AnalysisResult;
 };
 
-type State = { objects: ObjectRecord[]; current: ObjectRecord | null; selectedSpot: number; network: (NetworkScanResult & { at: number }) | null; room: (RoomResult & { at: number }) | null; roomSpot: number };
+/** Two-light test opened from a spot: the rear-camera crop shown on its intro (docs/TWO_LIGHT.md §3). */
+export type TwoLightRef = { crop: string | null; title: string };
 
-let state: State = { objects: [], current: null, selectedSpot: 0, network: null, room: null, roomSpot: 0 };
+type State = {
+  objects: ObjectRecord[]; current: ObjectRecord | null; selectedSpot: number;
+  network: (NetworkScanResult & { at: number }) | null; room: (RoomResult & { at: number }) | null; roomSpot: number;
+  /** last Lights-off test (docs/DARK_TRIGGER.md §9 step 9) */
+  light: (Verdict & { at: number }) | null;
+  twoLightRef: TwoLightRef | null;
+  twoLight: (TwoLightCompleteEvent & { at: number }) | null;
+};
+
+const EMPTY: State = { objects: [], current: null, selectedSpot: 0, network: null, room: null, roomSpot: 0, light: null, twoLightRef: null, twoLight: null };
+let state: State = EMPTY;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
@@ -52,8 +64,20 @@ export const store = {
     state = { ...state, network: { ...n, at: Date.now() } };
     emit();
   },
+  setLight(v: Verdict) {
+    state = { ...state, light: { ...v, at: Date.now() } };
+    emit();
+  },
+  setTwoLightRef(ref: TwoLightRef | null) {
+    state = { ...state, twoLightRef: ref };
+    emit();
+  },
+  setTwoLight(r: TwoLightCompleteEvent) {
+    state = { ...state, twoLight: { ...r, at: Date.now() } };
+    emit();
+  },
   clear() {
-    state = { objects: [], current: null, selectedSpot: 0, network: null, room: null, roomSpot: 0 };
+    state = EMPTY;
     emit();
   },
   nextName() {

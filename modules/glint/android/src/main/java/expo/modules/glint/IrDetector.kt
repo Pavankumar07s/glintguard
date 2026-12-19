@@ -22,6 +22,10 @@ class IrDetector {
   data class Mark(val id: Int, val n: Int, val x: Double, val y: Double, val r: Double, val strength: Int, val tint: String,
                   val cluster: Int, val misses: Int)
 
+  /** One raw detection of the latest frame (upright, normalised, mirrored for the front camera, tint-filtered).
+   *  The Lights-off test uses these instead of the held marks, because the hold would blur its timing. */
+  data class Det(val x: Double, val y: Double, val strength: Int, val strong: Boolean, val white: Boolean)
+
   private class Track(var id: Int, var x: Double, var y: Double, var r: Double, var strength: Int, var tint: String) {
     var hits = 1
     var misses = 0
@@ -39,6 +43,9 @@ class IrDetector {
 
   /** Mean brightness of the last frame (0..255): IR spotting only works well in the dark. */
   var sceneMean = 0.0; private set
+
+  /** Raw detections of the last process() call (docs/DARK_TRIGGER.md §4.2). */
+  var lastDets: List<Det> = emptyList(); private set
 
   /**
    * [y] is the sensor-orientation luma plane (w x h). Returns the confirmed marks, upright.
@@ -102,6 +109,7 @@ class IrDetector {
       val rn = (sqrt(c[3].toDouble()) * s * 1.6 + 10) / uw
       dets.add(Triple(doubleArrayOf(xn, yn, rn, c[5].toDouble()), c[2] - c[4], tint))
     }
+    lastDets = dets.map { Det(it.first[0], it.first[1], it.second, it.first[3] >= 0.5, it.third == "white") }
 
     // 4) track across frames (the user pans, so match generously)
     for (t in tracks) { t.age++ }
@@ -144,7 +152,7 @@ class IrDetector {
     }.sortedBy { it.n }.take(MAX_SHOWN)
   }
 
-  fun reset() { tracks.clear(); nextNumber = 1 }
+  fun reset() { tracks.clear(); nextNumber = 1; lastDets = emptyList() }
 
   private fun ringMedian(bx: Int, by: Int): Int {
     val vals = IntArray(RING_SAMPLES.size / 2)

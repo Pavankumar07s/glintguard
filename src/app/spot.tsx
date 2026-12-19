@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Glint from '@glint';
 import { spotTemplate } from '@/lib/explain';
 import type { SpotLike } from '@/lib/explain/types';
-import { useStore } from '@/lib/store';
+import { store, useStore } from '@/lib/store';
+import { TL_ENABLED } from '@/lib/twolight';
 import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { IconButton, PrimaryButton, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -119,6 +120,18 @@ export default function SpotScreen() {
             <PrimaryButton label={saved ? 'Comparison saved' : 'Save comparison'} onPress={save} disabled={!!saved} style={{ flex: 1, marginLeft: 8 }} />
           </View>
           {saved ? <Txt v="caption" style={{ marginTop: 8 }}>Saved on this phone only: {saved}</Txt> : null}
+          {TL_ENABLED ? (
+            <TextButton
+              label="Check with two lights"
+              icon="phone"
+              tone="focus"
+              onPress={() => {
+                store.setTwoLightRef({ crop: spot.cropLit, title: `Spot ${n} · ${title}` });
+                router.push({ pathname: '/twolight', params: { from: 'spot' } });
+              }}
+              style={{ marginLeft: -12, marginTop: 8 }}
+            />
+          ) : null}
           <TextButton label="What to do if it looks like a camera" icon="privacy" tone="focus" onPress={() => router.push('/guide')} style={{ marginLeft: -12, marginTop: 8 }} />
         </View>
       </ScrollView>

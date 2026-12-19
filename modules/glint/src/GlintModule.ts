@@ -45,6 +45,20 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   aiUnload(reason: string): Promise<void>;
   aiBudget(): AiBudget;
   aiTrace(step: string, data: string): void;
+
+  // ---- Lights-off test (docs/DARK_TRIGGER.md §5) ----
+  /** SystemClock.elapsedRealtimeNanos() / 1e6: the clock every Dark Trigger timestamp uses */
+  clockMs(): number;
+  /** window brightness 0..1 (null = system default), and keep the screen on */
+  darkWindow(brightness: number | null, keepOn: boolean): void;
+  /** one logcat line under GLINT_DARK */
+  darkLog(line: string): void;
+  /** P1: dev trace export (files/dark/<name>.json), returns the path */
+  writeDarkTrace(name: string, json: string): string;
+
+  // ---- Two-light lens test (docs/TWO_LIGHT.md §5) ----
+  /** one logcat line (or numbered parts) under GLINT_2L */
+  twoLightTrace(json: string): void;
 }
 
 export default requireNativeModule<GlintModule>('Glint');

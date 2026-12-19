@@ -33,6 +33,8 @@ export default function RootLayout() {
         <Stack.Screen name="report" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="guide" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="dark-trigger" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="twolight" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="probe" options={{ ...dev, title: 'Camera probe' }} />
         <Stack.Screen name="sync" options={{ ...dev, title: 'Torch sync test' }} />
         <Stack.Screen name="parity" options={{ ...dev, title: 'Pipeline parity' }} />

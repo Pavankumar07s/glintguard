@@ -174,6 +174,42 @@ object YuvUtil {
     else -> Triple(src.copyOf(), w, h)
   }
 
+  /** lin16[v] = round(16·255·(v/255)^2.2): approximate linear light ×16 when the ISP curve is unknown (two-light). */
+  private val LUT22 = ShortArray(256) { v -> Math.round(16.0 * 255.0 * Math.pow(v / 255.0, 2.2)).toInt().toShort() }
+  /** Identity ×16, for frames taken with a linear tonemap curve the camera echoed back. */
+  private val LUT_LIN = ShortArray(256) { v -> (16 * v).toShort() }
+
+  /**
+   * Two-light work image: a 2×2 box filter to (w/2)×(h/2) in sensor orientation, then the luma LUT.
+   * out holds linear light ×16 (0..4080); out.size must be (w/2)*(h/2). Returns the central-50% mean in
+   * linear units (0..255), the frame's `meanLin`.
+   */
+  fun halfLin16(image: Image, out: ShortArray, linear: Boolean): Float {
+    val w = image.width; val h = image.height
+    val hw = w / 2; val hh = h / 2
+    val p = image.planes[0]
+    val buf = p.buffer.duplicate()
+    val row = p.rowStride
+    val lut = if (linear) LUT_LIN else LUT22
+    val r0 = ByteArray(w); val r1 = ByteArray(w)
+    var sum = 0L; var n = 0
+    val x0 = hw / 4; val x1 = 3 * hw / 4; val y0 = hh / 4; val y1 = 3 * hh / 4
+    for (y in 0 until hh) {
+      buf.position(2 * y * row); buf.get(r0, 0, w)
+      buf.position((2 * y + 1) * row); buf.get(r1, 0, w)
+      val o = y * hw
+      for (x in 0 until hw) {
+        val a = (r0[2 * x].toInt() and 0xFF) + (r0[2 * x + 1].toInt() and 0xFF) +
+          (r1[2 * x].toInt() and 0xFF) + (r1[2 * x + 1].toInt() and 0xFF)
+        // LUT on the 2x2 mean (rounded): cheaper than four lookups and the same within 1/16 lin for smooth areas
+        val v = lut[(a + 2) shr 2]
+        out[o + x] = v
+        if (y in y0 until y1 && x in x0 until x1) { sum += v; n++ }
+      }
+    }
+    return if (n == 0) 0f else sum.toFloat() / n / 16f
+  }
+
   fun jpeg(nv21: ByteArray, w: Int, h: Int, quality: Int = 92, crop: Rect = Rect(0, 0, w, h)): ByteArray {
     val out = ByteArrayOutputStream()
     YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(crop, quality, out)
