@@ -165,3 +165,15 @@ Pending, in order:
 3. Object-scan the backpack with "Save scans on this phone" on, label it, then tune the false alarms on embossed leather.
 4. Dark Trigger (lights off → IR on + click, torch → IR off) for Round 2 if time allows.
 5. Round 2 submission (Dec 20): demo video, README, deck update, push the repo. Pushing needs the user's own `gh auth login`: gh is logged in as a different account.
+
+### 2026-12-19 — Lights-off test (Dark Trigger) and Two-light lens test built
+- Specs with adversarial reviews: docs/DARK_TRIGGER.md (18 corrections), docs/TWO_LIGHT.md (corrections win).
+- Two-light is a front-camera test: the torch is on the back and the screen on the front, so the two lights are screen
+  bands (next to the punch-hole vs the bottom), with brightness held at 1.0 and pixels switched (the brightness ramp takes ~1.4 s).
+- Built: ScreenLight, a shared exposure lock, DarkSession, the two-light capture path, TwoLightAnalyzer.kt (port of
+  tools/twolight.py), src/lib/darkTrigger, src/lib/twolight.ts, screens dark-trigger.tsx and twolight.tsx, entries
+  (Infrared → Lights-off test; Spot → Confirm with two lights), report rows, a dev Gate A capture on the sync screen.
+- Code review: 3 reviewers + verifiers, 14 confirmed findings, all fixed (commit 4eabae4).
+- Laptop checks: tsc clean; npm test 106 pass / 0 fail / 1 skipped (needs device traces); test_pipeline and
+  test_twolight ALL OK. Mic click cue cut for Round 2.
+- Not run on the phone yet. Next: docs/TEST_PLAN.md "Next on the phone" (Two-light go/no-go, then the remote tests).

@@ -18,6 +18,10 @@
 2. **360° room direction map with a guide back to each spot (Find it).** No shipped app does this.
 3. **On-device LLM that explains results and gives next steps.** The SOUPS study says this is where users fail. SenseRadar uses cloud Gemini; ours is fully on the phone.
 
+## Status (2026-12-19)
+- **#1 Dark Trigger: built** as the Lights-off test (`docs/DARK_TRIGGER.md`). Torch mode (rear) and screen mode (front). The mic click cue was cut for Round 2. Timing logic is tested on simulated cameras; it has not been tried on a real night-vision camera yet.
+- **#2 Two-light test: built**, in a front-camera version (`docs/TWO_LIGHT.md`). The torch and the screen face opposite ways, so the two lights are two bands on the screen: one next to the front camera, one at the bottom. It stays hidden (`TL_ENABLED`) if the device go/no-go test fails.
+
 ## New ideas, ranked (novelty × feasibility × demo)
 | # | Idea | Principle | Shipped anywhere? | Effort | Demo line |
 |---|---|---|---|---|---|

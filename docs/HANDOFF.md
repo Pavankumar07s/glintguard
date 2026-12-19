@@ -44,22 +44,15 @@ Read this first, then docs/PLAN.md ("Status log", newest entry last).
 - `GlintAI step=...`
 - `GLINT_AI_REJECTED` (rejected model text)
 
-## Next steps (in order)
-1. **Phone test.** Instructions were already given to the user and nothing has run yet.
-   - Run `adb logcat -c`, then have the user do:
-     - Room scan → Find it: turn to the spot, hold 3–4 s, watch for the blue LOCKED ON ring.
-     - Infrared with a TV remote held on, panning slowly.
-   - Read the results with `adb logcat -d | grep -E "GLINT_LOCK|GLINT_FIND|GLINT_IR"`.
-   - Tune `LOCK_SCORE` (0.55) and `LOCK_MARGIN` (0.05) in `src/app/find.tsx`, and the thresholds in `IrDetector.kt`.
-2. **Optional:** a "Show intro again" row in Settings, which resets `onboarded`.
-3. **Backpack false alarms:** the user turns on "Save scans on this phone", object-scans the backpack and labels it.
-   - Pull with `tools/pull_scans.sh`, then tune for embossed leather without losing lenses (run eval.py).
-4. **Dark Trigger**, from docs/INNOVATION.md idea #1: lights off → IR LEDs turn on and the IR-cut filter clicks; torch on → IR turns off. Build it on `IrDetector` plus the light sensor and the mic.
-5. **Round 2 submission (Dec 20):**
-   - 60–90 s demo video script (in docs/PITCH.md).
-   - README.
-   - Deck update with business slides and the INNOVATION.md positioning.
-   - Push the repo: it needs the user's own `gh auth login`, because gh is logged in as a different account.
+## Next steps (in order, 2026-12-19)
+1. **Phone tests for the two new features:** docs/TEST_PLAN.md, "Next on the phone". First the Two-light go/no-go
+   (Gate A), then the Lights-off test with a TV remote. Tune the thresholds from the `GLINT_2L` / `GLINT_DARK` logs.
+2. Earlier pending: the Find it lock test and the IR ring test (`GLINT_LOCK|GLINT_FIND|GLINT_IR`), backpack false alarms.
+3. **Round 2 submission (Dec 20):** demo video (script in docs/PITCH.md), deck update, push the repo (needs the user's
+   own `gh auth login`).
+
+**Laptop RAM is tight (11 GB, crashes under load):** run one agent at a time, and build with
+`--no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Pkotlin.compiler.execution.strategy=in-process`.
 
 ## Working style the user wants
 - Work autonomously: fix things and move to the next phase without asking.

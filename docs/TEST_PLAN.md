@@ -3,6 +3,41 @@
 Status 2026-12-18: 10 labelled scans done (dev 6 + held-out 4, all with lenses). Phone held-out result:
 4/5 lenses, 2.5 false alarms/scan vs plain torch 3/5, 9.5.
 
+## Next on the phone (2026-12-19): Two-light go/no-go, then Lights-off test
+
+Install: `adb install -r dist/GlintGuard-round2.apk` (keeps the AI model). Keep a log running the whole time:
+`adb logcat -c && adb logcat -s GLINT_2L:I GLINT_DARK:I GLINT_IR:I ReactNativeJS:I AndroidRuntime:E`
+
+### A. Two-light Gate A (dark room, phone held screen-towards-object; specs: docs/TWO_LIGHT.md §8b)
+Start each run from Settings → Developer → Torch sync test → **Two-light capture** (saves the frames).
+| # | Do | Pass |
+|---|---|---|
+| T0 | Aim the screen at a far dark wall (> 2 m), then at a white sheet at 30 cm | Wall: `low_contrast`. Sheet: `L_ms` 20–80, constant `exp`/`iso`, `mode aeLock` |
+| T0b | Aim at open space / a far wall, 3 runs | **No** `spot` lines (otherwise a flare ghost: raise keepOutMm) |
+| T2 | Another phone's rear camera at 20, 30 and 40 cm, facing the screen, 3 runs at 30 cm | `q ≤ 0.30` on ≥ 2 of 3 runs at 30 cm |
+| T10 | Back of a spoon, bottle cap, chrome tap or pen at 20 and 30 cm | Never lens |
+
+Pull the frames: `adb pull /sdcard/Android/data/com.redstring.glintguard/files/twolight/ data/twolight/`
+(pull only, never push into that folder), then `python3 -I tools/twolight.py --folder data/twolight/<id>`.
+**Go** = T2 passes, T0b has no ghosts, T10 has no lens → keep `TL_ENABLED = true` and run T4–T9.
+**No-go** → set `TL_ENABLED = false` in `src/lib/twolight.ts`, rebuild, and write what was measured in docs/RESULTS.md.
+
+### B. Lights-off test with a TV remote (specs: docs/DARK_TRIGGER.md §8b)
+Phone resting on a box, room lights on a switch, remote 1 m away. Use a remote button that does nothing; keep any TV out of the beam.
+Open Infrared → **Lights-off test**.
+| # | Do | Pass |
+|---|---|---|
+| D0 | Plain Infrared screen, dark room, remote held: rear, then front camera | Note which camera shows the stronger ring (`GLINT_IR` strength) |
+| D1 | Start, lights off, hold the button the whole time | Not "reacted" (band `steady`) |
+| D2 | After lights off count two seconds, press and hold; release the moment our light comes on; two seconds after it goes dark press and hold again; same next cycle | **"reacted"**, delays about 2 s |
+| D3 | Press and release at random | Not "reacted" |
+| D4 | Decoys only (phone lenses, screws, keyboard), no remote | "none" |
+| D6/D7 | Lights back on mid-run / pick the phone up mid-run | "inconclusive" (`not_dark` / `moved`) |
+| D9 | Back, Home and screen-off during a run | Torch off at once, brightness back to normal, no white panel left |
+
+Only "reacted" on a real night-vision camera (D12) supports the pitch claim; until then say "timing logic tested on
+simulated cameras and a hand-timed remote".
+
 ## Before the Round 2 submission (Dec 20): must do
 
 | # | Test | Scans | Why | Status |

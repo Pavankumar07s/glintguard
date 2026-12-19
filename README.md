@@ -20,6 +20,8 @@ checking; it never says a room is safe.
 | **Wi-Fi check** | Looks for cameras on the same network (ONVIF, SSDP, RTSP, HTTP) | Working |
 | **Room report** | One list of every spot to check, with next steps | Working |
 | **On-device AI** | A small LLM on the phone explains each result in plain words; it never decides what is flagged | Working (CPU) |
+| **Lights-off test** (Dark Trigger) | Turn the room lights off and on while the phone rests: a night-vision camera switches its infrared lights on in the dark and off under our light. The app checks that the glow follows our light schedule, with timings | Built; timing logic tested on simulated cameras; device test pending |
+| **Two-light lens test** | The screen lights the object from two places, right next to the front camera and at the bottom. A lens reflects only the light beside the camera; a shiny surface reflects both | Built; device go/no-go test pending |
 
 ## Results (measured, not targets)
 
