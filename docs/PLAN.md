@@ -250,3 +250,15 @@ Pending, in order:
   Checked: that link now redirects to v1.2.
 - Not changed: the live site's text still says "79 MB · v1.0" (the APK is 89 MB). gh-pages was left alone; update it
   when the website is next deployed.
+
+### 2026-12-20 — Find it: blue LOCKED ON ring stays on the object
+- Problem: the blue ring trailed the object (a match ~5×/s, describing an older frame, then moved only halfway
+  and held 0.8 s). Now each match is stored as a world direction using the orientation when its frame was taken,
+  and drawn with the latest orientation (~20×/s). New `src/lib/findRing.ts` (shared with the red gyro ring),
+  tests `tools/find-ring.test.mjs` (9).
+- `TargetLock.kt`: sub-pixel peak (parabola), scales 0.8/0.9/1.0/1.12/1.25 (was 3); matches at most every 120 ms
+  (was 180 ms).
+- Laptop checks: tsc clean; npm test 137 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing; no
+  Python files changed). Release build OK.
+- Emulator (one fresh Sonnet worker, closed after reporting): launch, room scan flow, object scan PASS, no crashes.
+  Find it BLOCKED on the emulator (no torch, so no spots). **Device test pending.**

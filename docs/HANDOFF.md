@@ -175,6 +175,9 @@ real night-vision camera (D12) supports a stronger claim.
 ### Step 3: Older tuning tests (if time allows before Dec 20)
 - **Find it lock:** Room scan → Find it on a spot, and watch for the blue "LOCKED ON" ring. Use logs
   `GLINT_LOCK|GLINT_FIND`, then tune `LOCK_SCORE` / `LOCK_MARGIN` in `TargetLock.kt`.
+  *2026-12-20: the blue ring now stays on the object while the phone moves (world-anchored, `src/lib/findRing.ts`;
+  sub-pixel match and 5 sizes in `TargetLock.kt`). Built, emulator smoke test clean; device test pending: check the
+  ring sits on the prop while panning slowly, and note `ms` in `GLINT_LOCK` (cost per match).*
 - **Infrared rings:** a TV remote in the dark; the rings should not blink. Log `GLINT_IR`, then tune the thresholds in
   `IrDetector.kt`.
 - **Backpack false alarms:** object-scan a leather backpack with "Save scans on this phone" on, label it, then
