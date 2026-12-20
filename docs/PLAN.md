@@ -177,3 +177,67 @@ Pending, in order:
 - Laptop checks: tsc clean; npm test 106 pass / 0 fail / 1 skipped (needs device traces); test_pipeline and
   test_twolight ALL OK. Mic click cue cut for Round 2.
 - Not run on the phone yet. Next: docs/TEST_PLAN.md "Next on the phone" (Two-light go/no-go, then the remote tests).
+
+### 2026-12-20 — Recorded voice prompts (ElevenLabs)
+- The spoken prompts (object scan, room scan, Find it, Infrared, Wi-Fi, Two-light, Lights-off) are now 54 clips recorded
+  with ElevenLabs (voice "Adil - Calm & Helpful", model eleven_v4) in `assets/voice/`, played with expo-audio.
+  `src/lib/voice/phrases.ts` maps each prompt to its clip; text without a clip (counts above 6) uses the system voice.
+- Prompts mix with other apps' audio and each player is released when its clip ends. expo-audio plugin set with the
+  microphone, RECORD_AUDIO and background playback off; the only new permission is MODIFY_AUDIO_SETTINGS.
+- Build note: Gradle/Kotlin can't build from a folder whose path contains `!` (it reads `!` as a JAR separator and
+  fails with FileNotFoundException). Build from a clone at a path without `!`.
+- Laptop checks: tsc clean; npm test 112 pass / 0 fail / 1 skipped; test_pipeline and test_twolight ALL OK.
+  Release APK `dist/GlintGuard-1.0.0-voice.apk` (84 MB) built; all 54 clips verified inside it.
+- Not heard on a phone yet: device test pending (play each scan once with music on in another app).
+
+### 2026-12-20 — "Lights on" warning; Skip intro removed
+- The intro has no "Skip intro" button now; it still advances on tap and ends after slide 5.
+- Object scan, Room scan and Find it watch the phone's ambient light sensor (`expo-sensors` LightSensor) and show a
+  "LIGHTS ON · Turn the room lights off" banner over the camera when the room is lit, plus one spoken warning (system
+  voice; no recorded clip yet). The scan is not blocked. Logic: `src/lib/roomLight.ts` (median lux over 1.5 s; warn at
+  ≥ 50 lux, clear at ≤ 25 lux), hook `src/lib/useRoomLight.ts`, banner `src/ui/LightWarning.tsx`, tests
+  `tools/room-light.test.mjs`. Thresholds are first guesses, not measured: device test pending (note lux with lights on
+  and off on the A52s and adjust).
+- Laptop checks: tsc clean; npm test 122 pass / 0 fail / 1 skipped. Python checks not re-run (numpy/cv2 missing on
+  this laptop; no Python files changed).
+
+### 2026-12-20 — Release v1.1 (APK)
+- `GlintGuard-1.1.apk` (89 MB, arm64, from `3d65c52`): voice prompts + lights-on warning. Published at
+  https://github.com/ekanshvcpkg/glintguard/releases/tag/v1.1 (fork; no push access to Pavankumar07s/glintguard).
+- Laptop checks: tsc clean; npm test 122 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing).
+
+### 2026-12-20 — Fix: lights-on warning never showed in a steadily lit room
+- Reported: Object scan in a lit room showed no "LIGHTS ON" warning. Cause: Android's light sensor (`TYPE_LIGHT`) is
+  on-change; it reports a value once and then only when it changes. `classifyLight` needs 3 readings within 1.5 s, so
+  a room with steady light stayed `unknown` and the banner never appeared.
+- Fix: `holdLatest()` in `src/lib/roomLight.ts` repeats the latest reading; `useRoomLight` calls it every 250 ms, so
+  a steady level fills the window. Thresholds unchanged (warn ≥ 50 lux, clear ≤ 25 lux). 3 new tests.
+- Laptop checks: tsc clean; npm test 125 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing; no
+  Python files changed). Device test pending.
+
+### 2026-12-20 — Lights-on warning: recorded voice and design chip
+- The spoken warning ("The room lights are on. Turn them off for better results.") was the only scan prompt without a
+  recorded clip, so it used the system voice. Recorded it with ElevenLabs (same voice "Adil - Calm & Helpful",
+  eleven_v4): `assets/voice/lights_on.mp3` (3.6 s, 44.1 kHz mono, 128 kbps like the others); now 55 clips. The line
+  lives in `src/lib/roomLight.ts` (`LIGHTS_ON_SAY`) and a test checks it resolves to its clip.
+- The banner (red left stripe, two lines) is replaced by the camera notice chip from `docs/design/Infrared.dc.html`:
+  centred at the top, solid base, 8 dp corners, 13/18 Geist, one line, a small danger-colour dot as the only accent.
+- Laptop checks: tsc clean; npm test 126 pass / 0 fail / 1 skipped. Device test pending.
+
+### 2026-12-20 — Lights-on warning: emulator tests (Orca) + tab-switch fix
+- Tested `dist/GlintGuard-1.2-lightfix.apk` on an Android 35 emulator in Orca (`nobslock_disposable_api35`; light set
+  with `adb emu sensor set light <lux>`), four fresh Sonnet workers, one per test, each closed after reporting.
+  Install/launch/navigation PASS; Object scan 7/7 PASS (steady 300 lux warns and holds; clears at 0; no chip at 40;
+  shown during a scan; voice = recorded clip via ExoPlayer, not TTS, and not repeated inside 20 s); Room scan + design
+  6/6 PASS (chip centred, 8 dp corners, kit colours; wraps cleanly at font scale 1.3).
+- Found and fixed: switching Room -> Object with steady light showed no chip for 5+ s (the native sensor stays
+  registered across screens, so no fresh reading). The last reading and the last-spoken time are now shared across
+  screens (`seedWindow` in `src/lib/roomLight.ts`). Re-test PASS: chip on all 6 switches, no repeated voice.
+- Laptop checks: tsc clean; npm test 128 pass / 0 fail / 1 skipped. Real-phone lux thresholds still untested.
+
+### 2026-12-20 — Release v1.2 (APK)
+- `GlintGuard-1.2.apk` (89 MB, arm64, from `b67ef4f`): lights-on warning fixed (steady light, tab switches), spoken
+  with a recorded ElevenLabs clip, shown as the design's notice chip. Published at
+  https://github.com/ekanshvcpkg/glintguard/releases/tag/v1.2 (fork; no push access to Pavankumar07s/glintguard).
+- Laptop checks: tsc clean; npm test 128 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing; no
+  Python files changed). Device test on a real phone pending.

@@ -9,7 +9,9 @@ import { feedback } from '@/lib/feedback';
 import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { useCameraPermission } from '@/lib/useCameraPermission';
+import { useRoomLight } from '@/lib/useRoomLight';
 import { CameraStage } from '@/ui/CameraStage';
+import { LightWarning } from '@/ui/LightWarning';
 import { IconButton, ModeTabs, Shutter, Tag, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
@@ -30,6 +32,7 @@ export default function RoomScan() {
   const [slow, setSlow] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const lastLook = useRef(0);
+  const light = useRoomLight(focused && phase !== 'analysing');
 
   useFocusEffect(useCallback(() => { setFocused(true); setPhase('frame'); return () => setFocused(false); }, []));
   useEffect(() => {
@@ -120,6 +123,7 @@ export default function RoomScan() {
           onCameraError={(e) => { setPhase('frame'); setHint(e.nativeEvent.message); }}
         />
         {sweeping ? <Crosshair /> : null}
+        <LightWarning level={light} />
       </CameraStage>
 
       <View style={styles.rail}>

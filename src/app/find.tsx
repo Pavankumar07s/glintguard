@@ -7,7 +7,9 @@ import Svg, { Path } from 'react-native-svg';
 import Glint, { GlintCameraView, type ProgressEvent } from '@glint';
 import { feedback } from '@/lib/feedback';
 import { useStore } from '@/lib/store';
+import { useRoomLight } from '@/lib/useRoomLight';
 import { CameraStage } from '@/ui/CameraStage';
+import { LightWarning } from '@/ui/LightWarning';
 import { IconButton, PrimaryButton, Tag, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
@@ -55,6 +57,7 @@ export default function Find() {
   const { room, roomSpot } = useStore();
   const spot = room?.spots.filter((s) => s.band !== undefined)[roomSpot];
   const [focused, setFocused] = useState(true);
+  const light = useRoomLight(focused);
   const [o, setO] = useState<{ bearing: number; elevation: number; matrix: number[] } | null>(null);
   const [avail, setAvail] = useState(true);
   const [stale, setStale] = useState(false);
@@ -168,6 +171,7 @@ export default function Find() {
             </View>
           ) : null}
         </View>
+        <LightWarning level={light} />
       </CameraStage>
       <View style={styles.rail}>
         {!avail ? (

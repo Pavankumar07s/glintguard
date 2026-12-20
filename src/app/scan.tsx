@@ -8,7 +8,9 @@ import { feedback } from '@/lib/feedback';
 import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { useCameraPermission } from '@/lib/useCameraPermission';
+import { useRoomLight } from '@/lib/useRoomLight';
 import { CameraStage } from '@/ui/CameraStage';
+import { LightWarning } from '@/ui/LightWarning';
 import { ScanSettingsSheet } from '@/ui/ScanSettingsSheet';
 import { IconButton, ModeTabs, PrimaryButton, ProgressDots, Shutter, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
@@ -34,6 +36,7 @@ export default function ScanScreen() {
   const [sheet, setSheet] = useState(false);
   const cancelledAnalysis = useRef(false);
   const total = st.views;
+  const light = useRoomLight(focused && phase !== 'analysing');
 
   useFocusEffect(
     useCallback(() => {
@@ -171,6 +174,7 @@ export default function ScanScreen() {
           onCameraError={(e) => { setPhase('frame'); setHint(e.nativeEvent.message); }}
         />
         {phase === 'analysing' ? <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,9,10,0.35)' }]} /> : null}
+        <LightWarning level={light} />
       </CameraStage>
 
       {/* middle rail: mode tabs · sweep progress · analysis status */}
