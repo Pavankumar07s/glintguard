@@ -242,7 +242,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 @media(max-width:600px){.bento{grid-template-columns:1fr}.t-obj,.t-room,.t-ir,.t-wifi,.t-rep,.t-ai,.t-dark,.t-two{grid-column:span 1}}
 /* hero stickers */
 .hs{position:absolute;z-index:5;pointer-events:none;animation:bob 5s ease-in-out infinite}
-@keyframes bob{50%{translate:0 -8px}}
+@keyframes bob{50%{margin-top:-8px}}
 .hs1{left:-22px;top:16%;--rot:-7deg}
 .hs2{right:-18px;top:44%;--rot:6deg;animation-delay:-1.6s}
 .hs3{left:-12px;bottom:14%;--rot:4deg;animation-delay:-3.1s}
@@ -338,10 +338,101 @@ footer{border-top:1px solid var(--rule);padding:36px 0 50px;color:var(--dim);fon
 footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;align-items:center}
 footer a:hover{color:var(--ink)}
 
+/* ===== Gen Z motion layer ===== */
+.prog{position:fixed;left:0;top:0;height:3px;width:100%;background:var(--brand);transform-origin:0 50%;transform:scaleX(0);z-index:100}
+.rel{position:relative;overflow:clip}
+.bgword{position:absolute;left:-2%;top:40px;font-size:clamp(120px,22vw,320px);font-weight:600;letter-spacing:-12px;line-height:.8;color:transparent;-webkit-text-stroke:1.2px #1f2024;white-space:nowrap;pointer-events:none;z-index:0;user-select:none}
+.bgword.r{left:auto;right:-3%}
+.bgword.c{left:0;right:0;text-align:center;top:60px}
+.rel>.wrap{position:relative;z-index:1}
+[data-speed]{will-change:transform}
+/* split headings */
+.sh .wm{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.08em;margin-bottom:-.08em}
+.sh .wi{display:inline-block;transform:translateY(105%);transition:transform .9s var(--ease);transition-delay:calc(var(--i)*55ms)}
+.sh.in .wi{transform:none}
+/* reveal variants + stagger */
+.rv-scale{opacity:0;transform:scale(.94);transition:opacity .9s var(--ease),transform 1s var(--ease)}
+.rv-scale.in{opacity:1;transform:none}
+.stg>.rv{transition-delay:calc(var(--k,0)*110ms)}
+/* stickers */
+.sticker.wig{transition:transform .35s var(--ease)}
+.sticker.wig:hover,.tile:hover .sticker,.hstep:hover .sticker{animation:wiggle .5s ease-in-out}
+@keyframes wiggle{0%,100%{transform:rotate(var(--rot))}25%{transform:rotate(calc(var(--rot) - 6deg)) scale(1.06)}75%{transform:rotate(calc(var(--rot) + 6deg)) scale(1.06)}}
+.pills{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.pills .sticker{position:static;font-size:12.5px;padding:9px 14px;cursor:default}
+/* tilt */
+.tilt{transform:perspective(900px) rotateX(var(--tx,0deg)) rotateY(var(--ty,0deg)) rotate(var(--r,0deg));transition:transform .5s var(--ease)}
+.tilt.moving{transition:transform .08s linear}
+/* magnetic */
+.mag{transition:transform .25s var(--ease),background .2s,border-color .2s}
+/* how */
+.how3{display:grid;grid-template-columns:repeat(3,1fr);gap:34px;margin-top:70px}
+.hstep{position:relative}
+.bignum{position:absolute;left:-6px;top:-62px;font-family:var(--mono);font-weight:500;font-size:120px;line-height:1;color:transparent;-webkit-text-stroke:1.3px #34353a;z-index:0;pointer-events:none}
+.hstep .phone{position:relative;width:74%;margin:0 0 0 14%;border-radius:30px;border:7px solid #1f2023;aspect-ratio:9/16;overflow:visible;background:#000;z-index:1}
+.hstep .phone img{border-radius:23px;width:100%;height:100%;object-fit:cover;object-position:top}
+.hstep .phone .sticker{position:absolute}
+.hstep:hover .phone{--r:0deg!important}
+.hstep h3{font-size:26px;font-weight:600;letter-spacing:-.9px;margin-top:30px;line-height:1.1}
+.hstep p{color:var(--muted);font-size:15.5px;margin-top:9px;line-height:1.55;max-width:330px}
+@media(max-width:900px){.how3{grid-template-columns:1fr;gap:90px}.hstep .phone{width:60%;max-width:300px}}
+/* results */
+.rgrid{display:grid;grid-template-columns:1fr 1.1fr;gap:28px;margin-top:56px;align-items:center}
+@media(max-width:900px){.rgrid{grid-template-columns:1fr}}
+.hero-num{position:relative;padding:20px 0}
+.hero-num b{display:block;font-size:clamp(120px,17vw,230px);line-height:.85;font-weight:600;letter-spacing:-10px;color:var(--brand)}
+.hero-num>span{display:block;font-size:22px;font-weight:500;letter-spacing:-.5px;margin-top:18px;max-width:340px}
+.hero-num .sticker{position:absolute}
+.bar .tr{height:20px;border-radius:10px}
+.bar .fl{border-radius:10px}
+.t2{transform:rotate(1.4deg);background:var(--ink);color:#101113;margin-top:110px}
+.ticker .track.rev{animation:marquee 34s linear infinite reverse}
+/* chat */
+.chat{background:var(--raised);border:1px solid var(--rule);border-radius:28px;padding:20px;min-height:430px}
+.chead{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:11px;letter-spacing:1.2px;color:var(--muted);padding-bottom:14px;border-bottom:1px solid var(--rule)}
+.msgs{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+.msg{max-width:88%;padding:13px 16px;font-size:15.5px;line-height:1.5;border-radius:20px 20px 20px 6px;background:var(--ink);color:#101113;font-weight:500;opacity:0;transform:translateY(14px) scale(.97);transition:opacity .45s var(--ease),transform .55s var(--ease)}
+.msg.show{opacity:1;transform:none}
+.msg small{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:1px;color:#55565b;margin-bottom:4px}
+.msg.b{background:var(--brand);color:#fff}.msg.b small{color:#dfe6ff}
+.msg.p{background:#b06cff;color:#140a20}.msg.p small{color:#3a1c5c}
+.typing{display:inline-flex;gap:5px;padding:13px 16px;border-radius:20px;background:var(--raised2);width:max-content}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:td 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes td{0%,100%{opacity:.25;transform:none}50%{opacity:1;transform:translateY(-3px)}}
+/* gallery */
+.gallery{cursor:grab}
+.gallery.drag{cursor:grabbing;scroll-snap-type:none}
+.shot{transform:rotate(var(--sr,0deg)) translateY(var(--sy,0px));transition:transform .5s var(--ease)}
+.shot:hover{transform:rotate(0deg) translateY(-12px) scale(1.04)}
+.shot img{pointer-events:none}
+.dragh{font-size:11px;letter-spacing:1.6px;color:var(--dim);text-align:center;margin-top:6px}
+/* arch */
+.archwrap{margin-top:46px}
+.arch{margin-top:0;border-radius:22px;border:1px solid var(--rule);overflow:hidden}
+/* rule */
+.rule p{position:relative}
+/* cta */
+.ctabox{padding:110px 40px}
+.ctabox .sticker{position:absolute;font-size:12.5px;padding:9px 14px}
+@media(max-width:700px){.ctabox .sticker{display:none}}
+.spin-in{transform:rotate(-120deg) scale(.6);opacity:0;transition:transform 1.2s var(--ease),opacity .8s}
+.ctabox.in .spin-in{transform:none;opacity:1}
+/* footer */
+footer{position:relative;overflow:clip;padding-top:0}
+.wordmark{font-size:clamp(80px,19vw,280px);font-weight:600;letter-spacing:-.06em;line-height:.8;text-align:center;color:var(--raised2);margin:20px 0 40px;user-select:none}
+footer .wrap{border-top:1px solid var(--rule);padding-top:30px}
+.flinks{display:flex;gap:18px}
+.flinks a{color:var(--muted)}
+/* hover lift for generic panels */
+.panel,.demo{transition:transform .5s var(--ease),border-color .3s}
+.panel:hover,.demo:hover{border-color:var(--rule2)}
+/* hero buttons */
+.hero .btn{will-change:transform}
 /* reveal */
 .rv{opacity:0;transform:translateY(28px);transition:opacity .9s var(--ease),transform .9s var(--ease)}
 .rv.in{opacity:1;transform:none}
-@media(prefers-reduced-motion:reduce){.term div{opacity:1}*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}.hero h1 .w{opacity:1;transform:none;filter:none}}
+@media(prefers-reduced-motion:reduce){.sh .wi{transform:none}.rv-scale{opacity:1;transform:none}.spin-in{transform:none;opacity:1}.term div{opacity:1}*{animation:none!important;transition:none!important}.rv{opacity:1;transform:none}.hero h1 .w{opacity:1;transform:none;filter:none}}
 </style>
 </head>
 <body>
@@ -377,7 +468,7 @@ footer a:hover{color:var(--ink)}
         <span class="chip"><b>0 bytes</b> uploaded</span>
       </div>
     </div>
-    <div class="roomwrap rv"><span class="sticker warn hs hs1">sus glint detected</span><span class="sticker live hs hs2">works offline ✓</span><span class="sticker new hs hs3">0 bytes uploaded</span>
+    <div class="roomwrap rv"><span class="sticker warn hs hs1" data-speed=".25">sus glint detected</span><span class="sticker live hs hs2" data-speed="-.18">works offline ✓</span><span class="sticker new hs hs3" data-speed=".15">0 bytes uploaded</span>
     <div class="room" id="room" aria-label="Interactive demo: move the torch over a dark bedroom to find a hidden lens">
       <img class="dark" src="assets/img/clock.webp" alt="">
       <img class="lit" src="assets/img/clock.webp" alt="A dark bedside table with a clock that hides a camera lens">
@@ -393,7 +484,8 @@ footer a:hover{color:var(--ink)}
 
 <div class="ticker" aria-hidden="true"><div class="track" id="track"></div></div>
 
-<section class="statement">
+<section class="statement rel">
+  <div class="bgword c" data-speed="-.25" aria-hidden="true">GLINT</div>
   <div class="wrap" id="stmt">
     <p data-words>A camera lens throws light straight back at you.</p>
     <p data-words>Screws, glass and glossy plastic scatter it.</p>
@@ -401,46 +493,49 @@ footer a:hover{color:var(--ink)}
   </div>
 </section>
 
-<section id="how" style="padding-top:40px">
+<section id="how" class="rel" style="padding-top:40px">
+  <div class="bgword" data-speed="-.18" aria-hidden="true">BLINK</div>
   <div class="wrap">
     <div class="eyebrow rv">How it works</div>
-    <h2 class="rv">Pulse it. Step. Watch what stays.</h2>
-    <div class="steps">
-      <div class="card rv">
-        <div class="num"><i>01</i>PULSE</div>
-        <h3>The torch blinks on and off.</h3>
-        <p>Exposure, focus and white balance are locked. Every glint that appears only with the torch is a candidate.</p>
-        <div class="phone"><img src="assets/screens/object_scan.webp" alt="Object scan screen" loading="lazy"></div>
+    <h2 class="sh">Pulse. Step. <span class="blue">Busted.</span></h2>
+    <p class="lead rv">Three moves, about 20 seconds, zero uploads.</p>
+    <div class="how3 stg">
+      <div class="hstep rv">
+        <div class="bignum" data-speed=".08">01</div>
+        <div class="phone tilt" style="--r:-4deg"><img src="assets/screens/object_scan.webp" alt="Object scan screen" loading="lazy"><span class="sticker live wig" style="--rot:-8deg;left:-14px;top:22%">blink blink</span></div>
+        <h3>Torch goes blink-blink.</h3>
+        <p>Exposure locked, torch pulsing. Anything that lights up only with the torch becomes a suspect.</p>
       </div>
-      <div class="card rv">
-        <div class="num"><i>02</i>STEP</div>
-        <h3>Take a few small steps.</h3>
-        <p>Five views from slightly different angles, gated by the gyro. A lens glint stays pinned to the same spot on the object.</p>
-        <div class="phone"><img src="assets/screens/intro.webp" alt="Scan from five angles" loading="lazy"></div>
+      <div class="hstep rv">
+        <div class="bignum" data-speed=".14">02</div>
+        <div class="phone tilt" style="--r:3deg"><img src="assets/screens/intro.webp" alt="Scan from five angles" loading="lazy"><span class="sticker new wig" style="--rot:6deg;right:-16px;top:58%">5 angles</span></div>
+        <h3>Take a few baby steps.</h3>
+        <p>Five angles, gyro-checked. A real lens glint stays glued to the same spot. Reflections don't.</p>
       </div>
-      <div class="card rv">
-        <div class="num"><i>03</i>DECIDE</div>
-        <h3>See what to check next.</h3>
-        <p>Each spot gets a band (look closer, uncertain or probably ordinary), its reasons, and plain next steps. Never "safe".</p>
-        <div class="phone"><img src="assets/screens/room_report.webp" alt="Room report" loading="lazy"></div>
+      <div class="hstep rv">
+        <div class="bignum" data-speed=".2">03</div>
+        <div class="phone tilt" style="--r:-2deg"><img src="assets/screens/room_report.webp" alt="Room report" loading="lazy"><span class="sticker warn wig" style="--rot:-5deg;left:-12px;top:70%">no "safe" lies</span></div>
+        <h3>Get the verdict.</h3>
+        <p>Look closer, uncertain or probably ordinary, with the reasons and what to do next. Never "safe".</p>
       </div>
     </div>
   </div>
 </section>
 
-<section id="try">
+<section id="try" class="rel">
+  <div class="bgword r" data-speed="-.2" aria-hidden="true">FAKE?</div>
   <div class="wrap split">
     <div>
       <div class="eyebrow rv">Try it here</div>
-      <h2 class="rv">Lens or just shiny?</h2>
-      <p class="lead rv">Drag the slider to step to the side. Shiny surfaces slide their highlight across the object. A lens keeps its glint dead centre. Switch the torch off: anything still glowing is a light, not a reflection.</p>
-      <ul class="rules rv">
-        <li><i>01</i><span><b>Torch gain.</b> Bright only when our torch is on.</span></li>
-        <li><i>02</i><span><b>Pinned.</b> Stays on the same point of the object across views.</span></li>
-        <li><i>03</i><span><b>Small, isolated, strong.</b> No crowd of look-alikes around it.</span></li>
-      </ul>
+      <h2 class="sh">Spot the <span class="blue">fake.</span></h2>
+      <p class="lead rv">Drag to step sideways. Shiny stuff slides its highlight around. A lens keeps its glint dead centre. Kill the torch: anything still glowing is a light, not a reflection.</p>
+      <div class="pills rv">
+        <span class="sticker live wig" style="--rot:-3deg">torch-only ✓</span>
+        <span class="sticker new wig" style="--rot:2deg">pinned ✓</span>
+        <span class="sticker purple wig" style="--rot:-2deg">no look-alikes ✓</span>
+      </div>
     </div>
-    <div class="demo rv">
+    <div class="demo rv tilt soft">
       <div class="stage" id="stage">
         <span class="torchst"><i></i><span id="tst">TORCH ON</span></span>
       </div>
@@ -454,12 +549,13 @@ footer a:hover{color:var(--ink)}
   </div>
 </section>
 
-<section id="features" style="padding-top:60px">
+<section id="features" class="rel" style="padding-top:60px">
+  <div class="bgword r" data-speed="-.15" aria-hidden="true">TOOLKIT</div>
   <div class="wrap">
     <div class="eyebrow rv">The toolkit</div>
-    <h2 class="rv">Eight ways to catch<br>a creep cam.</h2>
+    <h2 class="sh">Eight ways to catch <span class="blue">a creep cam.</span></h2>
     <p class="lead rv">Every check is one swipe away on the camera. Run them all and get one report.</p>
-    <div class="bento">
+    <div class="bento stg">
       <div class="tile t-obj dim rv">
         <div class="vis"><img src="assets/img/pinhole.webp" alt="" loading="lazy"><i class="lensg"></i><i class="lensr"></i></div>
         <div class="tstate"><span class="on">TORCH ON</span><span class="off">TORCH OFF</span></div>
@@ -513,41 +609,39 @@ footer a:hover{color:var(--ink)}
   </div>
 </section>
 
-<section id="results">
+<section id="results" class="rel">
+  <div class="bgword r" data-speed="-.22" aria-hidden="true">RECEIPTS</div>
   <div class="wrap">
     <div class="eyebrow rv">Results</div>
-    <h2 class="rv">Measured, not promised.</h2>
-    <p class="lead rv">A held-out test on a Samsung Galaxy A52s: the pipeline was frozen before these scans were taken. The baseline is a plain torch check (the 10 brightest spots in one frame).</p>
-    <div class="results">
-      <div class="panel rv" id="bars">
+    <h2 class="sh">We brought <span class="blue">receipts.</span></h2>
+    <p class="lead rv">A held-out test on a Samsung A52s: the pipeline was frozen before the scans were taken. The baseline is a plain torch check (the 10 brightest spots in one frame).</p>
+    <div class="rgrid">
+      <div class="hero-num rv">
+        <b><span class="cnt" data-to="74" data-pre="−">−74</span>%</b>
+        <span>fewer false alarms than a plain torch</span>
+        <span class="sticker warn wig" style="--rot:-6deg;right:0;top:-38px">small sample. we said it.</span>
+      </div>
+      <div class="panel rv tilt soft" id="bars">
         <h3>Lenses found · of 5</h3>
         <div class="bar us"><div class="lbl"><span>GlintGuard</span><b>4 / 5</b></div><div class="tr"><div class="fl" data-w="80"></div></div></div>
         <div class="bar"><div class="lbl"><span>Plain torch</span><b>3 / 5</b></div><div class="tr"><div class="fl" data-w="60"></div></div></div>
-        <h3 style="margin-top:38px">False alarms · per scan · lower is better</h3>
+        <h3 style="margin-top:34px">False alarms · per scan · lower wins</h3>
         <div class="bar us"><div class="lbl"><span>GlintGuard</span><b>2.5</b></div><div class="tr"><div class="fl" data-w="26.3"></div></div></div>
         <div class="bar"><div class="lbl"><span>Plain torch</span><b>9.5</b></div><div class="tr"><div class="fl" data-w="100"></div></div></div>
-        <p class="fine">Small sample: 10 scans, one room at night, two lens types. Misses are reported, not hidden. A lens facing away or behind dark glass may not reflect, so GlintGuard never says a room is safe.</p>
-      </div>
-      <div class="panel rv">
-        <div class="big">
-          <div><b>−74%</b><span>fewer false alarms than a plain torch</span></div>
-          <div><b>&lt;0.8 s</b><span>to analyse a scan on the phone (0.14–0.75 s)</span></div>
-          <div><b>0 B</b><span>uploaded. No account, no cloud</span></div>
-          <div><b>15–17</b><span>tokens / s for the on-device AI on CPU</span></div>
-          <div><b>107</b><span>automated tests, plus a Python ↔ Kotlin parity check</span></div>
-          <div><b>404 MB</b><span>one-time model download, then fully offline</span></div>
-        </div>
+        <p class="fine">10 scans, one room at night, two lens types. Misses are reported, not hidden. A lens facing away or behind dark glass may not reflect.</p>
       </div>
     </div>
   </div>
+  <div class="ticker t2" aria-hidden="true"><div class="track rev"><span>4 / 5 LENSES FOUND</span><span>&lt;0.8 S PER SCAN</span><span>0 BYTES UPLOADED</span><span>404 MB MODEL, ONCE</span><span>15–17 TOKENS / S ON CPU</span><span>107 AUTOMATED TESTS</span><span>4 / 5 LENSES FOUND</span><span>&lt;0.8 S PER SCAN</span><span>0 BYTES UPLOADED</span><span>404 MB MODEL, ONCE</span><span>15–17 TOKENS / S ON CPU</span><span>107 AUTOMATED TESTS</span></div></div>
 </section>
 
-<section id="new" style="padding-top:40px">
+<section id="new" class="rel" style="padding-top:40px">
+  <div class="bgword" data-speed="-.2" aria-hidden="true">SNITCH</div>
   <div class="wrap">
     <div class="eyebrow rv">New in Round 2</div>
-    <h2 class="rv">Make the camera give itself away.</h2>
-    <p class="lead rv">Two tests that no phone-only app ships. Both are built and unit-tested; the phone go/no-go runs are next.</p>
-    <div class="duo">
+    <h2 class="sh">Make the cam <span class="blue">snitch on itself.</span></h2>
+    <p class="lead rv">Two tests no phone-only app ships. Both are built and unit-tested; the phone go/no-go runs are next.</p>
+    <div class="duo stg">
       <div class="panel rv">
         <span class="tag new">Lights-off test</span>
         <h4>It reacts to our light.</h4>
@@ -575,22 +669,23 @@ footer a:hover{color:var(--ink)}
   </div>
 </section>
 
-<section id="ai">
+<section id="ai" class="rel">
+  <div class="bgword" data-speed="-.16" aria-hidden="true">OFFLINE</div>
   <div class="wrap split">
     <div>
       <div class="eyebrow rv">On-device AI</div>
-      <h2 class="rv">It explains. It never decides.</h2>
-      <p class="lead rv">People miss cameras because results are confusing, not because sensors are weak. So a small language model on the phone turns the measurements into plain next steps.</p>
-      <ul class="checks rv">
-        <li><span><b>Facts in, words out.</b> The model sees measured facts, never the score.</span></li>
-        <li><span><b>Checked before you see it.</b> A validator rejects guesses and overclaims, and falls back to a template.</span></li>
-        <li><span><b>Fully offline.</b> LFM2.5-350M via LiteRT-LM on the CPU; paused when the phone is hot.</span></li>
-      </ul>
+      <h2 class="sh">Your AI bestie. <span class="blue">Offline.</span></h2>
+      <p class="lead rv">People miss cameras because results are confusing, not because sensors are weak. So a tiny LLM on your phone turns the numbers into plain next steps. It explains; the measurements decide.</p>
+      <div class="pills rv">
+        <span class="sticker warn wig" style="--rot:-4deg">never says "safe"</span>
+        <span class="sticker live wig" style="--rot:3deg">runs offline</span>
+        <span class="sticker new wig" style="--rot:-2deg">validator-checked</span>
+        <span class="sticker purple wig" style="--rot:4deg">0 bytes sent</span>
+      </div>
     </div>
-    <div class="ai rv">
-      <div class="head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ADC6FF" stroke-width="2"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/></svg>SUMMARY · EXAMPLE</div>
-      <div class="txt" id="aitxt"></div>
-      <div class="foot">Written on the phone from the measurements. Nothing is sent anywhere.</div>
+    <div class="chat rv tilt soft" id="chat">
+      <div class="chead"><span>GLINTGUARD AI · ON THIS PHONE</span><span class="sticker live" style="position:static;--rot:0deg;font-size:10px;padding:4px 8px">example</span></div>
+      <div class="msgs" id="msgs"></div>
     </div>
   </div>
 </section>
@@ -599,47 +694,57 @@ footer a:hover{color:var(--ink)}
   <div class="wrap ghead">
     <div>
       <div class="eyebrow rv">Inside the app</div>
-      <h2 class="rv">Dark, quiet, one hand.</h2>
+      <h2 class="sh">Dark mode only. <span class="blue">Obviously.</span></h2>
     </div>
-    <div class="arrows"><button id="gl" aria-label="Previous"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg></button><button id="gr" aria-label="Next"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></button></div>
+    <div class="arrows rv"><button class="mag" id="gl" aria-label="Previous"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg></button><button class="mag" id="gr" aria-label="Next"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg></button></div>
   </div>
   <div class="gallery" id="gallery"></div>
+  <p class="wrap dragh mono">← DRAG TO SCROLL →</p>
 </section>
 
-<section id="arch" style="padding-top:60px">
+<section id="arch" class="rel" style="padding-top:60px">
   <div class="wrap">
-    <div class="eyebrow rv">Under the hood</div>
-    <h2 class="rv">Camera2, OpenCV and LiteRT-LM.<br>All on the phone.</h2>
-    <p class="lead rv">A React Native app on a custom Kotlin module: exposure-locked torch bursts, an OpenCV lens pipeline, gyro room mapping, infrared and Wi-Fi checks, and the on-device model. A Python twin of the pipeline is used for tuning and parity tests.</p>
-    <img class="arch rv" src="assets/img/architecture.png" alt="GlintGuard architecture diagram" loading="lazy">
+    <div class="eyebrow rv">Nerd corner 🤓</div>
+    <h2 class="sh">Camera2 + OpenCV + LiteRT-LM. <span class="blue">All on-device.</span></h2>
+    <p class="lead rv">A React Native app on a custom Kotlin module: exposure-locked torch bursts, an OpenCV lens pipeline, gyro room mapping, infrared and Wi-Fi checks, and the on-device model. A Python twin of the pipeline handles tuning and parity tests.</p>
+    <div class="pills rv">
+      <span class="sticker live wig" style="--rot:-3deg">Kotlin</span><span class="sticker new wig" style="--rot:2deg">OpenCV 4.13</span><span class="sticker purple wig" style="--rot:-2deg">LiteRT-LM 0.21</span><span class="sticker warn wig" style="--rot:3deg">no cloud</span>
+    </div>
+    <div class="archwrap rv-scale"><img class="arch tilt soft" src="assets/img/architecture.png" alt="GlintGuard architecture diagram" loading="lazy"></div>
   </div>
 </section>
 
-<section class="rule">
+<section class="rule rel">
+  <div class="bgword c" data-speed="-.3" aria-hidden="true">LOOKING BACK</div>
   <div class="wrap">
-    <p class="rv">A torch shows you <span class="g">everything that shines.</span></p>
-    <p class="rv" style="margin-top:10px">GlintGuard shows you <span class="blue">what's looking back.</span></p>
+    <p class="split-line" data-speed=".06">A torch shows you <span class="g">everything that shines.</span></p>
+    <p class="split-line" data-speed="-.04" style="margin-top:10px">GlintGuard shows you <span class="blue">what's looking back.</span></p>
   </div>
 </section>
 
 <section class="cta" id="cta">
   <div class="wrap">
-    <div class="ctabox rv">
-      <img class="logo" src="assets/img/logo.svg" alt="">
-      <h2>Check the room before you settle in.</h2>
-      <p class="lead">Android 10 or newer, arm64. Free, offline, no account.</p>
+    <div class="ctabox rv-scale">
+      <span class="sticker warn wig" style="--rot:-8deg;left:8%;top:14%">trust nothing shiny</span>
+      <span class="sticker new wig" style="--rot:7deg;right:8%;top:20%">free · no account</span>
+      <span class="sticker purple wig" style="--rot:-5deg;right:12%;bottom:18%">works offline</span>
+      <img class="logo spin-in" src="assets/img/logo.svg" alt="">
+      <h2 class="sh">Check the room before you <span class="blue">settle in.</span></h2>
+      <p class="lead">Android 10 or newer, arm64. 79 MB. Takes a minute to install.</p>
       <div class="ctas">
-        <a class="btn btn-ink" href="https://github.com/Pavankumar07s/glintguard/releases/latest/download/GlintGuard-round2.apk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg>Download APK</a>
-        <a class="btn btn-line" href="https://github.com/Pavankumar07s/glintguard">View source</a>
+        <a class="btn btn-ink mag" href="https://github.com/Pavankumar07s/glintguard/releases/latest/download/GlintGuard-round2.apk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg>Download APK</a>
+        <a class="btn btn-line mag" href="https://github.com/Pavankumar07s/glintguard">View source</a>
       </div>
-      <div class="meta"><a href="https://github.com/Pavankumar07s/glintguard/releases/latest" style="text-decoration:underline">Release notes</a> · v1.0 · ROUND 2 · 79 MB · IQOO BUILDERS CUP 2026</div>
+      <div class="meta"><a href="https://github.com/Pavankumar07s/glintguard/releases/latest" style="text-decoration:underline">Release notes</a> · v1.0 · ROUND 2 · IQOO BUILDERS CUP 2026</div>
     </div>
   </div>
 </section>
 
 <footer>
+  <div class="wordmark" data-speed=".12" aria-hidden="true">GlintGuard</div>
   <div class="wrap">
     <span class="brand" style="font-size:16px"><img src="assets/img/logo.svg" alt="" style="width:24px;height:24px">GlintGuard</span>
+    <span class="flinks"><a href="https://github.com/Pavankumar07s/glintguard">GitHub</a><a href="https://github.com/Pavankumar07s/glintguard/releases/latest">Release</a><a href="#">Back to top ↑</a></span>
     <span>Team redString · iQOO Builders Cup 2026 · Smart Living</span>
     <span>GlintGuard ranks spots worth checking. It never says a room is safe.</span>
   </div>
@@ -817,23 +922,121 @@ function setT(k){
 seg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setT(b.dataset.k); });
 setT('lens');
 
-/* AI typing */
-const AI = 'You checked 3 objects and 1 Wi-Fi device. One spot on the bedside clock is worth a closer look: its glint appeared only with the torch and stayed in the same place from five angles. Look at it closely without touching it, and photograph it. Not checked yet: bathroom, wardrobe, air vent.';
-const aitxt = document.getElementById('aitxt');
-let typed = false;
-const aio = new IntersectionObserver(es => es.forEach(e => {
-  if (!e.isIntersecting || typed) return; typed = true;
-  if (reduce){ aitxt.textContent = AI; return; }
-  let i = 0; const iv = setInterval(() => { i += 2; aitxt.innerHTML = AI.slice(0,i) + '<span class="caret"></span>'; if (i >= AI.length){ clearInterval(iv); aitxt.innerHTML = AI + '<span class="caret"></span>'; } }, 28);
-}), {threshold:.4});
-aio.observe(aitxt);
-
 /* gallery */
 const SHOTS = [['A1','welcome','Welcome'],['A2','intro','Intro'],['B1','object_scan','Object scan'],['B2','room_scan','Room scan'],['C1','infrared','Infrared'],['C2','lights_off_test','Lights-off test'],['C3','two_light_test','Two-light test'],['D1','wifi','Wi-Fi devices'],['E1','room_report','Room report'],['E2','guide','If a spot looks suspicious'],['F1','settings','Settings']];
 const gal = document.getElementById('gallery');
 gal.innerHTML = SHOTS.map(([c,f,n]) => `<div class="shot"><div class="phone"><img src="assets/screens/${f}.webp" alt="${n}" loading="lazy"></div><span><b>${c}</b>${n}</span></div>`).join('');
 document.getElementById('gl').onclick = () => gal.scrollBy({left:-520, behavior:'smooth'});
 document.getElementById('gr').onclick = () => gal.scrollBy({left:520, behavior:'smooth'});
+/* ===== motion layer ===== */
+// progress bar
+const prog = document.createElement('div'); prog.className = 'prog'; document.body.prepend(prog);
+// split headings into masked words
+document.querySelectorAll('.sh').forEach(h => {
+  let i = 0;
+  const walk = node => [...node.childNodes].forEach(n => {
+    if (n.nodeType === 3){
+      const frag = document.createDocumentFragment();
+      n.textContent.split(/(\s+)/).forEach(t => {
+        if (!t) return;
+        if (/^\s+$/.test(t)){ frag.append(t); return; }
+        const m = document.createElement('span'); m.className = 'wm';
+        const w = document.createElement('span'); w.className = 'wi'; w.style.setProperty('--i', i++); w.textContent = t;
+        m.append(w); frag.append(m);
+      });
+      n.replaceWith(frag);
+    } else if (n.nodeType === 1 && !n.classList.contains('wm')) walk(n);
+  });
+  walk(h);
+});
+// stagger indices
+document.querySelectorAll('.stg').forEach(p => [...p.children].forEach((c,k) => c.style.setProperty('--k', k)));
+// reveal for new variants
+const io2 = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting){ e.target.classList.add('in'); io2.unobserve(e.target); } }), {threshold:.18});
+document.querySelectorAll('.sh,.rv-scale,.ctabox,.split-line').forEach(el => io2.observe(el));
+// parallax + progress
+const par = [...document.querySelectorAll('[data-speed]')];
+let ticking = false;
+function onScroll(){
+  if (ticking) return; ticking = true;
+  requestAnimationFrame(() => {
+    const h = document.documentElement.scrollHeight - innerHeight;
+    prog.style.transform = `scaleX(${h > 0 ? scrollY / h : 0})`;
+    if (!reduce) par.forEach(el => {
+      const r = el.getBoundingClientRect(); if (r.bottom < -200 || r.top > innerHeight + 200) return;
+      const c = r.top + r.height/2 - innerHeight/2;
+      el.style.translate = `0 ${(-c * parseFloat(el.dataset.speed)).toFixed(1)}px`;
+    });
+    ticking = false;
+  });
+}
+addEventListener('scroll', onScroll, {passive:true}); onScroll();
+// 3D tilt
+const fine = matchMedia('(hover:hover) and (pointer:fine)').matches;
+if (fine && !reduce){
+  document.querySelectorAll('.tilt').forEach(el => {
+    const amp = el.classList.contains('soft') ? 4 : 9;
+    el.addEventListener('pointermove', e => {
+      const b = el.getBoundingClientRect(), x = (e.clientX - b.left)/b.width - .5, y = (e.clientY - b.top)/b.height - .5;
+      el.classList.add('moving'); el.style.setProperty('--ty', (x*amp)+'deg'); el.style.setProperty('--tx', (-y*amp)+'deg');
+    });
+    el.addEventListener('pointerleave', () => { el.classList.remove('moving'); el.style.setProperty('--ty','0deg'); el.style.setProperty('--tx','0deg'); });
+  });
+  // tiles tilt too
+  document.querySelectorAll('.tile,.panel').forEach(el => { if (!el.classList.contains('tilt')) el.classList.add('tilt','soft');
+    el.addEventListener('pointermove', e => { const b = el.getBoundingClientRect(), x = (e.clientX-b.left)/b.width-.5, y = (e.clientY-b.top)/b.height-.5;
+      el.classList.add('moving'); el.style.setProperty('--ty',(x*4)+'deg'); el.style.setProperty('--tx',(-y*4)+'deg'); });
+    el.addEventListener('pointerleave', () => { el.classList.remove('moving'); el.style.setProperty('--ty','0deg'); el.style.setProperty('--tx','0deg'); });
+  });
+  // magnetic buttons
+  document.querySelectorAll('.mag,.hero .btn,.nav .btn').forEach(el => {
+    el.addEventListener('pointermove', e => { const b = el.getBoundingClientRect();
+      el.style.transform = `translate(${((e.clientX-b.left)/b.width-.5)*14}px,${((e.clientY-b.top)/b.height-.5)*12}px)`; });
+    el.addEventListener('pointerleave', () => { el.style.transform = ''; });
+  });
+}
+// count-up
+const cio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return; cio.unobserve(e.target);
+  const el = e.target, to = +el.dataset.to, pre = el.dataset.pre || '';
+  if (reduce){ el.textContent = pre + to; return; }
+  const t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0)/1400), v = Math.round(to * (1 - Math.pow(1-k, 3))); el.textContent = pre + v; if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}), {threshold:.5});
+document.querySelectorAll('.cnt').forEach(el => cio.observe(el));
+// AI message stack
+const MSGS = [
+  ['', 'SPOT 1 · BEDSIDE CLOCK', 'Look closer. Its glint showed up only with your torch and stayed in the same place from five angles. That is how a lens behaves.'],
+  ['b', 'WHAT TO DO', 'Don\'t touch it or open it. Photograph it from a distance, then tell the host or the booking platform.'],
+  ['p', 'NOT CHECKED YET', 'Bathroom, wardrobe, air vent. A scan can miss a lens that faces away, so check those before you settle in.'],
+];
+const msgs = document.getElementById('msgs');
+let chatDone = false;
+const chio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting || chatDone) return; chatDone = true;
+  let k = 0;
+  const next = () => {
+    if (k >= MSGS.length) return;
+    const typing = document.createElement('div'); typing.className = 'typing'; typing.innerHTML = '<i></i><i></i><i></i>';
+    msgs.append(typing);
+    setTimeout(() => {
+      typing.remove();
+      const [c,h,t] = MSGS[k++]; const m = document.createElement('div'); m.className = 'msg ' + c;
+      m.innerHTML = `<small>${h}</small>${t}`; msgs.append(m);
+      requestAnimationFrame(() => requestAnimationFrame(() => m.classList.add('show')));
+      setTimeout(next, 700);
+    }, reduce ? 0 : 1100);
+  };
+  next();
+}), {threshold:.35});
+chio.observe(document.getElementById('chat'));
+// gallery: alternate tilt + drag to scroll
+gal.querySelectorAll('.shot').forEach((s,i) => { s.style.setProperty('--sr', (i%2 ? 2.5 : -2.5)+'deg'); s.style.setProperty('--sy', (i%3===1 ? 18 : 0)+'px'); });
+let dragX = null, dragS = 0;
+gal.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; dragX = e.clientX; dragS = gal.scrollLeft; gal.classList.add('drag'); });
+addEventListener('pointermove', e => { if (dragX === null) return; gal.scrollLeft = dragS - (e.clientX - dragX); });
+addEventListener('pointerup', () => { dragX = null; gal.classList.remove('drag'); });
 })();
 </script>
 </body>
