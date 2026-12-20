@@ -254,3 +254,11 @@ Logcat tags:
 ## 9. Open questions for Pavan
 - Is a real night-vision camera available? With one, the Lights-off test (D12) could be proven for real.
 - Where is the deck's editable source file (PPT, Canva or Google Slides)?
+
+## 10. Website (added 2026-12-20)
+- Live at https://pavankumar07s.github.io/glintguard/ (GitHub Pages, served from the `gh-pages` branch).
+- Source: `website/` on master. It's one static `index.html` (no build step) plus `assets/`, in the app's design
+  system (Geist / IBM Plex Mono, brand blue `#456BEE`, no gradients).
+- To publish changes, commit to master, then run:
+  `git push -f origin $(git commit-tree $(git rev-parse HEAD:website) -m "Website build"):refs/heads/gh-pages`
+- Commit and push only as **Pavankumar07s**, without any "Co-Authored-By" line.
