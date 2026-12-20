@@ -200,3 +200,8 @@ Pending, in order:
   and off on the A52s and adjust).
 - Laptop checks: tsc clean; npm test 122 pass / 0 fail / 1 skipped. Python checks not re-run (numpy/cv2 missing on
   this laptop; no Python files changed).
+
+### 2026-12-20 — Release v1.1 (APK)
+- `GlintGuard-1.1.apk` (89 MB, arm64, from `3d65c52`): voice prompts + lights-on warning. Published at
+  https://github.com/ekanshvcpkg/glintguard/releases/tag/v1.1 (fork; no push access to Pavankumar07s/glintguard).
+- Laptop checks: tsc clean; npm test 122 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing).
