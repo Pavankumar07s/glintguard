@@ -262,3 +262,7 @@ Pending, in order:
   Python files changed). Release build OK.
 - Emulator (one fresh Sonnet worker, closed after reporting): launch, room scan flow, object scan PASS, no crashes.
   Find it BLOCKED on the emulator (no torch, so no spots). **Device test pending.**
+- Released as v1.3 (https://github.com/Pavankumar07s/glintguard/releases/tag/v1.3, `GlintGuard-1.3.apk`, from
+  `197a198`), deliberately **not marked latest**: the website's download button
+  (`releases/latest/download/GlintGuard-round2.apk`) keeps serving the checked v1.2. After a passing phone test:
+  `gh release edit v1.3 --latest` and upload the same APK as `GlintGuard-round2.apk`.
