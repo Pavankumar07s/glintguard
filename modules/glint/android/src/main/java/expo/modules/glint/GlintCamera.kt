@@ -673,10 +673,10 @@ class GlintCamera(
     }
   }
 
-  /** Find it: ~5 matches a second; reports where the saved spot is in the preview, or a low score. */
+  /** Find it: ~8 matches a second; reports where the saved spot is in the preview, or a low score. */
   private fun onLockFrame(img: Image) {
     val now = android.os.SystemClock.elapsedRealtime()
-    if (now - lastLockMs < 180) return
+    if (now - lastLockMs < LOCK_EVERY_MS) return
     lastLockMs = now
     val l = lock ?: return
     val w = img.width; val h = img.height
@@ -1898,6 +1898,8 @@ class GlintCamera(
   private fun tlLog(event: String, o: JSONObject) = twoLightLog(event, o.toString())
 
   companion object {
+    /** Find it: at most one visual match every 120 ms (the GLINT_LOCK log shows what each one costs, as lockMs) */
+    const val LOCK_EVERY_MS = 120L
     const val AF_LOCK_TIMEOUT_MS = 1500L
     const val AE_CONVERGE_TIMEOUT_MS = 1500L
     /** keeps arming (AF + probe + AE lock) inside the JS 4 s ready timeout */

@@ -55,11 +55,13 @@ class TargetLock(dataUri: String, private val gx: Int, private val gy: Int) {
           if (best != null && mm.maxVal <= best.score) continue
           // ambiguity: the best match must beat the best one elsewhere (tiles, fabric patterns repeat)
           val bx = mm.maxLoc.x.toInt(); val by = mm.maxLoc.y.toInt()
+          // the peak is on a quarter-resolution grid (4 frame px per step): refine it before it is masked
+          val sx = subPixel(res, bx, by, horizontal = true); val sy = subPixel(res, bx, by, horizontal = false)
           val r = Rect(max(0, bx - tw / 2), max(0, by - th / 2), min(res.cols() - max(0, bx - tw / 2), tw), min(res.rows() - max(0, by - th / 2), th))
           res.submat(r).setTo(org.opencv.core.Scalar(-1.0))
           val second = Core.minMaxLoc(res).maxVal
           val k = Q * sc
-          val px = (bx + gx * k) / small.cols(); val py = (by + gy * k) / small.rows()
+          val px = (bx + sx + gx * k) / small.cols(); val py = (by + sy + gy * k) / small.rows()
           best = Hit(px, py, mm.maxVal, mm.maxVal - second, sc)
         } finally {
           t.release(); res.release()
@@ -72,6 +74,15 @@ class TargetLock(dataUri: String, private val gx: Int, private val gy: Int) {
   }
 
   fun release() { template?.release() }
+
+  /** Parabola through the peak and its two neighbours: the peak's offset (-0.5..0.5) along one axis. */
+  private fun subPixel(res: Mat, x: Int, y: Int, horizontal: Boolean): Double {
+    val (a, b) = if (horizontal) (x - 1 to y) to (x + 1 to y) else (x to y - 1) to (x to y + 1)
+    if (a.first < 0 || a.second < 0 || b.first >= res.cols() || b.second >= res.rows()) return 0.0
+    val l = res.get(a.second, a.first)[0]; val c = res.get(y, x)[0]; val r = res.get(b.second, b.first)[0]
+    val den = l - 2 * c + r
+    return if (den < 0) (0.5 * (l - r) / den).coerceIn(-0.5, 0.5) else 0.0
+  }
 
   private fun decode(uri: String): Mat? = runCatching {
     GlintPipeline.ensureOpenCv()
@@ -91,6 +102,6 @@ class TargetLock(dataUri: String, private val gx: Int, private val gy: Int) {
     /** quarter resolution: 240x320 frame, ~60 px template — a few ms per scale */
     const val Q = 0.25
     /** standing closer or further than during the sweep changes the size a little */
-    val SCALES = doubleArrayOf(0.8, 1.0, 1.25)
+    val SCALES = doubleArrayOf(0.8, 0.9, 1.0, 1.12, 1.25)
   }
 }

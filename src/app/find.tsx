@@ -6,6 +6,10 @@ import Svg, { Path } from 'react-native-svg';
 
 import Glint, { GlintCameraView, type ProgressEvent } from '@glint';
 import { feedback } from '@/lib/feedback';
+import {
+  FRAME_DELAY_MS, blendDir, dirFromBearing, frameToStage, matrixAt, projectDir, pushMatrix, stageToDir,
+  type MatrixSample, type Vec3,
+} from '@/lib/findRing';
 import { useStore } from '@/lib/store';
 import { useRoomLight } from '@/lib/useRoomLight';
 import { CameraStage } from '@/ui/CameraStage';
@@ -26,30 +30,11 @@ const LOCK_MARGIN = 0.05;
 /** only trust a match when the camera already points roughly at the spot */
 const LOCK_GATE_DEG = 25;
 const LOCK_HOLD_MS = 800;
+/** how far each new match moves the ring (the rest is the previous match): steadies it without lag */
+const LOCK_BLEND = 0.7;
 
-/**
- * Where a world direction lands on the live preview: rotate it into the phone's frame with the
- * current orientation matrix (device -> world, row-major) and project with the camera's focal
- * length, then map frame pixels to the stage the way the preview is cropped.
- */
-function project(
-  m: number[], bearing: number, elevation: number,
-  cam: { focalPx?: number; frameW?: number; frameH?: number },
-  stage: { w: number; h: number },
-) {
-  if (m.length !== 9 || !cam.focalPx || !cam.frameW || !cam.frameH || !stage.w) return null;
-  const rad = Math.PI / 180;
-  const w = [Math.cos(elevation * rad) * Math.sin(bearing * rad), Math.cos(elevation * rad) * Math.cos(bearing * rad), Math.sin(elevation * rad)];
-  const d = [0, 1, 2].map((i) => m[i] * w[0] + m[3 + i] * w[1] + m[6 + i] * w[2]); // R^T w
-  if (-d[2] < 0.2) return null; // behind or far off to the side
-  const u = cam.frameW / 2 + (cam.focalPx * d[0]) / -d[2];
-  const v = cam.frameH / 2 + (cam.focalPx * d[1]) / d[2];
-  // the preview is centre-cropped to fill the stage (GlintView.fitPreview)
-  const k = Math.max(stage.w / cam.frameW, stage.h / cam.frameH);
-  const x = stage.w / 2 + (u - cam.frameW / 2) * k, y = stage.h / 2 + (v - cam.frameH / 2) * k;
-  if (x < 20 || y < 20 || x > stage.w - 20 || y > stage.h - 20) return null;
-  return { x, y };
-}
+/** A visual match: a world direction when the camera's focal length is known, else only a frame position. */
+interface Lock { x: number; y: number; dir: Vec3 | null; at: number }
 
 /** Guides the camera back to a spot found by the room scan, using the phone's orientation. */
 export default function Find() {
@@ -62,17 +47,21 @@ export default function Find() {
   const [avail, setAvail] = useState(true);
   const [stale, setStale] = useState(false);
   const [stage, setStage] = useState({ w: 0, h: 0 });
+  const stageRef = useRef(stage);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+  const matrices = useRef<MatrixSample[]>([]);
   const wasOn = useRef(false);
   // visual lock from the camera: where the saved crop of the spot matches the live preview
-  const [lock, setLock] = useState<{ x: number; y: number; at: number } | null>(null);
-  const frame = useRef({ w: 960, h: 1280 });
+  const [lock, setLock] = useState<Lock | null>(null);
+  const frame = useRef({ frameW: 960, frameH: 1280 });
   const sepRef = useRef(180);
   const wasLocked = useRef(false);
   const lastLog = useRef(0);
   const onProgress = useCallback((e: { nativeEvent: ProgressEvent }) => {
     const p = e.nativeEvent;
     if (p.lock === undefined) return;
-    if (p.frameW && p.frameH) frame.current = { w: p.frameW, h: p.frameH };
+    if (p.frameW && p.frameH) frame.current = { frameW: p.frameW, frameH: p.frameH };
     const l = p.lock;
     const now = Date.now();
     if (l && now - lastLog.current > 1000) { // ~1/s: match quality for tuning
@@ -80,10 +69,20 @@ export default function Find() {
       console.log(`GLINT_LOCK ${JSON.stringify({ s: +l.score.toFixed(2), m: +l.margin.toFixed(2), sc: l.scale, sep: Math.round(sepRef.current), ms: p.lockMs })}`);
     }
     if (l && l.score >= LOCK_SCORE && l.margin >= LOCK_MARGIN && sepRef.current < LOCK_GATE_DEG) {
-      // glide towards the new match so the ring doesn't jump
-      setLock((prev) => (prev && now - prev.at < LOCK_HOLD_MS
-        ? { x: prev.x + 0.5 * (l.x - prev.x), y: prev.y + 0.5 * (l.y - prev.y), at: now }
-        : { x: l.x, y: l.y, at: now }));
+      // anchor the match to the world with the phone's orientation when its frame was taken, so the ring
+      // follows the object between matches instead of trailing the camera (src/lib/findRing.ts)
+      const taken = matrixAt(matrices.current, now - (p.lockMs ?? 0) - FRAME_DELAY_MS);
+      const st = stageRef.current;
+      const dir = taken && roomRef.current ? stageToDir(taken, frameToStage(l.x, l.y, frame.current, st), roomRef.current, st) : null;
+      setLock((prev) => {
+        const fresh = prev && now - prev.at < LOCK_HOLD_MS;
+        return {
+          x: fresh ? prev.x + LOCK_BLEND * (l.x - prev.x) : l.x,
+          y: fresh ? prev.y + LOCK_BLEND * (l.y - prev.y) : l.y,
+          dir: dir ? blendDir(fresh ? prev.dir : null, dir, LOCK_BLEND) : null,
+          at: now,
+        };
+      });
     } else {
       setLock((prev) => (prev && now - prev.at > LOCK_HOLD_MS ? null : prev));
     }
@@ -95,7 +94,10 @@ export default function Find() {
     setAvail(st.available);
     // the gyro heading reference resets when the sensor restarts: older room maps can't be pointed back to
     if (room?.epoch !== undefined && !room.absoluteBearing && st.epoch !== room.epoch) setStale(true);
-    const sub = Glint.addListener('onOrientation', setO);
+    const sub = Glint.addListener('onOrientation', (e) => {
+      matrices.current = pushMatrix(matrices.current, { t: Date.now(), m: e.matrix });
+      setO(e);
+    });
     return () => { sub.remove(); Glint.stopOrientation(); };
   }, []);
 
@@ -112,11 +114,11 @@ export default function Find() {
   const dbS = db * Math.cos(((spot.elevation + (o?.elevation ?? 0)) / 2) * rad);
   sepRef.current = sep;
   // locked: the ring sits where the spot's picture was found, so "on target" means that ring is centred
-  const lockPt = lock && stage.w ? (() => {
-    const { w: fw, h: fh } = frame.current;
-    const k = Math.max(stage.w / fw, stage.h / fh);
-    return { x: stage.w / 2 + (lock.x - 0.5) * fw * k, y: stage.h / 2 + (lock.y - 0.5) * fh * k };
-  })() : null;
+  // anchored to the world: drawn with the latest orientation (gone once the object leaves the preview);
+  // without a focal length (older room maps): where the last match was found in the frame
+  const lockPt = !lock || !stage.w ? null
+    : lock.dir ? (o && room ? projectDir(o.matrix, lock.dir, room, stage, 0) : null)
+    : frameToStage(lock.x, lock.y, frame.current, stage);
   const locked = !!lockPt;
   if (locked !== wasLocked.current) {
     wasLocked.current = locked;
@@ -133,7 +135,7 @@ export default function Find() {
   const turn = Math.abs(dbS) < ON_TARGET / 2 ? '' : `Turn ${Math.round(Math.abs(db))}° ${db > 0 ? 'right' : 'left'}`;
   const tilt = Math.abs(de) < ON_TARGET ? '' : `tilt ${de > 0 ? 'up' : 'down'} ${Math.round(Math.abs(de))}°`;
   const angle = (Math.atan2(-de, dbS) * 180) / Math.PI; // screen angle for the arrow (0 = right)
-  const mark = lockPt ?? (o && room ? project(o.matrix, spot.bearing, spot.elevation, room, stage) : null);
+  const mark = lockPt ?? (o && room ? projectDir(o.matrix, dirFromBearing(spot.bearing, spot.elevation), room, stage) : null);
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -154,7 +156,11 @@ export default function Find() {
         />
         <View
           pointerEvents="none"
-          onLayout={(e) => setStage({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+          onLayout={(e) => {
+            const next = { w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height };
+            stageRef.current = next;
+            setStage(next);
+          }}
           style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}
         >
           <View style={[styles.reticle, onTarget && { borderColor: C.focus, borderWidth: 3 }]} />
