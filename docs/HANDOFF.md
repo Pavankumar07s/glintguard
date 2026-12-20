@@ -192,7 +192,7 @@ real night-vision camera (D12) supports a stronger claim.
   sensor only reports changes; see the PLAN status log). Fixed in `src/lib/roomLight.ts` (`holdLatest`) and
   `src/lib/useRoomLight.ts`. Now spoken with a recorded ElevenLabs clip and shown as the design's notice chip.
   Device test pending: open Object scan with the lights on (banner + voice), switch them
-  off (banner clears). Released as v1.2 on the fork (https://github.com/ekanshvcpkg/glintguard/releases/tag/v1.2);
+  off (banner clears). Released as v1.2 (https://github.com/Pavankumar07s/glintguard/releases/tag/v1.2, latest);
   passed on an Android 35 emulator, real phone still pending.
 - [ ] **Demo video:** 60–90 s; the script is in `docs/PITCH.md`. Show the object scan finding a phone lens, the room
   scan and Find it, Infrared, and the two new tests if they passed.

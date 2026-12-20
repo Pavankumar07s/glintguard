@@ -241,3 +241,12 @@ Pending, in order:
   https://github.com/ekanshvcpkg/glintguard/releases/tag/v1.2 (fork; no push access to Pavankumar07s/glintguard).
 - Laptop checks: tsc clean; npm test 128 pass / 0 fail / 1 skipped. Python checks not run (numpy/cv2 missing; no
   Python files changed). Device test on a real phone pending.
+
+### 2026-12-20 — v1.2 merged and released on the main repo
+- PR #1 (fork -> Pavankumar07s/glintguard) merged as `c0c62e4`; Ekansh now has push access to the main repo.
+- Release v1.2 is now the latest on https://github.com/Pavankumar07s/glintguard/releases/tag/v1.2, tag `v1.2` at
+  `b67ef4f` (Pavan's merged website/README commits don't touch the app). Assets: `GlintGuard-1.2.apk`, and the same file as
+  `GlintGuard-round2.apk`, because the live site (gh-pages) links to `releases/latest/download/GlintGuard-round2.apk`.
+  Checked: that link now redirects to v1.2.
+- Not changed: the live site's text still says "79 MB · v1.0" (the APK is 89 MB). gh-pages was left alone; update it
+  when the website is next deployed.
