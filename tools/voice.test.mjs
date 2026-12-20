@@ -31,6 +31,7 @@ const SPOKEN = {
   'Done. One spot behaves like a lens.': 'tl_lens_1',
   'Done. Nothing lit up.': 'tl_nothing',
   'Turn the room lights off now.': 'dt_lights_off',
+  'The room lights are on. Turn them off for better results.': 'lights_on',
   "Test done. You can turn the lights on. Can't tell": 'dt_inconclusive',
   'Test done. You can turn the lights on. It reacted to our light': 'dt_reacted',
 };

@@ -31,6 +31,7 @@ const FIXED: Record<string, string> = {
   'Done. Something glows on its own.': 'tl_glows',
   'Done. Nothing lit up.': 'tl_nothing',
   'Turn the room lights off now.': 'dt_lights_off',
+  'The room lights are on. Turn them off for better results.': 'lights_on',
   'Test done. You can turn the lights on. It reacted to our light': 'dt_reacted',
   'Test done. You can turn the lights on. It may have reacted': 'dt_possible',
   'Test done. You can turn the lights on. Infrared stayed on': 'dt_steady',

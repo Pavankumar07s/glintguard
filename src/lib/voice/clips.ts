@@ -11,6 +11,7 @@ export const CLIPS: Readonly<Record<string, number>> = {
   find_facing: require('../../../assets/voice/find_facing.mp3'),
   find_locked: require('../../../assets/voice/find_locked.mp3'),
   hold_still: require('../../../assets/voice/hold_still.mp3'),
+  lights_on: require('../../../assets/voice/lights_on.mp3'),
   ir_seen: require('../../../assets/voice/ir_seen.mp3'),
   room_1: require('../../../assets/voice/room_1.mp3'),
   room_2: require('../../../assets/voice/room_2.mp3'),

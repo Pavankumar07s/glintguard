@@ -16,7 +16,12 @@ export const ROOM_LIGHT = {
   WINDOW_MS: 1500,
   /** no verdict from fewer readings than this */
   MIN_SAMPLES: 3,
+  /** a shared reading older than this is not used to start a new screen */
+  SEED_MAX_AGE_MS: 60000,
 } as const;
+
+/** Spoken once when the room turns bright; recorded as assets/voice/lights_on.mp3. */
+export const LIGHTS_ON_SAY = 'The room lights are on. Turn them off for better results.';
 
 export type LightLevel = 'unknown' | 'dark' | 'bright';
 export type LuxSample = { t: number; lux: number };
@@ -32,6 +37,25 @@ export function median(values: readonly number[]): number {
 export function addSample(window: readonly LuxSample[], s: LuxSample, windowMs: number = ROOM_LIGHT.WINDOW_MS): readonly LuxSample[] {
   if (!Number.isFinite(s.lux) || s.lux < 0 || !Number.isFinite(s.t)) return window;
   return [...window.filter((x) => s.t - x.t < windowMs), s];
+}
+
+/**
+ * Android's light sensor only reports when the value changes, so a room with steady light sends one reading and
+ * then nothing. Repeat the latest reading at [now] so a steady level still fills the window.
+ */
+export function holdLatest(window: readonly LuxSample[], now: number, windowMs: number = ROOM_LIGHT.WINDOW_MS): readonly LuxSample[] {
+  const last = window[window.length - 1];
+  if (!last || !(now > last.t)) return window;
+  return addSample(window, { t: now, lux: last.lux }, windowMs);
+}
+
+/**
+ * The window a newly opened camera screen starts with. Moving between camera screens keeps the native sensor
+ * registered, so Android sends no fresh reading; start from the last reading any screen saw instead.
+ */
+export function seedWindow(last: LuxSample | null, now: number, maxAgeMs: number = ROOM_LIGHT.SEED_MAX_AGE_MS): readonly LuxSample[] {
+  if (!last || !Number.isFinite(last.lux) || last.lux < 0 || !(now - last.t <= maxAgeMs)) return [];
+  return [{ t: now, lux: last.lux }];
 }
 
 /** Level from the median of the window, with hysteresis so the warning does not flicker. */

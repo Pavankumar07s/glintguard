@@ -1,31 +1,36 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import type { LightLevel } from '@/lib/roomLight';
-import { Tag, Txt } from './controls';
-import { C } from './theme';
+import { C, T } from './theme';
 
 interface LightWarningProps {
   level: LightLevel;
 }
 
-/** Banner over the camera when the room lights are on (see src/lib/roomLight.ts). */
+const DOT_SIZE = 6;
+
+/**
+ * Notice chip over the camera when the room lights are on (see src/lib/roomLight.ts). Same chip as the camera
+ * notices in docs/design/Infrared.dc.html: centred at the top, solid base, 8 dp corners, 13/18 Geist.
+ */
 export function LightWarning({ level }: LightWarningProps) {
   if (level !== 'bright') return null;
   return (
-    <View style={styles.banner} pointerEvents="none" accessibilityRole="alert" accessibilityLiveRegion="polite">
-      <Tag text="LIGHTS ON" />
-      <View style={styles.text}>
-        <Txt v="bodyStrong">Turn the room lights off</Txt>
-        <Txt v="caption">Room light hides lens reflections. Scan in a dark room for better results.</Txt>
+    <View style={styles.wrap} pointerEvents="none">
+      <View style={styles.chip} accessibilityRole="alert" accessibilityLiveRegion="polite">
+        <View style={styles.dot} />
+        <Text style={styles.text}>Room lights on. Turn them off for better results.</Text>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: {
-    position: 'absolute', top: 12, left: 12, right: 12, flexDirection: 'row', alignItems: 'center',
-    padding: 12, borderRadius: 8, borderLeftWidth: 3, borderLeftColor: C.danger, backgroundColor: C.scrim,
+  wrap: { position: 'absolute', top: 16, left: 20, right: 20, alignItems: 'center' },
+  chip: {
+    flexDirection: 'row', alignItems: 'center', backgroundColor: C.base, borderRadius: 8,
+    paddingHorizontal: 12, paddingVertical: 8,
   },
-  text: { flex: 1, marginLeft: 12 },
+  dot: { width: DOT_SIZE, height: DOT_SIZE, borderRadius: DOT_SIZE / 2, backgroundColor: C.danger, marginRight: 8 },
+  text: { ...T.caption, color: C.ink, flexShrink: 1 },
 });
