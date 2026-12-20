@@ -26,6 +26,22 @@ latest release. It needs an Android 10+ phone with an arm64 processor (almost ev
 2. Open GlintGuard, allow the camera, and try **Object scan** on a phone's rear camera in a dim room.
 3. Optional: go to Settings → On-device AI → Download. It's a one-time 404 MB download over Wi-Fi.
 
+## The website
+
+**Live:** <https://pavankumar07s.github.io/glintguard/>: one page, no login. It's built in the app's own design system.
+
+| | |
+|---|---|
+| [![Website hero: move the torch over a dark bedroom to find the hidden lens](docs/screenshots/website_hero.png)](https://pavankumar07s.github.io/glintguard/) **Torch demo.** Your cursor is a torch; when it reaches the clock, the hidden lens glints and gets flagged. | [![Website toolkit: eight checks as live mini-demos](docs/screenshots/website_toolkit.png)](https://pavankumar07s.github.io/glintguard/#features) **The toolkit.** All eight checks as live mini-demos. You can click the light switch. |
+
+Also on the site:
+- **"Lens or just shiny?":** step sideways and watch reflections slide while the lens glint stays pinned.
+- **Results**, measured against a plain torch.
+- **Lights-off and Two-light test animations.**
+- **The on-device AI card**, a **screens carousel** and **one-tap APK download**.
+
+Source: [`website/`](website/), a single static `index.html` deployed to GitHub Pages from the `gh-pages` branch.
+
 ## The app
 
 Dark, quiet, one hand. Each check is a tab on the camera screen. Every result comes with plain-language next steps.
