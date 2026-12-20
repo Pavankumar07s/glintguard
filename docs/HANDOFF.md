@@ -36,7 +36,7 @@ Requirements: Node 22+ (24 recommended; the tests run `.ts` directly), JDK 17, t
 `numpy` and `opencv-python`, and an arm64 Android phone with USB debugging on.
 
 ```bash
-git clone https://github.com/Pavankumar02s/glintguard.git && cd glintguard
+git clone https://github.com/Pavankumar07s/glintguard.git && cd glintguard
 npm install
 npx expo prebuild --platform android --no-install   # generates android/ (not in git)
 cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
@@ -107,10 +107,10 @@ python3 -I tools/test_twolight.py  # ALL OK
 - Kill switch: `TL_ENABLED` in `src/lib/twolight.ts` hides the user-facing entries.
 
 ### Commit history (newest first, before this handoff)
-- `20123e5` Docs: status, phone test plan, handoff.
-- `4eabae4` Dark Trigger + Two-light: 14 verified review findings fixed.
-- `7630181` Dark Trigger + Two-light implemented and integrated.
-- `aff6571` Settings "Show intro again"; README features and measured results; AI numbers.
+- `b11bb1a` Docs: status, phone test plan, handoff.
+- `00cebc1` Dark Trigger + Two-light: 14 verified review findings fixed.
+- `902fc0f` Dark Trigger + Two-light implemented and integrated.
+- `04fd6bc` Settings "Show intro again"; README features and measured results; AI numbers.
 - Before that: the object scan, room scan, Find it, infrared, Wi-Fi, AI and design work (see `docs/PLAN.md`).
 
 ## 4. Exactly where Pavan stopped (2026-12-19, ~16:40)
@@ -183,8 +183,8 @@ real night-vision camera (D12) supports a stronger claim.
   demo rehearsal.
 
 ### Step 4: Round 2 submission (due 2026-12-20)
-- [ ] **APK:** build a release and attach it to a GitHub Release, or upload it where the form asks. Last build:
-  `dist/GlintGuard-round2.apk` (79 MB, not in git).
+- [x] **APK:** published as GitHub release `v1.0-round2` (https://github.com/Pavankumar07s/glintguard/releases/latest),
+  built from commit `00cebc1`. After any code change, rebuild and upload a new release (`gh release create`).
 - [ ] **Demo video:** 60–90 s; the script is in `docs/PITCH.md`. Show the object scan finding a phone lens, the room
   scan and Find it, Infrared, and the two new tests if they passed.
 - [ ] **Deck:** update `docs/GlintGuard_iQOO_Hack.pdf`, the idea-round deck. Its editable source file isn't in this
@@ -193,7 +193,7 @@ real night-vision camera (D12) supports a stronger claim.
     hostels, women's safety, hotels), the free core plus paid features, B2B audits for hotels and rentals, and the
     market.
   - **Add the measured results** from `docs/RESULTS.md`.
-- [ ] **Repo link:** https://github.com/Pavankumar02s/glintguard. Make sure the README is current.
+- [ ] **Repo link:** https://github.com/Pavankumar07s/glintguard. Make sure the README is current.
 
 ### Step 5: Final prep (Dec 26–27, iQOO 16)
 - At check-in, run the camera probe and the torch sync test on the iQOO 16 (Settings → Developer).

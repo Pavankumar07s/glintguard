@@ -1,7 +1,8 @@
 <p align="center"><img src="docs/banner/banner.png" alt="GlintGuard: find hidden camera lenses with just your phone. 4 of 5 lenses found, 74% fewer false alarms than a plain torch, analysis under 0.8 s, 0 bytes uploaded." width="100%"></p>
 
 <p align="center">
-  <a href="#the-app"><b>See the app</b></a> ·
+  <a href="https://github.com/Pavankumar07s/glintguard/releases/latest"><b>Download the APK</b></a> ·
+  <a href="#the-app">See the app</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#run-it-yourself">Run it yourself</a> ·
   <a href="docs/RESULTS.md">Measured results</a> ·
@@ -14,6 +15,15 @@
 every glint and flags the one that behaves like a camera lens, all on the phone, with nothing uploaded.
 
 Team redString · iQOO Builders Cup 2026 · Smart Living track
+
+## Try it
+
+**Download:** [`GlintGuard-round2.apk`](https://github.com/Pavankumar07s/glintguard/releases/latest) from the
+latest release. It needs an Android 10+ phone with an arm64 processor (almost every phone since 2019).
+
+1. Open the APK on the phone and allow "Install unknown apps" for your browser or file manager when asked.
+2. Open GlintGuard, allow the camera, and try **Object scan** on a phone's rear camera in a dim room.
+3. Optional: go to Settings → On-device AI → Download. It's a one-time 404 MB download over Wi-Fi.
 
 ## The app
 
@@ -117,7 +127,7 @@ Requirements: Node 22+ (24 recommended), JDK 17, the Android SDK and NDK, and an
 debugging on.
 
 ```bash
-git clone https://github.com/Pavankumar02s/glintguard.git && cd glintguard
+git clone https://github.com/Pavankumar07s/glintguard.git && cd glintguard
 npm install
 npx expo prebuild --platform android --no-install
 cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a

@@ -173,7 +173,7 @@ Pending, in order:
 - Built: ScreenLight, a shared exposure lock, DarkSession, the two-light capture path, TwoLightAnalyzer.kt (port of
   tools/twolight.py), src/lib/darkTrigger, src/lib/twolight.ts, screens dark-trigger.tsx and twolight.tsx, entries
   (Infrared → Lights-off test; Spot → Confirm with two lights), report rows, a dev Gate A capture on the sync screen.
-- Code review: 3 reviewers + verifiers, 14 confirmed findings, all fixed (commit 4eabae4).
+- Code review: 3 reviewers + verifiers, 14 confirmed findings, all fixed (commit 00cebc1).
 - Laptop checks: tsc clean; npm test 106 pass / 0 fail / 1 skipped (needs device traces); test_pipeline and
   test_twolight ALL OK. Mic click cue cut for Round 2.
 - Not run on the phone yet. Next: docs/TEST_PLAN.md "Next on the phone" (Two-light go/no-go, then the remote tests).
