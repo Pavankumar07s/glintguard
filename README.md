@@ -1,6 +1,7 @@
-<p align="center"><img src="docs/banner/banner.png" alt="GlintGuard: find hidden camera lenses with just your phone. 4 of 5 lenses found, 74% fewer false alarms than a plain torch, analysis under 0.8 s, 0 bytes uploaded." width="100%"></p>
+<p align="center"><a href="https://pavankumar07s.github.io/glintguard/"><img src="docs/banner/banner.png" alt="GlintGuard: find hidden camera lenses with just your phone. 4 of 5 lenses found, 74% fewer false alarms than a plain torch, analysis under 0.8 s, 0 bytes uploaded." width="100%"></a></p>
 
 <p align="center">
+  <a href="https://pavankumar07s.github.io/glintguard/"><b>Website</b></a> ·
   <a href="https://github.com/Pavankumar07s/glintguard/releases/latest"><b>Download the APK</b></a> ·
   <a href="#the-app">See the app</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -160,6 +161,7 @@ src/lib/          app state, AI prompts + validator (explain/), lights-off logic
 src/ui/           design system: theme, logo, controls
 modules/glint/    Kotlin Expo module: Camera2 capture, OpenCV lens pipeline, room map, IR, two-light, Wi-Fi, on-device AI
 tools/            Python reference pipeline, evaluation, two-light analysis, tests
+website/          project website (GitHub Pages): https://pavankumar07s.github.io/glintguard/
 docs/             plan + status log, results, test plan, specs, pitch, design boards, banner, architecture, screenshots
 ```
 
