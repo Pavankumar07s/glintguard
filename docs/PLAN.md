@@ -177,3 +177,26 @@ Pending, in order:
 - Laptop checks: tsc clean; npm test 106 pass / 0 fail / 1 skipped (needs device traces); test_pipeline and
   test_twolight ALL OK. Mic click cue cut for Round 2.
 - Not run on the phone yet. Next: docs/TEST_PLAN.md "Next on the phone" (Two-light go/no-go, then the remote tests).
+
+### 2026-12-20 — Recorded voice prompts (ElevenLabs)
+- The spoken prompts (object scan, room scan, Find it, Infrared, Wi-Fi, Two-light, Lights-off) are now 54 clips recorded
+  with ElevenLabs (voice "Adil - Calm & Helpful", model eleven_v4) in `assets/voice/`, played with expo-audio.
+  `src/lib/voice/phrases.ts` maps each prompt to its clip; text without a clip (counts above 6) uses the system voice.
+- Prompts mix with other apps' audio and each player is released when its clip ends. expo-audio plugin set with the
+  microphone, RECORD_AUDIO and background playback off; the only new permission is MODIFY_AUDIO_SETTINGS.
+- Build note: Gradle/Kotlin can't build from a folder whose path contains `!` (it reads `!` as a JAR separator and
+  fails with FileNotFoundException). Build from a clone at a path without `!`.
+- Laptop checks: tsc clean; npm test 112 pass / 0 fail / 1 skipped; test_pipeline and test_twolight ALL OK.
+  Release APK `dist/GlintGuard-1.0.0-voice.apk` (84 MB) built; all 54 clips verified inside it.
+- Not heard on a phone yet: device test pending (play each scan once with music on in another app).
+
+### 2026-12-20 — "Lights on" warning; Skip intro removed
+- The intro has no "Skip intro" button now; it still advances on tap and ends after slide 5.
+- Object scan, Room scan and Find it watch the phone's ambient light sensor (`expo-sensors` LightSensor) and show a
+  "LIGHTS ON · Turn the room lights off" banner over the camera when the room is lit, plus one spoken warning (system
+  voice; no recorded clip yet). The scan is not blocked. Logic: `src/lib/roomLight.ts` (median lux over 1.5 s; warn at
+  ≥ 50 lux, clear at ≤ 25 lux), hook `src/lib/useRoomLight.ts`, banner `src/ui/LightWarning.tsx`, tests
+  `tools/room-light.test.mjs`. Thresholds are first guesses, not measured: device test pending (note lux with lights on
+  and off on the A52s and adjust).
+- Laptop checks: tsc clean; npm test 122 pass / 0 fail / 1 skipped. Python checks not re-run (numpy/cv2 missing on
+  this laptop; no Python files changed).

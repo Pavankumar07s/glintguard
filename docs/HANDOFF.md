@@ -185,6 +185,9 @@ real night-vision camera (D12) supports a stronger claim.
 ### Step 4: Round 2 submission (due 2026-12-20)
 - [x] **APK:** published as GitHub release `v1.0-round2` (https://github.com/Pavankumar07s/glintguard/releases/latest),
   built from commit `00cebc1`. After any code change, rebuild and upload a new release (`gh release create`).
+- [ ] **Voice APK:** `dist/GlintGuard-1.0.0-voice.apk` (84 MB, not in git; 2026-12-20) adds the recorded ElevenLabs
+  voice prompts. Not released yet: upload it as a new GitHub release once heard on a phone.
+  Build from a folder whose path has no `!`, or Gradle fails (see the PLAN status log, 2026-12-20).
 - [ ] **Demo video:** 60–90 s; the script is in `docs/PITCH.md`. Show the object scan finding a phone lens, the room
   scan and Find it, Infrared, and the two new tests if they passed.
 - [ ] **Deck:** update `docs/GlintGuard_iQOO_Hack.pdf`, the idea-round deck. Its editable source file isn't in this

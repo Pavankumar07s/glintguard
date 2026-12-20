@@ -157,9 +157,6 @@ export default function Intro() {
       <Text style={[T.mono, { position: 'absolute', right: 20, top: insets.top + 24 }]}>
         {String(i + 1).padStart(2, '0')} / 05
       </Text>
-      <Pressable onPress={finish} hitSlop={12} style={[styles.skip, { bottom: insets.bottom + 24 }]} accessibilityRole="button" accessibilityLabel="Skip intro">
-        <Text style={[T.action, { color: C.muted }]}>Skip intro</Text>
-      </Pressable>
       <View style={[styles.bar, { bottom: insets.bottom + 12 }]}>
         {SLIDES.map((_, k) => (
           <View key={k} style={{ flex: 1, height: 2, borderRadius: 1, backgroundColor: k < i ? C.ink : C.rule, overflow: 'hidden' }}>
@@ -192,6 +189,5 @@ function Word({ text, left, top, delay, scale }: { text: string; left: number; t
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.base },
-  skip: { position: 'absolute', alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 12 },
   bar: { position: 'absolute', left: 20, right: 20, flexDirection: 'row', gap: 4 },
 });
