@@ -59,6 +59,10 @@
           "backgroundColor": "#08090A",
           "resizeMode": "contain"
         }
+      ],
+      [
+        "expo-audio",
+        { "microphonePermission": false, "recordAudioAndroid": false, "enableBackgroundPlayback": false }
       ]
     ],
     "scheme": "glintguard",
