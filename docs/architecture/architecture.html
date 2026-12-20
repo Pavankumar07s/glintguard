@@ -1,0 +1,85 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../banner/style.css"><style>
+body{width:1600px;height:1180px;padding:56px 64px;position:relative}
+h2{font-size:34px;font-weight:500;letter-spacing:-.8px;display:flex;align-items:center;gap:14px}
+h2 img{width:40px}
+.cap{margin-top:8px;color:var(--muted);font-size:16px}
+.zone{position:absolute;border:1px solid var(--rule);border-radius:22px;padding:22px}
+.zone>.label{position:absolute;top:-9px;left:22px;background:var(--base);padding:0 10px}
+.phone{left:64px;top:150px;width:1110px;height:860px}
+.lap{left:1206px;top:150px;width:330px;height:510px}
+.cloud{left:1206px;top:706px;width:330px;height:304px}
+.row{position:absolute;left:22px;right:22px}
+.box{background:var(--raised);border:1px solid var(--rule);border-radius:14px;padding:14px 16px}
+.box h3{font-size:17px;font-weight:500;margin-bottom:6px}
+.box p{font-size:13.5px;line-height:19px;color:var(--muted)}
+.box code{font-family:Plex;font-size:12px;color:var(--focus)}
+.grid{display:grid;gap:12px}
+.ui{top:30px}.ui .grid{grid-template-columns:repeat(4,1fr)}
+.chip{background:var(--inactive);border-radius:10px;padding:9px 12px;font-size:14px}
+.chip small{display:block;font-family:Plex;font-size:11px;color:var(--muted);margin-top:2px}
+.new{color:var(--brand)}
+.bridge{top:232px;text-align:center}
+.bridge .box{background:transparent;border-style:dashed;padding:10px}
+.native{top:304px}.native .grid{grid-template-columns:repeat(3,1fr)}
+.hw{top:772px}.hw .grid{grid-template-columns:repeat(5,1fr)}
+.hw .chip{text-align:center;background:transparent;border:1px solid var(--rule)}
+.ai{border-color:var(--brand)}
+.arrow{position:absolute;left:50%;width:1px;background:var(--rule)}
+.flow{position:absolute;left:64px;right:64px;top:1046px;display:flex;align-items:stretch;gap:0}
+.step{flex:1;border-top:2px solid var(--brand);padding:10px 12px 0 0}
+.step b{display:block;font-size:15px;font-weight:500}
+.step span{font-size:12.5px;color:var(--muted);line-height:17px;display:block;margin-top:3px}
+.step .label{font-size:11px;color:var(--brand)}
+</style></head><body>
+<h2><img src="../banner/logo.svg">GlintGuard architecture</h2>
+<p class="cap">Everything that touches a photo runs on the phone. The laptop is only for tuning; the only network request is the one-time AI model download.</p>
+
+<div class="zone phone"><span class="label">On the phone · Android (arm64)</span>
+ <div class="row ui"><div class="box"><h3>React Native app · Expo SDK 58 · Expo Router <code>src/app/</code></h3>
+  <div class="grid" style="margin-top:10px">
+   <div class="chip">Object scan<small>scan → result → spot</small></div>
+   <div class="chip">Room scan + Find it<small>room → room-result → find</small></div>
+   <div class="chip">Infrared<small>live IR rings</small></div>
+   <div class="chip">Wi-Fi check<small>wifi</small></div>
+   <div class="chip new">Lights-off test<small>dark-trigger · new</small></div>
+   <div class="chip new">Two-light lens test<small>twolight · new</small></div>
+   <div class="chip">Room report<small>report · export</small></div>
+   <div class="chip">Logic in TypeScript<small>store · explain/ validator · darkTrigger/ · twolight</small></div>
+  </div></div></div>
+ <div class="row bridge"><div class="box"><span class="label">Expo module bridge · <code>modules/glint</code> · GlintModule.kt · GlintView.kt (camera preview)</span></div></div>
+ <div class="row native"><div class="grid">
+  <div class="box"><h3>Capture</h3><p>Camera2 burst <code>[torch on ×4, off ×4]</code>, locked exposure / WB / focus, frames near each switch dropped. Screen bands as a light source.</p><p style="margin-top:6px"><code>GlintCamera · ExposureLock · ScreenLight · MotionTracker</code></p></div>
+  <div class="box"><h3>Lens pipeline · OpenCV 4.13</h3><p>Lit − unlit residual, views aligned (ORB + RANSAC), glints tracked on the object and scored: torch gain, drift, persistence, shape, isolation, strength.</p><p style="margin-top:6px"><code>GlintPipeline · RoomProcessor</code></p></div>
+  <div class="box"><h3>Room + Find it</h3><p>Gyro heading for a 360° map; a visual lock matches the saved crop in the live preview ("LOCKED ON").</p><p style="margin-top:6px"><code>OrientationHub · TargetLock</code></p></div>
+  <div class="box"><h3>Infrared + Lights-off</h3><p>IR LED rings with hold / fade. Lights-off test: our light on a timed schedule; a camera's IR must follow it twice with a steady delay.</p><p style="margin-top:6px"><code>IrDetector · DarkSession</code></p></div>
+  <div class="box"><h3>Two-light test</h3><p>Front camera; screen lights the object from beside the camera, then from the bottom, then black. A lens returns only the near light.</p><p style="margin-top:6px"><code>TwoLight · TwoLightAnalyzer</code></p></div>
+  <div class="box"><h3>Wi-Fi check</h3><p>Devices on the same network: ONVIF, SSDP, RTSP and HTTP probes. Nothing leaves the local network.</p><p style="margin-top:6px"><code>NetScanner</code></p></div>
+  <div class="box ai" style="grid-column:span 3"><h3>On-device AI · LiteRT-LM 0.21 · LFM2.5-350M (CPU; GPU optional)</h3><p>Explains each result in plain words from measured facts only. It never sees the score and never decides what is flagged. A validator rejects ungrounded or over-confident text and falls back to a template. Unloaded when the camera is open, on battery saver or when the phone is hot.</p><p style="margin-top:6px"><code>LlmEngine · ModelStore · DeviceBudget · src/lib/explain/</code></p></div>
+ </div></div>
+ <div class="row hw"><div class="grid">
+  <div class="chip">Rear camera + torch</div><div class="chip">Front camera + screen</div><div class="chip">Gyroscope</div><div class="chip">Wi-Fi</div><div class="chip">Speaker + vibration</div>
+ </div></div>
+</div>
+
+<div class="zone lap"><span class="label">Laptop · tuning only</span>
+ <div class="grid">
+  <div class="box"><h3>Python reference</h3><p>Same rules as the phone; used to tune thresholds.</p><p><code>tools/pipeline.py · twolight.py</code></p></div>
+  <div class="box"><h3>Evaluation</h3><p>Labelled scans pulled from the phone; GlintGuard vs a plain torch.</p><p><code>pull_scans.sh · eval.py</code></p></div>
+  <div class="box"><h3>Tests</h3><p>Synthetic decoys, Python ↔ Kotlin parity, 107 logic tests.</p><p><code>test_*.py · *.test.mjs</code></p></div>
+ </div></div>
+
+<div class="zone cloud"><span class="label">Internet · once</span>
+ <div class="box"><h3>Hugging Face</h3><p>One-time model download (404 MB), sha256-checked, then fully offline.</p></div>
+ <div class="box" style="margin-top:12px"><h3>Nothing else</h3><p>No account, no upload. Scans and results stay on the phone unless you export a report.</p></div>
+</div>
+
+<div class="flow">
+ <div class="step"><span class="label">01</span><b>Pulse</b><span>Torch on / off while you take small steps</span></div>
+ <div class="step"><span class="label">02</span><b>Difference</b><span>What lights up only with the torch</span></div>
+ <div class="step"><span class="label">03</span><b>Align</b><span>Match views on the object</span></div>
+ <div class="step"><span class="label">04</span><b>Track</b><span>A lens glint stays pinned in place</span></div>
+ <div class="step"><span class="label">05</span><b>Score</b><span>Gain, drift, shape, isolation, strength</span></div>
+ <div class="step"><span class="label">06</span><b>Rank</b><span>Look closer · Uncertain · Probably ordinary</span></div>
+ <div class="step"><span class="label">07</span><b>Explain</b><span>On-device AI, checked by a validator</span></div>
+</div>
+</body></html>

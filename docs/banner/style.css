@@ -1,0 +1,9 @@
+@font-face{font-family:Geist;src:url(../../assets/fonts/Geist-Regular.ttf);font-weight:400}
+@font-face{font-family:Geist;src:url(../../assets/fonts/Geist-Medium.ttf);font-weight:500}
+@font-face{font-family:Geist;src:url(../../assets/fonts/Geist-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Plex;src:url(../../assets/fonts/IBMPlexMono-Regular.ttf);font-weight:400}
+@font-face{font-family:Plex;src:url(../../assets/fonts/IBMPlexMono-Medium.ttf);font-weight:500}
+:root{--base:#08090A;--raised:#191A1D;--inactive:#292A2D;--rule:#353639;--ink:#F3F3F0;--muted:#B4B5B9;--brand:#456BEE;--focus:#ADC6FF;--danger:#FF8078}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--base);color:var(--ink);font-family:Geist,sans-serif;-webkit-font-smoothing:antialiased}
+.label{font-family:Plex;font-weight:500;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
