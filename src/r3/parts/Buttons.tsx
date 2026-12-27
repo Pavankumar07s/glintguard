@@ -6,6 +6,7 @@ import { type FxName, K, R, S, Z } from '../tokens';
 import { EDGE, SOLID } from './Glass';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
+import { type Anchor, useAnchor } from './Menu';
 import { Press } from './Press';
 import { Txt, useTextScale } from './Txt';
 
@@ -40,8 +41,12 @@ export type Action = {
   /** What TalkBack says, when the label alone isn't enough. */
   spoken?: string;
   disabled?: boolean;
+  /** Orange words, for what can't be taken back. */
+  danger?: boolean;
   sound?: FxName | null;
-  onPress: () => void;
+  onPress?: () => void;
+  /** Instead of onPress: handed the place of the tile, for a Menu that grows from it. */
+  onMenu?: (from: Anchor) => void;
 };
 
 /** Two or three actions in a row. The first is green and wider; `equal` keeps them the same width. */
@@ -52,31 +57,35 @@ export function ActionTiles({ items, equal, noLead, style }: {
   const stacked = items.length > 2 && scale > 1.5; // three words side by side no longer fit
   return (
     <View style={[styles.tiles, stacked && { flexDirection: 'column' }, style]}>
-      {items.map((a, i) => {
-        const lead = i === 0 && !noLead;
-        const ink = lead ? K.onGreen : K.text;
-        return (
-          <Press
-            key={a.key}
-            label={a.spoken ?? (a.value ? `${a.label}, ${a.value}` : a.label)}
-            onPress={a.onPress}
-            disabled={a.disabled}
-            sound={a.sound}
-            style={[
-              styles.tile,
-              { backgroundColor: lead ? K.green : K.tile, minHeight: Z.tile },
-              !stacked && { flexGrow: lead && !equal ? 1.23 : 1, flexShrink: 1, flexBasis: 0 },
-            ]}
-          >
-            <View style={styles.tileTop}>
-              <Icon name={a.icon} color={ink} stroke={1.9} fill={a.icon === 'navigate'} />
-              {a.value ? <Txt t="barTitle" color={ink}>{a.value}</Txt> : null}
-            </View>
-            <Txt t="tileLabel" color={ink} center>{a.label}</Txt>
-          </Press>
-        );
-      })}
+      {items.map((a, i) => <Tile key={a.key} action={a} lead={i === 0 && !noLead} equal={equal} stacked={stacked} />)}
     </View>
+  );
+}
+
+function Tile({ action: a, lead, equal, stacked }: { action: Action; lead: boolean; equal?: boolean; stacked: boolean }) {
+  const [ref, measure] = useAnchor();
+  const { onMenu } = a;
+  const ink = lead ? K.onGreen : a.danger ? K.orangeText : K.text;
+  return (
+    <Press
+      ref={ref}
+      label={a.spoken ?? (a.value ? `${a.label}, ${a.value}` : a.label)}
+      hint={onMenu ? 'Opens a menu' : undefined}
+      onPress={onMenu ? () => measure(onMenu) : a.onPress}
+      disabled={a.disabled}
+      sound={a.sound}
+      style={[
+        styles.tile,
+        { backgroundColor: lead ? K.green : K.tile, minHeight: Z.tile },
+        !stacked && { flexGrow: lead && !equal ? 1.23 : 1, flexShrink: 1, flexBasis: 0 },
+      ]}
+    >
+      <View style={styles.tileTop}>
+        <Icon name={a.icon} color={ink} stroke={1.9} fill={a.icon === 'navigate'} />
+        {a.value ? <Txt t="barTitle" color={ink}>{a.value}</Txt> : null}
+      </View>
+      <Txt t="tileLabel" color={ink} center>{a.label}</Txt>
+    </Press>
   );
 }
 

@@ -33,6 +33,8 @@ export const db = createDb(vault);
 /** One id per start of the app: see Heading.session in types.ts. */
 const START = Math.random().toString(36).slice(2, 10);
 export const sessionOf = (epoch: number) => `${START}:${epoch}`;
+/** False = the app was started again since: that direction can't be compared with anything now. */
+export const isComparable = (h: Heading | null | undefined): boolean => !!h && h.session.startsWith(`${START}:`);
 /** RoomResult and startOrientation() give bearing and epoch. */
 export const headingOf = (bearing: number, epoch: number | undefined): Heading | null =>
   epoch === undefined ? null : { bearing, session: sessionOf(epoch) };

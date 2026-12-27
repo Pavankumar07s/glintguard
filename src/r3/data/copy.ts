@@ -34,6 +34,8 @@ export const ONBOARDING = {
   phone: { title: 'It stays on this phone', text: 'No account. No uploads. Delete it any time.' },
   tell: {
     title: 'How should it tell you?', text: 'A hidden camera may be able to hear too.',
+    /** "Show me around again" */
+    again: 'Tap one to try it. Your own choice stays as it is.',
     quiet: 'Quietly', quietSub: 'It buzzes and shows you', loud: 'Out loud', loudSub: 'It says what it finds',
   },
   where: {
@@ -44,6 +46,19 @@ export const ONBOARDING = {
     scan: 'Scan this room', practice: 'Try a practice room first',
   },
   practiceDone: 'Practice done. Nothing was saved',
+};
+
+/** The sample room, scanned like a real one (src/r3/screens/practice). */
+export const PRACTICE = {
+  ready: 'Practice room. Press to start',
+  spot: (n: number, total: number) => `Practice, spot ${n} of ${total}`,
+  how: 'Turn with your phone, or drag',
+  drag: 'Drag to turn',
+  view: 'The practice room. Swipe up or down to turn',
+  goBack: 'Something shone back. Turn to it again',
+  saved: 'Practice room. Nothing was saved',
+  /** a room scan can't name things, so the practice room must not pretend it can */
+  result: 'It was in the alarm clock. In your own room I can’t tell what it is, only where it shone.',
 };
 
 export const PLACES = {
@@ -63,6 +78,12 @@ export const PLACES = {
   /** a place whose data can't be opened: it is kept, and the others are not affected */
   damaged: 'I can’t open this one. It’s still on this phone.',
   newer: 'Saved by a newer version of GlintGuard. Update the app to open it.',
+  /** the storage can't be opened now: never call that empty */
+  failed: 'I can’t open your places right now. Nothing was deleted.',
+  /** a place whose name can't be read */
+  unnamed: 'A place',
+  gone: 'This place isn’t here any more.',
+  roomGone: 'This room isn’t here any more.',
 };
 
 export const NEW_PLACE = {
@@ -70,7 +91,22 @@ export const NEW_PLACE = {
   kind: 'Kind of place',
   kinds: { hotel: 'Hotel', house: 'House', shop: 'Shop or gym', other: 'Other' } satisfies Record<PlaceType, string>,
   name: 'Name',
+  /** in the empty field */
+  nameHint: { hotel: 'Hotel name', house: 'House or villa', shop: 'Shop or gym', other: 'Name it' } satisfies Record<PlaceType, string>,
+  unit: 'Room number',
+  /** a number typed alone: "12" */
+  unitName: (n: string) => `Room ${n}`,
   rooms: 'Rooms to scan',
+  /** what can be ticked, and how many of them are ticked at first */
+  choices: {
+    hotel: [{ name: 'Bedroom', kind: 'bedroom' }, { name: 'Bathroom', kind: 'bathroom' }, { name: 'Living area', kind: 'living' }],
+    house: [
+      { name: 'Bedroom 1', kind: 'bedroom' }, { name: 'Bedroom 2', kind: 'bedroom' }, { name: 'Bathroom', kind: 'bathroom' },
+      { name: 'Living room', kind: 'living' }, { name: 'Kitchen', kind: 'kitchen' },
+    ],
+    shop: [{ name: 'Changing room', kind: 'changing' }],
+    other: [{ name: 'Room', kind: 'other' }],
+  } satisfies Record<PlaceType, { name: string; kind: RoomKind }[]>,
   start: 'Start',
 };
 
@@ -99,6 +135,34 @@ export const PLACE = {
   movedTo: (place: string) => `Moved to ${place}`,
   deleted: (name: string) => `${name} deleted`,
   photoDeleted: 'Photo deleted',
+  renamePlace: 'Rename the place',
+  newUnit: 'New room number',
+  newUnitHint: 'Room number',
+  ideas: ['Summer trip', 'Work trip', 'Home'],
+  typeName: 'Type a name',
+  nameLater: 'Name it later',
+  kindOfRoom: 'Kind of room',
+  floor: 'Floor',
+  floors: ['Upstairs', 'Downstairs'],
+};
+
+/** Words of the frame round every screen (src/r3/shell). */
+export const SHELL = {
+  backTo: (name: string) => `Back to ${name}`,
+  showRoomIn: 'Show the room in',
+  theRoom: 'The room',
+  checked: 'What was checked',
+  /** second line of the top bar while `checked` is on */
+  checkedNote: 'Green is where you turned past',
+  picture: 'Picture of the room',
+  opening: 'Opening the room',
+  notOpened: 'I can’t open the picture of this room.',
+  directionsOnly: 'Directions only. It doesn’t show how far.',
+  started: 'Where you started',
+  startedMark: 'The mark at the top is where you started.',
+  noDirections: 'No directions to show for this room.',
+  /** finds that were not seen from where the picture was made */
+  notMarked: (n: number) => `${n} more in the list`,
 };
 
 /** Words for a room, a place or a find in lists. verdict.ts decides which one. */
@@ -185,6 +249,46 @@ export const CAMERA = {
   offText: 'GlintGuard needs it to look for lenses. Nothing is sent anywhere.',
   addSpot: 'Add another spot',
   addSpotSub: 'For a big or L-shaped room',
+  starting: 'Starting the camera',
+  retrying: 'The camera stopped. Starting it again',
+  lostTitle: 'The camera stopped',
+  lostText: 'Another app may be using it.',
+  restart: 'Restart camera',
+};
+
+/** Inside the pill at the top of the camera (26). */
+export const OPTIONS = {
+  close: 'Close options',
+  voice: 'Voice',
+  sounds: 'Sounds',
+  grid: 'Grid',
+  noGrid: 'No grid',
+  closely: (level: string) => `How closely to look, ${level}`,
+  levels: { low: 'Low', standard: 'Auto', high: 'High' },
+};
+
+/** Object mode: a few small steps to the side round one thing. */
+export const CLOSE_UP = {
+  go: 'Now move slowly to the right. Pause at each buzz.',
+  step: (n: number, total: number) => `Move a little to the right, ${n} of ${total}`,
+  checking: 'Checking what shone back',
+  few: 'I need a steadier look. Try again, and move slowly',
+  stopped: 'Stopped before the end, so nothing was checked',
+  failed: 'That check didn’t work. Try it again',
+  torchWeak: 'The torch barely shows. Move a little closer',
+  photo: 'What the camera saw',
+};
+
+/** "Take me there" (61 to 63). There is no distance: we can't measure one. */
+export const GUIDE = {
+  start: (spot: string) => `Start from: ${spot}`,
+  tapThere: 'Tap when you’re there',
+  higher: 'A little higher',
+  lower: 'A little lower',
+  sayHigher: 'It’s a little higher.',
+  sayLower: 'It’s a little lower.',
+  finding: 'Finding which way it is',
+  noGyro: 'This phone can’t tell which way it is turning, so it can’t lead you there.',
 };
 
 export const BEFORE = {
@@ -232,6 +336,10 @@ export const SCAN = {
   pausedCamera: 'The camera stopped. Tap to carry on',
   pausedHot: 'Paused. The phone is too warm',
   again: 'Carrying on. Turn slowly from here.',
+  reading: 'One moment. Checking what you turned past',
+  saving: 'Saving this scan',
+  leaving: 'One moment',
+  torchWeak: 'The torch barely shows here. Darker is better.',
 };
 
 export const LEAVE = {
@@ -313,10 +421,27 @@ export const FIND = {
   },
   flagged: 'Flagged for another look',
   nextFind: (label: string) => `Next: ${label}`,
+  noPhoto: 'There’s no photo of this one.',
+  photoFailed: 'I can’t open this photo.',
+  gone: 'This one isn’t here any more.',
   /** a close-up that could not be judged (too few views) */
   couldNotTell: 'I couldn’t check that properly. Try again, a little closer.',
+  /** it shone back in one look and not in another */
+  sometimes: 'Sometimes',
+  looked: 'Looked at',
+  times: (n: number) => count(n, 'time', 'times'),
   /** the way it was facing is no longer known (the app was restarted) */
   noDirection: 'I’ve lost which way it was. Scan the room again to be led to it.',
+};
+
+/** The AI on the phone only rewrites the standard text. Nothing is said when there is none, or when it is off. */
+export const AI = {
+  wrote: 'Written by the AI on this phone',
+  writing: 'The AI on this phone is putting this into plain words',
+  /** `why`: "Phone is warm" and the rest of BUDGET_TEXT in lib/explain/engine.ts */
+  resting: (why: string) => `${why}, so the AI is resting`,
+  stopped: 'The AI was stopped before it was done',
+  failed: 'The AI couldn’t write this one',
 };
 
 export const WAY = {
@@ -335,6 +460,8 @@ export const WAY = {
 export const SAFE = {
   title: 'Are you safe right now?',
   text: 'If not, go first. Everything is saved.',
+  /** when it could not be saved */
+  textOnly: 'If not, go first.',
   yes: 'I’m safe',
   leaving: 'I’m leaving',
   go: {
@@ -353,6 +480,7 @@ export const STEPS = {
     { title: 'Tell who you booked with', text: 'After the police. Send them the report.' },
     { title: 'Sleep somewhere else', text: 'Pick another place, not another room here.' },
   ],
+  allDone: 'All five are done',
   openReport: 'Open report',
   finish: 'Finish',
 };
@@ -433,6 +561,9 @@ export const REPORT = {
   send: 'Send or save',
   making: 'Making the PDF',
   ready: 'Report ready. Choose where to send it',
+  failed: 'That didn’t work. Nothing was sent',
+  gone: 'What this report is about isn’t here any more.',
+  fingerprints: 'Fingerprints of the original photos (SHA-256)',
   possible: 'Possible hidden camera',
   unsure: 'Something that shone back',
   notACamera: 'Not a camera',
@@ -479,6 +610,13 @@ export const REPORT = {
  */
 export const REWORDED: Record<string, string> = {
   'There’s a camera in this practice room': 'ROUND3 decision 9',
+  'Tap one to try it. Your own choice stays as it is.': 'new: the tour changes no settings',
+  'Turn with your phone, or drag': 'new: practice room',
+  'Drag to turn': 'new: the same, on a phone without a gyroscope',
+  'The practice room. Swipe up or down to turn': 'new: for TalkBack',
+  'Something shone back. Turn to it again': 'new: practice room',
+  'Practice room. Nothing was saved': 'new: the same, on its result',
+  'It was in the alarm clock. In your own room I can’t tell what it is, only where it shone.': 'new: objects are not recognised',
   'In the alarm clock.': 'the distance is left out (ROUND3 decision 1)',
   'It checks the room from each one, and tells you where to go.': 'nothing shows the way to a spot (decision 3)',
   'Turn slowly, all the way round.': 'was "I’m reading every surface": coverage is of directions (decision 4)',
@@ -493,6 +631,17 @@ export const REWORDED: Record<string, string> = {
   'Most mobile phones connect this number to local emergency services': 'new: a country that is not in the list',
   'The fingerprints are of the photos as the app saved them.': 'was "Locked copy": the PDF is not locked',
   'The guest says it wasn’t touched.': 'was "Not touched": only known when the user ticked that step',
+  'Sometimes': 'new: it shone back in one look and not in another',
+  'Looked at': 'new: "Seen from" can’t count sides after a second look (decision 5)',
+  'Written by the AI on this phone': 'new: decision 8',
+  'The AI on this phone is putting this into plain words': 'new: the same',
+  'The AI was stopped before it was done': 'new: the same',
+  'The AI couldn’t write this one': 'new: the same',
+  'If not, go first.': 'new: without "Everything is saved" when it could not be saved',
+  'All five are done': 'new: "Step 5 of 5" would be wrong then',
+  'That didn’t work. Nothing was sent': 'new',
+  'What this report is about isn’t here any more.': 'new',
+  'Fingerprints of the original photos (SHA-256)': 'new: the same words as in the PDF',
   'The guest marked it.': 'new',
   'It shone back in the torch light. That can also be glass or a screw.': 'new: report of a "Not sure"',
   'Something that shone back': 'docs/01-product.md, what a find is',
@@ -509,12 +658,35 @@ export const REWORDED: Record<string, string> = {
   'That wasn’t saved': 'new',
   'I can’t open this one. It’s still on this phone.': 'new: a damaged record',
   'Saved by a newer version of GlintGuard. Update the app to open it.': 'new',
+  'I can’t open your places right now. Nothing was deleted.': 'new',
   'This phone has no torch, so it can’t look for lenses.': 'new',
   'This phone can’t tell which way it is turning, so it can’t scan a whole room.': 'new',
   'That part didn’t work. Tap to try it again': 'new',
   'The camera stopped. Tap to carry on': 'new',
   'Paused. The phone is too warm': 'new',
   'Carrying on. Turn slowly from here.': 'new',
+  'One moment. Checking what you turned past': 'new: a sweep is analysed after its last direction',
+  'Saving this scan': 'new: leaving waits for that too',
+  'One moment': 'new: the same, after Discard',
+  'The torch barely shows here. Darker is better.': 'new: the torch makes too little difference to see a glint',
+  'Starting the camera': 'new',
+  'The camera stopped. Starting it again': 'new',
+  'The camera stopped': 'new',
+  'Another app may be using it.': 'new',
+  'Restart camera': 'new',
+  'Now move slowly to the right. Pause at each buzz.': 'new: a close-up needs small steps (decision 7)',
+  'Checking what shone back': 'new',
+  'I need a steadier look. Try again, and move slowly': 'new',
+  'Stopped before the end, so nothing was checked': 'new',
+  'That check didn’t work. Try it again': 'new',
+  'The torch barely shows. Move a little closer': 'new',
+  'What the camera saw': 'new: for TalkBack',
+  'A little higher': 'new: left and right alone don’t lead to a smoke alarm',
+  'A little lower': 'new: the same',
+  'It’s a little higher.': 'new: the same',
+  'It’s a little lower.': 'new: the same',
+  'Finding which way it is': 'new',
+  'This phone can’t tell which way it is turning, so it can’t lead you there.': 'new',
   'Look closer, and I can tell you more.': 'new: only "Not sure" finds, which is what a room scan gives (decision 2)',
   'Look closer': 'ROUND3 decision 2',
   'Not stood at': 'docs/08-behaviour.md; "Not seen: Nothing" can’t be known',
@@ -525,7 +697,24 @@ export const REWORDED: Record<string, string> = {
   'It’s on your right.': 'the other side of "It’s on your left."',
   'It’s behind you.': 'the same',
   'Behind you': 'docs/08-behaviour.md, arrow',
+  'Green is where you turned past': 'was "Green is well checked": coverage is of directions (decision 4)',
+  'Picture of the room': 'new: for TalkBack',
+  'Opening the room': 'new',
+  'I can’t open the picture of this room.': 'new: the flat map is shown instead',
+  'Directions only. It doesn’t show how far.': 'new: the flat map, which docs/07-rendering.md leaves undesigned',
+  'Where you started': 'new: the same',
+  'The mark at the top is where you started.': 'new: the same',
+  'No directions to show for this room.': 'new: the same',
   'Another country': 'new',
+  'A place': 'new: its name can’t be read',
+  'This place isn’t here any more.': 'new: deleted or moved while it was open',
+  'This room isn’t here any more.': 'new: the same',
+  'This one isn’t here any more.': 'new: the same, for a find',
+  'There’s no photo of this one.': 'new',
+  'I can’t open this photo.': 'new',
+  'Room number': 'new: the design has no field for it, only for the next one ("New room number")',
+  'Kind of room': 'new: decides which spots to stand at',
+  'Floor': 'new: rooms are grouped by floor (screen 15), but the design has nowhere to set it',
   'Women’s helpline': 'ROUND3 decision 10',
   'This phone can’t open a dialler. The number is above.': 'new',
   'Room': 'also a word of the design (screens 25 and 50)',

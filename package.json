@@ -35,7 +35,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tools/explain.test.mjs tools/dark-trigger.test.mjs tools/twolight.test.mjs tools/voice.test.mjs tools/room-light.test.mjs tools/find-ring.test.mjs tools/explain-service.test.mjs tools/r3-parts.test.mjs tools/r3-data.test.mjs tools/r3-scan.test.mjs",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tools/explain.test.mjs tools/dark-trigger.test.mjs tools/twolight.test.mjs tools/voice.test.mjs tools/room-light.test.mjs tools/find-ring.test.mjs tools/explain-service.test.mjs tools/r3-parts.test.mjs tools/r3-data.test.mjs tools/r3-scan.test.mjs tools/r3-shell.test.mjs tools/r3-places.test.mjs tools/r3-camera.test.mjs tools/r3-find.test.mjs tools/r3-report.test.mjs tools/r3-intro.test.mjs",
     "lint": "expo lint"
   },
   "private": true

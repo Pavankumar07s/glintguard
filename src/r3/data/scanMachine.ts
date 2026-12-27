@@ -110,8 +110,8 @@ export type ScanEvent =
   | { type: 'back' } | { type: 'keepGoing' } | { type: 'saveForLater' } | { type: 'discard' }
   /** native state 'scanning'. heading: from onOrientation, if known */
   | { type: 'sweepStarted'; heading: Heading | null }
-  /** onViewCaptured */
-  | { type: 'view'; bin: number }
+  /** onViewCaptured. heading: its startBearing, which is where bin 0 points (the phone may have turned since 'scanning') */
+  | { type: 'view'; bin: number; heading?: Heading | null }
   /** onScanComplete. ok = no error in the result. heading: RoomResult.startBearing with its session */
   | { type: 'sweepDone'; ok: boolean; views: number; bins: readonly boolean[]; heading: Heading | null; reason: 'done' | 'timeout' | 'user' }
   /** native state 'cancelled', startScan rejected, or onCameraError */
@@ -491,7 +491,7 @@ export function next(m: Machine, e: ScanEvent): Step {
       if (!m.sweep || m.sweep.state === 'finishing' || e.bin < 0 || e.bin >= 36) return same(m);
       const bins = m.sweep.bins.map((b, i) => b || i === e.bin);
       const isNew = !m.sweep.bins[e.bin];
-      const v: Machine = { ...m, slow: false, unsteadySince: null, sweep: { ...m.sweep, state: 'running', bins } };
+      const v: Machine = { ...m, slow: false, unsteadySince: null, sweep: { state: 'running', heading: e.heading ?? m.sweep.heading, bins } };
       const p = progressOf(v);
       const drop = isNew ? [fx('drop')] : [];
       if (p >= LIMITS.doneAt) return then({ machine: v, effects: drop }, endSweep);

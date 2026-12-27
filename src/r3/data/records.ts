@@ -39,7 +39,7 @@ export const emptyRecord = (place: Place): PlaceRecord => ({
 
 /** Vault ids of every picture in a record. */
 export const picturesOf = (rec: Pick<PlaceRecord, 'rooms' | 'photos'>): string[] => [
-  ...rec.photos.map((p) => p.pictureId), ...rec.rooms.flatMap((r) => (r.pictureId ? [r.pictureId] : [])),
+  ...rec.photos.map((p) => p.pictureId), ...rec.rooms.flatMap((r) => [r.pictureId, r.thumbId].filter((id) => !!id) as string[]),
 ];
 
 // ---- taking things out ----
@@ -171,7 +171,7 @@ export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
 
 // ---- views ----
 
-export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId'> & { status: RoomStatus };
+export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId' | 'thumbId'> & { status: RoomStatus };
 /** What lists need, kept in the index so they don't have to open every place. */
 export type PlaceSummary = Place & {
   rooms: RoomSummary[];
@@ -187,8 +187,8 @@ export const sortRooms = <T extends Pick<Room, 'order' | 'id'>>(rooms: readonly 
   [...rooms].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 
 export function summarise(rec: PlaceRecord): PlaceSummary {
-  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId }) =>
-    ({ id, name, kind, floor, unit, order, pictureId, status: roomStatus(rec, id) }));
+  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId, thumbId }) =>
+    ({ id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), status: roomStatus(rec, id) }));
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
   return {

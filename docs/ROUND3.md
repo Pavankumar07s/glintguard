@@ -42,8 +42,13 @@ src/r3/parts/           design parts, one file each, exported from parts/index.t
 src/r3/fx.ts            fx(name, opts): sound + vibration by event name; quiet rules
 src/r3/springs.ts       useSpring/springTo with the token springs (RN Animated; no new dependency)
 src/r3/data/            types.ts, db.ts (persistent store), verdict.ts, scanMachine.ts, copy.ts
-src/r3/panels/          one file per panel (opened over a room or place)
+src/r3/shell/           the frame of every screen: top bar, room stage, panels, back, captions, permission. How to use it: shell/index.ts
+src/r3/scan/            the running scan, without drawing: sweepDriver (one native sweep at a time), roomScan, closeUp, guide, words
+src/r3/panels/          find (056 to 059) and safety (064 to 069, 072): panels over a room. How to use them: the index.ts of each
+src/r3/report/          the page of a report, its summary and the dot on the room picture
 src/r3/screens/         screen bodies; src/app/*.tsx are thin routes
+src/r3/screens/intro, practice   the first minute and the practice room; their pictures are made by tools/make_intro_views.py
+src/r3/screens/links.ts  every Round 3 route and its parameters (camera: placeId, roomId, resume)
 modules/glint/...       native: Fx.kt, Vault.kt, DeviceState.kt, ReportPdf.kt, LiquidView.kt, RoomGlView.kt, RoomPicture.kt
 ```
 Old screens stay reachable under Settings → Developer until their replacement is checked on a phone.

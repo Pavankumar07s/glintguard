@@ -4,6 +4,8 @@ import Svg, { Path } from 'react-native-svg';
 import { K } from '../tokens';
 import { LOGO_HALVES } from './iconPaths';
 
+type Moved = Animated.Value | Animated.AnimatedInterpolation<number>;
+
 /** The slit's direction, and the direction the halves part in (unit vectors). */
 const ALONG = { x: -0.424, y: 0.906 };
 const APART = { x: 0.906, y: 0.424 };
@@ -14,7 +16,7 @@ const APART = { x: 0.906, y: 0.424 };
  * `turn`: degrees. All can run on the native driver.
  */
 export function Logo({ size = 24, color = K.text, part, slide, turn, label }: {
-  size?: number; color?: string; part?: Animated.Value; slide?: Animated.Value; turn?: Animated.Value; label?: string;
+  size?: number; color?: string; part?: Moved; slide?: Moved; turn?: Animated.Value; label?: string;
 }) {
   const shift = (side: -1 | 1) =>
     ([[part, APART], [slide, ALONG]] as const).flatMap(([v, dir]) =>

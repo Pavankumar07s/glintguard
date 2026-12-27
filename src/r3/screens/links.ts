@@ -1,0 +1,57 @@
+import { router } from 'expo-router';
+
+import type { PlaceType, RoomKind } from '../data/types';
+
+// Every way from one Round 3 page to another. `from` = the stay this one was opened from ("Earlier stay"): the page is then
+// read only, and back leads there.
+
+export type CameraParams = {
+  /** left out: a new place, which the camera makes when the scan starts */
+  placeId?: string;
+  /** starts on spot 1 of this room's list (SPOTS[room.kind]) */
+  roomId?: string;
+  /** '1' = carry on roomView(...).openScan: newScan(room.kind, openScan.spots) */
+  resume?: '1';
+  /** 'object': one thing from close up. Left out: the room */
+  mode?: 'room' | 'object';
+  /** the close-up is of this find, and is added to it. Needs placeId and roomId */
+  findId?: string;
+  /** which spots, when the room doesn't exist yet. Left out: a bedroom */
+  kind?: RoomKind;
+  /** what sort of place, when it doesn't exist yet and the user has said it. Left out: "Other" */
+  type?: PlaceType;
+};
+
+const clean = (o: Record<string, string | undefined>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Record<string, string>;
+
+export const links = {
+  home: '/r3/home',
+  /** The first minute. `again`: "Show me around again", which stores nothing and goes back to where it was opened. */
+  intro: (o: { again?: '1' } = {}) => ({ pathname: '/r3/intro' as const, params: clean(o) }),
+  /** A scan of the sample room. It stores nothing, and goes back to where it was opened, or home. */
+  practice: '/r3/practice',
+  places: '/r3/places',
+  place: (placeId: string, from?: string) => ({ pathname: '/r3/place/[placeId]' as const, params: { placeId, ...clean({ from }) } }),
+  /** `result`: '1' after a scan. `find`: open this find straight away. */
+  room: (placeId: string, roomId: string, o: { from?: string; result?: '1'; find?: string } = {}) =>
+    ({ pathname: '/r3/room/[placeId]/[roomId]' as const, params: { placeId, roomId, ...clean(o) } }),
+  camera: (p: CameraParams = {}) => ({ pathname: '/r3/camera' as const, params: clean(p) }),
+  /** "Take me there". It ends in the close-up of this find. */
+  guide: (placeId: string, findId: string) => ({ pathname: '/r3/guide' as const, params: { placeId, findId } }),
+  /** 'find': the first report of a find, or the corrected one once its case is closed. 'checked': every room of a place. */
+  report: (p: ReportParams) => ({ pathname: '/r3/report' as const, params: { ...p } }),
+  /** The bright page to hold up to someone. */
+  message: '/r3/message',
+};
+
+export const openCamera = (p?: CameraParams) => router.navigate(links.camera(p));
+
+export type ReportParams = { kind: 'find'; placeId: string; findId: string } | { kind: 'checked'; placeId: string };
+
+/** Back goes one level up, wherever this page was opened from: down the stack when that page is there, else in its place. */
+export const up = {
+  toPlaces: () => router.dismissTo(links.places),
+  toPlace: (placeId: string, from?: string) => router.dismissTo(links.place(placeId, from)),
+  /** From an earlier stay, which was always opened on top of the stay it belongs to. */
+  toStay: (from: string) => (router.canGoBack() ? router.back() : router.replace(links.place(from))),
+};

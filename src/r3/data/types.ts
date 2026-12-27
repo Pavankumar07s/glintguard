@@ -41,7 +41,14 @@ export type Room = {
   createdAt: number;
   /** vault id of the room picture (its shape is approximate) */
   pictureId: string | null;
+  /** where that picture was made from. Missing = not known: then no find may be marked on it */
+  pictureFrom?: PictureFrom | null;
+  /** vault image id of the small picture of it, for lists. Missing = none: show an icon */
+  thumbId?: string | null;
 };
+
+/** A room picture is made by one sweep, from one spot. Only what was seen from there has a place in it. */
+export type PictureFrom = { scanId: string; spotKey: SpotKey; /** which way the picture's 0 points */ heading: Heading | null };
 
 /** Which way a spot's 0 degrees points. Only comparable with another heading that has the same `session`. */
 export type Heading = {
@@ -119,6 +126,8 @@ export type Observation = {
   windows: number | null;
   torchOnPhotoId: string | null;
   torchOffPhotoId: string | null;
+  /** the glint inside the torch-on photo, px: what "Take me there" looks for. Missing = its middle */
+  cropAt?: [number, number] | null;
 };
 
 export type PhotoKind = 'torchOn' | 'torchOff' | 'wide' | 'closeUp';

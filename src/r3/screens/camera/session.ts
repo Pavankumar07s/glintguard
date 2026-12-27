@@ -1,0 +1,107 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+import Glint, { type GlintCameraViewRef } from '@glint';
+import { settings } from '@/lib/settings';
+import { projectDir, dirFromBearing, type Stage } from '@/lib/findRing';
+
+import { db, headingOf } from '../../data';
+import type { PlaceType, RoomKind, Scan } from '../../data/types';
+import { fx } from '../../fx';
+import { createCloseUp } from '../../scan/closeUp';
+import { type Direction, optics } from '../../scan/direction';
+import { createSpeed, type Mark } from '../../scan/live';
+import { createRoomScan, type Say } from '../../scan/roomScan';
+import { createTarget } from '../../scan/target';
+
+export type Start = {
+  placeId: string | null; roomId: string | null; kind: RoomKind; mode: 'room' | 'object'; findId: string | null;
+  /** a scan to carry on */
+  open: Pick<Scan, 'id' | 'spots'> | null;
+  /** of a new place */
+  type?: PlaceType;
+};
+
+/** What the screen gives the scans. It changes as the screen renders; the scans read it when they need it. */
+export type Hooks = {
+  camera: GlintCameraViewRef | null;
+  direction: Direction | null;
+  stage: Stage;
+  say: Say;
+  left: (how: 'saved' | 'discarded' | 'nothing') => void;
+  notSaved: () => void;
+};
+
+const after = (ms: number, run: () => void) => {
+  const t = setTimeout(run, ms);
+  return () => clearTimeout(t);
+};
+
+const phoneModel = () => (Platform.OS === 'android' ? `${Platform.constants.Manufacturer} ${Platform.constants.Model}` : Platform.OS);
+
+/** Everything one visit to the camera needs that isn't drawing: both scans, over the one camera and the one room. */
+export function createSession(start: Start) {
+  const hooks: Hooks = { camera: null, direction: null, stage: { w: 0, h: 0 }, say: () => {}, left: () => {}, notSaved: () => {} };
+  const target = createTarget(db, start);
+  const speed = createSpeed();
+  /** The view can be away for a moment: that counts as a camera that isn't ready. */
+  const view = async () => {
+    if (!hooks.camera) throw new Error('E_NOT_READY');
+    return hooks.camera;
+  };
+  const heading = (bearing: number, epoch?: number) => (epoch === undefined ? (hooks.direction?.heading(bearing) ?? null) : headingOf(bearing, epoch));
+  const sounds = (name: Parameters<typeof fx>[0], about: 'find' | 'other') => fx(name, { about });
+
+  const room = createRoomScan({
+    db, target, heading, after, fx: sounds,
+    // The values of the Round 2 room scan, which were tried on the phone. 0 EV: at room distances the torch is weak.
+    camera: (picture) => ({
+      start: async () => (await view()).startScan({
+        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180, evBias: 0, sensitivity: settings.get().sensitivity, export: false, picture,
+      }),
+      finish: async () => (await view()).finishScan(),
+      cancel: async () => (await view()).cancelScan(),
+    }),
+    facing: () => hooks.direction?.now ?? null,
+    sees: (m) => hooks.direction?.now != null && pointOf(m) !== null,
+    say: (text, about, quiet) => hooks.say(text, about, quiet),
+    dropPicture: (id) => Glint.vaultDelete(id),
+    left: (how) => hooks.left(how),
+    notSaved: () => hooks.notSaved(),
+    about: { appVersion: Constants.expoConfig?.version ?? '', phoneModel: phoneModel() },
+  }, start.kind, start.open ?? undefined);
+
+  const closeUp = createCloseUp({
+    db, target, findId: start.findId, after, fx: sounds,
+    // 1x: 2x and 3x may switch to a lens further from the torch, which was never measured
+    camera: (views) => ({
+      start: async () => (await view()).startScan({ views, stepDeg: 3, stableRadPerSec: 0.25, maxSeconds: 25, zoomRatio: 1, export: settings.get().saveScans }),
+      finish: async () => (await view()).finishScan(),
+      cancel: async () => (await view()).cancelScan(),
+    }),
+    views: () => settings.get().views,
+    analyse: (id) => Glint.analyzeScan(id, { sensitivity: settings.get().sensitivity }),
+    drop: (id) => Glint.dropScan(id),
+    say: (text, about, quiet) => hooks.say(text, about, quiet),
+  });
+
+  /** Where a direction is on the screen now. Null = not in the picture, or not known. */
+  function pointOf(m: Mark) {
+    const now = hooks.direction?.now;
+    return now && optics.now ? projectDir(now.matrix, dirFromBearing(m.bearing, m.elevation), optics.now, hooks.stage, 0) : null;
+  }
+
+  return {
+    hooks, target, room, closeUp, pointOf,
+    /** onOrientation */
+    turned(f: { t: number; bearing: number; elevation: number }) {
+      const dps = speed(f);
+      if (dps !== null) room.send({ type: 'motion', dps, t: f.t });
+    },
+    dispose() {
+      room.dispose();
+      closeUp.dispose();
+    },
+  };
+}
+export type Session = ReturnType<typeof createSession>;
