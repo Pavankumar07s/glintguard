@@ -57,9 +57,12 @@ object ShareFiles {
     return dir(ctx).deleteRecursively()
   }
 
-  /** Android's share sheet for a file in cache/share. The chosen app can read this one file, nothing else. */
-  fun share(ctx: Context, activity: Activity?, path: String, mime: String, title: String) {
+  fun checkMime(mime: String) {
     if (!MIME.matches(mime)) throw CodedException("E_SHARE_MIME", "Not a file type", null)
+  }
+
+  /** The file at [path], if it is one that [publish] made. */
+  fun fileFor(ctx: Context, path: String): File {
     val f = try {
       File(path.removePrefix("file://")).canonicalFile
     } catch (e: IOException) {
@@ -68,6 +71,13 @@ object ShareFiles {
     if (f.parentFile != dir(ctx).canonicalFile) throw CodedException("E_SHARE_PATH", "Not a file made for sharing", null)
     if (!f.isFile) throw CodedException("E_SHARE_GONE", "The file is gone, make it again", null)
     f.setLastModified(System.currentTimeMillis()) // the hour counts from the last time it was sent
+    return f
+  }
+
+  /** Android's share sheet for a file in cache/share. The chosen app can read this one file, nothing else. */
+  fun share(ctx: Context, activity: Activity?, path: String, mime: String, title: String) {
+    checkMime(mime)
+    val f = fileFor(ctx, path)
     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.glintfiles", f)
     val send = Intent(Intent.ACTION_SEND)
       .setType(mime)

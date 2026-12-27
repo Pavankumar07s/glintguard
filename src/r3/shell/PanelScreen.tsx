@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageHost } from '../parts/Message';
 import { Panel } from '../parts/Panel';
 import { K, S } from '../tokens';
+import { usePane } from './pane';
 import { contentId, createPanels, type Entry, SERIOUS_PANELS, topOf } from './panelStack';
 import type { StageSpace } from './stage';
 import { useBack } from './useBack';
@@ -84,6 +85,7 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, child
   onBack?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const pane = usePane();
   const win = useWindowDimensions();
   const [size, setSize] = useState({ width: win.width, height: win.height });
   const [barHeight, setBarHeight] = useState(46);
@@ -135,7 +137,8 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, child
         {shown && def ? def.render(shown.params) : null}
       </Panel>
       {children}
-      <MessageHost top={barTop + (top ? barHeight : 46) + 10} />
+      {/* One message, one place: the page that was opened has it */}
+      {pane === 'list' ? null : <MessageHost top={barTop + (top ? barHeight : 46) + 10} />}
       {menu}
     </View>
   );

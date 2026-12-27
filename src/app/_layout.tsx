@@ -4,6 +4,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
+import { LockGate } from '@/r3/lock/LockGate';
+import { startOutside } from '@/r3/outside';
 import { startStore } from '@/r3/shell/start';
 import { C } from '@/ui/theme';
 
@@ -20,11 +22,14 @@ export default function RootLayout() {
     'RedHatText-SemiBold': require('../../assets/r3/fonts/RedHatText-SemiBold.ttf'),
     'RedHatText-Bold': require('../../assets/r3/fonts/RedHatText-Bold.ttf'),
   });
-  useEffect(startStore, []);
+  useEffect(() => {
+    startStore();
+    startOutside();
+  }, []);
   if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
   const dev = { headerShown: false };
   return (
-    <>
+    <LockGate>
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.base }, animation: 'fade' }}>
         <Stack.Screen name="index" />
@@ -49,6 +54,6 @@ export default function RootLayout() {
         <Stack.Screen name="sync" options={{ ...dev, title: 'Torch sync test' }} />
         <Stack.Screen name="parity" options={{ ...dev, title: 'Pipeline parity' }} />
       </Stack>
-    </>
+    </LockGate>
   );
 }

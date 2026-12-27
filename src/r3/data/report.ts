@@ -12,7 +12,9 @@ import { clock, dateRange, fullMoment, longDate, zoneText } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { findView, sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { isDismissal, roomStatus } from './verdict.ts';
+import { glowed, isDismissal, roomStatus } from './verdict.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { checkLines } from './checks.ts';
 
 export type ReportPicture = {
   /** vault id; read it with readPicture */
@@ -75,12 +77,13 @@ function names(rec: PlaceRecord, hide: boolean) {
 
 // ---- one find ----
 
-/** What the pictures of a find show: the torch pair and the newest close-up. A blurred copy stands in for its original. */
+/** What the pictures of a find show: the torch pair, the newest close-up, and what glowed in the dark. A blurred copy stands in for its original. */
 function photosOf(rec: PlaceRecord, find: Find): { shown: Photo; original: Photo }[] {
   const v = findView(rec, find.id);
   if (!v) return [];
   const closeUp = v.photos.filter((p) => p.kind === 'closeUp' && p.blurredFrom === null).sort((a, b) => b.at - a.at)[0];
-  return [v.torchOn, v.torchOff, closeUp].flatMap((p) => {
+  const dark = v.photos.find((p) => p.kind === 'dark' && p.blurredFrom === null);
+  return [v.torchOn, v.torchOff, closeUp, dark].flatMap((p) => {
     if (!p) return [];
     const original = p.blurredFrom ? (rec.photos.find((x) => x.id === p.blurredFrom) ?? p) : p;
     return [{ original, shown: rec.photos.find((x) => x.blurredFrom === original.id) ?? p }];
@@ -90,7 +93,8 @@ function photosOf(rec: PlaceRecord, find: Find): { shown: Photo; original: Photo
 function checkedFrom(rec: PlaceRecord, find: Find): string {
   const scan = rec.scans.find((s) => s.id === find.firstSeenScanId);
   const spots = (scan?.spots ?? []).filter((v) => v.state === 'done').map((v) => SPOT_BY_KEY[v.key].short);
-  if (spots.length === 0) return REPORT.closeUpOnly;
+  const looks = rec.observations.filter((o) => o.findId === find.id);
+  if (spots.length === 0) return looks.length > 0 && looks.every((o) => o.source === 'dark') ? REPORT.darkOnly : REPORT.closeUpOnly;
   const all = spots.join(', ');
   return all.charAt(0).toUpperCase() + all.slice(1);
 }
@@ -119,8 +123,10 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
     ? [REPORT.confirmedBy(fullMoment(find.decidedAt, c?.zone ?? find.zone)), ...(c?.steps[1] ? [REPORT.notTouched] : [])].join(' ')
     : REPORT.notConfirmed;
   const summary = n.text(o.summary?.trim() ?? '');
+  // It glowed, and the torch never found a shine in it
+  const onlyGlowed = glowed(v.observations) && !v.observations.some((x) => x.source !== 'dark' && x.band !== 'none');
   return {
-    title: find.verdict === 'likely' || find.userVerdict === 'confirmed' ? REPORT.possible : REPORT.unsure,
+    title: find.verdict === 'likely' || find.userVerdict === 'confirmed' ? REPORT.possible : onlyGlowed ? REPORT.glowed : REPORT.unsure,
     subtitle,
     date: longDate(find.at, find.zone),
     pictures: [
@@ -129,7 +135,7 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
     ],
     rows: [
       found, where,
-      [REPORT.why, { likely: REPORT.whyLikely, unsure: REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
+      [REPORT.why, { likely: REPORT.whyLikely, unsure: onlyGlowed ? REPORT.whyGlowed : REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
       [REPORT.checkedFrom, checkedFrom(rec, find)],
       [REPORT.sinceThen, confirmed],
       ...(c?.policeRef ? [[REPORT.policeRef, c.policeRef] as [string, string]] : []),
@@ -177,7 +183,11 @@ export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
   const rooms = sortRooms(rec.rooms).map((room) => ({ room, s: roomStatus(rec, room.id) }));
-  const zone = last?.zone ?? null;
+  // The dates are of everything that was checked, also in other ways
+  const other = [...(rec.checks ?? [])].sort((a, b) => a.at - b.at);
+  const zone = last?.zone ?? other.at(-1)?.zone ?? null;
+  const from = Math.min(scans[0]?.startedAt ?? Infinity, other[0]?.at ?? Infinity);
+  const to = Math.max(last ? (last.endedAt ?? last.startedAt) : 0, other.at(-1)?.at ?? 0);
   const summary = n.text(o.summary?.trim() ?? '');
   const notes = [
     ...(rooms.some(({ s }) => s.confirmed + s.look + s.unsure > 0) ? [REPORT.notProof] : []),
@@ -186,16 +196,16 @@ export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit
   return {
     title: REPORT.checked,
     subtitle: n.where(rec.place.unit),
-    date: last && zone ? dateRange(scans[0].startedAt, last.endedAt ?? last.startedAt, zone, last.startedAt, true) : '',
+    date: zone ? dateRange(from, to, zone, to, true) : '',
     pictures: [],
     rows: [...(zone ? [[REPORT.timeZone, zoneText(zone)] as [string, string]] : []), ...(summary ? [[REPORT.summary, summary] as [string, string]] : [])],
-    checks: rooms.map(({ room, s }) => [
+    checks: [...rooms.map(({ room, s }): [string, string] => [
       [n.room(room), room.floor, hide ? '' : room.unit].filter(Boolean).join(', '),
       s.tone === 'grey' ? REPORT.notScanned
         // "1 of 3 spots" already says how far it got
         : s.spotsDone === 0 || (s.unfinished && s.confirmed + s.look + s.unsure === 0) ? s.words
           : REPORT.from(s.words, s.spotsDone),
-    ]),
+    ]), ...checkLines(rec, n.room)],
     footnote: notes.join(' '),
     hashes: [],
     record: { kind: 'checked', caseId: null, findId: null, hidesUnit: hide, replacesReportId: null },

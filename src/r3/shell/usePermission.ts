@@ -5,7 +5,13 @@ import Glint from '@glint';
 
 import { nextPermission, type PermissionEvent, type PermissionStatus } from './permission';
 
-const NAMES = { camera: PermissionsAndroid.PERMISSIONS.CAMERA } as const;
+const NAMES = {
+  camera: PermissionsAndroid.PERMISSIONS.CAMERA,
+  /** at the first tap on the microphone button, never before */
+  microphone: PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+  /** Android 17 and later, and only when Glint.localNetworkPermissionNeeded(): elsewhere Android knows no such permission */
+  network: 'android.permission.ACCESS_LOCAL_NETWORK' as typeof PermissionsAndroid.PERMISSIONS.CAMERA,
+} as const;
 
 export type Permission = {
   /**

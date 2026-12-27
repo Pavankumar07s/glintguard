@@ -45,6 +45,7 @@ export function Menu({ anchor, items, onClose, width = 256, label = 'Menu' }: {
   const grow = useSpring(0, 'mnu');
   const root = useRef<HostInstance>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 }); // of this overlay, in the same measure as the anchor
+  const [wide, setWide] = useState(win.width); // of this overlay: in a wide window it has only a part
   const [tall, setTall] = useState<number | null>(null);
   // Keep the last menu on screen while it closes
   const [last, setLast] = useState<{ anchor: Anchor; items: MenuItem[] } | null>(null);
@@ -86,21 +87,24 @@ export function Menu({ anchor, items, onClose, width = 256, label = 'Menu' }: {
   const now = open && anchor ? { anchor, items } : last;
   if (!now) return null;
   const a = { ...now.anchor, x: now.anchor.x - origin.x, y: now.anchor.y - origin.y };
-  const w = Math.min(width * Math.min(scale, 1.4), win.width - 2 * S.side);
+  const w = Math.min(width * Math.min(scale, 1.4), wide - 2 * S.side);
   const top = insets.top + 8;
   const floor = win.height - Math.max(insets.bottom, 8) - 8;
   const height = Math.min(tall ?? 0, floor - top);
   // Below the tapped thing when it fits there, else above it; it always covers no more than its edge
   const below = a.y + a.height + height + 4 <= floor || a.y < win.height / 2;
   const menuY = Math.max(top, Math.min(below ? a.y + a.height + 4 : a.y - height - 4, floor - height));
-  const right = a.x + a.width / 2 > win.width / 2;
-  const menuX = Math.max(S.side, Math.min(right ? a.x + a.width - w : a.x, win.width - S.side - w));
+  const right = a.x + a.width / 2 > wide / 2;
+  const menuX = Math.max(S.side, Math.min(right ? a.x + a.width - w : a.x, wide - S.side - w));
   const originX = Math.max(20, Math.min(a.x + (right ? a.width - 30 : 30) - menuX, w - 20));
 
   return (
     <View
       ref={root}
-      onLayout={() => root.current?.measureInWindow((x, y) => setOrigin((o) => (o.x === x && o.y === y ? o : { x, y })))}
+      onLayout={(e) => {
+        setWide(e.nativeEvent.layout.width);
+        root.current?.measureInWindow((x, y) => setOrigin((o) => (o.x === x && o.y === y ? o : { x, y })));
+      }}
       style={StyleSheet.absoluteFill}
       pointerEvents={open ? 'auto' : 'none'}
       accessibilityViewIsModal={open}

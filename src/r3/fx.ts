@@ -56,11 +56,16 @@ export function fx(name: FxName, { about, gain = 1, pan = 0, level = 0 }: FxOpti
   } catch {
     // a missing sound must not stop a scan
   }
+  buzz(name);
+}
+
+/** Only the vibration of an event. */
+export function buzz(name: FxName): void {
   try {
     const wave: readonly number[] = EVENTS[name].vibrationMs;
     if (settings.get().touch && wave.length > 0 && typeof native.fxVibrate === 'function') native.fxVibrate(wave, name);
   } catch {
-    // the same for the vibration motor
+    // a missing vibration must not stop a scan either
   }
 }
 

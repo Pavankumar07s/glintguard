@@ -1,10 +1,10 @@
 import { type ReactNode } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Line, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { COMMON } from '../../data/copy';
-import { MainButton, Press, RoundButton, Txt } from '../../parts';
+import { MainButton, Press, RoundButton, Txt, useTextScale } from '../../parts';
 import { K, S, Z } from '../../tokens';
 
 /** The bottom edge of the design's phone has a 24 dp gesture bar; a three-button bar is taller. */
@@ -37,6 +37,9 @@ function Fade({ id, from, to, style }: { id: string; from: number; to: number; s
     </View>
   );
 }
+
+/** The camera options (26): the button that opens them, and what the pill then holds. */
+export type ModeOptions = { button: ReactNode; open: ReactNode | undefined };
 
 /** Back on the left, the pill in the middle, one button on the right. The pill may cover both when it opens. */
 export function CameraTop({ onBack, right, children }: { onBack: (() => void) | null; right?: ReactNode; children: ReactNode }) {
@@ -88,16 +91,31 @@ export function Grid() {
 export function Notice({ title, text, action, onAction, other, onOther }: {
   title: string; text?: string; action?: string; onAction?: () => void; other?: string; onOther?: () => void;
 }) {
-  return (
-    <View pointerEvents="box-none" style={styles.notice} accessibilityLiveRegion="polite">
+  const large = useTextScale() > 1.35;
+  const { height } = useWindowDimensions();
+  const [top, low] = [useSafeAreaInsets().top + 104, useLow()];
+  const inside = (
+    <>
       <Txt t="cardTitle" center heading style={styles.noticeTitle}>{title}</Txt>
       {text ? <Txt t="settingsRow" center color="rgba(255,255,255,0.8)" style={styles.noticeText}>{text}</Txt> : null}
       {action && onAction ? (
         <Press label={action} onPress={onAction} style={styles.white}><Txt t="rowTitle" center color="#15181A">{action}</Txt></Press>
       ) : null}
       {other && onOther ? <MainButton label={other} tone="tile" onPress={onOther} style={styles.other} /> : null}
-    </View>
+    </>
   );
+  // Large words on a small phone went over the buttons and off the screen: then it scrolls between the pill and the buttons
+  if (large) {
+    return (
+      <ScrollView
+        style={[styles.noticeLarge, { top, bottom: Math.min(246 + low, height * 0.4) }]} contentContainerStyle={styles.noticeIn} accessibilityLiveRegion="polite"
+        overScrollMode="never"
+      >
+        {inside}
+      </ScrollView>
+    );
+  }
+  return <View pointerEvents="box-none" style={styles.notice} accessibilityLiveRegion="polite">{inside}</View>;
 }
 
 const styles = StyleSheet.create({
@@ -112,6 +130,8 @@ const styles = StyleSheet.create({
   hint: { minHeight: 18, marginTop: 26, paddingHorizontal: S.side },
   hintText: { textShadowColor: 'rgba(0,0,0,0.6)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6 },
   notice: { position: 'absolute', left: 44, right: 44, top: '34%', alignItems: 'center' },
+  noticeLarge: { position: 'absolute', left: S.side, right: S.side },
+  noticeIn: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
   noticeTitle: { fontFamily: 'RedHatText-SemiBold', fontSize: 24, lineHeight: 30, letterSpacing: -0.4 },
   noticeText: { marginTop: 8 },
   white: { marginTop: 22, minHeight: 54, borderRadius: 27, paddingHorizontal: 22, paddingVertical: 10, justifyContent: 'center', backgroundColor: '#FFFFFF' },

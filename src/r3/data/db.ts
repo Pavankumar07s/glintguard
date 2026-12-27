@@ -11,7 +11,7 @@
 // A place that can't be read is listed with its problem and never written to, so it can't harm itself or the others.
 import type { NewGlint } from './glints';
 import type {
-  Case, CloseWhy, Find, KeepFor, Observation, PauseWhy, Photo, PhotoKind, PictureFrom, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
+  Case, CloseWhy, Find, KeepFor, NewCheck, Observation, OtherCheck, PauseWhy, Photo, PhotoKind, PictureFrom, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
   Scan, SpotKey, SpotVisit, UserVerdict, Zone,
 } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -19,9 +19,9 @@ import { defaultFindName, ROOM_NAMES } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { zoneAt } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan } from './records.ts';
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutVisit } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { afterCloseUp, shownAs } from './verdict.ts';
+import { afterCloseUp, glowed, shownAs } from './verdict.ts';
 
 export interface Storage {
   /** null = no such entry; rejects when it is there but can't be opened */
@@ -664,7 +664,9 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     return patchScan(placeId, scanId, (s) => {
       const old = s.spots.find((v) => v.key === visit.key);
       const v: SpotVisit = {
-        ...visit, startedAt: old?.startedAt ?? visit.startedAt, endedAt: visit.state === 'todo' ? null : (old?.endedAt ?? now()),
+        ...visit, startedAt: old?.startedAt ?? visit.startedAt,
+        // One that was skipped and is stood at after all ended now, not when it was skipped
+        endedAt: visit.state === 'todo' ? null : ((old?.state === 'skipped' && visit.state === 'done' ? null : old?.endedAt) ?? now()),
       };
       return { ...s, spots: old ? s.spots.map((x) => (x.key === visit.key ? v : x)) : [...s.spots, v] };
     });
@@ -676,6 +678,12 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
 
   /** Discard: the scan and what was first found in it, now and for good. */
   const discardScan = (placeId: string, scanId: string) => change(placeId, (rec) => withoutScan(rec, scanId));
+
+  /**
+   * "Leave it as it was", when a spot of an earlier scan was being finished: spots that got done stay, the others are again as
+   * in `was`, and what an unfinished one found in this visit (`findIds`) goes, unless the user decided about it.
+   */
+  const takeBackSpots = (placeId: string, was: Scan, findIds: readonly string[]) => change(placeId, (rec) => withoutVisit(rec, was, findIds));
 
   // ---- pictures ----
 
@@ -840,7 +848,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
 
   function observationOf(findId: string, scanId: string | null, spotKey: SpotKey | null, g: NewGlint, at: number): Observation {
     return {
-      id: newId(), findId, scanId, spotKey, source: spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
+      id: newId(), findId, scanId, spotKey, source: g.glow ? 'dark' : spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
       reasons: g.reasons, features: g.features, windows: g.windows, torchOnPhotoId: null, torchOffPhotoId: null,
       ...(g.cropAt ? { cropAt: g.cropAt } : {}), ...(g.otherShine ? { otherShine: true } : {}),
     };
@@ -883,9 +891,11 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       const find = rec.finds.find((f) => f.id === findId);
       if (!find) return rec;
       roomId = find.roomId;
+      // It gave off light by itself: that a torch finds no shine in it doesn't take that back
+      const keeps = g.verdict === 'fine' && glowed(rec.observations.filter((o) => o.findId === findId));
       return {
         ...rec, observations: [...rec.observations, seen],
-        finds: rec.finds.map((f) => (f.id === findId ? { ...f, verdict: afterCloseUp(f.verdict, g.verdict) } : f)),
+        finds: rec.finds.map((f) => (f.id === findId ? { ...f, verdict: keeps ? f.verdict : afterCloseUp(f.verdict, g.verdict) } : f)),
       };
     });
     if (!ok || !roomId) return null;
@@ -955,6 +965,24 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     return change(placeId, (rec) => ({ ...rec, reports: [...rec.reports, { ...r, id, createdAt: at, zone: zone(at) }] })) ? id : null;
   }
 
+  // ---- what was checked in other ways ----
+
+  /** Null = it could not be stored, or its room is gone. */
+  function addCheck(placeId: string, c: NewCheck): string | null {
+    const at = now();
+    const id = newId();
+    let there = false;
+    const ok = change(placeId, (rec) => {
+      there = c.roomId === null || rec.rooms.some((r) => r.id === c.roomId);
+      return there ? { ...rec, checks: [...(rec.checks ?? []), { ...c, id, at, zone: zone(at) } as OtherCheck] } : rec;
+    });
+    return ok && there ? id : null;
+  }
+
+  /** Taking back a tick. */
+  const removeCheck = (placeId: string, checkId: string) =>
+    change(placeId, (rec) => (rec.checks?.some((c) => c.id === checkId) ? { ...rec, checks: rec.checks.filter((c) => c.id !== checkId) } : rec));
+
   // ---- all of it ----
 
   /** "Keep scans for". Run it after open() and when the setting changes. Returns how many places were removed or changed. */
@@ -976,6 +1004,35 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     return n;
   }
 
+  /** Everything in memory that belongs to what is stored. */
+  function forget() {
+    slots = new Map();
+    for (const m of [trash, touched, unsaved, queued]) m.clear();
+    waiting = [];
+    indexText = null;
+    saveError = null;
+  }
+
+  /**
+   * Runs something that changes the stored entries without this store ("Bring back a backup"), then reads everything again.
+   * Changes made meanwhile are refused. Rejects as `run` does, or with E_STORE_UNSAVED when something still waits to be stored:
+   * reading again would lose it.
+   */
+  async function outside<T>(run: () => Promise<T>): Promise<T> {
+    for (const t of [...trash.values()]) await finishTrash(t); // Undo would come too late afterwards
+    if (state !== 'ready' || wiping || !(await flush())) throw Object.assign(new Error('Not everything is stored'), { code: 'E_STORE_UNSAVED' });
+    wiping = true;
+    try {
+      return await job(run);
+    } finally {
+      forget();
+      state = 'loading';
+      wiping = false;
+      changed();
+      await open();
+    }
+  }
+
   /** "Delete every scan". True only when really nothing is left; otherwise the store shows what still is. */
   async function wipe(): Promise<boolean> {
     wiping = true;
@@ -983,11 +1040,8 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     // Jobs that are waiting find no places and do nothing; the one that is running ends before the wipe.
     slots = new Map();
     const gone = await job(() => storage.wipe()).catch(() => false);
-    for (const m of [trash, touched, unsaved, queued]) m.clear();
-    waiting = [];
+    forget();
     photosLost = 0;
-    indexText = null;
-    saveError = null;
     wiping = false;
     state = gone ? 'ready' : 'loading';
     changed();
@@ -1021,12 +1075,12 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
     },
-    open, load, flush, retry, cleanUp, wipe, getPlaces, getPlace,
+    open, load, flush, retry, cleanUp, wipe, outside, getPlaces, getPlace,
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
     addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
-    startScan, setScanState, startSpot, saveSpot, dropOldLook, discardScan,
+    startScan, setScanState, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
     addFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
-    setStep, setPoliceRef, closeCase, addReport,
+    setStep, setPoliceRef, closeCase, addReport, addCheck, removeCheck,
   };
 }

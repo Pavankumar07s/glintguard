@@ -8,7 +8,7 @@
     "userInterfaceStyle": "dark",
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#08090A",
+        "backgroundColor": "#050807",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,6 +19,7 @@
       "versionCode": 20,
       "permissions": [
         "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
         "android.permission.VIBRATE",
         "android.permission.INTERNET",
         "android.permission.ACCESS_WIFI_STATE",
@@ -32,6 +33,7 @@
     "plugins": [
       "expo-router",
       "./plugins/withGradleProps",
+      "./plugins/withBackEdge",
       [
         "expo-build-properties",
         {
@@ -64,7 +66,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 72,
-          "backgroundColor": "#08090A",
+          "backgroundColor": "#050807",
           "resizeMode": "contain"
         }
       ],
@@ -74,6 +76,6 @@
       ]
     ],
     "scheme": "glintguard",
-    "backgroundColor": "#08090A"
+    "backgroundColor": "#050807"
   }
 }

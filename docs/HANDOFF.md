@@ -104,7 +104,7 @@ python3 -I tools/test_twolight.py  # ALL OK
   the front camera's view.
 - Screen brightness is held at 1.0 and only the pixels switch, because brightness changes take about 1.4 s.
 - Spec and review: `docs/TWO_LIGHT.md`.
-- Kill switch: `TL_ENABLED` in `src/lib/twolight.ts` hides the user-facing entries.
+- Kill switch: Settings → Developer → Two-light test (`twoLight` in `src/lib/settings.ts`, off by default) shows or hides the user-facing entries.
 
 ### Commit history (newest first, before this handoff)
 - `b11bb1a` Docs: status, phone test plan, handoff.
@@ -149,9 +149,9 @@ Full pass criteria: `docs/TEST_PLAN.md` → "Next on the phone (2026-12-19)".
    python3 -I tools/twolight.py --folder data/twolight/<id> --compare twolight_log.txt
    ```
 5. Decide:
-   - **Go:** T2 passes, T0b has no ghosts and T10 has no lens. Keep `TL_ENABLED = true`, tune thresholds if needed,
+   - **Go:** T2 passes, T0b has no ghosts and T10 has no lens. Make `twoLight` default to true, tune thresholds if needed,
      and record the numbers in `docs/RESULTS.md`.
-   - **No-go:** set `TL_ENABLED = false` in `src/lib/twolight.ts`, rebuild, and write down what was measured in
+   - **No-go:** leave the Developer switch off, and write down what was measured in
      `docs/RESULTS.md` (an honest negative result is fine for the pitch). Update the README table row.
 
 ### Step 2: Lights-off test with a TV remote, about 20 minutes

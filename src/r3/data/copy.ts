@@ -3,7 +3,7 @@
 // that had to differ, or that the design did not have, are listed with the reason in REWORDED at the end; a test checks
 // that everything else is in the handoff word for word, and that no banned word or sample name is in here.
 // Pure: no React Native, so Node runs it directly.
-import type { CloseWhy, PhotoKind, PlaceType, RoomKind, SpotKey, UserVerdict, Verdict } from './types';
+import type { CloseWhy, HandThing, PhotoKind, PlaceType, RoomKind, SpotKey, UserVerdict, Verdict } from './types';
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -287,6 +287,172 @@ export const CLOSE_UP = {
   failed: 'That check didn’t work. Try it again',
   torchWeak: 'The torch barely shows. Move a little closer',
   photo: 'What the camera saw',
+  /** a find that glowed in the dark, and has no shine */
+  glowStays: 'Nothing shone back from close up, but it did glow in the dark. A remote, a charger or a motion sensor does that too.',
+};
+
+/** 78 to 80, and the check with a remote, which the design has no screen for. */
+export const DARK = {
+  ready: 'Lights off, then press',
+  turn: { title: 'Turn the phone round', text: 'On many phones, the front camera can see infrared. Lights off, screen facing the room.' },
+  /** the front camera didn't see the remote, the back one did */
+  hold: { title: 'Point it at the room', text: 'The front camera didn’t see the remote, the back one did. Lights off, camera facing the room.' },
+  noTouch: 'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.',
+  sweeping: { title: 'Sweep slowly', text: 'It buzzes if something glows. Keep the camera uncovered. You don’t need to see the screen.' },
+  lightsOff: 'Too bright. Turn the lights off',
+  tapStop: 'Tap anywhere to stop',
+  saving: 'One moment',
+  nothing: {
+    title: 'Nothing glowed', sub: 'No glow in what the camera saw.',
+    text: 'I can’t tell a covered camera from a dark room. Some night cameras use a light no phone can see, and many don’t use one at all. The torch scan looks for those.',
+  },
+  glowed: {
+    title: 'Something glowed', sub: 'Not sure',
+    text: 'A remote, a charger or a motion sensor glows too. Put the lights on and look at what it is.',
+  },
+  tooBright: { title: 'Too bright to tell', sub: 'Nothing was checked', text: 'A glow drowns in other light. Turn every light off, then sweep again.' },
+  tooShort: { title: 'That was too short', sub: 'Nothing was checked', text: 'Sweep slowly for a few seconds, then stop.' },
+  still: { title: 'Too little of the room', sub: 'Nothing was checked', text: 'Hold the phone upright and turn slowly from one side of the room to the other. Keep the camera uncovered.' },
+  stopped: { title: 'Stopped before the end', sub: 'Nothing was checked', text: 'The camera has to stay on for this.' },
+  scan: 'Scan the room',
+  again: 'Sweep again',
+  /** the remote check */
+  tryPill: 'One quick test first',
+  tryFront: { title: 'Point a remote at it', text: 'Some cameras can’t see infrared. Hold a TV remote in front of the screen, near the top, then press.' },
+  tryBack: { title: 'Now try the back camera', text: 'Hold the TV remote in front of the camera on the back, then press.' },
+  wait: 'Don’t press the remote yet',
+  press: 'Now hold any button on the remote',
+  ask: { title: 'Is that the remote?', sub: 'The ring is round what lit up', yes: 'Yes', no: 'No, something else' },
+  unseen: { title: 'I didn’t see it light up', text: 'Some remotes don’t use infrared, or need a new battery. Try another one, or the other camera.' },
+  useBack: 'Try the back camera',
+  works: 'It works. This camera sees infrared',
+  none: { title: 'It may not work here', text: 'Neither camera of this phone saw the remote. Scan the room with the torch instead, or try another remote.' },
+  /** the tests that were never tried on a real camera */
+  more: 'More tests in the dark',
+  moreSub: 'Not tried on a real camera yet',
+  retest: 'Try the remote again',
+};
+export const defaultGlowName = (n: number) => (n === 1 ? 'Glow' : `Glow ${n}`);
+
+/** 81 to 83. A name is a hint, never a find. */
+export const WIFI = {
+  ready: 'Press to check the Wi-Fi',
+  asking: 'Asking devices to answer',
+  sweeping: 'Trying every address here',
+  reading: 'Reading what they say',
+  answered: (n: number) => (n === 0 ? 'No device answered' : count(n, 'device answered', 'devices answered')),
+  named: 'Named like a camera',
+  /** it answered as cameras do, whatever it is called */
+  acts: 'Answers like a camera',
+  look: 'Look for it',
+  spoken: (name: string, why: string) => `${name}. ${why}. A hint, not a find.`,
+  many: 'Many cameras never show up here, so scan the room too.',
+  hidden: 'Guest Wi-Fi often hides devices from each other, so this list says little.',
+  off: 'Wi-Fi check is off',
+  offText: 'Android hasn’t allowed it',
+  turnOn: 'Turn on',
+  without: 'You can still scan the room without it.',
+  noNetwork: 'You’re not on Wi-Fi',
+  noNetworkText: 'Join the Wi-Fi of the place first',
+  openWifi: 'Open Wi-Fi',
+  failed: 'That check didn’t work. Try it again',
+  stop: 'Stop',
+};
+
+/** 76 and 77. */
+export const HAND = {
+  title: 'Check by hand',
+  done: (n: number) => `${n} of 6 done`,
+  noGyro: 'No 3D scan on this phone, so one by one.',
+  text: 'Tap one, point the phone at it, and I’ll check it for glass.',
+  /** the camera is refused: look yourself */
+  eyeSub: 'The camera is off, so use your eyes',
+  eyeText: 'Tap one when you’ve looked at it. Don’t open or unplug anything.',
+  tickDone: 'done',
+  tickEye: 'looked at',
+  useCamera: 'Turn the camera on',
+  frame: (thing: string) => `${thing}. Fill the frame`,
+  /** what is worth a second look. Not where to hide one: the look of a lens, and nothing more */
+  things: {
+    alarm: { name: 'Smoke alarm', look: 'A small dark dot that looks like glass.' },
+    clock: { name: 'Clock', look: 'A round dot in the face that isn’t part of the time.' },
+    plug: { name: 'Chargers', look: 'A dark dot on the front that isn’t a light.' },
+    vent: { name: 'Air vent', look: 'Something between the slats that shines.' },
+    picture: { name: 'Pictures', look: 'A dot in the frame or the picture that shines.' },
+    shelf: { name: 'Shelf items', look: 'A thing that faces the bed for no reason.' },
+  } satisfies Record<HandThing, { name: string; look: string }>,
+};
+
+/** The two tests that were never tried on a real camera. Their logic and results are those of lib/darkTrigger and lib/twolight. */
+export const TESTS = {
+  experimental: 'Experimental',
+  warning: 'This test has never been tried on a real camera. Whatever it says, it can’t tell you that there is one, or that there is none.',
+  start: 'Start',
+  again: 'Run it again',
+  notKept: 'No answer, so nothing was kept',
+  /** said when it stays quiet about what came out */
+  doneQuiet: 'Done. The result is on the screen.',
+  lightsBack: 'You can turn the lights on.',
+  lights: {
+    title: 'Lights-off test',
+    text: 'Many night cameras switch infrared on when a room goes dark, and off when light hits them. The phone puts its own light on and off, and watches for that.',
+    steps: ['Lean the phone on something, pointing at the spot. Leave the room lights on.', 'Press Start, then turn the room lights off and stay clear of the phone.', 'Wait about a minute.'],
+    aim: 'Point it at the spot',
+    light: 'Its own light',
+    torch: 'Torch, back camera',
+    screen: 'White screen, front camera',
+    torchHow: 'Put the phone about a metre from the spot.',
+    screenHow: 'Put the screen 30 to 50 cm from the spot, facing it.',
+    arming: 'Getting ready. Hold still',
+    waitDark: 'Turn the room lights off now',
+    darkNow: 'It’s dark. Stay clear of the phone',
+    lit: 'The phone’s light is on',
+    unlit: 'The phone’s light is off',
+    already: 'The room is already dark. For the whole test, start with the lights on.',
+    stopped: 'The test was stopped',
+    ring: 'Where it glowed',
+  },
+  two: {
+    title: 'Two-light test',
+    text: 'The screen lights the thing twice, from the top and from the bottom. A lens shines back only to the light beside the camera. Glass and metal shine in both.',
+    steps: ['Turn the room lights off. The screen is a weak light.', 'Hold the screen about 30 cm from the thing, facing it.', 'Hold still for about ten seconds, with your fingers off the screen.'],
+    aim: 'Press Start, then turn the screen to it',
+    working: 'Comparing the two lights',
+    /** opened from a find: that was the other camera */
+    otherCamera: 'This uses the front camera, so it can’t tell which shine was the one you marked.',
+    top: 'Lit from the top',
+    bottom: 'Lit from the bottom',
+    dark: 'Screen dark',
+    picture: 'What the front camera saw',
+    glows: 'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The Dark check can look at it.',
+    glowsLabel: 'Glows on its own',
+    notReady: 'The camera is still starting. Try again',
+    notStarted: 'The test couldn’t start. Try again',
+  },
+};
+
+/** In "What was checked": the other checks, each with what it can't say. */
+export const CHECKED = {
+  names: { dark: 'In the dark', wifi: 'Wi-Fi', lightsOff: 'Lights-off test, experimental', twoLight: 'Two-light test, experimental' },
+  noGlow: 'Nothing glowed. Many cameras have no light that a phone can see.',
+  glowed: 'Something glowed. It isn’t known what.',
+  wifi: (answered: number, hints: number) =>
+    `${answered === 0 ? 'No device answered' : count(answered, 'device answered', 'devices answered')}${hints > 0 ? `, ${hints} named or answering like a camera` : ''}. Many cameras never show up there.`,
+  closeUp: (things: string) => `Close up: ${things}.`,
+  byEye: (things: string) => `Looked at by eye: ${things}.`,
+  lightsOff: {
+    reacted: 'Something seemed to react to the phone’s light. Never tried on a real camera.',
+    possible: 'Something may have reacted to the phone’s light. Never tried on a real camera.',
+    steady: 'Something kept glowing, whatever the light did.',
+    none: 'No glow was seen. Many cameras have none.',
+  },
+  twoLight: {
+    lens: 'Something shone like glass that faces the camera. Never tried on a real camera.',
+    unclear: 'Something shone, but not clearly one way or the other.',
+    shiny: 'Only shiny surfaces.',
+    glows: 'Something glows on its own.',
+    not_seen: 'Nothing shone back. A lens that faces away can be missed.',
+  },
 };
 
 /** "Take me there" (61 to 63). There is no distance: we can't measure one. */
@@ -327,13 +493,14 @@ export const SCAN = {
   there: 'I’m there',
   stop: 'Stop',
   turn: TURN,
-  nearly: 'Nearly there. Keep turning.',
+  nearly: 'Nearly there. Follow the green arrow.',
   spotDone: 'That’s every spot. Well done.',
   hold: 'Hold still',
   /** shown when it stays quiet about a find */
   foundQuiet: 'Something shines back. I’m staying quiet, in case it can hear.',
   /** said when finds may be heard */
   foundAloud: 'Something shines back.',
+  wayBack: 'The orange arrow points back to what shone',
   slow: 'Slow down a little',
   lost: 'Lost my place. Point back at where you started',
   foundAgain: 'Got it. Carry on from there.',
@@ -360,6 +527,8 @@ export const LEAVE = {
   keep: 'Keep going',
   later: 'Save for later',
   discard: 'Discard',
+  /** instead of Discard, when one spot of an earlier scan is being finished */
+  asBefore: 'Leave it as it was',
 };
 
 export const BUILDING = {
@@ -401,6 +570,46 @@ export const ROOM = {
   earlier: 'Earlier scans',
   overTime: (name: string) => `${name} over time`,
   scanAgain: 'Scan again',
+  faint: (n: number) => count(n, 'fainter glint', 'fainter glints'),
+  faintWhy: 'Shone back less, or not every time',
+  faintLess: 'Show fewer',
+};
+
+/** 023. Two scans can hardly ever be matched, and a glint marked once may have been there before: never "new". */
+export const HISTORY = {
+  /** the row: "One more, yesterday" */
+  more: (n: number, when: string) => (n === 1 ? `One more, ${when}` : `${n} more, the last ${when}`),
+  noMatch: 'I couldn’t match these two scans',
+  noMatchText: 'I lost my sense of direction in between, so I can’t say what has changed.',
+  onlyNow: 'Only marked this time',
+  onlyNowOne: (label: string) => `${label} wasn’t marked in the scan before. It may have been there all the same.`,
+  onlyNowMany: (n: number) => `${n} things weren’t marked in the scan before. They may have been there all the same.`,
+  onlyBefore: 'Not marked this time',
+  onlyBeforeOne: (label: string) => `${label} was marked in the scan before. That doesn’t mean it’s gone.`,
+  onlyBeforeMany: (n: number) => `${n} things were marked in the scan before. That doesn’t mean they’re gone.`,
+  both: (n: number) => `${count(n, 'thing', 'things')} marked both times`,
+  bothText: 'In the same direction, from the same spot.',
+  unclear: (n: number) => `${count(n, 'thing', 'things')} I can’t compare.`,
+};
+
+/** The wave bar of 052. */
+export const REPLAY = {
+  title: 'Replay the scan',
+  pause: 'Pause',
+  /** what the slider says: "Beside the bed, 0:12" */
+  at: (spot: string, time: string) => `${spot}, ${time}`,
+};
+
+/** 060. Directions that nobody turned past; what is behind something we can't know. */
+export const GAP = {
+  notSeen: 'Not seen yet',
+  skipped: 'You skipped this spot. It’s worth a look.',
+  part: (degrees: number) => `You left before it was all round. ${degrees}° is still open.`,
+  /** the open part alone can't be scanned: another place to stand, or the phone lost which way it started */
+  over: 'This spot starts over.',
+  old: 'That scan is over a day old, so this starts a new one.',
+  now: 'Scan it now',
+  leave: 'Leave it',
 };
 
 export const FIND = {
@@ -410,7 +619,10 @@ export const FIND = {
   itsFine: 'It’s fine',
   notACamera: 'Not a camera',
   lookCloser: 'Look closer',
-  side: 'Look from the side',
+  side: 'Look closer',
+  sideHow: 'Close-up scan',
+  /** found in a close-up only: there never was a direction */
+  neverHad: 'I can lead you only to things from a room scan.',
   again: 'Check again',
   share: 'Share',
   wrong: 'Looks wrong',
@@ -422,8 +634,8 @@ export const FIND = {
   no: 'No',
   seenFrom: 'Seen from',
   sides: (n: number) => count(n, 'side', 'sides'),
-  because: 'Marked because a point this small and bright, seen only with the torch, is usually a lens. Glass can do it too.',
-  unsureText: 'It could be a screw or a bit of glass. A second look from the side usually settles it.',
+  because: 'Marked because a point this small and bright, seen only with the torch, can be a lens. Glass and metal can do it too.',
+  unsureText: 'It could be a screw or a bit of glass. A closer look usually settles it.',
   fineText: 'Nothing in it caught the light. Covering it is still fine if it bothers you.',
   /** something did shine back */
   otherShine: 'What shone back didn’t look like a lens. Covering it is still fine if it bothers you.',
@@ -439,6 +651,9 @@ export const FIND = {
   gone: 'This one isn’t here any more.',
   /** a close-up that could not be judged (too few views) */
   couldNotTell: 'I couldn’t check that properly. Try again, a little closer.',
+  /** in the dark sweep; nothing to do with the torch */
+  glowed: 'Glowed in the dark',
+  glowText: 'It gave off light in the dark. A remote, a charger or a motion sensor does that too. Put the lights on and look at what it is.',
   /** it shone back in one look and not in another */
   sometimes: 'Sometimes',
   looked: 'Looked at',
@@ -588,6 +803,9 @@ export const REPORT = {
   whyLikely: 'One small, bright point, only with the torch on',
   whyUnsure: 'It shone back in the torch light. That can also be glass or a screw.',
   whyFine: 'The guest marked it.',
+  glowed: 'Something that glowed in the dark',
+  whyGlowed: 'It gave off light in the dark. A remote, a charger or a sensor can do that too.',
+  darkOnly: 'A sweep in the dark',
   checkedFrom: 'Checked from',
   closeUpOnly: 'Close up only',
   sinceThen: 'Since then',
@@ -611,7 +829,7 @@ export const REPORT = {
   from: (words: string, spots: number) => `${words}, from ${count(spots, 'spot', 'spots')}`,
   notScanned: 'Not scanned',
   timeZone: 'Time zone',
-  photoKinds: { torchOn: 'Torch on', torchOff: 'Torch off', closeUp: 'Close up', wide: 'From further back' } satisfies Record<PhotoKind, string>,
+  photoKinds: { torchOn: 'Torch on', torchOff: 'Torch off', closeUp: 'Close up', wide: 'From further back', dark: 'In the dark' } satisfies Record<PhotoKind, string>,
   photosNote: 'The fingerprints are of the photos as the app saved them.',
   notProof: 'A mark is a reason to look, not proof.',
   notAPromise: 'Nothing found is a good sign, not a promise.',
@@ -639,6 +857,14 @@ export const REWORDED: Record<string, string> = {
   'Something shines back. I’m staying quiet, in case it can hear.': 'objects are not recognised',
   'Something shines back.': 'objects are not recognised',
   'Lost my place. Point back at where you started': 'the general form given in docs/03-screens.md, 39',
+  'Shone back less, or not every time': 'new: a real room gives more glints than anyone can look at',
+  'Show fewer': 'new: folds them again',
+  'I can lead you only to things from a room scan.': 'new: why "Take me there" is greyed out',
+  'Close-up scan': 'new: says what "Look closer" does',
+  'The orange arrow points back to what shone': 'new: nothing explained the arrow (asked on the first test, 2026-12-27)',
+  'Marked because a point this small and bright, seen only with the torch, can be a lens. Glass and metal can do it too.': 'was "is usually a lens": our own scans do not show that',
+  'It could be a screw or a bit of glass. A closer look usually settles it.': 'was "A second look from the side": the button is called Look closer now',
+  'Nearly there. Follow the green arrow.': 'was "Keep turning": after a full circle that does not say where to',
   'Phone is warm': 'was "so I’ve slowed down", which the scan does not do',
   'Your photos may not be saved.': 'was "Enough for this room, not for the next", which can’t be known',
   'Most mobile phones connect this number to local emergency services': 'new: a country that is not in the list',
@@ -742,4 +968,131 @@ export const REWORDED: Record<string, string> = {
   'Where people sit or stand most': 'docs/08-behaviour.md, suggested spot',
   'A camera would be pointed here': 'new: the reason for that spot',
   'Last one. Stand where people sit or stand most.': 'new: the same',
+  'Point it at the room': 'new: Dark, and its check with a remote (docs/11-detection.md asks for that; it has no screen)',
+  'The front camera didn’t see the remote, the back one did. Lights off, camera facing the room.': 'new: the same',
+  'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.': 'new: the same',
+  'Too bright. Turn the lights off': 'new: the same',
+  'Tap anywhere to stop': 'new: the same',
+  'It buzzes if something glows. Keep the camera uncovered. You don’t need to see the screen.': 'the middle sentence is new: a covered camera looks like a dark room',
+  'No glow in what the camera saw.': 'was "No infrared from this side of the room.": that is more than was measured',
+  'I can’t tell a covered camera from a dark room. Some night cameras use a light no phone can see, and many don’t use one at all. The torch scan looks for those.': 'the first sentence is new; was "catches those", which nobody can promise',
+  'Too little of the room': 'new: Dark, the phone was hardly turned, or was lying down',
+  'Hold the phone upright and turn slowly from one side of the room to the other. Keep the camera uncovered.': 'new: the same',
+  'Something glowed': 'new: the same',
+  'A remote, a charger or a motion sensor glows too. Put the lights on and look at what it is.': 'new: the same',
+  'Too bright to tell': 'new: the same',
+  'Nothing was checked': 'new: the same',
+  'A glow drowns in other light. Turn every light off, then sweep again.': 'new: the same',
+  'That was too short': 'new: the same',
+  'Sweep slowly for a few seconds, then stop.': 'new: the same',
+  'Stopped before the end': 'new: the same',
+  'The camera has to stay on for this.': 'new: the same',
+  'One quick test first': 'new: the same',
+  'Point a remote at it': 'new: the same',
+  'Some cameras can’t see infrared. Hold a TV remote in front of the screen, near the top, then press.': 'new: the same',
+  'Now try the back camera': 'new: the same',
+  'Hold the TV remote in front of the camera on the back, then press.': 'new: the same',
+  'Don’t press the remote yet': 'new: the same',
+  'Now hold any button on the remote': 'new: the same',
+  'Is that the remote?': 'new: the same',
+  'The ring is round what lit up': 'new: the same',
+  'No, something else': 'new: the same',
+  'I didn’t see it light up': 'new: the same',
+  'Some remotes don’t use infrared, or need a new battery. Try another one, or the other camera.': 'new: the same',
+  'Try the back camera': 'new: the same',
+  'It works. This camera sees infrared': 'new: the same',
+  'It may not work here': 'new: the same',
+  'Neither camera of this phone saw the remote. Scan the room with the torch instead, or try another remote.': 'new: the same',
+  'More tests in the dark': 'new: the same',
+  'Not tried on a real camera yet': 'new: the same',
+  'Try the remote again': 'new: the same',
+  'Press to check the Wi-Fi': 'new: Wi-Fi',
+  'Asking devices to answer': 'new: the same',
+  'Trying every address here': 'new: the same',
+  'Reading what they say': 'new: the same',
+  'Answers like a camera': 'new: the same',
+  'Guest Wi-Fi often hides devices from each other, so this list says little.': 'new: the same',
+  'You’re not on Wi-Fi': 'new: the same',
+  'Join the Wi-Fi of the place first': 'new: the same',
+  'Open Wi-Fi': 'new: the same',
+  'The camera is off, so use your eyes': 'new: Check by hand without the camera (docs/15-open-decisions.md)',
+  'Tap one when you’ve looked at it. Don’t open or unplug anything.': 'new: the same',
+  'looked at': 'new: the same',
+  'Turn the camera on': 'new: the same',
+  'A small dark dot that looks like glass.': 'new: the same',
+  'A round dot in the face that isn’t part of the time.': 'new: the same',
+  'A dark dot on the front that isn’t a light.': 'new: the same',
+  'Something between the slats that shines.': 'new: the same',
+  'A dot in the frame or the picture that shines.': 'new: the same',
+  'A thing that faces the bed for no reason.': 'new: the same',
+  'Experimental': 'new: the experimental tests',
+  'This test has never been tried on a real camera. Whatever it says, it can’t tell you that there is one, or that there is none.': 'new: the same',
+  'Run it again': 'new: the same',
+  'No answer, so nothing was kept': 'new: the same',
+  'Done. The result is on the screen.': 'new: the same',
+  'You can turn the lights on.': 'new: the same',
+  'Lights-off test': 'new: the same',
+  'Many night cameras switch infrared on when a room goes dark, and off when light hits them. The phone puts its own light on and off, and watches for that.': 'new: the same',
+  'Lean the phone on something, pointing at the spot. Leave the room lights on.': 'new: the same',
+  'Press Start, then turn the room lights off and stay clear of the phone.': 'new: the same',
+  'Wait about a minute.': 'new: the same',
+  'Point it at the spot': 'new: the same',
+  'Its own light': 'new: the same',
+  'Torch, back camera': 'new: the same',
+  'White screen, front camera': 'new: the same',
+  'Put the phone about a metre from the spot.': 'new: the same',
+  'Put the screen 30 to 50 cm from the spot, facing it.': 'new: the same',
+  'Getting ready. Hold still': 'new: the same',
+  'Turn the room lights off now': 'new: the same',
+  'It’s dark. Stay clear of the phone': 'new: the same',
+  'The phone’s light is on': 'new: the same',
+  'The phone’s light is off': 'new: the same',
+  'The room is already dark. For the whole test, start with the lights on.': 'new: the same',
+  'The test was stopped': 'new: the same',
+  'Where it glowed': 'new: the same',
+  'Two-light test': 'new: the same',
+  'The screen lights the thing twice, from the top and from the bottom. A lens shines back only to the light beside the camera. Glass and metal shine in both.': 'new: the same',
+  'Turn the room lights off. The screen is a weak light.': 'new: the same',
+  'Hold the screen about 30 cm from the thing, facing it.': 'new: the same',
+  'Hold still for about ten seconds, with your fingers off the screen.': 'new: the same',
+  'Press Start, then turn the screen to it': 'new: the same',
+  'Comparing the two lights': 'new: the same',
+  'This uses the front camera, so it can’t tell which shine was the one you marked.': 'new: the same',
+  'Lit from the top': 'new: the same',
+  'Lit from the bottom': 'new: the same',
+  'Screen dark': 'new: the same',
+  'What the front camera saw': 'new: the same',
+  'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The Dark check can look at it.': 'new: the same',
+  'Glows on its own': 'new: the same',
+  'The camera is still starting. Try again': 'new: the same',
+  'The test couldn’t start. Try again': 'new: the same',
+  'In the dark': 'new: the other checks in "What was checked"',
+  'Lights-off test, experimental': 'new: the same',
+  'Two-light test, experimental': 'new: the same',
+  'Nothing glowed. Many cameras have no light that a phone can see.': 'new: the same',
+  'Something glowed. It isn’t known what.': 'new: the same',
+  'Something seemed to react to the phone’s light. Never tried on a real camera.': 'new: the same',
+  'Something may have reacted to the phone’s light. Never tried on a real camera.': 'new: the same',
+  'Something kept glowing, whatever the light did.': 'new: the same',
+  'No glow was seen. Many cameras have none.': 'new: the same',
+  'Something shone like glass that faces the camera. Never tried on a real camera.': 'new: the same',
+  'Something shone, but not clearly one way or the other.': 'new: the same',
+  'Only shiny surfaces.': 'new: the same',
+  'Something glows on its own.': 'new: the same',
+  'Nothing shone back. A lens that faces away can be missed.': 'new: the same',
+  'Leave it as it was': 'new: finishing one spot of an earlier scan must not offer to discard that scan',
+  'I couldn’t match these two scans': 'docs/09-data.md, suggested there',
+  'I lost my sense of direction in between, so I can’t say what has changed.': 'new: the same',
+  'Only marked this time': 'was "New since yesterday", which nobody can know',
+  'Not marked this time': 'new: the same',
+  'In the same direction, from the same spot.': 'new: the same',
+  'You skipped this spot. It’s worth a look.': 'was "I couldn’t see past it": we know directions, not what is behind something',
+  'This spot starts over.': 'new: the same',
+  'That scan is over a day old, so this starts a new one.': 'new: the same',
+  'Glowed in the dark': 'new: a find of the dark sweep',
+  'It gave off light in the dark. A remote, a charger or a motion sensor does that too. Put the lights on and look at what it is.': 'new: the same',
+  'Something that glowed in the dark': 'new: a find of the dark sweep',
+  'It gave off light in the dark. A remote, a charger or a sensor can do that too.': 'new: the same',
+  'A sweep in the dark': 'new: the same',
+  'Nothing shone back from close up, but it did glow in the dark. A remote, a charger or a motion sensor does that too.': 'new: a find of the dark sweep',
 };

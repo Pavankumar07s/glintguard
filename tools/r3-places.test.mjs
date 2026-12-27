@@ -107,6 +107,7 @@ test('room pictures fit the free space, at most three in a row, and never get ti
   const space = { width: 393, height: 440 };
   assert.deepEqual([1, 2, 3, 4, 5, 7].map((n) => shape(L.tileRows([{ label: '', rooms: new Array(n).fill(0) }], space))), [[1], [2], [2, 1], [2, 2], [3, 2], [3, 3, 1]]);
   assert.deepEqual(shape(L.tileRows(groups(2, 3, 4), space)), [2, 3, 3, 1]);
+  assert.deepEqual(shape(L.tileRows(groups(2, 3, 4), space, 2)), [2, 2, 1, 2, 2], 'large text: two');
   assert.deepEqual(L.tileRows(groups(2, 4), space).map((r) => r.label), ['g0', 'g1', ''], 'the label is there once');
   for (const height of [0, 120, 440, 900]) {
     for (const scale of [1, 2]) {

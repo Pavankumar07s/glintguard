@@ -10,9 +10,9 @@ export type PanelStack = { base: string | null; over: readonly Entry[] };
  * goes back to where it was opened from. A panel and its parent take the same params.
  */
 export const PANEL_PARENTS: Readonly<Record<string, string>> = {
-  permissions: 'settings', data: 'settings', help: 'settings', plus: 'settings',
-  privacy: 'data', deleteAll: 'data',
-  cantFind: 'help', falseAlarms: 'help', howWell: 'help',
+  permissions: 'settings', data: 'settings', help: 'settings', plus: 'settings', ai: 'settings',
+  privacy: 'data', deleteAll: 'data', backup: 'data', restore: 'data', exportAll: 'data',
+  cantFind: 'help', falseAlarms: 'help', howWell: 'help', foundCamera: 'help',
   leaveFirst: 'safe',
   steps: 'find', // also when it came after "Are you safe right now?", which is answered then
   tell: 'steps',

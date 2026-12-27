@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import type { PlaceType, RoomKind } from '../data/types';
+import type { HandThing, PlaceType, RoomKind, SpotKey } from '../data/types';
 
 // Every way from one Round 3 page to another. `from` = the stay this one was opened from ("Earlier stay"): the page is then
 // read only, and back leads there.
@@ -12,10 +12,14 @@ export type CameraParams = {
   roomId?: string;
   /** '1' = carry on roomView(...).openScan: newScan(room.kind, openScan.spots) */
   resume?: '1';
-  /** 'object': one thing from close up. Left out: the room */
-  mode?: 'room' | 'object';
+  /** "Scan it now": finish this spot of the newest scan of the room (data/gaps.ts). Needs placeId and roomId */
+  spot?: SpotKey;
+  /** 'object': one thing from close up. 'dark', 'wifi': the other ways to look. Left out: the room */
+  mode?: 'room' | 'object' | 'dark' | 'wifi';
   /** the close-up is of this find, and is added to it. Needs placeId and roomId */
   findId?: string;
+  /** the close-up is of this thing of "Check by hand": it gets its name, and its tick */
+  hand?: HandThing;
   /** which spots, when the room doesn't exist yet. Left out: a bedroom */
   kind?: RoomKind;
   /** what sort of place, when it doesn't exist yet and the user has said it. Left out: "Other" */
@@ -40,9 +44,18 @@ export const links = {
   guide: (placeId: string, findId: string) => ({ pathname: '/r3/guide' as const, params: { placeId, findId } }),
   /** 'find': the first report of a find, or the corrected one once its case is closed. 'checked': every room of a place. */
   report: (p: ReportParams) => ({ pathname: '/r3/report' as const, params: { ...p } }),
+  /** "Check by hand". Without a room: its own page, and a new place once something is checked. */
+  hand: (o: { placeId?: string; roomId?: string } = {}) => ({ pathname: '/r3/hand' as const, params: clean(o) }),
+  /** The experimental tests. Without a place they make one, once there is a result. `findId`: opened from this find. */
+  lightsOff: (o: TestParams = {}) => ({ pathname: '/r3/lights-off' as const, params: clean(o) }),
+  twoLight: (o: TestParams = {}) => ({ pathname: '/r3/two-light' as const, params: clean(o) }),
+  /** The photos of one place, with a filter. Back goes to where it was opened. */
+  photos: (placeId: string) => ({ pathname: '/r3/photos/[placeId]' as const, params: { placeId } }),
   /** The bright page to hold up to someone. */
   message: '/r3/message',
 };
+
+export type TestParams = { placeId?: string; roomId?: string; findId?: string };
 
 export const openCamera = (p?: CameraParams) => router.navigate(links.camera(p));
 

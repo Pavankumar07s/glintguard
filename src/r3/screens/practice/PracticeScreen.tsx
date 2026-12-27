@@ -1,4 +1,4 @@
-import { router, useIsFocused } from 'expo-router';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type GestureResponderEvent, StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -7,7 +7,7 @@ import { fx } from '../../fx';
 import { ActionTiles, CameraPill, EdgeArrow, message, Panel, PanelHeader, Press, Shutter, Txt } from '../../parts';
 import { type FacingNow, useDirection } from '../../scan/direction';
 import { useAwake } from '../../scan/useCamera';
-import { Caption, useBack, useCaptions } from '../../shell';
+import { Caption, useBack, useCaptions, useInFront } from '../../shell';
 import { turnTo } from '../../springMath';
 import { useReducedMotion, useSpring } from '../../springs';
 import { K, S } from '../../tokens';
@@ -38,7 +38,7 @@ function leave(finished: boolean) {
  * must not import the store.
  */
 export function PracticeScreen() {
-  const inFront = useIsFocused();
+  const inFront = useInFront();
   const still = useReducedMotion();
   const win = useWindowDimensions();
   const [size, setSize] = useState({ w: win.width, h: win.height });

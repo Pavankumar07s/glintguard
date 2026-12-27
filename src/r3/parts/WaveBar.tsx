@@ -20,15 +20,19 @@ const PLAIN = Array.from({ length: N }, (_, i) => 0.5 + 0.12 * Math.sin(i * 1.9)
  * The replay strip: play button, bars, a white line at `position` (0..1), orange dots at finds. Drag to move through the
  * scan.
  */
-export function WaveBar({ position, playing, onPlay, onSeek, time, finds = [], levels, title = 'Replay the scan' }: {
+export function WaveBar({ position, playing, onPlay, onSeek, time, finds = [], levels, title = 'Replay the scan', now, value }: {
   position: Live<number>; playing: boolean; onPlay: () => void; onSeek: (position: number) => void;
   /** Length of the scan, "0:42". */
   time?: string;
-  /** When finds were seen, 0..1 of the scan. */
-  finds?: number[];
+  /** When finds were seen, 0..1 of the scan; orange, or in the colour of the find. */
+  finds?: readonly (number | { at: number; color: string })[];
   /** Something measured over the scan, 0..1 (for example turning speed), any length. */
   levels?: ArrayLike<number>;
   title?: string;
+  /** Instead of the title while something else than the whole scan is shown: "Beside the bed". */
+  now?: string;
+  /** What TalkBack says for the place in the scan. Left out: percent. */
+  value?: string;
 }) {
   const [width, setWidth] = useState(0);
   const live = useRef({ width: 0, from: 0, step: -1, onSeek });
@@ -59,11 +63,11 @@ export function WaveBar({ position, playing, onPlay, onSeek, time, finds = [], l
       onPanResponderTerminationRequest: (_, g) => Math.abs(g.dx) < 8, // let the panel take an upward drag
     });
   });
-  const now = Math.round(clamp(read(position)) * 100);
+  const percent = Math.round(clamp(read(position)) * 100);
   return (
     <View>
       <View style={styles.top}>
-        <Txt t="hint" color={K.text2}>{title}</Txt>
+        <Txt t="hint" color={K.text2} style={styles.title}>{now ?? title}</Txt>
         {time ? <Txt t="hint" color={K.text2}>{time}</Txt> : null}
       </View>
       <View style={styles.bar}>
@@ -77,7 +81,7 @@ export function WaveBar({ position, playing, onPlay, onSeek, time, finds = [], l
           accessible
           accessibilityRole="adjustable"
           accessibilityLabel={title}
-          accessibilityValue={{ min: 0, max: 100, now, text: `${now}%` }}
+          accessibilityValue={{ min: 0, max: 100, now: percent, text: value ?? `${percent}%` }}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={(e) => onSeek(clamp(read(position) + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1)))}
         >
@@ -89,7 +93,7 @@ export function WaveBar({ position, playing, onPlay, onSeek, time, finds = [], l
 }
 
 function Bars({ width, position, playing, finds, levels }: {
-  width: number; position: Live<number>; playing: boolean; finds: number[]; levels?: ArrayLike<number>;
+  width: number; position: Live<number>; playing: boolean; finds: readonly (number | { at: number; color: string })[]; levels?: ArrayLike<number>;
 }) {
   useFrames(playing && typeof position === 'function', 30);
   const at = clamp(read(position));
@@ -104,13 +108,14 @@ function Bars({ width, position, playing, finds, levels }: {
     <Svg width={width} height={42} fill="none" strokeWidth={2.2} strokeLinecap="round" pointerEvents="none">
       {cut < N ? <Path d={bars.slice(cut).join('')} stroke="rgba(255,255,255,0.24)" /> : null}
       {cut > 0 ? <Path d={bars.slice(0, cut).join('')} stroke={K.green} /> : null}
-      {finds.map((f, i) => <Circle key={i} cx={PAD + clamp(f) * span} cy={4} r={3} fill={K.orange} />)}
+      {finds.map((f, i) => <Circle key={i} cx={PAD + clamp(typeof f === 'number' ? f : f.at) * span} cy={4} r={3} fill={typeof f === 'number' ? K.orange : f.color} />)}
       <Path d={`M${PAD + at * span} 7v28`} stroke="#FFFFFF" strokeWidth={3} />
     </Svg>
   );
 }
 
 const styles = StyleSheet.create({
+  title: { flexShrink: 1 },
   top: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingHorizontal: 20 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 10, paddingRight: 20 },
   play: { width: Z.minTouch, height: Z.minTouch, alignItems: 'center', justifyContent: 'center' },

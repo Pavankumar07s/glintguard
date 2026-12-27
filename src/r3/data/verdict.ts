@@ -52,6 +52,9 @@ export function afterCloseUp(before: Verdict, now: Verdict | null): Verdict {
   return now;
 }
 
+/** Did it give off light in the dark sweep? A close-up without a shine says nothing about that. */
+export const glowed = (observations: readonly Pick<PlaceRecord['observations'][number], 'source'>[]) => observations.some((o) => o.source === 'dark');
+
 // ---- one find ----
 
 /** Names of the marker states (parts/Marker.tsx STATES). */
@@ -111,13 +114,26 @@ export const scansOf = (rec: PlaceRecord, roomId: string): Scan[] => rec.scans.f
  * older ones that are confirmed or likely. A new scan that simply missed something must not make it disappear, and finds of
  * two scans can't be matched without positions (ROUND3 decision 5).
  */
-export function currentFinds(rec: PlaceRecord, roomId: string): Find[] {
+export const currentFinds = (rec: PlaceRecord, roomId: string): Find[] => splitFinds(rec, roomId).main;
+
+/** The faint rest of `currentFinds`: kept and listed behind one row, never counted as something to look at. */
+export const fainterFinds = (rec: PlaceRecord, roomId: string): Find[] => splitFinds(rec, roomId).faint;
+
+/**
+ * How many "Not sure" glints of a sweep a room asks the person to look at. In a real, untidy bedroom three sweeps left more
+ * than twenty (2026-12-27), and nobody can check that many. The strongest come first (docs/08: "show the strongest first").
+ */
+export const MAX_UNSURE = 5;
+
+function splitFinds(rec: PlaceRecord, roomId: string): { main: Find[]; faint: Find[] } {
   const scans = scansOf(rec, roomId);
   const base = scans.find((s) => doneSpots(s) > 0) ?? scans[0];
   const since = base?.startedAt ?? -Infinity;
   const seen = new Map<string, number>();
   const score = new Map<string, number>();
+  const closeUp = new Set<string>();
   for (const o of rec.observations) {
+    if (o.windows === null) closeUp.add(o.findId); // only a sweep counts windows
     seen.set(o.findId, Math.max(seen.get(o.findId) ?? -Infinity, o.at));
     score.set(o.findId, Math.max(score.get(o.findId) ?? 0, o.score));
   }
@@ -126,7 +142,10 @@ export function currentFinds(rec: PlaceRecord, roomId: string): Find[] {
     const s = shownAs(f);
     return s === 'confirmed' || s === 'likely' || f.firstSeenScanId === base?.id || Math.max(f.at, seen.get(f.id) ?? 0) >= since;
   });
-  return sortFinds(now, (id) => score.get(id) ?? 0);
+  const all = sortFinds(now, (id) => score.get(id) ?? 0);
+  let unsure = 0;
+  const faint = new Set(all.filter((f) => shownAs(f) === 'unsure' && !closeUp.has(f.id) && ++unsure > MAX_UNSURE));
+  return { main: all.filter((f) => !faint.has(f)), faint: all.filter((f) => faint.has(f)) };
 }
 
 export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
@@ -162,6 +181,7 @@ function lastAtOf(rec: PlaceRecord, roomId: string, newest: Scan | undefined): n
   const mine = new Set(rec.finds.filter((f) => f.roomId === roomId).map((f) => f.id));
   const times = [
     ...(newest ? [newest.endedAt ?? newest.startedAt] : []),
+    ...(rec.checks ?? []).filter((c) => c.roomId === roomId).map((c) => c.at),
     ...rec.finds.filter((f) => mine.has(f.id)).map((f) => f.at), ...rec.observations.filter((o) => mine.has(o.findId)).map((o) => o.at),
   ];
   return times.length > 0 ? Math.max(...times) : null;

@@ -1,21 +1,25 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { NEW_PLACE, PLACE, PLACES, ROOM, ROOM_NAMES, SHELL, STATUS } from '../data/copy';
+import { GAP, HAND, NEW_PLACE, PLACE, PLACES, ROOM, ROOM_NAMES, SHELL, STATUS } from '../data/copy';
 import { db, placeTime, usePlace, usePlaces, useRoom } from '../data';
+import { canFinish, type Gap, gapsOf, isGapId } from '../data/gaps';
 import type { RoomKind } from '../data/types';
 import { type Anchor, Menu, type MenuItem, message } from '../parts';
 import { type FindPanels, findPanels, openFind, type PanelMenu, useFindOpener } from '../panels/find';
-import { type Layer, PanelScreen, RoomStage, TopBar, usePanels, useStage } from '../shell';
+import { settingsPanels, type SettingsPanels } from '../panels/settings';
+import { type Layer, PanelScreen, TopBar, usePanels, useStage } from '../shell';
 import { fx } from '../fx';
 import { InSpace, offerUndo, PlaceProblem, sayNotSaved, useNow, useSaveError } from './common';
+import { gapComparable, GapPanel, HistoryPanel } from './HistoryPanels';
 import { links, openCamera, up } from './links';
 import { kindOfName, nextRoom, placeDates, placeLine, resultOf, roomsOf, scanOf } from './lists';
 import { RenameRoomPanel, saved, USUAL_ROOMS } from './NamePanel';
+import { ReplayStage, useReplay } from './Replay';
 import { ResultPanel, RoomPanel, SpotsPanel } from './RoomPanels';
 
 type Params = { placeId: string; roomId: string; from?: string; result?: string; find?: string };
-type Panels = { room: undefined; result: undefined; spots: undefined; rename: undefined } & FindPanels;
+type Panels = { room: undefined; result: undefined; spots: undefined; rename: undefined; history: undefined; gap: { gapId: string } } & FindPanels & SettingsPanels;
 type OpenMenu = { anchor: Anchor; kind: 'room' | 'name' | 'place' };
 
 /** /r3/room/[placeId]/[roomId]: 016, 017, 019, 022 and 050 to 055. `?result=1` after a scan, `?find=` opens a find. */
@@ -35,7 +39,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   useSaveError();
   const [layer, setLayer] = useState<Layer>('room');
   const [menu, setMenu] = useState<OpenMenu | null>(null);
-  const [choice, setChoice] = useState<PanelMenu | null>(null); // a menu of the find panels
+  const [choice, setChoice] = useState<PanelMenu | null>(null); // a menu of the find panels or of Settings
   const [leaving, setLeaving] = useState(false); // deleted or moved away: this page is on its way out
 
   const ready = view !== null && rec !== null;
@@ -57,13 +61,23 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
     navigation.setParams({ result: undefined, find: undefined } as never);
   }, [ready, showResult, find, open, navigation]);
 
+  const gaps = useMemo(() => (rec ? gapsOf(rec, roomId) : []), [rec, roomId]);
+  const replay = useReplay(rec, roomId, nav.current?.id === 'room');
+
   const rooms = rec ? roomsOf(rec) : [];
   const stay = places.find((x) => x.id === placeId);
   const goUp = () => (from && rooms.length < 2 ? up.toStay(from) : up.toPlace(placeId, from));
-  const params = nav.current?.params as { findId?: string } | undefined;
+  const params = nav.current?.params as { findId?: string; gapId?: string } | undefined;
 
   const scan = (id = roomId, fresh = false) => { if (rec) openCamera(scanOf(rec, id, fresh)); };
   const next = nextRoom(rooms, roomId);
+  /** "Scan it now": that spot of the newest scan, or a new scan when that one is too old to add to. */
+  const scanGap = (g: Gap) => (canFinish(g, now) ? openCamera({ placeId, roomId, spot: g.spot }) : scan(roomId, true));
+  const openGap = (gapId: string) => nav.open('gap', { gapId });
+  const gap = gaps.find((g) => g.id === params?.gapId);
+  const { closeAll } = nav;
+  const gapGone = params?.gapId !== undefined && !gap;
+  useEffect(() => { if (gapGone) closeAll(); }, [closeAll, gapGone]);
 
   /** Spots belong to a kind of room, so a half-finished scan keeps the kind it was started with. */
   const rename = (name: string, floor?: string, kind: RoomKind | null = kindOfName(name)) => {
@@ -129,6 +143,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
       ...(rooms.length > 1 ? [{ key: 'all', label: PLACE.allRooms, onPress: () => up.toPlace(placeId, from) }] : []),
       ...(readOnly ? [] : [
         ...(view.openScan ? [{ key: 'again', label: ROOM.scanAgain, onPress: () => scan(roomId, true) }] : []),
+        { key: 'hand', label: HAND.title, onPress: () => router.navigate(links.hand({ placeId, roomId })) },
         { key: 'rename', label: PLACE.rename, onPress: () => nav.open('rename') },
         // the next menu takes the place of this one
         { key: 'move', label: PLACE.move, onPress: () => { if (menu) setMenu({ anchor: menu.anchor, kind: 'place' }); } },
@@ -146,10 +161,11 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   return (
     <PanelScreen<Panels>
       nav={nav}
-      top={<TopBar title={rec?.place.name ?? PLACES.title} sub={sub} onBack={rec ? goUp : up.toPlaces} />}
+      top={<TopBar title={rec?.place.name ?? PLACES.title} sub={sub} onBack={rec ? goUp : up.toPlaces} onPhotos={rec ? () => router.navigate(links.photos(placeId)) : undefined} onSettings={() => nav.open('settings')} />}
       stage={(space) => (ready ? (
-        <RoomStage
-          stage={stage} space={space} selectedId={params?.findId ?? null} onMarker={(id) => openFind(placeId, id)} layer={layer} onLayer={setLayer}
+        <ReplayStage
+          control={replay} stage={stage} space={space} selectedId={params?.findId ?? params?.gapId ?? null}
+          onMarker={(id) => (isGapId(id) ? openGap(id) : openFind(placeId, id))} layer={layer} onLayer={setLayer}
           empty={view.scans.length === 0 ? STATUS.notScanned : undefined}
         />
       ) : (
@@ -166,8 +182,29 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
         room: {
           label: 'This room', heights: 'room',
           render: () => (ready ? (
-            <RoomPanel rec={rec} view={view} onMenu={(anchor) => setMenu({ anchor, kind: 'room' })} onScan={readOnly ? undefined : () => scan()} />
+            <RoomPanel
+              rec={rec} view={view} now={now} replay={replay} gaps={gaps} onGap={(g) => openGap(g.id)} onHistory={() => nav.open('history')}
+              onMenu={(anchor) => setMenu({ anchor, kind: 'room' })} onScan={readOnly ? undefined : () => scan()}
+            />
           ) : null),
+        },
+        history: {
+          label: view ? ROOM.overTime(view.room.name) : ROOM.earlier,
+          render: () => (ready ? (
+            <HistoryPanel
+              rec={rec} room={view.room} now={now} onSee={(id) => openFind(placeId, id)} onScan={readOnly ? undefined : () => scan(roomId, true)}
+              onBack={() => void nav.back()}
+            />
+          ) : null),
+        },
+        gap: {
+          label: gap?.name ?? GAP.notSeen,
+          render: ({ gapId }) => {
+            const g = gaps.find((x) => x.id === gapId);
+            return g && rec ? (
+              <GapPanel gap={g} now={now} comparable={gapComparable(rec, g)} onScan={readOnly ? undefined : () => { nav.closeAll(); scanGap(g); }} onClose={() => void nav.back()} />
+            ) : null;
+          },
         },
         result: {
           label: result?.title ?? '',
@@ -190,6 +227,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
             />
           ) : null),
         },
+        ...settingsPanels({ nav, onMenu: setChoice, here: readOnly ? undefined : { placeId, roomId } }),
         ...findPanels({ placeId, nav, readOnly, onMenu: setChoice }),
       }}
       menu={

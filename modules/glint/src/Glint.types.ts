@@ -8,6 +8,10 @@ export type GlintModuleEvents = {
   onAiToken: (e: AiTokenEvent) => void;
   onAiDownload: (e: AiDownloadEvent) => void;
   onDeviceState: (e: DeviceStateEvent) => void;
+  onSpeech: (e: SpeechEvent) => void;
+  onBackup: (e: BackupProgress) => void;
+  /** End on the "Scan paused" note, pressed while the app runs. takeScanEnded() has it too: use that at every start */
+  onScanNotice: (e: { action: 'end'; id: string }) => void;
 };
 export type NetDevice = {
   ip: string; name: string; category: 'review' | 'unknown' | 'ordinary'; score: number;
@@ -268,6 +272,8 @@ export type GlintCameraViewRef = {
   /** two-light lens test (front camera); rejects E_NOT_READY | E_NOT_FRONT | E_NO_ACTIVITY */
   startTwoLight: (o?: TwoLightOptions) => Promise<void>;
   cancelTwoLight: () => Promise<void>;
+  /** what the preview shows now, a square round (x, y) (0..1 of the frame, as in IrMark): a JPEG data URI; null = no picture */
+  previewPhoto: (x: number, y: number) => Promise<string | null>;
 };
 
 export type SpotBand = 'look_closer' | 'uncertain' | 'ordinary';
@@ -422,6 +428,120 @@ export type ReportSpec = {
 export type ReportErrorCode =
   | 'E_PDF_JSON' | 'E_PDF_MEMORY' | 'E_SHARE_IO' | 'E_SHARE_CLEARED'
   | 'E_SHARE_MIME' | 'E_SHARE_PATH' | 'E_SHARE_GONE' | 'E_SHARE_OPEN';
+
+// ---- Round 3: speech in ----
+
+/** What ended a turn without words. 'language': the phone has no speech model for it. 'stopped': the app left the screen */
+export type SpeechError = 'no-speech' | 'no-match' | 'language' | 'permission' | 'microphone' | 'busy' | 'timeout' | 'stopped' | 'failed';
+/** One turn: ready, then level and partial, perhaps end (the voice stopped), then exactly one final or error. After cancelListening: nothing. */
+export type SpeechEvent =
+  | { kind: 'ready' }
+  /** loudness 0..1, only for the moving shape */
+  | { kind: 'level'; level: number }
+  /** everything so far, not only what is new */
+  | { kind: 'partial'; text: string }
+  | { kind: 'end' }
+  /** alternatives: other ways it may have been meant, best first */
+  | { kind: 'final'; text: string; alternatives: string[] }
+  | { kind: 'error'; code: SpeechError };
+/** startListening rejects with these */
+export type SpeechStartErrorCode = 'E_SPEECH_UNAVAILABLE' | 'E_SPEECH_PERMISSION' | 'E_SPEECH_LANGUAGE';
+
+/** 'failed': too many wrong tries, or it took too long. 'unavailable': no screen lock, or the app isn't on the screen */
+export type UnlockResult = 'ok' | 'cancelled' | 'failed' | 'unavailable';
+
+// ---- Round 3: files the user chooses ----
+
+/** a path from makeReportPdf, or the id of a picture in the vault */
+export type SaveSource = { path: string } | { image: string };
+/** bytes: -1 = the file app didn't say */
+export type ChosenFile = { uri: string; name: string; bytes: number };
+/** one file of the zip, with folders in its name: a text, or a picture of the vault. A picture's name gets the ending of its file type */
+export type ExportFile = { name: string; text: string } | { name: string; image: string };
+/** skipped: pictures that couldn't be opened on this phone. Not 0 = say so */
+export type ExportMade = { files: number; skipped: number };
+export type FileErrorCode =
+  | 'E_FILE_PICKER' | 'E_FILE_SOURCE' | 'E_FILE_GONE' | 'E_FILE_IO' | 'E_FILE_FULL' | 'E_SHARE_MIME' | 'E_SHARE_PATH' | 'E_SHARE_GONE';
+
+// ---- Round 3: backup ----
+
+/**
+ * key: the password is being worked on (a second or more, no number). write, read: entries done, of all. save: the finished backup
+ * goes into the chosen file; replaces = there was something in it, and from here on cancelBackup() does nothing
+ */
+export type BackupProgress =
+  | { phase: 'key' } | { phase: 'write' | 'read'; done: number; total: number } | { phase: 'save'; replaces: boolean };
+/** skipped: entries that can't be opened on this phone and so aren't in the file. Not 0 = say so */
+export type BackupMade = { entries: number; skipped: number; bytes: number };
+export type BackupInfo = {
+  /** ms */
+  createdAt: number;
+  /** version of the app that made it */
+  app: string;
+  /** the dataVersion given to makeBackup */
+  data: number;
+  /** names of its text entries: readBackup(name) */
+  entries: string[];
+  /** ids of its pictures */
+  images: string[];
+  /** entries that were already missing when it was made */
+  skipped: number;
+};
+export type RestoreOptions = {
+  /** replace: the vault becomes what the backup holds. merge: nothing here is deleted */
+  mode: 'merge' | 'replace';
+  /** merge, both have a text entry of that name: whose stays. Default 'phone'; one that can't be opened here always gives way */
+  prefer?: 'phone' | 'backup';
+  /** entry names and picture ids to leave out */
+  skip?: string[];
+  /** entries to store in the same step, whatever the backup or the phone has: a merged index, for example */
+  write?: Record<string, string>;
+};
+/** kept: names that were in both, where this phone's stayed */
+export type RestoreResult = { entries: number; images: number; kept: string[] };
+/**
+ * PASSWORD, DAMAGED (also: cut off), NEWER (made by a newer app), NOT_BACKUP (another kind of file); WEAK: shorter than 8;
+ * IO: the file can't be read or written; FULL: no space; VAULT: the app's own storage failed; CLOSED: openBackup first;
+ * BUSY: another one is running; MODE: not merge or replace; HALF: an older file was being replaced, and is neither the old nor the
+ * new one now. After every other error of makeBackup an older file is as it was. Until restoreBackup resolves, nothing in the vault has changed.
+ */
+export type BackupErrorCode =
+  | 'E_BACKUP_PASSWORD' | 'E_BACKUP_DAMAGED' | 'E_BACKUP_NEWER' | 'E_BACKUP_NOT_BACKUP' | 'E_BACKUP_WEAK' | 'E_BACKUP_IO' | 'E_BACKUP_FULL'
+  | 'E_BACKUP_VAULT' | 'E_BACKUP_CLOSED' | 'E_BACKUP_BUSY' | 'E_BACKUP_CANCELLED' | 'E_BACKUP_MODE' | 'E_BACKUP_HALF'
+  | 'E_FILE_PICKER';
+
+// ---- Round 3: outside the app ----
+
+/**
+ * A page of this app for the notification and the widgets: a path such as '/r3/room/ab/cd?result=1', or Linking.createURL(path).
+ * Rejected with E_LINK when it belongs to anything else.
+ */
+export type AppPage = string;
+export type ScanPausedNotice = {
+  /** given back by End. An id only: it is kept outside the vault */
+  id: string;
+  /** the spot that is next or half done, from 1 */
+  spot: number;
+  total: number;
+  /** goes after "Next, ": 'stand beside the bed'. It is readable on the lock screen: never the name of a place or room */
+  nextSpot: string;
+  /** how much of that spot is really covered, 0..1. Left out: none */
+  part?: number;
+  /** Carry on, and a tap on the note. Default: the first page */
+  page?: AppPage;
+};
+export type WidgetContent = {
+  /** the current place */
+  title: string;
+  /** '2 rooms, scanned tonight'. The widget can stay for days: 'scanned on 25 December' stays true */
+  line: string;
+  /** app lock is on: no words about places are shown or stored */
+  hidden: boolean;
+  /** a tap on the widget. Default: the first page */
+  page?: AppPage;
+  /** its Scan button. Default: the camera, for a new place */
+  scanPage?: AppPage;
+};
 
 // ---- Round 3: native drawing (docs/ROUND3.md) ----
 

@@ -29,6 +29,8 @@ export type Directions = {
   here?: boolean;
 };
 
+/** Above this text size the camera options stand in two rows (screens/camera/Options.tsx). */
+export const LARGE_OPTIONS = 1.35;
 const OPTIONS = { width: 361, height: 168, radius: 34 };
 
 /**
@@ -53,7 +55,7 @@ export function CameraPill({ text, warn, coverage, directions, options }: {
     text: { w: Math.min(room, Z.pill[0] * scale), h: words, r: 22 },
     coverage: { w: Math.min(room, Z.pillScan[0] * scale), h: words + Z.pillScan[1] - Z.pill[1], r: 22 },
     directions: { w: Math.min(room, Math.max(Z.pillDirections[0], cardW + 40)), h: Math.max(Z.pillDirections[1], cardH + 16), r: 28 },
-    options: { w: Math.min(win.width - 32, OPTIONS.width), h: OPTIONS.height * Math.max(1, scale * 0.85), r: OPTIONS.radius },
+    options: { w: Math.min(win.width - 32, OPTIONS.width), h: scale > LARGE_OPTIONS ? 300 : OPTIONS.height * Math.max(1, scale * 0.85), r: OPTIONS.radius },
   }[form];
 
   // Sizes can't run on the native driver. Only this small box moves with them.

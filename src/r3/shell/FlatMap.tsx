@@ -47,11 +47,13 @@ function arcs(coverage: readonly number[], on: boolean, c: number, r: number): s
  * phone was turned past, and each find is on the side it was seen. It says that it shows directions only. With more than one
  * spot, chips choose between them. `size` is the side of the drawing, dp.
  */
-export function FlatMap({ spots, spot, onSpot, selectedId, onMarker, size }: {
+export function FlatMap({ spots, spot, onSpot, selectedId, onMarker, size, facing }: {
   spots: readonly MapSpot[];
   /** key of the spot to show */
   spot: string; onSpot: (key: string) => void;
   selectedId?: string | null; onMarker: (id: string) => void; size: number;
+  /** Replay: the way the phone pointed, degrees from the spot's 0. */
+  facing?: number;
 }) {
   const s = spots.find((x) => x.key === spot) ?? spots[0];
   const c = size / 2;
@@ -81,6 +83,7 @@ export function FlatMap({ spots, spot, onSpot, selectedId, onMarker, size }: {
             <Path d={arcs(s.coverage, true, c, r)} stroke={K.green} strokeWidth={RING} />
             <Path d={`M${c} ${c - r + 10}v10`} stroke={K.text} strokeWidth={2} strokeLinecap="round" />
             <Circle cx={c} cy={c} r={4} fill={K.text} />
+            {facing === undefined ? null : <Line x1={at(c, r - 14, facing).x} y1={at(c, r - 14, facing).y} x2={at(c, r + 10, facing).x} y2={at(c, r + 10, facing).y} stroke={K.text} strokeWidth={3} strokeLinecap="round" />}
             {s.finds.map((f, i) => {
               const [a, b] = [at(c, r, f.rel), at(c, ring, sides[i])];
               return <Line key={f.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="rgba(255,255,255,0.7)" strokeWidth={1.5} />;

@@ -49,6 +49,21 @@ const statusOf = (db, p) => V.roomStatus(recOf(db, p.placeId), p.roomId);
 
 // ---- verdict ----
 
+test('a room full of glints: the five strongest to look at, the rest behind one row, nothing decided is folded', async () => {
+  const { db } = await opened();
+  const g = (score) => ({ ...glint('unsure', score), windows: 3 });
+  const p = scanned(db, { finds: [0.5, 0.9, 0.6, 0.8, 0.7, 0.55, 0.4, 0.3].map(g) });
+  const main = () => V.currentFinds(recOf(db, p.placeId), p.roomId).map((f) => f.id);
+  const faint = () => V.fainterFinds(recOf(db, p.placeId), p.roomId).map((f) => f.id);
+  const ids = (...i) => i.map((k) => p.findIds[k]);
+  assert.deepEqual([main(), faint()], [ids(1, 3, 4, 2, 5), ids(0, 6, 7)]);
+  assert.equal(statusOf(db, p).unsure, V.MAX_UNSURE);
+  db.decide(p.placeId, p.findIds[7], 'confirmed');
+  assert.equal(main()[0], p.findIds[7], 'a faint one the user confirmed comes first');
+  db.addCloseUp(p.placeId, p.findIds[6], glint('unsure', 0.1));
+  assert.ok(main().includes(p.findIds[6]), 'and one that was looked at close up is not folded away');
+});
+
 const spot = (id, score, band = 'look_closer', more = {}) => ({ id, score, band, dropped: null, ...more });
 
 test('verdict: only the strongest look_closer of a close-up with 0.85 or more is likely', () => {

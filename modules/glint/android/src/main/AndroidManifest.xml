@@ -1,4 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <!-- App lock, and the note about a paused scan. RECORD_AUDIO is not here: a microphone permission belongs in app.json. -->
+  <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
+  <!-- A phone without a microphone can still scan: RECORD_AUDIO would hide the app from it in Google Play -->
+  <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+
+  <!-- From Android 11 on, an app may not see the phone's speech recogniser without this (SpeechIn.kt) -->
+  <queries>
+    <intent>
+      <action android:name="android.speech.RecognitionService"/>
+    </intent>
+  </queries>
+
   <!-- Nothing is backed up (cloud) or moved to another phone: the app promises scans stay on this phone. The generated
        app manifest sets neither attribute, so they merge without a conflict. -->
   <application
@@ -19,5 +33,40 @@
         android:name="android.support.FILE_PROVIDER_PATHS"
         android:resource="@xml/glint_file_paths"/>
     </provider>
+
+    <!-- "End" on the note about a paused scan (ScanNotice.kt) -->
+    <receiver android:name="expo.modules.glint.ScanNoticeReceiver" android:exported="false"/>
+
+    <!-- "Scan this room" in quick settings (ScanTile.kt). Only Android itself may bind to it. -->
+    <service
+      android:name="expo.modules.glint.ScanTileService"
+      android:exported="true"
+      android:icon="@drawable/gg_mark"
+      android:label="@string/gg_scan_this_room"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE"/>
+      </intent-filter>
+    </service>
+
+    <!-- Home screen widgets (Widgets.kt). Android reaches them although they aren't exported. -->
+    <receiver
+      android:name="expo.modules.glint.PlaceWidget"
+      android:exported="false"
+      android:label="@string/gg_widget_place_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/gg_widget_place_info"/>
+    </receiver>
+    <receiver
+      android:name="expo.modules.glint.ScanWidget"
+      android:exported="false"
+      android:label="@string/gg_scan_this_room">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/gg_widget_scan_info"/>
+    </receiver>
   </application>
 </manifest>

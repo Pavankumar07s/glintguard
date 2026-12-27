@@ -8,7 +8,7 @@ import { db, type Deletion, type PlaceSnapshot, usePicture, usePlaces } from '..
 import type { Tone } from '../data/verdict';
 import { fx } from '../fx';
 import { Icon, type IconName, MainButton, message, Spinner, Thumb, Txt } from '../parts';
-import type { StageSpace } from '../shell';
+import { type StageSpace, usePane } from '../shell';
 import { type Spring, useSpring } from '../springs';
 import { K, R } from '../tokens';
 
@@ -30,7 +30,8 @@ let toldLost = 0;
  */
 export function useSaveError() {
   const { saveError, photosLost } = usePlaces();
-  const inFront = useIsFocused();
+  const pane = usePane();
+  const inFront = useIsFocused() && pane !== 'list'; // the page beside the list says it
   useEffect(() => {
     if (!saveError || !inFront) return;
     fx('no');

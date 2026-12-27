@@ -8,6 +8,7 @@ import Glint, { type AiDownloadEvent, type AiModelId, type AiModelInfo, type AiS
 import { aiActions, aiAvailable, DEV_SIDELOAD_PORT, errorText, formatMB, useAiStatus } from '@/lib/explain';
 import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
+import { db } from '@/r3/data';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, Row, SectionHead, Switch, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -273,9 +274,9 @@ export default function SettingsScreen() {
           action: 'Delete',
           tone: 'danger',
           run: () => {
-            Glint.deleteAllData();
+            // Through the Round 3 store, which would otherwise write back what it still has in memory
+            void db.wipe().then(setDeleted);
             store.clear();
-            setDeleted(true);
           },
         })} />
         <Divider />
@@ -306,6 +307,11 @@ export default function SettingsScreen() {
             }
           }}
           trailing={<Icon name="rescan" color={C.muted} />}
+        />
+        <Divider />
+        <Row
+          title="Two-light test (experimental)" subtitle="Never tried on a real camera. On: it is offered in Dark and on a find"
+          trailing={<Switch label="Two-light test" value={st.twoLight} onChange={(v) => settings.set({ twoLight: v })} />}
         />
         <Divider />
         {[['Round 3 parts', '/r3-parts'], ['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (

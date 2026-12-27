@@ -44,7 +44,7 @@ export function createSpeed(windowMs = 180) {
 export function zeroOf(m: Covered): Heading | null {
   const spot = m.visits[m.at].heading;
   const sweep = m.sweep?.heading ?? null;
-  if (!m.sweep) return spot;
+  if (!sweep) return spot;
   return spot && sweep && spot.session === sweep.session ? spot : sweep;
 }
 
@@ -59,6 +59,12 @@ export function liquidCoverage(m: Covered): number[] {
 export type Mark = { bearing: number; elevation: number };
 /** Degrees from the middle of the picture, for as long as the lens's own numbers aren't known. */
 const IN_VIEW = 16;
+/**
+ * How often one sweep stops the person to look at something. The sweep keeps at most five strong points anyway, and which
+ * ones changes while it runs, so in a room full of shiny things it stopped them again and again (seen 2026-12-27). The rest
+ * is in the result all the same.
+ */
+export const MAX_STOPS = 3;
 
 /**
  * Follows ProgressEvent.roomSpots (`see`). `next` gives the point that is new and strong enough to look at, the one nearest
@@ -70,6 +76,7 @@ export function createMarks() {
   let now: LiveRoomSpot[] = [];
   let marks: (Mark & { id: number | null })[] = [];
   let candidate: number | null = null;
+  let stops = 0;
   const place = (id: number) => now.find((s) => s.id === id);
   return {
     see(spots: readonly LiveRoomSpot[]) {
@@ -81,6 +88,7 @@ export function createMarks() {
     },
     /** `sees`: is this direction in the camera picture now? The analysis is a little behind, so it may not be any more. */
     next(facing: { bearing: number; elevation: number } | null, sees?: (m: Mark) => boolean): (Mark & { inView: boolean }) | null {
+      if (stops >= MAX_STOPS) return null;
       const off = (s: Mark) => (facing ? separation(facing.bearing, facing.elevation, s.bearing, s.elevation) : 0);
       const fresh = now.filter((s) => s.look && !known.has(s.id)).sort((a, b) => off(a) - off(b));
       if (fresh.length === 0) return null;
@@ -99,6 +107,7 @@ export function createMarks() {
       const s = candidate === null ? undefined : place(candidate);
       candidate = null;
       if (!s) return null;
+      stops++;
       if (!marks.some((m) => m.id === s.id)) marks = [...marks, { id: s.id, bearing: s.bearing, elevation: s.elevation }];
       return { bearing: s.bearing, elevation: s.elevation };
     },
@@ -113,6 +122,7 @@ export function createMarks() {
     clear() {
       this.newSweep();
       marks = [];
+      stops = 0;
     },
   };
 }

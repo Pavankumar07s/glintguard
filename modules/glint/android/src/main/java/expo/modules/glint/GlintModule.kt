@@ -1,5 +1,8 @@
 package expo.modules.glint
 
+import android.net.Uri
+import expo.modules.kotlin.Promise
+import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -8,6 +11,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import kotlinx.coroutines.launch
 
 class ScanOptionsRecord : Record {
   @Field val views: Int = 5
@@ -96,6 +100,14 @@ class AiGenerateRecord : Record {
   )
 }
 
+/** What restoreBackup does with the backup that is open (shape = TS RestoreOptions). */
+class RestoreRecord : Record {
+  @Field val mode: String = "merge"
+  @Field val prefer: String = "phone"
+  @Field val skip: List<String> = emptyList()
+  @Field val write: Map<String, String> = emptyMap()
+}
+
 private const val DARK_WINDOW_OWNER = "darkWindow"
 
 class GlintModule : Module() {
@@ -111,6 +123,13 @@ class GlintModule : Module() {
   // FLAG_SECURE belongs to the window, and a recreated activity starts without it: put back when we return to the front.
   @Volatile private var secure = false
 
+  // Round 3 native services: speech, files, the paused scan
+  private var speechIn: SpeechIn? = null // main thread
+  @Volatile private var newFile: AppContextActivityResultLauncher<NewFile, Uri?>? = null
+  @Volatile private var oldFile: AppContextActivityResultLauncher<NewFile, Uri?>? = null
+  private val noticeListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onScanNotice", it) }
+  private val onBackup: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onBackup", it) }
+
   private fun fx(): Fx = synchronized(this) { fxPlayer ?: Fx(context).also { fxPlayer = it } }
 
   private var orient: OrientationTracker? = null
@@ -121,15 +140,28 @@ class GlintModule : Module() {
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
+  private fun onMain(block: () -> Unit) {
+    android.os.Handler(android.os.Looper.getMainLooper()).post(block)
+  }
+
   override fun definition() = ModuleDefinition {
     Name("Glint")
 
-    Events("onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload", "onDeviceState")
+    Events(
+      "onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload", "onDeviceState",
+      "onSpeech", "onBackup", "onScanNotice",
+    )
+
+    RegisterActivityContracts {
+      newFile = registerForActivityResult(CreateFileContract())
+      oldFile = registerForActivityResult(OpenFileContract())
+    }
 
     // ---- On-device LLM explanations (docs/LLM_SPEC.md §3.5 + docs/LLM_CRITIQUE.md). Errors: CodedException E_AI_*. ----
     OnCreate {
       LlmEngine.listener = aiStateListener
       ModelStore.listener = aiDownloadListener
+      ScanNotice.listener = noticeListener
       runCatching { fx() } // decode the sounds before the first button press
       runCatching { ShareFiles.sweep(context) }
     }
@@ -144,12 +176,20 @@ class GlintModule : Module() {
       deviceWatch = null
       orient?.let { it.stop(); it.listener = null }
       orient = null
+      if (ScanNotice.listener === noticeListener) ScanNotice.listener = null
+      Backup.cancel()
+      onMain {
+        speechIn?.cancel()
+        speechIn = null
+        AppLock.cancel()
+      }
       // A light test cut off by a JS reload must not leave the window dimmed.
       appContext.currentActivity?.let { act -> act.runOnUiThread { WindowLight.release(act, DARK_WINDOW_OWNER) } }
     }
     // Downloads keep running; the engine unloads 10 s after the activity pauses unless it comes back (M13).
     OnActivityEntersBackground {
       LlmEngine.onBackground()
+      onMain { speechIn?.background() } // the microphone is never on behind another app
       // Home / app switcher: stop the light tests natively and give the window back, even if JS is already suspended
       appContext.currentActivity?.runOnUiThread {
         cameraActive.keys.toList().forEach { it.cancelTwoLight(); it.darkBackground(); it.setPaused(true) }
@@ -240,6 +280,8 @@ class GlintModule : Module() {
       NetScanner.scan(context) { p -> this@GlintModule.sendEvent("onNetProgress", p.filterValues { it != null }.mapValues { it.value!! }) }
     }
 
+    Function("cancelNetworkScan") { NetScanner.cancel() }
+
     // JSON-able description of every camera + sensor GlintGuard cares about.
     AsyncFunction("probeCameras") {
       CameraProbe.probe(context)
@@ -309,15 +351,20 @@ class GlintModule : Module() {
     }
 
     // Removes every scan in RAM, every exported scan, label and evidence image, the encrypted vault with its key, and
-    // the files made for sharing. False = something could not be deleted.
+    // the files made for sharing or on their way into a backup. False = something could not be deleted.
     Function("deleteAllData") {
+      Backup.cancel() // it holds the vault's thread, which the wipe waits for
       ScanStore.dropAll()
       val files = listOf("scans", "evidence", "synth", "twolight", "dark").map {
         java.io.File(context.getExternalFilesDir(null), it).deleteRecursively()
       }.all { it }
       val shared = ShareFiles.clear(context)
       val vault = Vault.wipeAndWait(context)
-      files && shared && vault
+      val backup = Backup.clear(context) // after the vault: nothing writes it any more
+      val ctx = context
+      ScanNotice.clear(ctx)
+      Vault.scope.launch { Widgets.refresh(ctx) } // the name of a place goes from the home screen as well
+      files && shared && vault && backup
     }
 
     // ---- Round 3: sound and touch (Fx.kt). Never throw.
@@ -337,7 +384,7 @@ class GlintModule : Module() {
     AsyncFunction("vaultPutImage") { dataUri: String -> Vault.putImage(context, dataUri) }.runOnQueue(Vault.scope)
     AsyncFunction("vaultImage") { id: String -> Vault.image(context, id) }.runOnQueue(Vault.scope)
     AsyncFunction("vaultDeleteImage") { id: String -> Vault.deleteImage(context, id) }.runOnQueue(Vault.scope)
-    AsyncFunction("vaultWipe") { Vault.wipe(context) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultWipe") { Vault.wipe(context).also { Widgets.refresh(context) } }.runOnQueue(Vault.scope)
 
     // ---- Round 3: phone state (DeviceState.kt). The watcher runs only while JS listens.
     Function("deviceState") { DeviceState.read(context) }
@@ -367,6 +414,59 @@ class GlintModule : Module() {
     AsyncFunction("shareFile") { path: String, mime: String, title: String ->
       ShareFiles.share(context, appContext.currentActivity, path, mime, title)
     }.runOnQueue(Queues.MAIN)
+
+    // ---- Round 3: files the user chooses (SaveFiles.kt). Android's own pages; no storage permission.
+    AsyncFunction("saveToFile") Coroutine { source: SaveSourceRecord, name: String, mime: String ->
+      SaveFiles.save(context, newFile, source, name, mime)
+    }
+    AsyncFunction("exportFiles") Coroutine { name: String, entries: List<ExportEntryRecord> ->
+      SaveFiles.export(context, newFile, name, entries)
+    }
+    AsyncFunction("openFile") Coroutine { mime: String -> SaveFiles.choose(context, oldFile, mime) }
+    AsyncFunction("sharePhoto") Coroutine { imageId: String, name: String, title: String ->
+      SaveFiles.sharePhoto(context, { appContext.currentActivity }, imageId, name, title)
+    }
+
+    // ---- Round 3: the user's own locked backup file (Backup.kt)
+    AsyncFunction("makeBackup") Coroutine { name: String, password: String, dataVersion: Int ->
+      val ctx = context
+      Backup.make(ctx, password, dataVersion, onBackup) {
+        SaveFiles.ask(newFile, NewFile(SaveFiles.fileName(name, "application/octet-stream"), "application/octet-stream"))
+      }
+    }
+    AsyncFunction("openBackup") Coroutine { uri: String, password: String, dataVersion: Int ->
+      Backup.open(context, Uri.parse(uri), password, dataVersion, onBackup)
+    }
+    AsyncFunction("readBackup") Coroutine { name: String -> Backup.peek(context, name) }
+    AsyncFunction("restoreBackup") Coroutine { o: RestoreRecord ->
+      if (o.mode != "merge" && o.mode != "replace") throw CodedException("E_BACKUP_MODE", "Use merge or replace", null)
+      Backup.restore(context, o.mode == "replace", o.prefer == "backup", o.skip.toSet(), o.write)
+    }
+    AsyncFunction("closeBackup") Coroutine { -> Backup.close(context) }
+    Function("cancelBackup") { Backup.cancel() }
+
+    // ---- Round 3: speech in, on this phone only (SpeechIn.kt)
+    Function("speechAvailable") { SpeechIn.available(context) }
+    AsyncFunction("startListening") { lang: String ->
+      val s = speechIn ?: SpeechIn(context) { this@GlintModule.sendEvent("onSpeech", it) }.also { speechIn = it }
+      s.start(lang)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopListening") { speechIn?.stop(); Unit }.runOnQueue(Queues.MAIN)
+    AsyncFunction("cancelListening") { speechIn?.cancel(); Unit }.runOnQueue(Queues.MAIN)
+
+    // ---- Round 3: app lock (AppLock.kt)
+    Function("lockAvailable") { AppLock.available(context) }
+    AsyncFunction("unlock") { title: String, promise: Promise ->
+      AppLock.unlock(appContext.currentActivity, title) { promise.resolve(it) }
+    }.runOnQueue(Queues.MAIN)
+
+    // ---- Round 3: outside the app (ScanNotice.kt, Widgets.kt; the tile needs nothing from JS)
+    Function("showScanPaused") { r: ScanPausedRecord -> ScanNotice.show(context, r) }
+    Function("hideScanPaused") { ScanNotice.hide(context) }
+    Function("takeScanEnded") { ScanNotice.takeEnded(context) }
+    AsyncFunction("setWidget") { r: WidgetRecord? -> Widgets.set(context, r) }.runOnQueue(Vault.scope)
+
+    Function("localNetworkPermissionNeeded") { DeviceState.localNetworkPermissionNeeded(context) }
 
     // Frames are RAM-only; drop them when the user is done with a result.
     Function("dropScan") { id: String -> ScanStore.drop(id) }
@@ -400,6 +500,7 @@ class GlintModule : Module() {
       AsyncFunction("darkStop") { view: GlintView -> view.darkStop() }.runOnQueue(Queues.MAIN)
       AsyncFunction("startTwoLight") { view: GlintView, o: TwoLightOptionsRecord? -> view.startTwoLight((o ?: TwoLightOptionsRecord()).toOptions()) }.runOnQueue(Queues.MAIN)
       AsyncFunction("cancelTwoLight") { view: GlintView -> view.cancelTwoLight() }.runOnQueue(Queues.MAIN)
+      AsyncFunction("previewPhoto") { view: GlintView, x: Double, y: Double -> view.previewPhoto(x, y) }.runOnQueue(Queues.MAIN)
 
       OnViewDestroys { view: GlintView ->
         if (cameraActive.remove(view) == true) LlmEngine.onCameraActive(context, cameraActive.containsValue(true))

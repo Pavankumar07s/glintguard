@@ -36,13 +36,15 @@ export type RoomStageProps = {
   dim?: number;
   /** Words when there is neither a picture nor a direction to show. */
   empty?: string;
+  /** "Replay the scan": `stage` is then that of replayStage() too. `yaw` null = the flat map, turned past up to `facing`. */
+  replay?: { yaw: number | null; facing: number } | null;
 };
 
 /**
  * The user's own room: the 3D picture with its finds as buttons, or the flat map of directions when there is no picture,
  * when it can't be opened, or when the chosen find is not on it. Fills its parent.
  */
-export function RoomStage({ stage, space, selectedId = null, onMarker, layer = 'room', onLayer, dim = 0, empty = SHELL.noDirections }: RoomStageProps) {
+export function RoomStage({ stage, space, selectedId = null, onMarker, layer = 'room', onLayer, dim = 0, empty = SHELL.noDirections, replay = null }: RoomStageProps) {
   const [tries, setTries] = useState(0);
   // Of one picture and one try, so another picture starts afresh
   const source = `${stage.pictureId}#${tries}`;
@@ -51,33 +53,37 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
 
   const chosenSpot = selectedId === null ? undefined : stage.map.find((m) => m.finds.some((f) => f.id === selectedId));
   const onPicture = selectedId === null || stage.markers.some((m) => m.id === selectedId) || !chosenSpot;
-  const flat = picture === 'none' || picture === 'error' || !onPicture;
+  const flat = picture === 'none' || picture === 'error' || !onPicture || (replay !== null && replay.yaw === null);
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+    // Its own layer: Android flattens a plain view away, and the markers' zIndex then put them over the panel
+    <View style={[StyleSheet.absoluteFill, styles.own]} collapsable={false} pointerEvents="box-none">
       {stage.pictureId !== null && picture !== 'error' ? (
         <View
           style={[StyleSheet.absoluteFill, flat && styles.hidden]} pointerEvents={flat ? 'none' : 'box-none'}
           importantForAccessibility={flat ? 'no-hide-descendants' : 'auto'}
         >
           <Picture
-            key={source} pictureId={stage.pictureId} stage={stage} space={space} selectedId={selectedId} onMarker={onMarker} layer={layer} dim={dim}
+            key={source} pictureId={stage.pictureId} stage={stage} space={space} selectedId={selectedId} onMarker={onMarker} layer={replay ? 'room' : layer} dim={dim} turn={replay?.yaw ?? null}
             ready={picture === 'ready'} onState={(state) => setSeen({ source, state })}
           />
-          {onLayer && stage.coverage && picture === 'ready' ? (
+          {onLayer && !replay && stage.coverage && picture === 'ready' ? (
             <View style={[styles.layers, { top: space.top + 10 }]}><LayerSwitch value={layer} onChange={onLayer} /></View>
           ) : null}
         </View>
       ) : null}
       {flat ? (
         <Flat
-          stage={stage} space={space} selectedId={selectedId} onMarker={onMarker} first={chosenSpot?.key} empty={empty}
+          stage={stage} space={space} selectedId={selectedId} onMarker={onMarker} first={chosenSpot?.key} empty={empty} facing={replay?.facing}
           onRetry={picture === 'error' ? () => setTries(tries + 1) : undefined}
         />
       ) : null}
     </View>
   );
 }
+
+/** dp a marker's middle keeps from the panel, so it is never cut in half by it */
+const MARKER_CLEAR = 14;
 
 /** Where the markers are, moved without rendering anything: this comes 30 times a second. */
 function createPlaces() {
@@ -89,8 +95,10 @@ function createPlaces() {
   };
 }
 
-function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, ready, onState }: {
+function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, turn, ready, onState }: {
   pictureId: string; stage: StageData; space: StageSpace; selectedId: string | null; onMarker: (id: string) => void; layer: Layer; dim: number;
+  /** Replay: look this way */
+  turn: number | null;
   ready: boolean; onState: (state: 'ready' | 'error') => void;
 }) {
   const still = useReducedMotion();
@@ -110,7 +118,8 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, re
       if (!m) continue;
       const half = markerArea(m.state) / 2;
       placeOf(p.id).setValue({ x: p.x - half, y: p.y - half });
-      if (p.visible) now.add(p.id);
+      // Only over the picture itself: not under the top bar, and not where the panel is
+      if (p.visible && p.y > space.top && p.y < space.height - space.bottom - MARKER_CLEAR) now.add(p.id);
     }
     setInView((was) => (was.size === now.size && [...now].every((id) => was.has(id)) ? was : now));
   };
@@ -125,7 +134,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, re
           style={StyleSheet.absoluteFill}
           source={{ kind: 'vault', id: pictureId }}
           // Turned so that the chosen find is on the far wall, facing us
-          yaw={selected ? selected.rel : -34}
+          yaw={turn ?? (selected ? selected.rel : -34)}
           pitch={selected ? 24 : 33}
           distance={pose.distance}
           centreY={pose.centreY}
@@ -199,8 +208,8 @@ function Opening({ centreY }: { centreY: number }) {
   );
 }
 
-function Flat({ stage, space, selectedId, onMarker, first, empty, onRetry }: {
-  stage: StageData; space: StageSpace; selectedId: string | null; onMarker: (id: string) => void; first: string | undefined; empty: string; onRetry?: () => void;
+function Flat({ stage, space, selectedId, onMarker, first, empty, onRetry, facing }: {
+  stage: StageData; space: StageSpace; selectedId: string | null; onMarker: (id: string) => void; first: string | undefined; empty: string; onRetry?: () => void; facing?: number;
 }) {
   const scale = useTextScale();
   const [picked, setPicked] = useState<{ spot: string; for: string | null } | null>(null);
@@ -221,7 +230,7 @@ function Flat({ stage, space, selectedId, onMarker, first, empty, onRetry }: {
         </View>
       ) : null}
       {stage.map.length > 0 ? (
-        <FlatMap spots={stage.map} spot={spot} onSpot={(key) => setPicked({ spot: key, for: selectedId })} selectedId={selectedId} onMarker={onMarker} size={size} />
+        <FlatMap spots={stage.map} spot={spot} onSpot={(key) => setPicked({ spot: key, for: selectedId })} selectedId={selectedId} onMarker={onMarker} size={size} facing={facing} />
       ) : (
         <Txt t="subtitle" center color={K.text2}>{empty}</Txt>
       )}
@@ -230,6 +239,7 @@ function Flat({ stage, space, selectedId, onMarker, first, empty, onRetry }: {
 }
 
 const styles = StyleSheet.create({
+  own: { zIndex: 0 },
   hidden: { opacity: 0 },
   layers: { position: 'absolute', right: S.side - 1, zIndex: 1000 }, // over the markers, which have their own order
   marker: { position: 'absolute', left: 0, top: 0 },

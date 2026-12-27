@@ -45,6 +45,13 @@ object DeviceState {
     )
   }
 
+  /**
+   * Must the user allow ACCESS_LOCAL_NETWORK before the Wi-Fi check can reach other devices? Android 17 (API 37) asks that of
+   * apps that target API 37 or later. Built for 36, the answer is no on every phone. It says nothing about whether it was given.
+   */
+  fun localNetworkPermissionNeeded(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT >= 37 && ctx.applicationInfo.targetSdkVersion >= 37
+
   fun thermal(pm: PowerManager): Int = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
 
   /**

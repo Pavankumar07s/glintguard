@@ -71,6 +71,18 @@ export type SpotVisit = {
   heading: Heading | null;
   /** the torch hardly changed the picture in what was turned past, so a glint could not show. Missing = it did */
   torchWeak?: true;
+  /** in the order they ran: when each direction was turned past. Missing = not known (scans from before this was kept) */
+  trail?: SweepTrail[];
+};
+
+/** One sweep as it happened, for "Replay the scan". Only pictures that were taken and analysed. */
+export type SweepTrail = {
+  /** degrees from the spot's 0 to where this sweep started, positive to the right */
+  turn: number;
+  /** from its first picture to its last */
+  ms: number;
+  /** ms since the first picture, and the direction: 36 of 10 degrees, counted from where the sweep started */
+  views: [ms: number, bin: number][];
 };
 
 export type Scan = {
@@ -115,8 +127,8 @@ export type Observation = {
   scanId: string | null;
   /** null = a close-up */
   spotKey: SpotKey | null;
-  /** 'room' = room sweep, 'object' = close-up */
-  source: 'room' | 'object';
+  /** 'room' = room sweep, 'object' = close-up, 'dark' = it gave off light in the dark sweep; the torch had no part in that */
+  source: 'room' | 'object' | 'dark';
   at: number;
   /** never shown to the user (docs/11-detection.md, Misuse) */
   score: number;
@@ -134,7 +146,8 @@ export type Observation = {
   cropAt?: [number, number] | null;
 };
 
-export type PhotoKind = 'torchOn' | 'torchOff' | 'wide' | 'closeUp';
+/** dark: what the camera saw in the dark sweep, the torch off */
+export type PhotoKind = 'torchOn' | 'torchOff' | 'wide' | 'closeUp' | 'dark';
 
 export type Photo = {
   id: string;
@@ -181,6 +194,32 @@ export type Report = {
   hidesUnit: boolean;
 };
 
+/** "Check by hand": the six kinds of object. */
+export type HandThing = 'alarm' | 'clock' | 'plug' | 'vent' | 'picture' | 'shelf';
+
+type CheckBase = {
+  id: string;
+  /** null = about the whole place */
+  roomId: string | null;
+  at: number;
+  zone: Zone;
+};
+/**
+ * Something that was checked in another way than by a room scan. Only checks that ran to an answer are here: one that could
+ * not run says so on its screen and leaves nothing behind. `findId`: the find it was about, which may be gone since.
+ */
+export type OtherCheck = CheckBase & (
+  | { kind: 'dark'; camera: 'front' | 'back'; glowed: boolean }
+  /** `band` and `verdict` as in lib/darkTrigger and lib/twolight. Experimental: never tried on a real camera */
+  | { kind: 'lightsOff'; band: 'reacted' | 'possible' | 'steady' | 'none'; findId: string | null }
+  | { kind: 'twoLight'; verdict: 'lens' | 'unclear' | 'shiny' | 'glows' | 'not_seen'; findId: string | null }
+  /** counts only: the names of the devices are not kept */
+  | { kind: 'wifi'; answered: number; hints: number; isolated: boolean }
+  /** how: with a close-up, or looked at by eye */
+  | { kind: 'hand'; thing: HandThing; how: 'camera' | 'eye'; findId: string | null }
+);
+export type NewCheck = OtherCheck extends infer C ? (C extends OtherCheck ? Omit<C, 'id' | 'at' | 'zone'> : never) : never;
+
 /** One vault entry: a place and everything in it. */
 export type PlaceRecord = {
   v: number;
@@ -192,6 +231,8 @@ export type PlaceRecord = {
   photos: Photo[];
   cases: Case[];
   reports: Report[];
+  /** oldest first. Missing = none (records from before this was kept) */
+  checks?: OtherCheck[];
 };
 
 export type KeepFor = 7 | 30 | 'always';

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.system.ErrnoException
+import android.system.Os
 import android.system.OsConstants
 import android.util.Base64
 import android.util.Log
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -33,6 +35,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal class ImageData(val mime: String, val bytes: ByteArray) {
   companion object {
     private val MIMES = setOf("image/jpeg", "image/png", "image/webp")
+
+    fun isMime(mime: String) = mime in MIMES
 
     fun parse(dataUri: String): ImageData? {
       val comma = dataUri.indexOf(',')
@@ -76,20 +80,32 @@ object Vault {
   private const val ASIDE = "~unreadable-"
   private const val IMAGES = "~img"
   private const val KEY_ID = "~key"
+  /** A backup that is being brought back: the same layout as the vault itself, not in use until [stageCommit]. */
+  private const val STAGE = "~restore"
+  /** What [stageCommit] decided to do. While this file exists it is finished before anything else happens. */
+  private const val COMMIT = "~commit"
+  /** Entries whose name starts like this belong to this phone: never in a backup, never touched by a restore. */
+  const val LOCAL_ONLY = "local."
   private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
   private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "glint-vault") }
+  private val dispatcher = executor.asCoroutineDispatcher()
 
   /** For runOnQueue. The handler matters: a call finishing after a JS reload has nobody to answer and must not crash the app. */
   val scope = CoroutineScope(
-    executor.asCoroutineDispatcher() + SupervisorJob() +
+    dispatcher + SupervisorJob() +
       CoroutineExceptionHandler { _, e -> Log.w(TAG, "late call: ${e.javaClass.simpleName}") },
   )
+
+  /** Everything below that touches files must run in here (or on [scope]). */
+  suspend fun <T> onThread(block: () -> T): T = withContext(dispatcher) { block() }
 
   // Only touched on the vault thread.
   private val keys = HashMap<Long, SecretKey>()
   private val unreadable = HashSet<String>()
   private var cleaned = false
+  private var stage = 0 // the open stage, 0 = none
+  private var lastStage = 0
 
   // ---- text entries ----
 
@@ -127,11 +143,17 @@ object Vault {
   }
 
   fun image(ctx: Context, id: String): String? {
-    checkName(id)
-    val plain = open(File(images(ctx), id), "img:$id") ?: return null
+    val plain = plainImage(ctx, id) ?: return null
     val n = plain[0].toInt()
     val mime = String(plain, 1, n, Charsets.US_ASCII)
     return "data:$mime;base64," + Base64.encodeToString(plain, 1 + n, plain.size - 1 - n, Base64.NO_WRAP)
+  }
+
+  /** The picture's own file type and bytes, unchanged. Null = no such picture. */
+  fun imageFile(ctx: Context, id: String): Pair<String, ByteArray>? {
+    val plain = plainImage(ctx, id) ?: return null
+    val n = plain[0].toInt()
+    return String(plain, 1, n, Charsets.US_ASCII) to plain.copyOfRange(1 + n, plain.size)
   }
 
   fun deleteImage(ctx: Context, id: String) {
@@ -139,11 +161,180 @@ object Vault {
     remove(File(images(ctx), id))
   }
 
+  // ---- backup and restore (Backup.kt) ----
+
+  /** Names of all text entries and ids of all pictures, without the ones that belong to this phone only. */
+  fun everything(ctx: Context): Pair<List<String>, List<String>> {
+    val docs = list(ctx, "").filter { !it.startsWith(LOCAL_ONLY) }
+    val pics = images(ctx).listFiles() ?: throw fail("E_VAULT_IO", "The vault can't be opened")
+    return docs to pics.filter { it.isFile && NAME.matches(it.name) }.map { it.name }.sorted()
+  }
+
+  fun plainDoc(ctx: Context, name: String): ByteArray? {
+    checkName(name)
+    return open(File(dir(ctx), name), "doc:$name")
+  }
+
+  /** Length of the file type (1 byte), file type, picture. */
+  fun plainImage(ctx: Context, id: String): ByteArray? {
+    checkName(id)
+    return open(File(images(ctx), id), "img:$id")
+  }
+
+  /** An empty place next to the vault where a backup is put, sealed with this phone's key. Replaces an older one. */
+  fun stageBegin(ctx: Context): Int {
+    val d = dir(ctx)
+    stage = 0
+    val s = File(d, STAGE)
+    if (s.exists() && !s.deleteRecursively()) throw fail("E_VAULT_IO", "An older restore could not be removed")
+    if (!File(s, IMAGES).mkdirs()) throw fail("E_VAULT_IO", "The restore could not be started")
+    stage = ++lastStage
+    return stage
+  }
+
+  /** [plain] has the form of [plainDoc] or [plainImage]. False = not something the vault can hold. */
+  fun stagePut(ctx: Context, id: Int, image: Boolean, name: String, plain: ByteArray): Boolean {
+    val s = stageDir(ctx, id)
+    if (!NAME.matches(name) || (!image && name.startsWith(LOCAL_ONLY))) return false
+    if (!image) {
+      seal(ctx, File(s, name), "doc:$name", plain)
+      return true
+    }
+    val n = if (plain.isEmpty()) 0 else plain[0].toInt()
+    if (n !in 1..80 || plain.size <= 1 + n || !ImageData.isMime(String(plain, 1, n, Charsets.US_ASCII))) return false
+    seal(ctx, File(File(s, IMAGES), name), "img:$name", plain)
+    return true
+  }
+
+  fun stageRead(ctx: Context, id: Int, name: String): String? {
+    checkName(name)
+    return open(File(stageDir(ctx, id), name), "doc:$name")?.toString(Charsets.UTF_8)
+  }
+
+  fun stageDrop(ctx: Context) {
+    val d = dir(ctx)
+    stage = 0
+    File(d, STAGE).deleteRecursively()
+  }
+
+  /**
+   * Takes the staged entries into use, all of them or none. Until the list of steps is on disk nothing has changed; from then
+   * on every start of the vault finishes the list first, so a half restored vault is never seen, also after the app is killed.
+   *
+   * [replace]: entries that are not in the backup are deleted. Otherwise they stay, and where both have an entry this phone's
+   * is kept, unless [preferBackup] or it can't be opened (it is moved aside then). A picture with the same id is the same picture.
+   * [skip]: names and ids to leave out of the restore. [write]: entries to store in the same step; they win over both.
+   */
+  fun stageCommit(
+    ctx: Context, id: Int, replace: Boolean, preferBackup: Boolean, skip: Set<String>, write: Map<String, String>,
+  ): Map<String, Any?> {
+    val s = stageDir(ctx, id)
+    val d = dir(ctx)
+    val pics = images(ctx)
+    write.keys.forEach { name ->
+      checkName(name)
+      if (name.startsWith(LOCAL_ONLY)) throw fail("E_VAULT_NAME", "This entry belongs to this phone only")
+    }
+    write.forEach { (name, text) -> stagePut(ctx, id, false, name, text.toByteArray(Charsets.UTF_8)) }
+
+    val steps = ArrayList<String>()
+    val kept = ArrayList<String>()
+    val docs = names(s).filter { it in write || it !in skip }
+    val images = names(File(s, IMAGES)).filter { it !in skip }
+    val taken = ArrayList<String>()
+    for (name in docs) {
+      val f = File(d, name)
+      if (!replace && name !in write && f.exists() && !preferBackup && opens(f, "doc:$name")) {
+        kept.add(name)
+        continue
+      }
+      if (!replace && f.exists() && !opens(f, "doc:$name")) steps.add("A $name $name$ASIDE${System.currentTimeMillis()}")
+      taken.add(name)
+    }
+    if (replace) {
+      val stays = taken.toHashSet()
+      d.listFiles()?.filter { it.isFile && !it.name.startsWith("~") && !it.name.startsWith(LOCAL_ONLY) && it.name !in stays }
+        ?.forEach { steps.add("D ${it.name}") }
+      val staysPic = images.toHashSet()
+      pics.listFiles()?.filter { it.isFile && it.name !in staysPic }?.forEach { steps.add("D $IMAGES/${it.name}") }
+    }
+    taken.forEach { steps.add("M $it") }
+    images.forEach { steps.add("M $IMAGES/$it") }
+
+    syncDir(File(s, IMAGES))
+    syncDir(s)
+    atomicWrite(File(d, COMMIT), steps.joinToString("\n").toByteArray(Charsets.US_ASCII))
+    syncDir(d)
+    stage = 0
+    finishRestore(d)
+    return mapOf("entries" to taken.size, "images" to images.size, "kept" to kept)
+  }
+
+  /** Does the steps that are left. Doing one twice is harmless. */
+  private fun finishRestore(d: File) {
+    val journal = File(d, COMMIT)
+    val s = File(d, STAGE)
+    try {
+      File(d, IMAGES).mkdirs()
+      for (line in journal.readLines().filter { it.isNotEmpty() }) {
+        val p = line.split(' ')
+        val f = File(d, p[1])
+        val from = File(s, p[1])
+        when (p[0]) {
+          "D" -> if (!f.delete() && f.exists()) throw IOException("delete")
+          "A" -> {
+            val to = File(d, p[2])
+            if (from.exists() && f.exists() && !to.exists() && !f.renameTo(to)) throw IOException("move aside")
+          }
+          "M" -> if (from.exists() && !from.renameTo(f)) throw IOException("move")
+        }
+        unreadable.remove(f.path)
+      }
+      syncDir(File(d, IMAGES))
+      syncDir(d)
+      if (!journal.delete()) throw IOException("journal") // first: without it the rest is only rubbish
+    } catch (e: IOException) {
+      throw fail("E_VAULT_IO", "The restore will be finished later", e)
+    }
+    s.deleteRecursively()
+  }
+
+  private fun stageDir(ctx: Context, id: Int): File {
+    val d = dir(ctx)
+    if (id == 0 || id != stage) throw fail("E_VAULT_STAGE", "This restore is over")
+    return File(d, STAGE)
+  }
+
+  private fun names(d: File) = (d.listFiles() ?: throw fail("E_VAULT_IO", "The restore can't be read"))
+    .filter { it.isFile && NAME.matches(it.name) }.map { it.name }.sorted()
+
+  private fun opens(f: File, aad: String) = try {
+    open(f, aad) != null
+  } catch (e: CodedException) {
+    false
+  }
+
+  /** Makes renames in [d] survive a power cut. Best effort: not every file system allows it. */
+  private fun syncDir(d: File) {
+    try {
+      val fd = Os.open(d.path, OsConstants.O_RDONLY, 0)
+      try {
+        Os.fsync(fd)
+      } finally {
+        Os.close(fd)
+      }
+    } catch (e: ErrnoException) {
+      Log.w(TAG, "sync: ${e.errno}")
+    }
+  }
+
   // ---- everything ----
 
   /** Deletes all entries and their keys (so even a recovered file can't be read). True when nothing is left. */
   fun wipe(ctx: Context): Boolean {
     val root = File(ctx.filesDir, "vault")
+    stage = 0
+    File(root, COMMIT).delete() // first: a restore must not go on after this
     val filesGone = root.deleteRecursively()
     keys.clear()
     unreadable.clear()
@@ -179,7 +370,9 @@ object Vault {
       // A write that was cut off (app killed): the entry itself still has its last good version.
       cleaned = true
       listOf(d, File(d, IMAGES)).forEach { p -> p.listFiles()?.filter { it.name.endsWith(TMP) }?.forEach { it.delete() } }
+      if (!File(d, COMMIT).exists()) File(d, STAGE).deleteRecursively() // a restore that never got as far as being used
     }
+    if (File(d, COMMIT).exists()) finishRestore(d)
     return d
   }
 

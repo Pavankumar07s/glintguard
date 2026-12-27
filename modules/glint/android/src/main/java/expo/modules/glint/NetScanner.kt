@@ -5,11 +5,13 @@ import android.net.wifi.WifiManager
 import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
+import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 import java.util.UUID
@@ -38,7 +40,14 @@ object NetScanner {
     var ordinary: String? = null
   }
 
-  fun scan(context: Context, progress: (Map<String, Any?>) -> Unit): Map<String, Any?> {
+  /** Set by cancel(): the running scan asks nobody anything more, says nothing more, and returns early. */
+  private class Stop { @Volatile var asked = false }
+  @Volatile private var running: Stop? = null
+  fun cancel() { running?.asked = true }
+
+  fun scan(context: Context, tell: (Map<String, Any?>) -> Unit): Map<String, Any?> {
+    val stop = Stop().also { running = it }
+    fun progress(p: Map<String, Any?>) { if (!stop.asked) tell(p) }
     val t0 = System.currentTimeMillis()
     val net = localNetwork() ?: return mapOf("ok" to false, "reason" to "Not connected to Wi-Fi (or hotspot)")
     val (iface, myIp, prefix) = net
@@ -53,8 +62,8 @@ object NetScanner {
       val disco = Executors.newFixedThreadPool(2)
       // multicast must leave through the Wi-Fi / hotspot interface, not the default (mobile data) route
       val ni = NetworkInterface.getByName(iface)
-      disco.submit { runCatching { wsDiscovery(ni, ::h) } }
-      disco.submit { runCatching { ssdp(ni, ::h) } }
+      disco.submit { runCatching { wsDiscovery(ni, stop, ::h) } }
+      disco.submit { runCatching { ssdp(ni, stop, ::h) } }
       disco.shutdown(); disco.awaitTermination(6, TimeUnit.SECONDS)
 
       progress(mapOf("step" to "sweep", "message" to "Checking 254 addresses…", "done" to 0, "total" to 254))
@@ -65,6 +74,7 @@ object NetScanner {
         if (ip == myIp) continue
         pool.submit {
           for (p in PORTS) {
+            if (stop.asked) break
             try {
               Socket().use { s -> s.connect(InetSocketAddress(ip, p), 300) }
               h(ip).apply { alive = true; open.add(p) }
@@ -83,12 +93,14 @@ object NetScanner {
       progress(mapOf("step" to "probe", "message" to "Looking for video streams…"))
       val probe = Executors.newFixedThreadPool(16)
       for (host in hosts.values.filter { it.open.isNotEmpty() || it.details.containsKey("location") }) {
-        probe.submit { runCatching { probeHost(host) } }
+        probe.submit { runCatching { if (!stop.asked) probeHost(host) } }
       }
       probe.shutdown(); probe.awaitTermination(15, TimeUnit.SECONDS)
     } finally {
       lock.release()
     }
+
+    if (stop.asked) return mapOf("ok" to false, "reason" to "Cancelled")
 
     // gateway: x.x.x.1 when we are a client; we are the gateway on a hotspot
     val hotspot = iface.startsWith("swlan") || iface.startsWith("ap") || iface.startsWith("softap")
@@ -135,7 +147,7 @@ object NetScanner {
     return null
   }
 
-  private fun wsDiscovery(ni: NetworkInterface?, h: (String) -> Host) {
+  private fun wsDiscovery(ni: NetworkInterface?, stop: Stop, h: (String) -> Host) {
     val probe = """<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>uuid:${UUID.randomUUID()}</w:MessageID><w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To><w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>""".toByteArray()
     MulticastSocket(null).use { s ->
       s.reuseAddress = true; s.bind(InetSocketAddress(0)); s.soTimeout = 600
@@ -143,7 +155,7 @@ object NetScanner {
       val grp = InetAddress.getByName("239.255.255.250")
       repeat(2) { s.send(DatagramPacket(probe, probe.size, grp, 3702)) }
       val end = System.currentTimeMillis() + 3000; val buf = ByteArray(16384)
-      while (System.currentTimeMillis() < end) {
+      while (System.currentTimeMillis() < end && !stop.asked) {
         val p = DatagramPacket(buf, buf.size)
         try { s.receive(p) } catch (_: Exception) { continue }
         val txt = String(p.data, 0, p.length)
@@ -160,7 +172,7 @@ object NetScanner {
     }
   }
 
-  private fun ssdp(ni: NetworkInterface?, h: (String) -> Host) {
+  private fun ssdp(ni: NetworkInterface?, stop: Stop, h: (String) -> Host) {
     val msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n".toByteArray()
     MulticastSocket(null).use { s ->
       s.reuseAddress = true; s.bind(InetSocketAddress(0)); s.soTimeout = 600
@@ -168,7 +180,7 @@ object NetScanner {
       val grp = InetAddress.getByName("239.255.255.250")
       repeat(2) { s.send(DatagramPacket(msg, msg.size, grp, 1900)) }
       val end = System.currentTimeMillis() + 3000; val buf = ByteArray(4096)
-      while (System.currentTimeMillis() < end) {
+      while (System.currentTimeMillis() < end && !stop.asked) {
         val p = DatagramPacket(buf, buf.size)
         try { s.receive(p) } catch (_: Exception) { continue }
         val txt = String(p.data, 0, p.length)
@@ -190,6 +202,18 @@ object NetScanner {
     try { while (n < max) { val r = inp.read(buf, n, max - n); if (r <= 0) break; n += r } } catch (_: Exception) {}
     return String(buf, 0, n)
   }
+
+  /**
+   * The description a device says it has, only if that is on the device itself: its answer may name any address, also one on the
+   * internet. The sender of an answer can be made up, so it must be a local address as well.
+   */
+  internal fun ownPage(location: String, ip: String): URL? = runCatching {
+    val url = URL(location)
+    val from = InetAddress.getByName(ip) // digits, so nothing is looked up
+    val own = (url.protocol == "http" || url.protocol == "https") && url.host == ip && (from.isSiteLocalAddress || from.isLinkLocalAddress)
+    // Put together again: what opens it may read a strange address ("https://elsewhere\@192.168.1.5/") in another way than URL does
+    if (own) URL(url.protocol, ip, url.port, url.file) else null
+  }.getOrNull()
 
   private fun probeHost(host: Host) {
     // RTSP
@@ -230,9 +254,10 @@ object NetScanner {
       }
     }
     // SSDP description
-    host.details["location"]?.let { loc ->
+    host.details["location"]?.let { ownPage(it, host.ip) }?.let { page ->
       runCatching {
-        val c = URL(loc).openConnection().apply { connectTimeout = 1200; readTimeout = 1500 }
+        val c = page.openConnection(Proxy.NO_PROXY).apply { connectTimeout = 1200; readTimeout = 1500 }
+        (c as HttpURLConnection).instanceFollowRedirects = false // it could lead away again
         val x = readSome(c.getInputStream(), 16384)
         fun tag(n: String) = Regex("(?is)<$n>(.*?)</$n>").find(x)?.groupValues?.get(1)?.trim()
         synchronized(host) {

@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.glint.GlintModule"]
+    "modules": ["expo.modules.glint.GlintModule", "expo.modules.glint.BackEdgeModule"]
   }
 }

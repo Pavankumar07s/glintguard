@@ -11,6 +11,8 @@ export type NewGlint = Pick<Observation, 'score' | 'band' | 'direction' | 'reaso
   photos: { kind: PhotoKind; uri: string }[];
   cropAt?: Observation['cropAt'];
   otherShine?: Observation['otherShine'];
+  /** it gave off light by itself, in the dark sweep */
+  glow?: true;
 };
 
 const crops = (s: Pick<Spot, 'cropLit' | 'cropUnlit'>): NewGlint['photos'] => [
@@ -53,3 +55,12 @@ export function glintOfCloseUp(r: AnalysisResult): NewGlint | null {
     windows: null, photos: [...crops(s), ...wide],
   };
 }
+
+/**
+ * Something that gave off light in the dark. Never more than "Not sure": remotes, chargers and motion sensors do it too.
+ * Nothing is measured that could rank it, and its direction is only roughly known, so neither is kept.
+ */
+export const glintOfGlow = (photo: string | null): NewGlint => ({
+  verdict: 'unsure', score: 0, band: 'uncertain', direction: null, reasons: [], features: null, windows: null, glow: true,
+  photos: photo ? [{ kind: 'dark', uri: photo }] : [],
+});

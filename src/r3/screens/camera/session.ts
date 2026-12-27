@@ -6,24 +6,34 @@ import { settings } from '@/lib/settings';
 import { projectDir, dirFromBearing, type Stage } from '@/lib/findRing';
 
 import { db, headingOf } from '../../data';
-import type { PlaceType, RoomKind, Scan } from '../../data/types';
-import { fx } from '../../fx';
+import { HAND } from '../../data/copy';
+import type { HandThing, PlaceType, RoomKind, Scan } from '../../data/types';
+import { buzz, fx } from '../../fx';
 import { createCloseUp } from '../../scan/closeUp';
+import { createDark, darkPlan } from '../../scan/dark';
 import { type Direction, optics } from '../../scan/direction';
 import { createSpeed, type Mark } from '../../scan/live';
-import { createRoomScan, type Say } from '../../scan/roomScan';
+import { createRoomScan, type FinishSpot, type Say } from '../../scan/roomScan';
 import { createTarget } from '../../scan/target';
+import { createWifi } from '../../scan/wifi';
 
+export type Mode = 'room' | 'object' | 'dark' | 'wifi';
 export type Start = {
-  placeId: string | null; roomId: string | null; kind: RoomKind; mode: 'room' | 'object'; findId: string | null;
+  placeId: string | null; roomId: string | null; kind: RoomKind; mode: Mode; findId: string | null;
+  /** from "Check by hand": this kind of thing */
+  hand?: HandThing;
   /** a scan to carry on */
   open: Pick<Scan, 'id' | 'spots'> | null;
+  /** of that scan: the spot that was not seen yet */
+  finish?: FinishSpot;
   /** of a new place */
   type?: PlaceType;
 };
 
 /** What the screen gives the scans. It changes as the screen renders; the scans read it when they need it. */
 export type Hooks = {
+  /** the orange arrow was explained in this visit */
+  saidWayBack?: boolean;
   camera: GlintCameraViewRef | null;
   direction: Direction | null;
   stage: Stage;
@@ -69,10 +79,13 @@ export function createSession(start: Start) {
     left: (how) => hooks.left(how),
     notSaved: () => hooks.notSaved(),
     about: { appVersion: Constants.expoConfig?.version ?? '', phoneModel: phoneModel() },
-  }, start.kind, start.open ?? undefined);
+  }, start.kind, start.open ?? undefined, start.finish);
 
   const closeUp = createCloseUp({
     db, target, findId: start.findId, after, fx: sounds,
+    label: start.hand && HAND.things[start.hand].name,
+    // The tick of "Check by hand": this thing has its answer
+    kept: start.hand ? (t, findId) => { db.addCheck(t.placeId, { kind: 'hand', roomId: t.roomId, thing: start.hand!, how: 'camera', findId }); } : undefined,
     // 1x: 2x and 3x may switch to a lens further from the torch, which was never measured
     camera: (views) => ({
       start: async () => (await view()).startScan({ views, stepDeg: 3, stableRadPerSec: 0.25, maxSeconds: 25, zoomRatio: 1, export: settings.get().saveScans }),
@@ -85,6 +98,28 @@ export function createSession(start: Start) {
     say: (text, about, quiet) => hooks.say(text, about, quiet),
   });
 
+  const dark = createDark({
+    db, target, after, fx: sounds,
+    lens: () => darkPlan(settings.get()).lens,
+    photo: async (m) => (await view()).previewPhoto(m.x, m.y),
+    facing: () => hooks.direction?.now ?? null,
+    buzz: () => buzz('found'),
+    now: () => performance.now(),
+  });
+
+  const wifi = createWifi({
+    db, target, fx: sounds,
+    scan: async (progress) => {
+      const sub = Glint.addListener('onNetProgress', progress);
+      try {
+        return await Glint.scanNetwork();
+      } finally {
+        sub.remove();
+      }
+    },
+    cancel: () => Glint.cancelNetworkScan?.(),
+  });
+
   /** Where a direction is on the screen now. Null = not in the picture, or not known. */
   function pointOf(m: Mark) {
     const now = hooks.direction?.now;
@@ -92,7 +127,7 @@ export function createSession(start: Start) {
   }
 
   return {
-    hooks, target, room, closeUp, pointOf,
+    hooks, target, room, closeUp, dark, wifi, pointOf,
     /** onOrientation */
     turned(f: { t: number; bearing: number; elevation: number }) {
       const dps = speed(f);
@@ -101,6 +136,8 @@ export function createSession(start: Start) {
     dispose() {
       room.dispose();
       closeUp.dispose();
+      dark.dispose();
+      wifi.dispose();
     },
   };
 }

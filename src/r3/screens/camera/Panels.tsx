@@ -2,7 +2,7 @@ import { Image, StyleSheet, View } from 'react-native';
 
 import type { DeviceStateInfo } from '@glint';
 
-import { BEFORE, CAMERA, CLOSE_UP, COMMON, FIND, LEAVE } from '../../data/copy';
+import { BEFORE, CAMERA, CLOSE_UP, COMMON, FIND, HAND, LEAVE } from '../../data/copy';
 import { type Machine, spotsDone } from '../../data/scanMachine';
 import type { Find } from '../../data/types';
 import { ActionTiles, CompareSlider, Hairline, MainButton, PanelHeader, StateBadge, Txt, ValueRow } from '../../parts';
@@ -10,8 +10,8 @@ import { answerWords, type CloseUpAnswer } from '../../scan/closeUp';
 import { K, S } from '../../tokens';
 
 /** 24. What could stop the scan halfway; or why it can't run at all. */
-export function BeforePanel({ machine, device, onOne, onAll, onObject, onClose }: {
-  machine: Machine; device: DeviceStateInfo; onOne: () => void; onAll: () => void; onObject: () => void; onClose: () => void;
+export function BeforePanel({ machine, device, onOne, onAll, onHand, onClose }: {
+  machine: Machine; device: DeviceStateInfo; onOne: () => void; onAll: () => void; onHand: () => void; onClose: () => void;
 }) {
   const has = (i: Machine['issues'][number]) => machine.issues.includes(i);
   const never = has('torch') || has('gyro');
@@ -44,15 +44,17 @@ export function BeforePanel({ machine, device, onOne, onAll, onObject, onClose }
           ]} />
         ) : has('gyro') && !has('torch') ? (
           // One thing at a time needs no sense of direction
-          <MainButton label={CAMERA.modes.object} onPress={onObject} />
+          <MainButton label={HAND.title} onPress={onHand} />
         ) : <MainButton label={COMMON.close} tone="tile" onPress={onClose} />}
       </View>
     </View>
   );
 }
 
-/** 43. Discard has no undo, so it is last and red. */
-export function LeavePanel({ machine, onKeep, onLater, onDiscard }: { machine: Machine; onKeep: () => void; onLater: () => void; onDiscard: () => void }) {
+/** 43. Discard has no undo, so it is last and red. `asBefore`: only one spot of an earlier scan is being finished, and that scan stays. */
+export function LeavePanel({ machine, onKeep, onLater, onDiscard, asBefore }: {
+  machine: Machine; onKeep: () => void; onLater: () => void; onDiscard: () => void; asBefore?: boolean;
+}) {
   return (
     <View>
       <PanelHeader title={LEAVE.title} sub={LEAVE.text(spotsDone(machine), machine.spots.length)} onClose={onKeep} />
@@ -60,7 +62,9 @@ export function LeavePanel({ machine, onKeep, onLater, onDiscard }: { machine: M
         <ActionTiles equal items={[
           { key: 'keep', label: LEAVE.keep, icon: 'scan', onPress: onKeep },
           { key: 'later', label: LEAVE.later, icon: 'save', onPress: onLater },
-          { key: 'discard', label: LEAVE.discard, icon: 'trash', danger: true, sound: 'off', onPress: onDiscard },
+          asBefore
+            ? { key: 'before', label: LEAVE.asBefore, icon: 'back', sound: 'off', onPress: onDiscard }
+            : { key: 'discard', label: LEAVE.discard, icon: 'trash', danger: true, sound: 'off', onPress: onDiscard },
         ]} />
       </View>
     </View>

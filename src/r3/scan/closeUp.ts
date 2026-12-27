@@ -7,13 +7,13 @@ import type { Find } from '../data/types';
 import type { FxName } from '../tokens';
 import type { Say } from './roomScan';
 import type { SweepCamera } from './sweepDriver';
-import type { TargetStore } from './target';
+import type { Target, TargetStore } from './target';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { CLOSE_UP, FIND, SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { glintOfCloseUp, type NewGlint } from '../data/glints.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findWords, type FindShown, shownAs } from '../data/verdict.ts';
+import { findWords, type FindShown, glowed, shownAs } from '../data/verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { createSweepDriver } from './sweepDriver.ts';
 
@@ -31,6 +31,8 @@ export type CloseUpAnswer = {
   /** the torch hardly changed the picture, so finding nothing is no answer */
   torchWeak: boolean;
   analysis: AnalysisResult;
+  /** the thing gave off light in the dark sweep: a look without a shine doesn't take that back */
+  glowed?: boolean;
 };
 
 export type CloseUpState = {
@@ -48,6 +50,10 @@ export type CloseUpDeps = {
   target: TargetStore;
   /** the find that is looked at again; null = something new */
   findId: string | null;
+  /** what a new thing is called, when the user has said it ("Check by hand"). Left out: "Glint 1" */
+  label?: string;
+  /** an answer about a thing was stored */
+  kept?: (t: Target, findId: string) => void;
   camera: (views: number) => SweepCamera;
   views: () => number;
   analyse: (scanId: string) => Promise<AnalysisResult>;
@@ -97,11 +103,14 @@ export function createCloseUp(deps: CloseUpDeps) {
     if (about) {
       const t = target.get();
       const ok = t !== null && db.addCloseUp(t.placeId, about, g) !== null;
+      if (ok) deps.kept?.(t, about);
       return { findId: ok ? about : null, saved: ok };
     }
     const t = db.getPlaces().state === 'ready' ? target.ensure() : null;
-    const made = t && db.addFinds(t.placeId, t.roomId, { scanId: null, spotKey: null }, [g]);
-    return { findId: made?.findIds[0] ?? null, saved: !!made?.findIds.length };
+    const made = t && db.addFinds(t.placeId, t.roomId, { scanId: null, spotKey: null, label: deps.label }, [g]);
+    const findId = made?.findIds[0] ?? null;
+    if (t && findId) deps.kept?.(t, findId);
+    return { findId, saved: findId !== null };
   }
 
   async function check(scanId: string) {
@@ -113,7 +122,8 @@ export function createCloseUp(deps: CloseUpDeps) {
       const seen = glintOfCloseUp(analysis);
       // Without a torch that shows, no lens could have shone back: that is not "Looks fine"
       const glint = weak && seen?.verdict === 'fine' ? null : seen;
-      put({ phase: 'answer', answer: { scanId, glint, analysis, torchWeak: weak, ...store(glint) } });
+      const seenBefore = about ? db.getPlace(target.get()?.placeId ?? '').rec?.observations.filter((o) => o.findId === about) : undefined;
+      put({ phase: 'answer', answer: { scanId, glint, analysis, torchWeak: weak, glowed: !!seenBefore && glowed(seenBefore), ...store(glint) } });
       if (!glint) deps.fx('no', 'other');
       else if (glint.verdict === 'fine') deps.fx('done', 'other');
       else deps.fx('found', 'find');
@@ -205,10 +215,10 @@ export function closeUpPill(s: CloseUpState): { text: string; warn: boolean } {
  * The words of the answer. A find that was there before keeps what it was called for in all its looks, and what the user
  * decided always wins: so this reads the stored find, not only the last look.
  */
-export function answerWords(a: Pick<CloseUpAnswer, 'glint'> & Partial<Pick<CloseUpAnswer, 'torchWeak'>>, find: Pick<Find, 'verdict' | 'userVerdict'> | null): { title: string; text: string; state: FindShown | null } {
+export function answerWords(a: Pick<CloseUpAnswer, 'glint'> & Partial<Pick<CloseUpAnswer, 'torchWeak' | 'glowed'>>, find: Pick<Find, 'verdict' | 'userVerdict'> | null): { title: string; text: string; state: FindShown | null } {
   if (!a.glint) return { title: FIND.couldNotTell, text: a.torchWeak ? CLOSE_UP.torchWeak : '', state: null };
   const f = find ?? { verdict: a.glint.verdict, userVerdict: 'none' as const };
   const state = shownAs(f);
-  const text = f.userVerdict !== 'none' ? '' : state === 'likely' ? FIND.because : state === 'unsure' ? FIND.unsureText : a.glint.otherShine ? FIND.otherShine : FIND.fineText;
+  const text = f.userVerdict !== 'none' ? '' : state === 'likely' ? FIND.because : state === 'unsure' ? (a.glowed && a.glint.band === 'none' ? CLOSE_UP.glowStays : FIND.unsureText) : a.glint.otherShine ? FIND.otherShine : FIND.fineText;
   return { title: findWords(f), text, state };
 }

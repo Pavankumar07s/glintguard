@@ -1,15 +1,18 @@
 package expo.modules.glint
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.TextureView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import java.io.ByteArrayOutputStream
 
 /** Camera preview + scan controller, exposed to React as <GlintCameraView/>. */
 class GlintView(context: Context, appContext: AppContext) : ExpoView(context, appContext), GlintCamera.Listener {
@@ -240,6 +243,29 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   fun cancelTwoLight() {
     camera?.cancelTwoLight()
     if (tlRunning) { tlRunning = false; hideLight() }
+  }
+
+  /**
+   * What the camera shows now, round (x, y) (0..1 of the whole upright frame, as in the infrared marks): a JPEG data URI, or
+   * null when there is no picture. getBitmap leaves out our own crop (setTransform), so this is the frame itself.
+   */
+  fun previewPhoto(x: Double, y: Double): String? {
+    val cam = camera ?: return null
+    if (!active || paused || !surfaceReady || !cam.isOpen) return null
+    val turned = cam.sensorOrientation % 180 != 0
+    val w = if (turned) cam.frameSize.height else cam.frameSize.width
+    val h = if (turned) cam.frameSize.width else cam.frameSize.height
+    if (w <= 0 || h <= 0) return null
+    val frame = texture.getBitmap(w, h) ?: return null
+    val side = minOf(w, h) / 2
+    val left = (x * w - side / 2).toInt().coerceIn(0, w - side)
+    val top = (y * h - side / 2).toInt().coerceIn(0, h - side)
+    val crop = Bitmap.createBitmap(frame, left, top, side, side)
+    val out = ByteArrayOutputStream()
+    crop.compress(Bitmap.CompressFormat.JPEG, 90, out)
+    if (crop !== frame) crop.recycle()
+    frame.recycle()
+    return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
   }
 
   private fun ensureLight(): ScreenLight? {

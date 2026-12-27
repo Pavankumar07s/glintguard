@@ -1,8 +1,11 @@
 // What a stored room can honestly show: its picture with the finds that were seen from where it was made, and a flat map of
 // directions for every spot. Pure: Node runs it directly (tools/r3-shell.test.mjs).
+import type { ReplayFrame } from '../data/replay';
 import type { Heading, Observation, PlaceRecord, SpotKey } from '../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { SPOT_BY_KEY } from '../data/copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { gapsOf } from '../data/gaps.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { turnToFind } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -14,7 +17,8 @@ import { clamp } from '../springMath.ts';
 export type StageMarker = {
   id: string;
   name: string;
-  state: FindShown;
+  /** 'unseen': a part that was not turned past (data/gaps.ts) */
+  state: FindShown | 'unseen';
   /** degrees from 0 of the picture or map it is on, -180..180, positive to the right */
   rel: number;
   /** degrees above the horizon */
@@ -41,9 +45,11 @@ export type StageData = {
   map: MapSpot[];
   /** finds of this room that are not on the picture: seen from another spot, from close up, or before a restart */
   elsewhere: number;
+  /** where the picture was made; `turn` = degrees from that spot's 0 to the picture's. Null = not known */
+  from: { scanId: string; spot: SpotKey; turn: number } | null;
 };
 
-export const EMPTY_STAGE: StageData = { pictureId: null, coverage: null, markers: [], map: [], elsewhere: 0 };
+export const EMPTY_STAGE: StageData = { pictureId: null, coverage: null, markers: [], map: [], elsewhere: 0, from: null };
 
 export function stageOf(rec: PlaceRecord, roomId: string): StageData {
   const room = rec.rooms.find((r) => r.id === roomId);
@@ -67,14 +73,39 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
   const visit = from ? scans.find((s) => s.id === from.scanId)?.spots.find((v) => v.key === from.spotKey) : undefined;
   const turn = from && visit?.heading ? turnToFind({ rel: 0, heading: from.heading }, visit.heading) : null;
 
+  /** The part that was left open there. Only of the newest scan, and only where a direction is known. */
+  const gaps = gapsOf(rec, roomId);
+  const openFrom = (scanId: string, spot: SpotKey, off: number): StageMarker[] => gaps.flatMap((g) =>
+    g.scanId === scanId && g.spot === spot && g.rel !== null ? [{ id: g.id, name: g.name, state: 'unseen', rel: turnBy(g.rel, -off), elevation: 0 }] : []);
+
   const newest = scans.find((s) => s.spots.some((v) => v.state === 'done')) ?? scans[0];
   const map = (newest?.spots ?? [])
     .filter((v) => v.state !== 'skipped' && v.coverage.some((c) => c > 0))
-    .map((v): MapSpot => ({ key: v.key, name: SPOT_BY_KEY[v.key].name, coverage: v.coverage, finds: seenFrom(newest.id, v.key, v.heading) }));
+    .map((v): MapSpot => ({ key: v.key, name: SPOT_BY_KEY[v.key].name, coverage: v.coverage, finds: [...seenFrom(newest.id, v.key, v.heading), ...openFrom(newest.id, v.key, 0)] }));
 
   return {
-    pictureId: room.pictureId, coverage: visit && turn !== null ? turned(visit.coverage, turn) : null, markers, map,
-    elsewhere: finds.length - markers.length,
+    pictureId: room.pictureId, coverage: visit && turn !== null ? turned(visit.coverage, turn) : null, map,
+    markers: from && turn !== null ? [...markers, ...openFrom(from.scanId, from.spotKey, turn)] : markers,
+    elsewhere: finds.length - markers.length, from: from && turn !== null ? { scanId: from.scanId, spot: from.spotKey, turn } : null,
+  };
+}
+
+const turnBy = (deg: number, by: number) => ((((deg + by + 180) % 360) + 360) % 360) - 180;
+
+/** One moment of "Replay the scan". `yaw`: the way the phone pointed, in the picture; null = the flat map of that spot instead. */
+export type ReplayStage = { stage: StageData; yaw: number | null; facing: number };
+
+/** The picture shows a moment only when it was made from the spot of that moment; every other spot is shown from above. */
+export function replayStage(stage: StageData, scanId: string, f: ReplayFrame): ReplayStage {
+  const by = (m: StageMarker) => f.finds.has(m.id);
+  const map = stage.map.filter((m) => m.key === f.spot).map((m) => ({ ...m, coverage: f.coverage, finds: m.finds.filter(by) }));
+  const { from } = stage;
+  const here = from !== null && from.scanId === scanId && from.spot === f.spot && stage.pictureId !== null;
+  return {
+    stage: {
+      ...stage, map, elsewhere: 0, markers: here ? stage.markers.filter(by) : [], coverage: here ? turned(f.coverage, from.turn) : stage.coverage,
+    },
+    yaw: here ? turnBy(f.facing, -from.turn) : null, facing: f.facing,
   };
 }
 
@@ -126,8 +157,14 @@ export function roomPose(s: StageSpace, near: boolean): { centreY: number; dista
   };
 }
 
+/** docs/10-android.md: two panes from 600 dp. Large text needs more, or each half would hold two words a line. */
+export function paneWidths(width: number, scale = 1): { list: number } | null {
+  if (width < 600 * Math.max(1, scale / 1.3)) return null;
+  return { list: Math.min(393, Math.round(width * 0.48)) };
+}
+
 /** Touch area of the Marker part, dp. */
-export const markerArea = (state: FindShown) => (state === 'likely' || state === 'confirmed' ? 53 : 48);
+export const markerArea = (state: StageMarker['state']) => (state === 'likely' || state === 'confirmed' ? 53 : 48);
 
 // ---- the flat map ----
 

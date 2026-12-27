@@ -37,6 +37,15 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
 9. Onboarding step 2 says "There's a camera in this practice room", so nobody thinks it means their own room.
 10. Emergency number: India first (112; 1091 women's helpline), country is a choice, guessed from SIM/network only.
 
+11. **Dark** runs only with a camera of this phone that saw a TV remote (`irFront`, `irBack` in lib/settings.ts), the front one
+   first. What glowed is `unsure`, always; a close-up without a shine doesn't clear it. "Nothing glowed" needs about 3 s of a
+   dark picture while the phone turns by at least 60 degrees and is not lying down (without a direction sensor that can't be checked, and
+   no wording claims a side of the room); otherwise the app says that nothing was checked. **Wi-Fi** names are hints: amber, never a find, and not stored.
+12. **History.** Two scans are compared only spot by spot, while the phone kept its sense of direction, and the app says "only marked
+   this time", never "new": a lens shines back only within a few degrees. "Not seen yet" is a spot that was skipped or left before it was
+   all round, never "behind the curtain". **Replay** shows when each direction was turned past (`SpotVisit.trail`, kept since this step);
+   older scans have no trail and get no wave bar. Nothing can notice or blur people: the app doesn't say it does (a test looks).
+
 ## Layout
 ```
 src/r3/tokens.ts        generated tokens (K colours, R radius, S space, Z size, TYPE, SPRING, EVENTS)
@@ -45,13 +54,32 @@ src/r3/fx.ts            fx(name, opts): sound + vibration by event name; quiet r
 src/r3/springs.ts       useSpring/springTo with the token springs (RN Animated; no new dependency)
 src/r3/data/            types.ts, db.ts (persistent store), verdict.ts, scanMachine.ts, copy.ts
 src/r3/shell/           the frame of every screen: top bar, room stage, panels, back, captions, permission. How to use it: shell/index.ts
-src/r3/scan/            the running scan, without drawing: sweepDriver (one native sweep at a time), roomScan, closeUp, guide, words
+src/r3/scan/            the running scan, without drawing: sweepDriver (one native sweep at a time), roomScan, closeUp, guide, words;
+                        dark (78 to 80, and the check with a TV remote), wifi (81 to 83)
 src/r3/panels/          find (056 to 059) and safety (064 to 069, 072): panels over a room. How to use them: the index.ts of each
+src/r3/panels/settings/  Settings and everything under it (084 to 095): settingsPanels() on every page with a TopBar. jobs.ts does the work
+                        of "Your data"; data/restore.ts decides what of a backup may come back, data/exportFiles.ts what an export has in it
+src/r3/screens/photos/  the photos of a place (096, 097). list.ts and zoom.ts are the pure parts
+src/r3/talk/             questions by voice (046 to 049), without drawing: intents (what was asked, never a guess), answers (only from
+                        the state of the scan), talk (one turn, begun by a tap). Drawn by screens/camera/Talk.tsx
+src/r3/lock/             App lock: LockGate round the whole app (no page is made before the first unlock), lockRules (30 s away).
+                        Use useInFront() of the shell, not useIsFocused(), for a camera, a light or the back button
+src/r3/outside/          the note about a paused scan (101), kept true from the store, and the widget (103); live.ts: the scan in the camera
+src/r3/data/copyDevice.ts    the words of these three
+src/r3/data/history.ts, replay.ts, gaps.ts  the comparison (023), the replay (052) and "Not seen yet" (060); drawn by screens/HistoryPanels, Replay
+src/r3/screens/WideFrame  round every /r3 page: from 600 dp the places stay beside a place or a room (104). shell/pane.ts says which half a page is in
+modules/glint BackEdgeModule.kt  the liquid edge (100). From Android 16 on only: plugins/withBackEdge.js sets the manifest switch from
+                        res/values(-v36)/gg_back.xml at prebuild. Leave `predictiveBackGestureEnabled` false: before Android 16 it would make back close the app
+src/r3/data/copySettings.ts  their words, with the same rules as copy.ts
 src/r3/report/          the page of a report, its summary and the dot on the room picture
 src/r3/screens/         screen bodies; src/app/*.tsx are thin routes
 src/r3/screens/intro, practice   the first minute and the practice room; their pictures are made by tools/make_intro_views.py
+src/r3/screens/HandScreen        "Check by hand" (076, 077). data/checks.ts: its ticks, and the lines of a report about other checks
+src/r3/screens/tests/    Lights-off and two-light test, experimental: their logic stays in src/lib. Two-light needs the Developer switch
 src/r3/screens/links.ts  every Round 3 route and its parameters (camera: placeId, roomId, resume)
 modules/glint/...       native: Fx.kt, Vault.kt, DeviceState.kt, ReportPdf.kt, LiquidView.kt, RoomGlView.kt, RoomPicture.kt
+                        SpeechIn.kt (on this phone only), AppLock.kt, SaveFiles.kt, Backup.kt (file format in its header), ScanNotice.kt,
+                        ScanTile.kt, Widgets.kt, AppLinks.kt. Vault entries named local.* stay on this phone: not in a backup
 ```
 Old screens stay reachable under Settings → Developer until their replacement is checked on a phone.
 No new npm or Gradle dependencies without the owner's OK. `android/` is generated: never edit it. All motion uses springs from

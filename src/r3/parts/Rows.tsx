@@ -38,11 +38,12 @@ export function ValueRow({ title, value, valueColor = K.text2, opens, danger, on
   onPress?: (from: Anchor) => void; disabled?: boolean;
 }) {
   const [ref, measure] = useAnchor();
+  const under = useTextScale() > 1.5 && !!value; // two halves of a line would break words in the middle
   const inside = (pressed: boolean) => (
-    <View style={[styles.valueRow, pressed && { backgroundColor: LIT }]}>
+    <View style={[styles.valueRow, under && styles.valueUnder, pressed && { backgroundColor: LIT }]}>
       <Txt t="settingsRow" color={danger ? K.orangeText : K.text} style={styles.shrink}>{title}</Txt>
-      <View style={styles.value}>
-        {value ? <Txt t="settingsRow" color={valueColor} style={styles.valueText}>{value}</Txt> : null}
+      <View style={[styles.value, under && styles.valueWide]}>
+        {value ? <Txt t="settingsRow" color={valueColor} style={[styles.valueText, under && styles.valueLeft]}>{value}</Txt> : null}
         {opens === 'menu' ? <Icon name="up-down" size={16} color={K.text2} /> : null}
         {opens === 'page' ? <Icon name="chevron" size={18} stroke={2.4} color="#7C8B84" /> : null}
       </View>
@@ -89,6 +90,7 @@ export function Row({ title, sub, subColor = K.text2, value, thumb, onPress, fir
   spoken?: string;
 }) {
   const label = spoken ?? [title, sub, value].filter(Boolean).join(', ');
+  const under = useTextScale() > 1.5; // the value takes a line of its own, or the name is left with one word a line
   const inside = (pressed: boolean) => (
     <View style={[styles.row, { minHeight: thumb ? Z.row : Z.settingsRow }, pressed && { backgroundColor: LIT }]}>
       {first ? null : <View style={[styles.rowLine, { left: thumb ? 75 : 20 }]} />}
@@ -96,8 +98,9 @@ export function Row({ title, sub, subColor = K.text2, value, thumb, onPress, fir
       <View style={styles.rowWords}>
         <Txt t="rowTitle">{title}</Txt>
         {sub ? <Txt t="rowText" color={subColor}>{sub}</Txt> : null}
+        {value && under ? <Txt t="rowText" color={K.text2}>{value}</Txt> : null}
       </View>
-      {value ? <Txt t="subtitle" color={K.text2}>{value}</Txt> : null}
+      {value && !under ? <Txt t="subtitle" color={K.text2}>{value}</Txt> : null}
     </View>
   );
   if (!onPress) return <View accessible accessibilityLabel={label}>{inside(false)}</View>;
@@ -111,15 +114,17 @@ export function SwitchDisc({ icon, label, offLabel, on, onChange, size = 62, dis
   offLabel?: string;
   on: boolean; onChange: (on: boolean) => void; size?: 62 | 52; disabled?: boolean;
 }) {
+  const large = useTextScale() > 1.6;
   return (
     <Press
       label={label} role="switch" state={{ checked: on }} sound={on ? 'off' : 'on'} onPress={() => onChange(!on)} disabled={disabled}
-      style={[styles.switch, { gap: size === 62 ? 8 : 6 }]}
+      // Four words side by side no longer fit: two and two, where the row may wrap (Settings)
+      style={[styles.switch, { gap: size === 62 ? 8 : 6 }, large && size === 62 && styles.switchLarge]}
     >
       <View style={[styles.centre, { width: size, height: size, borderRadius: size / 2, backgroundColor: on ? '#FFFFFF' : 'rgba(255,255,255,0.11)' }]}>
         <Icon name={icon} size={25} stroke={1.75} color={on ? '#0B120F' : K.text} />
       </View>
-      <Txt t="hint" center color={on ? K.text : 'rgba(255,255,255,0.68)'} style={styles.switchWords}>{on ? label : (offLabel ?? label)}</Txt>
+      <Txt t="hint" center color={on ? K.text : 'rgba(255,255,255,0.68)'} style={styles.switchWords} maxFontSizeMultiplier={size === 62 ? undefined : 1.35}>{on ? label : (offLabel ?? label)}</Txt>
     </Press>
   );
 }
@@ -156,11 +161,15 @@ const styles = StyleSheet.create({
   },
   value: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   valueText: { flexShrink: 1, textAlign: 'right' },
+  valueUnder: { flexDirection: 'column', alignItems: 'stretch', gap: 2 },
+  valueWide: { justifyContent: 'space-between' },
+  valueLeft: { textAlign: 'left' },
   thumb: { width: Z.thumb, height: Z.thumb, borderRadius: R.thumb, backgroundColor: '#0C0D0E' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingHorizontal: 20, paddingVertical: 8 },
   rowLine: { position: 'absolute', right: 20, top: 0, height: StyleSheet.hairlineWidth, backgroundColor: K.hairline },
   rowWords: { flex: 1, minWidth: 0 },
   switch: { flex: 1, alignItems: 'center', minHeight: Z.minTouch },
+  switchLarge: { flexGrow: 1, flexShrink: 0, flexBasis: '45%' },
   switchWords: { lineHeight: 16 },
   facts: { flexDirection: 'row' },
   fact: { paddingHorizontal: 14 },

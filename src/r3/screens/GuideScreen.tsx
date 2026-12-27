@@ -1,4 +1,4 @@
-import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -15,7 +15,7 @@ import { type Direction, type FacingNow, optics, useDirection } from '../scan/di
 import { crossed, type GuideView, guideView, type LockMatch, nextLock, wayOf } from '../scan/guide';
 import { separation } from '../scan/live';
 import { useAwake, useCamera } from '../scan/useCamera';
-import { Caption, useBack, useCaptions, usePermission } from '../shell';
+import { Caption, useBack, useCaptions, useInFront, usePermission } from '../shell';
 import { useFrames } from '../springs';
 import { K } from '../tokens';
 import { CameraBottom, CameraTop, Fades, Notice } from './camera/Frame';
@@ -46,7 +46,7 @@ type Brief = Pick<GuideView, 'words' | 'say' | 'arrow' | 'centred' | 'ahead'>;
 
 function Guide({ view }: { view: FindView }) {
   const { find, place, room } = view;
-  const inFront = useIsFocused();
+  const inFront = useInFront();
   const permission = usePermission('camera');
   const granted = permission.status === 'granted';
   const captions = useCaptions();

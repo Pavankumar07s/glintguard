@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Never updated by a timer: only when the app has something new. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/gg_widget_scan_about"
+  android:initialLayout="@layout/gg_widget_scan"
+  android:minWidth="110dp"
+  android:minHeight="110dp"
+  android:minResizeWidth="100dp"
+  android:minResizeHeight="100dp"
+  android:previewLayout="@layout/gg_widget_scan"
+  android:resizeMode="horizontal|vertical"
+  android:targetCellWidth="2"
+  android:targetCellHeight="2"
+  android:updatePeriodMillis="0"
+  android:widgetCategory="home_screen"/>

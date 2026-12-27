@@ -1,32 +1,48 @@
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { COMMON, RESULT, ROOM, SCAN, STATUS } from '../data/copy';
-import { findWords, type RoomView, shownAs } from '../data';
+import { COMMON, GAP, HISTORY, RESULT, ROOM, SCAN, STATUS } from '../data/copy';
+import { findWords, historyWhen, type RoomView, shownAs } from '../data';
+import { type Gap } from '../data/gaps';
 import { findView } from '../data/records';
-import type { PlaceRecord } from '../data/types';
+import type { Find, PlaceRecord } from '../data/types';
 import { fx } from '../fx';
 import { type Action, ActionTiles, type Anchor, FactStrip, Group, PanelHeader, Row, ScanButton, STATES, Thumb, ValueRow } from '../parts';
 import { openFind } from '../panels/find';
 import { K } from '../tokens';
 import { PhotoThumb, TONE } from './common';
+import { dayWords } from './HistoryPanels';
 import { type Result, spotTurned, spotWords } from './lists';
+import { ReplayBar, type ReplayControl } from './Replay';
 
 /** 016, 052 to 054: the room's name, how it stands, and what was found. No distances: we can't measure them. */
-export function RoomPanel({ rec, view, onMenu, onScan }: {
-  rec: PlaceRecord; view: RoomView;
+export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMenu, onScan }: {
+  rec: PlaceRecord; view: RoomView; now: number;
+  /** null: this scan can't be replayed, so there is no bar */
+  replay: ReplayControl | null;
+  gaps: readonly Gap[]; onGap: (gap: Gap) => void; onHistory: () => void;
   /** left out: nothing can be changed */
   onMenu?: (from: Anchor) => void;
   /** left out: an earlier stay, which is over */
   onScan?: () => void;
 }) {
-  const { room, status, finds, openScan } = view;
+  const { room, status, finds, faint, openScan, scans } = view;
+  const [all, setAll] = useState(false);
+  // What needs a look first, then what was not seen, then what looks fine (052)
+  const open = finds.filter((f) => shownAs(f) !== 'fine');
+  const rows: (Find | Gap)[] = [...open, ...gaps, ...finds.filter((f) => shownAs(f) === 'fine'), ...(all ? faint : [])];
+  const before = scans[1];
   return (
     <>
       <PanelHeader
         title={room.name} sub={status.words} subColor={TONE[status.tone]} onTitle={onMenu} titleSpoken={`${ROOM.options(room.name)}. ${status.words}`}
         right={onScan ? <ScanButton label={openScan ? SCAN.carryOn : COMMON.scan} onPress={onScan} /> : undefined}
       />
-      {finds.map((f, i) => {
+      {replay ? <ReplayBar control={replay} /> : null}
+      {rows.map((f, i) => {
+        if ('spot' in f) {
+          return <Row key={f.id} first={i === 0} title={f.name} sub={GAP.notSeen} subColor={K.mint} thumb={<Thumb add="green" />} onPress={() => onGap(f)} />;
+        }
         const v = findView(rec, f.id);
         const photo = v?.torchOn ?? v?.photos[0] ?? null;
         return (
@@ -36,6 +52,18 @@ export function RoomPanel({ rec, view, onMenu, onScan }: {
           />
         );
       })}
+      {faint.length > 0 ? (
+        <Row
+          first={rows.length === 0} title={all ? ROOM.faintLess : ROOM.faint(faint.length)} sub={all ? undefined : ROOM.faintWhy}
+          thumb={<Thumb icon={all ? 'close' : 'eye-sensitivity'} />} onPress={() => setAll(!all)}
+        />
+      ) : null}
+      {before ? (
+        <Row
+          first={rows.length === 0 && faint.length === 0} title={ROOM.earlier} sub={HISTORY.more(scans.length - 1, dayWords(historyWhen(before.startedAt, before.zone, now)))}
+          thumb={<Thumb icon="clock" />} onPress={onHistory}
+        />
+      ) : null}
     </>
   );
 }

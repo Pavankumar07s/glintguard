@@ -8,11 +8,22 @@ import {
   AiModelId,
   AiStatus,
   AnalysisResult,
+  BackupInfo,
+  BackupMade,
   CameraProbeResult,
+  ChosenFile,
   DeviceStateInfo,
+  ExportFile,
+  ExportMade,
   GlintModuleEvents,
   NetworkScanResult,
+  RestoreOptions,
+  RestoreResult,
+  SaveSource,
+  ScanPausedNotice,
+  UnlockResult,
   VaultImageRef,
+  WidgetContent,
 } from './Glint.types';
 
 declare class GlintModule extends NativeModule<GlintModuleEvents> {
@@ -24,6 +35,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   /** every scan, evidence image, the encrypted vault with its key, and files made for sharing; false = something is left */
   deleteAllData(): boolean;
   scanNetwork(): Promise<NetworkScanResult>;
+  /** the running scanNetwork asks nobody anything more and resolves soon with ok: false */
+  cancelNetworkScan(): void;
   listSavedScans(): string[];
   startOrientation(): { available: boolean; absolute: boolean; epoch: number };
   stopOrientation(): void;
@@ -115,6 +128,62 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   makeReportPdf(json: string): Promise<string>;
   /** Android's share sheet. Only takes paths made by makeReportPdf. Resolves when the sheet opens, not when something is sent */
   shareFile(path: string, mime: string, title: string): Promise<void>;
+
+  // ---- Round 3: files the user chooses. Errors reject with FileErrorCode. ----
+  /** Android's "Save to" page. False = closed without saving. A vault picture keeps its own file type, whatever mime says */
+  saveToFile(source: SaveSource, suggestedName: string, mime: string): Promise<boolean>;
+  /** Android's "Save to" page, then one zip that is NOT locked: say so first. Names must be unique. Null = closed. For "Export everything" */
+  exportFiles(suggestedName: string, entries: readonly ExportFile[]): Promise<ExportMade | null>;
+  /** Android's page to choose one file; '*\/*' (without the backslash) = any type. Null = closed. For openBackup */
+  openFile(mime: string): Promise<ChosenFile | null>;
+  /** one vault picture to Android's share sheet. Resolves when the sheet opens, not when something is sent */
+  sharePhoto(imageId: string, name: string, title: string): Promise<void>;
+
+  // ---- Round 3: the user's own backup. Progress: onBackup. Errors reject with BackupErrorCode. ----
+  /**
+   * Asks where to save, then writes everything in the vault into one file locked with the password (8 characters or more; it can't
+   * be opened without it, so say that first). Other vault calls wait while it reads the vault. Null = the user closed Android's page.
+   * dataVersion: goes up when an older app could not read our entries. Prefs (setPref) are not in it.
+   */
+  makeBackup(suggestedName: string, password: string, dataVersion: number): Promise<BackupMade | null>;
+  /** Reads and checks the whole file. Changes nothing yet: follow with restoreBackup, or closeBackup */
+  openBackup(uri: string, password: string, dataVersion: number): Promise<BackupInfo>;
+  /** a text entry of the backup that is open; null = it isn't in there */
+  readBackup(name: string): Promise<string | null>;
+  /** all or nothing, also when the app is killed halfway. What is in memory (db) is old afterwards: read it again */
+  restoreBackup(options: RestoreOptions): Promise<RestoreResult>;
+  /** forgets the backup that is open */
+  closeBackup(): Promise<void>;
+  /** the running makeBackup or openBackup rejects with E_BACKUP_CANCELLED, and half a new file is deleted. An older one stays as it was */
+  cancelBackup(): void;
+
+  // ---- Round 3: speech in, only by the phone itself. Words arrive as onSpeech. ----
+  /** false = below Android 12 or no recogniser on the phone: turn voice questions off */
+  speechAvailable(): boolean;
+  /** ask for RECORD_AUDIO first (PermissionsAndroid). lang such as 'en-IN', '' = the phone's. Rejects with SpeechStartErrorCode */
+  startListening(lang: string): Promise<void>;
+  /** the user has finished: a final (or an error) follows */
+  stopListening(): Promise<void>;
+  /** lets go of the microphone, nothing follows. Call it when the page closes */
+  cancelListening(): Promise<void>;
+
+  // ---- Round 3: app lock ----
+  /** the phone has a screen lock (fingerprint and face need one too) */
+  lockAvailable(): boolean;
+  /** Android's own page: fingerprint, face or the phone's PIN. The app may pause and resume while it is open: don't lock again for that */
+  unlock(title: string): Promise<UnlockResult>;
+
+  // ---- Round 3: outside the app ----
+  /** Without sound. Ask for POST_NOTIFICATIONS first on Android 13+. False = notifications are off. Call again to change it */
+  showScanPaused(notice: ScanPausedNotice): boolean;
+  /** also when the user carries on: Android leaves the note there after that button */
+  hideScanPaused(): void;
+  /** id of the scan whose End was pressed, also while the app was closed; then forgotten. Null = none */
+  takeScanEnded(): string | null;
+  /** what the "current place" widget says; null = no place. Rejects with VaultErrorCode when it can't be kept */
+  setWidget(content: WidgetContent | null): Promise<void>;
+  /** true = ask for android.permission.ACCESS_LOCAL_NETWORK before scanNetwork. Only on Android 17+ and when built for it: false in this build */
+  localNetworkPermissionNeeded(): boolean;
 }
 
 export default requireNativeModule<GlintModule>('Glint');

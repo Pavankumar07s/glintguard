@@ -20,13 +20,13 @@ export type CameraLink = {
   restart: () => void;
 };
 
-/** Whether the camera is there. `wanted`: this screen is in front and needs it. */
-export function useCamera(wanted: boolean): CameraLink {
+/** Whether the camera is there. `wanted`: this screen is in front and needs it. `lens`: another one has to be opened first. */
+export function useCamera(wanted: boolean, lens: 'back' | 'front' = 'back'): CameraLink {
   const [status, setStatus] = useState<CameraStatus>('starting');
   const [resting, setResting] = useState(false);
-  const [was, setWas] = useState(wanted);
-  if (was !== wanted) {
-    setWas(wanted);
+  const [was, setWas] = useState({ wanted, lens });
+  if (was.wanted !== wanted || was.lens !== lens) {
+    setWas({ wanted, lens });
     setStatus('starting'); // it was closed, or will be: not ready until it says so
   }
   useEffect(() => {

@@ -23,8 +23,12 @@ export type Direction = {
 
 // The native tracker is one switch for the whole app, and one screen can open before the other has gone.
 let users = 0;
+let missing = false;
+/** This phone was asked, and has no sensor to tell which way it is turning. False also means: not asked yet. */
+export const noGyro = () => missing;
 function hold(): { info: ReturnType<typeof Glint.startOrientation>; release: () => void } {
   const info = Glint.startOrientation();
+  missing = !info.available;
   users++;
   return {
     info,

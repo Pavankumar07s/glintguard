@@ -7,7 +7,7 @@ import type { ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } 
 
 import type { Db } from '../data/db';
 import type { DeviceCheck, Effect, Machine, ScanEvent } from '../data/scanMachine';
-import type { Heading, RoomKind, Scan } from '../data/types';
+import type { Heading, RoomKind, Scan, SpotKey, SweepTrail } from '../data/types';
 import type { FxName } from '../tokens';
 import type { SweepCamera, SweepDriver, SweepPhase } from './sweepDriver';
 import type { TargetStore } from './target';
@@ -15,6 +15,8 @@ import type { TargetStore } from './target';
 import { BUILDING, SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { glintsOfSweep } from '../data/glints.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { addTrail, createTrail } from '../data/replay.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { degreesOf, finishesSpot, LIMITS, newScan, next } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -68,9 +70,18 @@ const LEAVE_MS = 100_000;
 
 export type RoomScan = ReturnType<typeof createRoomScan>;
 
-export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<Scan, 'id' | 'spots'>) {
+/** "Scan it now" of a spot that was not seen yet. `was` = the scan before this visit: Discard goes back to it, not to nothing. */
+export type FinishSpot = { spot: SpotKey; keep: boolean; was: Scan };
+
+export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<Scan, 'id' | 'spots'>, missed?: FinishSpot) {
   const { db, target } = deps;
-  let machine = newScan(kind, saved?.spots);
+  let machine = newScan(kind, saved?.spots, missed);
+  /** when each direction was turned past, for "Replay the scan" */
+  const trail = createTrail();
+  const trails = new Map<SpotKey, SweepTrail[] | undefined>();
+  const withTrail = <V extends Machine['visits'][number]>(v: V): V => (trails.has(v.key) ? { ...v, trail: trails.get(v.key) } : v);
+  /** finds of this visit, which "Leave it as it was" takes back */
+  const added: string[] = [];
   let scanId: string | null = saved?.id ?? null;
   let work: Work = NO_WORK;
   let skip = false;
@@ -160,6 +171,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     switch (e.type) {
       case 'startSweep': {
         marks.newSweep();
+        trail.start();
         skip = false;
         weak = false;
         // From the middle only: that one turns all the way round. The others would make a picture of a part.
@@ -173,7 +185,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       case 'cancelSweep':
         return driver.cancel();
       case 'saveSpot':
-        return stored(!!t && !!scanId && db.saveSpot(t.placeId, scanId, e.visit));
+        return stored(!!t && !!scanId && db.saveSpot(t.placeId, scanId, withTrail(e.visit)));
       case 'saveScan': {
         if (scanId && t) return stored(db.setScanState(t.placeId, scanId, e.state, e.why));
         const to = target.ensure();
@@ -181,7 +193,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         return stored(scanId !== null);
       }
       case 'discardScan':
-        if (t && scanId) db.discardScan(t.placeId, scanId);
+        if (t && missed) db.takeBackSpots(t.placeId, missed.was, added);
+        else if (t && scanId) db.discardScan(t.placeId, scanId);
         return;
       case 'buildPicture':
         void build();
@@ -223,7 +236,11 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       // What an unfinished part found before the app was restarted is among the finds of this one
       db.dropOldLook(t.placeId, scanId, machine.visits[at].key, heading.session);
     }
-    if (good) keepFinds(r, at, heading);
+    if (good) {
+      const v = machine.visits[at];
+      trails.set(v.key, addTrail(withTrail(v), heading, trail.take(r.coverage)));
+      keepFinds(r, at, heading);
+    }
     if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
     else drop();
     send({ type: 'sweepDone', ok, views: r?.views ?? 0, bins: r?.coverage ?? [], heading, reason: e.reason, torchWeak: weak });
@@ -241,6 +258,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     if (glints.length === 0) return;
     const saving = db.addFinds(t.placeId, t.roomId, { scanId: id, spotKey: v.key }, glints);
     if (!saving) return deps.notSaved();
+    added.push(...saving.findIds);
     const total = glints.reduce((n, g) => n + g.photos.length, 0);
     const had = work.photos ?? [0, 0];
     work = { ...work, photos: [had[0], had[1] + total] };
@@ -275,7 +293,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     waiting = { id, spot: machine.visits[at].key, heading, thumb };
     hasPicture = true;
     // An earlier scan's picture stays until this scan is kept: Discard must bring everything back as it was.
-    if (had.degrees === null || had.ours) link();
+    // The same when a spot of an earlier scan is finished: nothing is replaced before that is kept.
+    if (!missed && (had.degrees === null || had.ours)) link();
   }
 
   function link() {
@@ -295,7 +314,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     hasPicture = false;
     await linking;
     const t = target.get();
-    if (t && hadPicture().ours) await db.setRoomPicture(t.placeId, t.roomId, null);
+    // The picture this scan had before a spot of it was finished is not of this visit
+    if (t && hadPicture().ours && !missed) await db.setRoomPicture(t.placeId, t.roomId, null);
   }
 
   /** The picture itself was made with the sweep; what is left is storing it and the photos. */
@@ -388,6 +408,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     onView(v: ViewCapturedEvent, t: number) {
       if (driver.phase() !== 'running') return;
       send({ type: 'steady', steady: true, t });
+      if (v.bin !== undefined) trail.view(v.bin, t);
       if (v.bin !== undefined && v.bin >= 0) send({ type: 'view', bin: v.bin, heading: v.startBearing === undefined ? null : deps.heading(v.startBearing) });
     },
     onProgress(p: ProgressEvent, t: number) {

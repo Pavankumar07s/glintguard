@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 import { CLOSE_UP, FIND, GUIDE, SCAN, WAY } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
+import { gapsOf } from '../src/r3/data/gaps.ts';
+import { replayOf } from '../src/r3/data/replay.ts';
 import { newScan, next } from '../src/r3/data/scanMachine.ts';
 import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
@@ -137,6 +139,17 @@ test('marks: the nearest new one, one at a time, and directions that move with t
   assert.equal(L.nearestTurn(m.marks(), 0), null);
 });
 
+test('marks: a room full of shiny things stops the person three times, not at every one', () => {
+  const m = L.createMarks();
+  m.see([1, 2, 3, 4, 5, 6].map((id) => ({ id, bearing: id * 40, elevation: 0, look: true })));
+  let stops = 0;
+  while (m.next(null)) { m.keep(); stops++; }
+  assert.equal(stops, L.MAX_STOPS);
+  m.clear(); // another spot
+  m.see([{ id: 9, bearing: 10, elevation: 0, look: true }]);
+  assert.ok(m.next(null));
+});
+
 test('progress is only made of real counts', () => {
   const w = (o) => L.workDone({ ...L.NO_WORK, ...o }, false);
   assert.equal(w({}), null);
@@ -182,7 +195,7 @@ async function room(o = {}) {
     fx: (name) => log.push(`fx ${name}`), say: (text, about, quiet) => said.push(about === 'find' ? quiet : text),
     dropPicture: async (id) => { dropped.push(id); }, left: (how) => log.push(`left ${how}`), notSaved: () => log.push('not saved'),
     about: { appVersion: '1', phoneModel: 'test' },
-  }, kind, o.saved);
+  }, kind, o.saved, o.missed);
   let t = 0;
   const r = {
     scan, db, memory, time, log, said, dropped, target, m: () => scan.get().machine, face: (f) => { facing = f; },
@@ -484,6 +497,114 @@ test('Discard: the scan, its finds, its picture and the place made for it are go
   b.scan.send({ type: 'discard' });
   await b.db.flush(); await tick(); await tick(); await tick();
   assert.deepEqual([b.dropped, b.rec().rooms[0].pictureId, b.rec().finds.length, b.rec().scans.length], [['roompic.new'], 'roompic.old', 1, 1]);
+});
+
+test('replay: a scan keeps when each direction was turned past, and the replay ends in exactly the stored coverage', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open(100);
+  r.views(ALL.slice(0, 20));
+  r.scan.send({ type: 'shutter' });
+  r.result([...ALL.slice(0, 19), 25], { spots: [spot(0, 150)] }); // 19 was not used, 25 was never told
+  assert.deepEqual(r.rec().scans[0].spots[0].trail[0].views.at(-1), [18 * 200, 25]);
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ALL.slice(0, 22), { spots: [spot(1, 60)] }, 270);
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ARC, {}, 10);
+  r.scan.send({ type: 'skip' });
+  await r.db.flush(); await tick(); await tick();
+  const rec = JSON.parse(JSON.stringify(r.rec())); // as it comes back from the phone
+  const [middle, bed] = rec.scans[0].spots;
+  assert.deepEqual([middle.trail.length, middle.trail[1].turn, bed.trail.length], [2, 170, 1]);
+  const play = replayOf(rec, rec.rooms[0].id);
+  const last = (key) => play.steps.filter((s) => s.spot === key).at(-1).coverage;
+  assert.deepEqual([last('middle'), last('bed')], [middle.coverage, bed.coverage]);
+  assert.equal(play.ms, [...middle.trail, ...bed.trail].reduce((n, x) => n + x.ms, 0));
+  assert.ok(play.ms > 5000);
+  const at = (label) => play.finds.find((f) => f.id === rec.finds.find((x) => x.label === label).id).at;
+  assert.equal(at('Glint 1'), (14 * 200) / play.ms, 'when the camera first looked there, not when the analysis was done');
+});
+
+/** A finished scan in which the desk was skipped; `r` carries on with that spot. */
+async function finishDesk() {
+  const a = await room();
+  a.scan.start(OK);
+  a.sweep(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.old' });
+  a.scan.send({ type: 'shutter' });
+  a.sweep(ARC);
+  a.scan.send({ type: 'skip' });
+  await a.db.flush(); await tick(); await tick();
+  const was = a.rec().scans[0];
+  a.time.pass(60_000);
+  const r = await room({
+    memory: a.memory, from: 100, placeId: a.rec().place.id, roomId: a.rec().rooms[0].id, saved: was, missed: { spot: 'desk', keep: false, was },
+  });
+  return { was, r };
+}
+
+test('"Scan it now" on a skipped spot: that spot joins its scan, and the rest stays as it was', async () => {
+  const { was, r } = await finishDesk();
+  assert.equal(r.m().at, 2);
+  r.time.set(was.endedAt + 60_000);
+  r.scan.start(OK);
+  assert.equal(r.m().phase, 'moving', 'it says where to stand');
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ARC, { spots: [spot(0, 5)] });
+  await r.db.flush(); await tick(); await tick();
+  const rec = r.rec();
+  assert.deepEqual([rec.scans.length, rec.scans[0].state, rec.finds.length, rec.rooms[0].pictureId], [1, 'done', 2, 'roompic.old']);
+  assert.deepEqual(rec.scans[0].spots.map((s) => s.state), ['done', 'done', 'done']);
+  assert.deepEqual(rec.scans[0].spots.slice(0, 2), was.spots.slice(0, 2));
+  assert.equal(rec.scans[0].spots[2].endedAt, was.endedAt + 60_000, 'when it was done, not when it was skipped');
+  assert.deepEqual(gapsOf(rec, rec.rooms[0].id), []);
+});
+
+test('leaving a spot that is being finished: the scan is exactly as it was, never deleted', async () => {
+  for (const part of [false, true]) {
+    const { was, r } = await finishDesk();
+    r.scan.start(OK);
+    if (part) {
+      r.scan.send({ type: 'shutter' });
+      r.open();
+      r.views(ARC.slice(0, 5));
+      r.scan.send({ type: 'shutter' });
+      r.result(ARC.slice(0, 5), { spots: [spot(0, 5)] });
+      assert.equal(r.rec().finds.length, 2);
+    }
+    r.scan.send({ type: 'back' });
+    r.scan.send({ type: 'discard' });
+    await r.db.flush(); await tick(); await tick(); await tick();
+    assert.equal(r.log.at(-1), 'left discarded');
+    const rec = r.rec();
+    assert.deepEqual(JSON.parse(JSON.stringify(rec.scans)), [JSON.parse(JSON.stringify(was))]);
+    assert.deepEqual([rec.finds.length, rec.rooms[0].pictureId], [1, 'roompic.old']);
+  }
+});
+
+test('"Scan it now" in the middle: only the open part is left while the phone knows its directions, else all of it', async () => {
+  const a = await room();
+  a.scan.start(OK);
+  a.open(100);
+  a.views(ALL.slice(0, 20));
+  a.scan.send({ type: 'back' });
+  a.scan.send({ type: 'saveForLater' });
+  a.result(ALL.slice(0, 20), { pictureId: 'roompic.a' });
+  await a.db.flush(); await tick(); await tick();
+  const rec = a.rec();
+  const [was] = rec.scans;
+  const [gap] = gapsOf(rec, rec.rooms[0].id);
+  assert.deepEqual([gap.kind, gap.degrees, gap.rel], ['part', 140, -80]);
+  const go = (keep) => room({ memory: new Memory(a.memory), from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: was, missed: { spot: 'middle', keep, was } });
+  const kept = await go(true);
+  kept.scan.start(OK);
+  assert.equal(kept.said.length, 0);
+  kept.sweep(ALL.slice(0, 16), { pictureId: 'roompic.b' }, 300);
+  assert.equal(kept.said[0], SCAN.again, 'not "all the way round"');
+  assert.deepEqual([kept.m().at, kept.rec().scans[0].spots[0].state, kept.rec().rooms[0].pictureId], [1, 'done', 'roompic.a']);
+  const over = await go(false);
+  over.scan.start(OK);
+  over.sweep(ALL.slice(0, 16), {}, 300);
+  assert.deepEqual([over.m().at, over.rec().scans[0].spots[0].state], [0, 'todo']);
 });
 
 test('a sweep that failed stores nothing and its picture goes', async () => {

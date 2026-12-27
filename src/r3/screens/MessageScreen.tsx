@@ -1,4 +1,4 @@
-import { router, useIsFocused } from 'expo-router';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { AppState, ScrollView, StyleSheet, View } from 'react-native';
@@ -8,7 +8,7 @@ import Glint from '@glint';
 
 import { COMMON, MESSAGES, SHOW } from '../data/copy';
 import { Icon, Press, Txt } from '../parts';
-import { useBack } from '../shell';
+import { useBack, useInFront } from '../shell';
 import { links } from './links';
 
 /** The bright page's own colours (screens/specs/068): it is not the paper of a report. */
@@ -43,7 +43,7 @@ function useBright(on: boolean) {
 /** /r3/message: 068. To hold up to someone. Every language is in the app, so it needs no network. */
 export function MessageScreen() {
   const insets = useSafeAreaInsets();
-  const inFront = useIsFocused();
+  const inFront = useInFront();
   const [tag, setTag] = useState(MESSAGES[0].tag);
   const now = MESSAGES.find((m) => m.tag === tag) ?? MESSAGES[0];
   useBright(inFront);

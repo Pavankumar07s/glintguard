@@ -10,9 +10,12 @@ import { spotTemplate } from '../../../lib/explain/core.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { AI, defaultFindName, FIND } from '../../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { isDismissal, shownAs } from '../../data/verdict.ts';
+import { glowed, isDismissal, shownAs } from '../../data/verdict.ts';
 
 const shone = (o: Observation) => o.band !== 'none';
+
+/** The looks with the torch. What glowed in the dark was not one: it says nothing about a shine. */
+const torchLooks = <V extends Pick<FindView, 'observations'>>(v: V): V => ({ ...v, observations: v.observations.filter((o) => o.source !== 'dark') });
 
 /** The look the photos on the panel are from, or the newest one that was measured. */
 export function lookOf(v: Pick<FindView, 'observations' | 'torchOn'>): Observation | null {
@@ -39,11 +42,14 @@ function shinesBack(v: Pick<FindView, 'observations' | 'torchOn'>): string | nul
 const CLEAR_GAIN = 60;
 
 /** No distance, no size, no light level: none of them is measured or kept. */
-export function factsOf(v: Pick<FindView, 'observations' | 'torchOn'>): { label: string; value: string }[] {
+export function factsOf(all: Pick<FindView, 'observations' | 'torchOn'>): { label: string; value: string }[] {
+  const v = torchLooks(all);
   const looks = v.observations;
-  if (looks.length === 0) return [];
+  const dark = glowed(all.observations) ? [{ label: FIND.glowed, value: FIND.yes }] : [];
+  if (looks.length === 0) return dark;
   const shines = shinesBack(v);
   return [
+    ...dark,
     ...(shines ? [{ label: FIND.shines, value: shines }] : []),
     // Whether a second look was from another side isn't known (docs/ROUND3.md, decision 5), only that there was one
     looks.length === 1 ? { label: FIND.seenFrom, value: FIND.sides(1) } : { label: FIND.looked, value: FIND.times(looks.length) },
@@ -55,7 +61,7 @@ export function standardText(v: Pick<FindView, 'find' | 'observations'>): string
   const state = shownAs(v.find);
   if (v.find.userVerdict !== 'none') return '';
   if (state === 'likely') return FIND.because;
-  if (state === 'unsure') return FIND.unsureText;
+  if (state === 'unsure') return glowed(v.observations) ? FIND.glowText : FIND.unsureText;
   if (v.observations.some(shone)) return '';
   return v.observations.some((o) => o.otherShine) ? FIND.otherShine : FIND.fineText;
 }
@@ -65,7 +71,7 @@ const isDefaultName = (label: string) => label === defaultFindName(Number(label.
 /** What was measured in the look on the panel, as sentences for the AI. Null = nothing was measured. */
 export function measuredLines(v: FindView): Explained | null {
   const o = lookOf(v);
-  if (!o?.features || !shone(o)) return null;
+  if (!o?.features || !shone(o) || o.source === 'dark') return null;
   const room = o.source === 'room';
   // Without the direction: it was to their left then, not now
   const made = spotTemplate(
@@ -82,7 +88,8 @@ export function measuredLines(v: FindView): Explained | null {
 export function explainFind(v: FindView): Explained | null {
   const text = standardText(v);
   const state = shownAs(v.find);
-  if (!text || (state !== 'likely' && state !== 'unsure')) return null;
+  // About a glow there is nothing measured to put into other words
+  if (!text || text === FIND.glowText || (state !== 'likely' && state !== 'unsure')) return null;
   const made = measuredLines(v);
   if (!made) return null;
   const missed = missedLast(v);
@@ -114,17 +121,19 @@ export function aiNote(s: Pick<ExplainState, 'status' | 'source' | 'detail' | 'e
 
 // ---- the buttons ----
 
-export type FindAction = 'take' | 'side' | 'camera' | 'fine' | 'again' | 'wrong' | 'what' | 'report';
+export type FindAction = 'take' | 'side' | 'camera' | 'fine' | 'again' | 'wrong' | 'what' | 'report' | 'lightsOff' | 'twoLight';
 
 /**
  * `tiles`: at most three, the first is green. `rows`: under the photos. `way`: its direction still means something, so "Take
- * me there" can lead to it. `readOnly`: an earlier stay, where nothing can be changed.
+ * me there" can lead to it. `readOnly`: an earlier stay, where nothing can be changed. `tests`: the experimental ones to offer
+ * while it is open.
  */
-export function actionsOf(v: Pick<FindView, 'find' | 'case'>, o: { way: boolean; readOnly: boolean }): { tiles: FindAction[]; rows: FindAction[] } {
+export function actionsOf(v: Pick<FindView, 'find' | 'case'>, o: { way: boolean; readOnly: boolean; tests?: ('lightsOff' | 'twoLight')[] }): { tiles: FindAction[]; rows: FindAction[] } {
   const state = shownAs(v.find);
   const closed = v.case !== null && v.case.closedAt !== null && isDismissal(v.find.userVerdict);
   if (o.readOnly) return { tiles: state === 'confirmed' || closed ? ['report'] : [], rows: [] };
   if (state === 'confirmed') return { tiles: ['what', 'report', 'fine'], rows: o.way ? ['take'] : [] };
   if (state === 'fine') return { tiles: ['again', ...(closed ? ['report' as const] : []), 'wrong'], rows: [] };
-  return { tiles: [o.way ? 'take' : 'side', 'camera', 'fine'], rows: o.way ? ['side'] : [] };
+  // Always the same buttons in the same places: without a direction "Take me there" is greyed out and says why
+  return { tiles: ['take', 'camera', 'fine'], rows: ['side', ...(o.tests ?? [])] };
 }

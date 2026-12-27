@@ -6,24 +6,36 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { COMMON, PLACES } from '../data/copy';
 import { db, usePlaces } from '../data';
-import { EDGE, Field, Icon, Press, StateBadge, Txt } from '../parts';
-import { PanelScreen, type StageSpace, TopBar, usePanels } from '../shell';
+import type { PanelMenu } from '../panels/find';
+import { settingsPanels, type SettingsPanels } from '../panels/settings';
+import { EDGE, Field, Icon, Menu, Press, StateBadge, Txt } from '../parts';
+import { PanelScreen, type StageSpace, TopBar, usePane, usePanels } from '../shell';
 import { K, R, S } from '../tokens';
 import { InSpace, Loading, Notice, RoomPicture, sayNotSaved, TONE, useKeyboardLift, useNow, useSaveError } from './common';
+import { HomeScreen } from './HomeScreen';
 import { links, openCamera } from './links';
-import { type ListedPlace, placeBadge, placeDates, placeLine, placePage } from './lists';
+import { lastRoom, type ListedPlace, placeBadge, placeDates, placeLine, placePage } from './lists';
 import { type NewPlace, NewPlacePanel, PLACE_ICON } from './NewPlacePanel';
 
-type Panels = { newPlace: undefined };
+type Panels = { newPlace: undefined } & SettingsPanels;
 const BAR = 54;
 
-/** /r3/places: 011, 012 and 013. Back leaves the app from here. */
+/** /r3/places: 011, 012 and 013. In a wide window the places are on the left already (WideFrame), so this is what is beside them. */
 export function PlacesScreen() {
+  return usePane() === 'detail' ? <HomeScreen beside={() => BackHandler.exitApp()} /> : <PlacesList />;
+}
+
+/** Back leaves the app from here. As the left half of a wide window it leaves back to the page on the right. */
+export function PlacesList() {
+  const beside = usePane() === 'list';
   const nav = usePanels<Panels>(null);
   const { state, places } = usePlaces();
   const now = useNow();
   useSaveError();
   const [query, setQuery] = useState('');
+  const [choice, setChoice] = useState<PanelMenu | null>(null); // a menu of Settings
+  /** the place where something was done last: its photos are the ones the button shows */
+  const last = lastRoom(places)?.placeId;
 
   const start = (p: NewPlace) => {
     const made = db.createPlace(p);
@@ -35,7 +47,12 @@ export function PlacesScreen() {
   return (
     <PanelScreen<Panels>
       nav={nav}
-      top={<TopBar onLogoHold={() => router.navigate('/settings?at=developer')} />}
+      top={(
+        <TopBar
+          onLogoHold={() => router.navigate('/settings?at=developer')} onPhotos={last ? () => router.navigate(links.photos(last)) : undefined}
+          onSettings={() => { Keyboard.dismiss(); nav.open('settings'); }}
+        />
+      )}
       stage={(space) => (
         state === 'ready' ? (
           <List space={space} places={places} query={query} onQuery={setQuery} now={now} onNew={() => nav.open('newPlace')} covered={nav.current !== null} />
@@ -47,8 +64,10 @@ export function PlacesScreen() {
       )}
       panels={{
         newPlace: { label: PLACES.add, dim: true, render: () => <NewPlacePanel onStart={start} onClose={() => void nav.back()} /> },
+        ...settingsPanels({ nav, onMenu: setChoice, dim: true }),
       }}
-      onBack={() => {
+      menu={<Menu anchor={choice?.anchor ?? null} items={choice?.items ?? []} onClose={() => setChoice(null)} label={choice?.label} />}
+      onBack={beside && !query ? undefined : () => {
         if (query) setQuery('');
         else BackHandler.exitApp(); // the first page is not always the one under this, so don't go back to it
       }}
@@ -62,12 +81,15 @@ function List({ space, places, query, onQuery, now, onNew, covered }: {
   covered: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const beside = usePane() === 'list';
   const page = useMemo(() => placePage(places, query, now), [places, query, now]);
   const bottom = Math.max(28, insets.bottom + 8);
   const { lift, open } = useKeyboardLift(bottom, !covered);
   const openPlace = (id: string) => {
     Keyboard.dismiss();
-    router.navigate(links.place(id));
+    // Beside the list a place takes the place of the page that is there, or every tap would add one to go back through
+    if (beside) router.dismissTo(links.place(id));
+    else router.navigate(links.place(id));
   };
   return (
     <View style={StyleSheet.absoluteFill} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}>

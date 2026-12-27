@@ -117,7 +117,7 @@ test('buttons of every state', async () => {
   const s = await made(glint('unsure'));
   const of = (o = {}) => A.actionsOf(s.view(), { way: false, readOnly: false, ...o });
   assert.deepEqual(of({ way: true }), { tiles: ['take', 'camera', 'fine'], rows: ['side'] });
-  assert.deepEqual(of(), { tiles: ['side', 'camera', 'fine'], rows: [] }, 'no arrow to a direction that means nothing now');
+  assert.deepEqual(of(), of({ way: true }), 'the same buttons in the same places, also when the direction means nothing now');
   assert.deepEqual(of({ way: true, readOnly: true }), { tiles: [], rows: [] });
   const caseId = s.db.decide(s.placeId, s.id, 'confirmed');
   assert.deepEqual(of({ way: true }), { tiles: ['what', 'report', 'fine'], rows: ['take'] });
@@ -125,7 +125,7 @@ test('buttons of every state', async () => {
   s.db.closeCase(s.placeId, caseId, 'notCamera');
   assert.deepEqual(of(), { tiles: ['again', 'report', 'wrong'], rows: [] }, 'the corrected report');
   s.db.flagAgain(s.placeId, s.id);
-  assert.deepEqual(of().tiles, ['side', 'camera', 'fine']);
+  assert.deepEqual(of().tiles, ['take', 'camera', 'fine']);
   const fine = await made(NONE, { spotKey: null });
   assert.deepEqual(A.actionsOf(fine.view(), { way: false, readOnly: false }), { tiles: ['again', 'wrong'], rows: [] });
 });

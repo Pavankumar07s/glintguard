@@ -6,6 +6,8 @@ import type { KeepFor } from '@/r3/data/types';
 /** When a spoken find, or a beep that leads to one, may be heard. */
 export type Loud = 'never' | 'headphones' | 'always';
 
+export type IrAnswer = 'unknown' | 'seen' | 'no';
+
 /** User settings, persisted on the phone (SharedPreferences via the native module). */
 export type Settings = {
   onboarded: boolean;
@@ -28,6 +30,11 @@ export type Settings = {
   onboarded3: boolean; // the Round 3 first minute was seen or skipped (`onboarded` is the Round 2 one)
   round3: boolean; // open the Round 3 screens; false = the Round 2 app (Settings, Developer)
   keepFor: KeepFor; // "Keep scans for": days, or always
+  irFront: IrAnswer; // the Round 3 Dark mode: did this camera see a TV remote? 'unknown' = not tried yet
+  irBack: IrAnswer;
+  twoLight: boolean; // offer the two-light test (Settings, Developer): it was never tried on a real camera
+  appLock: boolean; // fingerprint, face or the phone's PIN to open the app (src/r3/lock)
+  askedNotes: boolean; // Android's question about notifications was asked: once, at the first paused scan
   country: string | null; // for the emergency number, ISO capitals such as 'IN', 'ZZ' = another country; null = guess it (emergencyOf)
 };
 
@@ -36,6 +43,8 @@ const AI_MODEL_IDS: readonly AiModelId[] = ['lfm25-350m-q8', 'lfm25-1.2b-q4'];
 const LOUD: readonly Loud[] = ['never', 'headphones', 'always'];
 
 const KEEP: readonly KeepFor[] = [7, 30, 'always'];
+
+const IR: readonly IrAnswer[] = ['unknown', 'seen', 'no'];
 
 const DEFAULTS: Settings = {
   onboarded: false,
@@ -57,6 +66,11 @@ const DEFAULTS: Settings = {
   onboarded3: false,
   round3: true,
   keepFor: 'always',
+  irFront: 'unknown',
+  irBack: 'unknown',
+  twoLight: false,
+  appLock: false,
+  askedNotes: false,
   country: null,
 };
 
@@ -68,6 +82,8 @@ function load(): Settings {
     if (saved.touch === undefined) s.touch = s.vibration; // vibration was already turned off before Round 3
     if (!LOUD.includes(s.sayFinds)) s.sayFinds = DEFAULTS.sayFinds;
     if (!LOUD.includes(s.beeps)) s.beeps = DEFAULTS.beeps;
+    if (!IR.includes(s.irFront)) s.irFront = 'unknown';
+    if (!IR.includes(s.irBack)) s.irBack = 'unknown';
     if (!KEEP.includes(s.keepFor)) s.keepFor = DEFAULTS.keepFor; // never delete because of a value nobody chose
     if (s.aiModel !== null && !AI_MODEL_IDS.includes(s.aiModel)) s.aiModel = null; // stale id from an older catalog
     return s;
@@ -89,7 +105,7 @@ export const settings = {
     listeners.forEach((l) => l());
   },
   reset() {
-    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3 };
+    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3, irFront: state.irFront, irBack: state.irBack, appLock: state.appLock, askedNotes: state.askedNotes };
     this.set({});
   },
   subscribe(fn: () => void) {

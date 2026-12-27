@@ -1,7 +1,7 @@
 // Pure functions over one place's record: reading it safely, taking things out of it, and what the screens show of it.
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { currentFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
-import type { Case, Find, KeepFor, Observation, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
+import { currentFinds, fainterFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
+import type { Case, Find, KeepFor, Observation, OtherCheck, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
 
 /** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
 export const SCHEMA = 1;
@@ -44,6 +44,9 @@ export const picturesOf = (rec: Pick<PlaceRecord, 'rooms' | 'photos'>): string[]
 
 // ---- taking things out ----
 
+/** A record that never had the list stays without it. */
+const withChecks = (rec: PlaceRecord, checks: OtherCheck[]): Pick<PlaceRecord, 'checks'> => (rec.checks || checks.length > 0 ? { checks } : {});
+
 /** A room with everything that belongs to it, and the record without it. */
 export function takeRoom(rec: PlaceRecord, roomId: string): { rest: PlaceRecord; taken: PlaceRecord } {
   const finds = new Set(rec.finds.filter((f) => f.roomId === roomId).map((f) => f.id));
@@ -67,9 +70,11 @@ export function takeRoom(rec: PlaceRecord, roomId: string): { rest: PlaceRecord;
   const [photos, tPhotos] = split(rec.photos, mine.photos);
   const [cs, tCases] = split(rec.cases, mine.cases);
   const [reports, tReports] = split(rec.reports, mine.reports);
+  // Wi-Fi is about the whole place (roomId null) and stays
+  const [checks, tChecks] = split(rec.checks ?? [], (c: OtherCheck) => c.roomId === roomId);
   return {
-    rest: { ...rec, rooms, scans, finds: fs, observations, photos, cases: cs, reports },
-    taken: { ...rec, rooms: tRooms, scans: tScans, finds: tFinds, observations: tObs, photos: tPhotos, cases: tCases, reports: tReports },
+    rest: { ...rec, rooms, scans, finds: fs, observations, photos, cases: cs, reports, ...withChecks(rec, checks) },
+    taken: { ...rec, rooms: tRooms, scans: tScans, finds: tFinds, observations: tObs, photos: tPhotos, cases: tCases, reports: tReports, ...withChecks(rec, tChecks) },
   };
 }
 
@@ -86,6 +91,7 @@ export function moveRoomBetween(from: PlaceRecord, to: PlaceRecord, roomId: stri
       scans: [...to.scans, ...taken.scans], finds: [...to.finds, ...taken.finds],
       observations: [...to.observations, ...taken.observations], photos: [...to.photos, ...taken.photos],
       cases: [...to.cases, ...taken.cases], reports: [...to.reports, ...taken.reports],
+      ...withChecks(to, [...(to.checks ?? []), ...(taken.checks ?? [])].sort((a, b) => a.at - b.at)),
     },
   };
 }
@@ -135,6 +141,25 @@ export function withoutOldLook(rec: PlaceRecord, scanId: string, spotKey: SpotKe
   return gone.size > 0 ? withoutFinds(rec, gone) : rec;
 }
 
+/** See db.takeBackSpots. */
+export function withoutVisit(rec: PlaceRecord, was: Scan, findIds: readonly string[]): PlaceRecord {
+  const now = rec.scans.find((s) => s.id === was.id);
+  if (!now) return rec;
+  const old = new Map(was.spots.map((v) => [v.key, v]));
+  const spots = now.spots.map((v) => (v.state === 'done' ? v : (old.get(v.key) ?? v)));
+  const more = spots.some((v) => v.state === 'done' && old.get(v.key)?.state !== 'done');
+  const left = spots.some((v) => v.state === 'todo');
+  // Nothing got done: exactly as it was
+  const scan: Scan = !more ? { ...was, spots } : left ? { ...now, spots, state: 'paused', pausedWhy: 'saved', endedAt: null }
+    : { ...now, spots, state: 'done', pausedWhy: null, endedAt: Math.max(...spots.map((v) => v.endedAt ?? 0)) };
+  const used = new Set([...rec.cases.map((c) => c.findId), ...rec.reports.map((r) => r.findId)]);
+  const open = new Set(spots.filter((v) => v.state !== 'done').map((v) => v.key));
+  const mine = new Set(findIds);
+  const gone = new Set(rec.finds.filter((f) => mine.has(f.id) && f.userVerdict === 'none' && !used.has(f.id)
+    && rec.observations.filter((o) => o.findId === f.id).every((o) => o.scanId === was.id && o.spotKey !== null && open.has(o.spotKey))).map((f) => f.id));
+  return { ...withoutFinds(rec, gone), scans: rec.scans.map((s) => (s.id === was.id ? scan : s)) };
+}
+
 function withoutFinds(rec: PlaceRecord, gone: ReadonlySet<string>): PlaceRecord {
   return {
     ...rec,
@@ -161,19 +186,21 @@ export function withoutOld(rec: PlaceRecord, keepFor: KeepFor, now: number): Pla
   const old = rec.scans.filter((s) => s.state !== 'running' && (s.endedAt ?? s.startedAt) < limit && !kept.has(s.id));
   // things checked one by one, without a scan
   const loose = new Set(rec.finds.filter((f) => f.firstSeenScanId === null && !open.has(f.id) && f.at < limit).map((f) => f.id));
-  if (old.length === 0 && loose.size === 0) return rec;
+  // Other checks go when they are old, unless something in the dark was found by one and is still open
+  const checks = (rec.checks ?? []).filter((c) => c.at >= limit || (c.kind === 'dark' && c.glowed && open.size > 0));
+  if (old.length === 0 && loose.size === 0) return checks.length === (rec.checks?.length ?? 0) ? rec : { ...rec, checks };
   const oldIds = new Set(old.map((s) => s.id));
   const goneFinds = new Set(rec.finds.filter((f) => !open.has(f.id) && (loose.has(f.id) || oldIds.has(f.firstSeenScanId ?? ''))).map((f) => f.id));
   const scans = rec.scans.filter((s) => !oldIds.has(s.id));
   const finds = rec.finds.filter((f) => !goneFinds.has(f.id));
   // A room that was scanned and has nothing left goes too. One that was never scanned is still on the user's list.
-  const used = new Set([...scans.map((s) => s.roomId), ...finds.map((f) => f.roomId)]);
+  const used = new Set([...scans.map((s) => s.roomId), ...finds.map((f) => f.roomId), ...checks.flatMap((c) => c.roomId ?? [])]);
   const had = new Set([...old.map((s) => s.roomId), ...rec.finds.filter((f) => goneFinds.has(f.id)).map((f) => f.roomId)]);
   const rooms = rec.rooms.filter((r) => used.has(r.id) || !had.has(r.id));
   if (used.size === 0 && !rooms.some((r) => r.createdAt >= limit)) return null;
   const roomIds = new Set(rooms.map((r) => r.id));
   return {
-    ...rec, rooms, scans, finds,
+    ...rec, rooms, scans, finds, ...withChecks(rec, checks),
     observations: rec.observations.filter((o) => !goneFinds.has(o.findId)),
     photos: rec.photos.filter((p) => roomIds.has(p.roomId) && !(p.findId !== null && goneFinds.has(p.findId))),
     cases: rec.cases.filter((c) => !goneFinds.has(c.findId)),
@@ -222,6 +249,8 @@ export type RoomView = {
   /** what to look at first, first */
   finds: Find[];
   /** newest first */
+  /** weaker glints, listed on request */
+  faint: Find[];
   scans: Scan[];
   /** a scan to carry on: newScan(room.kind, openScan.spots) */
   openScan: Scan | null;
@@ -233,7 +262,7 @@ export function roomView(rec: PlaceRecord, roomId: string): RoomView | null {
   if (!room) return null;
   const scans = scansOf(rec, roomId);
   return {
-    place: rec.place, room, status: roomStatus(rec, roomId), finds: currentFinds(rec, roomId), scans,
+    place: rec.place, room, status: roomStatus(rec, roomId), finds: currentFinds(rec, roomId), faint: fainterFinds(rec, roomId), scans,
     openScan: scans[0] && scans[0].state !== 'done' ? scans[0] : null, photos: rec.photos.filter((p) => p.roomId === roomId),
   };
 }

@@ -35,7 +35,7 @@ export function createTarget(db: Db, given: {
       if (!now || !made) return;
       const rec = db.getPlace(now.placeId).rec;
       const roomId = now.roomId;
-      if (!rec || rec.scans.some((s) => s.roomId === roomId) || rec.finds.some((f) => f.roomId === roomId)) return;
+      if (!rec || rec.scans.some((s) => s.roomId === roomId) || rec.finds.some((f) => f.roomId === roomId) || rec.checks?.length) return;
       const gone = made === 'place' && rec.rooms.length === kinds.length && rec.scans.length === 0 && rec.finds.length === 0 ? db.deletePlace(now.placeId) : db.deleteRoom(now.placeId, roomId);
       [now, made] = [null, null];
       await gone?.finish();

@@ -1,8 +1,8 @@
-import { useIsFocused } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { BackHandler } from 'react-native';
 
 import { type BackLayer, createBackStack } from './backOrder';
+import { useInFront } from './useInFront';
 
 const stack = createBackStack();
 let sub: { remove: () => void } | null = null;
@@ -24,7 +24,7 @@ function add(layer: BackLayer, run: () => boolean | void) {
  * PanelScreen already does 'panel'. The Menu part closes itself.
  */
 export function useBack(layer: BackLayer, active: boolean, onBack: () => boolean | void): void {
-  const inFront = useIsFocused();
+  const inFront = useInFront();
   const latest = useRef(onBack);
   useEffect(() => {
     latest.current = onBack;

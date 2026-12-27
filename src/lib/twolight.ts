@@ -19,9 +19,6 @@ export const TL = {
   MAX_SHOWN: 6,
 } as const;
 
-/** Flip to false to hide both entry points (spot.tsx, report.tsx) if the device tests fail. */
-export const TL_ENABLED = true;
-
 /** The one caveat every result screen carries. It is the only string allowed to contain "safe". */
 export const TL_CAVEAT = "A reflection test can't prove a camera is there, or that a room is safe.";
 

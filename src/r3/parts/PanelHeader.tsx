@@ -5,7 +5,7 @@ import { K } from '../tokens';
 import { Icon } from './Icon';
 import { type Anchor, useAnchor } from './Menu';
 import { Press } from './Press';
-import { Txt } from './Txt';
+import { Txt, useTextScale } from './Txt';
 
 /**
  * Top of a panel. With `onClose`: title, second line, a cross. With `onBack`: an arrow and a smaller title. With `onTitle`
@@ -20,6 +20,8 @@ export function PanelHeader({ title, sub, subColor = K.text2, onClose, onBack, o
   right?: ReactNode;
 }) {
   const [titleRef, measure] = useAnchor();
+  // Beside a green button "Bedroom" no longer fits on one line, and Android then breaks it in the middle: the button goes under it
+  const under = useTextScale() > 1.35 && !!right;
   const words = (
     <>
       <View style={styles.titleRow}>
@@ -30,17 +32,20 @@ export function PanelHeader({ title, sub, subColor = K.text2, onClose, onBack, o
     </>
   );
   return (
-    <View style={[styles.header, onBack ? { minHeight: 70, paddingTop: 12 } : { minHeight: right ? 88 : 84, paddingTop: right ? 14 : 16 }]}>
-      {onBack ? <HeaderButton icon="back" label="Back" onPress={onBack} style={{ marginLeft: -12, marginRight: 4 }} /> : null}
-      {onTitle ? (
-        <Press ref={titleRef} label={titleSpoken ?? title} onPress={() => measure(onTitle)} sound="tick" hint="Opens a menu" style={[styles.words, styles.titleButton]}>
-          {words}
-        </Press>
-      ) : (
-        <View style={[styles.words, onBack ? styles.besideBack : null]}>{words}</View>
-      )}
-      {right ? <View style={styles.right}>{right}</View> : null}
-      {onClose ? <HeaderButton icon="close" label="Close" onPress={onClose} style={{ marginRight: -12, marginTop: -5 }} /> : null}
+    <View style={under ? styles.stack : null}>
+      <View style={[styles.header, under && styles.over, onBack ? { minHeight: 70, paddingTop: 12 } : { minHeight: right ? 88 : 84, paddingTop: right ? 14 : 16 }]}>
+        {onBack ? <HeaderButton icon="back" label="Back" onPress={onBack} style={{ marginLeft: -12, marginRight: 4 }} /> : null}
+        {onTitle ? (
+          <Press ref={titleRef} label={titleSpoken ?? title} onPress={() => measure(onTitle)} sound="tick" hint="Opens a menu" style={[styles.words, styles.titleButton]}>
+            {words}
+          </Press>
+        ) : (
+          <View style={[styles.words, onBack ? styles.besideBack : null]}>{words}</View>
+        )}
+        {right && !under ? <View style={styles.right}>{right}</View> : null}
+        {onClose ? <HeaderButton icon="close" label="Close" onPress={onClose} style={{ marginRight: -12, marginTop: -5 }} /> : null}
+      </View>
+      {under ? <View style={styles.under}>{right}</View> : null}
     </View>
   );
 }
@@ -56,9 +61,13 @@ function HeaderButton({ icon, label, onPress, style }: {
 }
 
 const styles = StyleSheet.create({
+  stack: { paddingBottom: 14 },
+  over: { minHeight: 0, paddingBottom: 8 },
+  under: { alignItems: 'flex-start', paddingHorizontal: 20 },
   header: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 20, paddingBottom: 14 },
   words: { flex: 1, minWidth: 0, paddingTop: 2 },
-  titleButton: { flexGrow: 0, flexShrink: 1, flexBasis: 'auto', minHeight: 48, marginLeft: -8, paddingHorizontal: 8 },
+  // Takes the room that is left: with its own width as the basis it shrank to nothing beside `right`, one letter a line
+  titleButton: { minHeight: 48, marginLeft: -8, paddingHorizontal: 8 },
   besideBack: { minHeight: 48, justifyContent: 'center', paddingTop: 0 },
   shrink: { flexShrink: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },

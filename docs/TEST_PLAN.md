@@ -19,8 +19,8 @@ Start each run from Settings → Developer → Torch sync test → **Two-light c
 
 Pull the frames: `adb pull /sdcard/Android/data/com.redstring.glintguard/files/twolight/ data/twolight/`
 (pull only, never push into that folder), then `python3 -I tools/twolight.py --folder data/twolight/<id>`.
-**Go** = T2 passes, T0b has no ghosts, T10 has no lens → keep `TL_ENABLED = true` and run T4–T9.
-**No-go** → set `TL_ENABLED = false` in `src/lib/twolight.ts`, rebuild, and write what was measured in docs/RESULTS.md.
+**Go** = T2 passes, T0b has no ghosts, T10 has no lens → turn on Settings → Developer → Two-light test (the stored setting `twoLight`, off by default) and run T4–T9.
+**No-go** → leave that switch off (no rebuild needed), and write what was measured in docs/RESULTS.md.
 
 ### B. Lights-off test with a TV remote (specs: docs/DARK_TRIGGER.md §8b)
 Phone resting on a box, room lights on a switch, remote 1 m away. Use a remote button that does nothing; keep any TV out of the beam.

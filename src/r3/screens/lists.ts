@@ -54,6 +54,9 @@ export function scanOf(rec: PlaceRecord, roomId: string, fresh = false): { place
   return { placeId: rec.place.id, roomId, ...(newest && newest.state !== 'done' && !fresh ? { resume: '1' as const } : {}) };
 }
 
+/** In a wide window the places are beside these pages (104). The camera and the rest have the whole window. */
+export const hasPlacesBeside = (path: string): boolean => /^\/r3\/(home|places|place\/[^/]+|room\/[^/]+\/[^/]+)\/?$/.test(path);
+
 // ---- places ----
 
 export type PlaceSection = { key: string; title: string; data: ListedPlace[] };
@@ -126,12 +129,13 @@ export type TileRow<T> = { label: string; rooms: T[]; /** side of the picture, d
 /** Under a picture: the name. Above a group: its label. dp at normal text size. */
 export const TILE = { name: 34, label: 24, min: 88, max: 300, gap: 8 } as const;
 
-/** Rows of at most three pictures, as large as the free space allows. Smaller than `min` never: then the page scrolls. */
+/** Rows of at most three pictures (two with large text), as large as the free space allows. Smaller than `min` never: then the page scrolls. */
 export function tileRows<T>(groups: readonly RoomGroup<T>[], space: { width: number; height: number }, scale = 1): TileRow<T>[] {
   const named = groups.length > 1;
   const rows = groups.flatMap((g) => {
     const n = g.rooms.length;
-    const across = named || n > 4 ? 3 : n < 3 ? n : 2;
+    // "Bathroom" under a third of a phone is broken in the middle from about 130% text on
+    const across = Math.min(scale > 1.25 ? 2 : 3, named || n > 4 ? 3 : n < 3 ? n : 2);
     const out: Omit<TileRow<T>, 'size'>[] = [];
     for (let i = 0; i < n; i += across) out.push({ label: i === 0 ? g.label : '', rooms: g.rooms.slice(i, i + across) });
     return out;

@@ -5,6 +5,8 @@ import { PLACE, PLACES } from '../data/copy';
 import { db, shortWhen, usePlace, usePlaces } from '../data';
 import type { PlaceRecord, RoomKind } from '../data/types';
 import { placeStatus, scansOf } from '../data/verdict';
+import type { PanelMenu } from '../panels/find';
+import { settingsPanels, type SettingsPanels } from '../panels/settings';
 import { type Anchor, Menu, type MenuItem, PanelHeader, Row, ScanButton, Thumb } from '../parts';
 import { PanelScreen, TopBar, usePanels } from '../shell';
 import { InSpace, offerUndo, PlaceProblem, RoomThumb, sayNotSaved, TONE, useNow, useSaveError } from './common';
@@ -14,7 +16,7 @@ import { AddRoomPanel, NamePanel, saved } from './NamePanel';
 import { RoomTiles } from './RoomTiles';
 
 type Params = { placeId: string; from?: string };
-type Panels = { place: undefined; addRoom: undefined; rename: undefined; unit: undefined };
+type Panels = { place: undefined; addRoom: undefined; rename: undefined; unit: undefined } & SettingsPanels;
 
 /** /r3/place/[placeId]: 014, 015, 018 to 022. `?from=` = opened as an earlier stay of that place: read only. */
 export function PlaceScreen() {
@@ -28,6 +30,7 @@ function PlacePage({ placeId, from }: Params) {
   const now = useNow();
   useSaveError();
   const [menu, setMenu] = useState<Anchor | null>(null);
+  const [choice, setChoice] = useState<PanelMenu | null>(null); // a menu of Settings
   const [leaving, setLeaving] = useState(false);
   const nav = usePanels<Panels>(rec ? 'place' : null);
   const readOnly = from !== undefined;
@@ -50,6 +53,8 @@ function PlacePage({ placeId, from }: Params) {
     if (offerUndo(rec.place.name, db.deletePlace(placeId))) goUp();
     else setLeaving(false);
   };
+  const openPhotos = () => router.navigate(links.photos(placeId));
+  const openSettings = () => nav.open('settings');
   const items: MenuItem[] = [
     ...(readOnly ? [] : [
       { key: 'add', label: PLACE.addRoomRow, onPress: () => nav.open('addRoom') },
@@ -57,7 +62,7 @@ function PlacePage({ placeId, from }: Params) {
       { key: 'rename', label: PLACE.rename, onPress: () => nav.open('rename') },
     ]),
     // Nothing was checked yet: then there is nothing to report
-    ...(rooms.some((r) => r.status.spotsDone > 0) ? [{ key: 'report', label: PLACE.report, onPress: () => router.navigate(links.report({ kind: 'checked', placeId })) }] : []),
+    ...(rooms.some((r) => r.status.spotsDone > 0) || rec?.checks?.length ? [{ key: 'report', label: PLACE.report, onPress: () => router.navigate(links.report({ kind: 'checked', placeId })) }] : []),
     { key: 'delete', label: PLACE.remove, danger: true, onPress: remove },
   ];
 
@@ -65,8 +70,8 @@ function PlacePage({ placeId, from }: Params) {
     <PanelScreen<Panels>
       nav={nav}
       top={readOnly && rec
-        ? <TopBar title={rec.place.name} sub={[rec.place.unit, listed ? placeDates(listed, now) : ''].filter(Boolean).join(', ')} onBack={goUp} />
-        : <TopBar title={PLACES.title} sub={places.length > 0 ? PLACES.count(places.length) : PLACES.none} onBack={goUp} />}
+        ? <TopBar title={rec.place.name} sub={[rec.place.unit, listed ? placeDates(listed, now) : ''].filter(Boolean).join(', ')} onBack={goUp} onPhotos={openPhotos} onSettings={openSettings} />
+        : <TopBar title={PLACES.title} sub={places.length > 0 ? PLACES.count(places.length) : PLACES.none} onBack={goUp} onPhotos={rec ? openPhotos : undefined} onSettings={openSettings} />}
       stage={(space) => (rec ? (
         <RoomTiles groups={groups} space={space} onOpen={(roomId) => router.navigate(links.room(placeId, roomId, { from }))} />
       ) : (
@@ -105,6 +110,7 @@ function PlacePage({ placeId, from }: Params) {
             />
           ) : null),
         },
+        ...settingsPanels({ nav, onMenu: setChoice }),
         unit: {
           label: PLACE.newUnit,
           render: () => (
@@ -115,7 +121,12 @@ function PlacePage({ placeId, from }: Params) {
           ),
         },
       }}
-      menu={<Menu anchor={menu} items={menu ? items : []} onClose={() => setMenu(null)} label={PLACE.more(rec?.place.name ?? '')} />}
+      menu={
+        <>
+          <Menu anchor={menu} items={menu ? items : []} onClose={() => setMenu(null)} label={PLACE.more(rec?.place.name ?? '')} />
+          <Menu anchor={choice?.anchor ?? null} items={choice?.items ?? []} onClose={() => setChoice(null)} label={choice?.label} />
+        </>
+      }
       onBack={goUp}
     />
   );
