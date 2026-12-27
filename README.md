@@ -273,6 +273,30 @@ back to a template if the model claims something the numbers don't support. See 
 
 </details>
 
+## First on the iQOO 16: check these before anything else
+
+At the Final we get 30 hours with the iQOO 16. Everything so far was measured on a Samsung A52s, so run this list **in
+order, before building or changing anything**. Write each result down. If step 4 or 5 fails, stop and fix that first:
+the rest depends on it.
+
+| # | Check | How | Good | If not |
+|---|---|---|---|---|
+| 1 | [ ] The phone lets us work | Allow USB debugging and installing our APK. Battery saver off. Install, then check the version in Settings | App opens | Ask the organisers. Move files by phone hotspot |
+| 2 | [ ] AI model | Settings → On-device AI. Start with **Fast** (404 MB), then **Detailed** (737 MB) | "Ready" and the self-test passes | Use Fast. Results still show with the standard text |
+| 3 | [ ] Camera details | Settings → Developer → **Camera probe**. Save the output | Manual sensor and per-frame control listed, for front and rear | Note what is missing: it explains later failures |
+| 4 | [ ] **Torch timing** | Developer → **Torch sync test**, 30 cm from a surface | "Torch on/off frames separate cleanly" | **Stop.** Fix the torch lag. Ignore the "lag ≤ 1" tick: up to v1.3 it can pass when the timing is wrong |
+| 5 | [ ] **Object scan finds a lens** | At 1× zoom: 3 scans with a visible lens, 3 with a lens behind a 2–3 mm hole, 3 with no lens (screws, glass, a charger) | The lens is the top spot | **Stop.** Try High sensitivity, then label about 10 scans and tune with `tools/eval.py` |
+| 6 | [ ] Lights on and off | Repeat one lens scan in a lit room | Lights-on warning shows; note whether the lens is still found | Demo in the dark, or inside a dark box |
+| 7 | [ ] Leaving and coming back | Press Home, lock the phone, open the normal camera, then return to a scan | The camera comes back and the torch is off | Restart the app between demos and fix it |
+| 8 | [ ] Room scan and Find it | One full turn, then go back to a spot | The ring stays on the object | Demo Object scan only |
+| 9 | [ ] Infrared | TV remote in the dark, front and rear camera | Steady ring; note which camera sees it better | Use the camera that works, or leave it out |
+| 10 | [ ] Two-light and Lights-off tests | [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md), sections A and B | They pass there | Leave them out of the demo |
+| 11 | [ ] Heat and battery | 10 scans in a row, unplugged. Note battery % and temperature | No heat warning | Leave gaps between scans |
+| 12 | [ ] 2× and 3× zoom | Only after everything above | The lens is still found | Stay at 1× |
+
+Bring: a second phone, a box or clock with a 2–3 mm hole, screws, a spoon, a charger, a TV remote, a dark cloth, USB
+cables, a power bank, both model files and the last three APKs.
+
 ## Where things stand
 
 - [x] Object scan on the phone: held-out test 4/5 lenses, 2.5 false alarms per scan ([results](docs/RESULTS.md))
@@ -281,7 +305,7 @@ back to a template if the model claims something the numbers don't support. See 
 - [ ] Find it lock ring that stays on the object while you move (v1.3): built, device test pending
 - [ ] Lights-off test: built and unit-tested on simulated cameras, device test pending
 - [ ] Two-light test: built and unit-tested, device go/no-go pending
-- [ ] Re-tuning on the iQOO 16 for the Final (Jan 2–3, 2027)
+- [ ] Checks and re-tuning on the iQOO 16 for the Final (Jan 2–3, 2027): [the list](#first-on-the-iqoo-16-check-these-before-anything-else)
 
 Full status and next steps: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
@@ -292,7 +316,7 @@ debugging on.
 
 ```bash
 git clone https://github.com/Pavankumar07s/glintguard.git && cd glintguard
-npm install
+npm install --legacy-peer-deps
 npx expo prebuild --platform android --no-install
 cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 adb install -r app/build/outputs/apk/release/app-release.apk   # -r keeps a downloaded AI model

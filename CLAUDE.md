@@ -25,6 +25,8 @@ Keep `docs/HANDOFF.md` current. When a step finishes, tick it off there and add 
 
 ## Ground rules (learned the hard way; follow them)
 
+- **iQOO 16 first:** when the iQOO 16 is in hand, go through README → "First on the iQOO 16" in order before building or
+  changing anything. Stop and fix it if the torch timing or the lens check fails.
 - **Deadlines:** Round 2 is done (top 15). The Final was moved to **2–3 Jan 2027**, on a loaned iQOO 16.
   Prioritise what gets scored: a working APK, the demo video, the deck and the repo.
 - **Phone work needs a human.** Stop and give clear, numbered steps whenever a test needs someone to hold the phone,
