@@ -26,6 +26,11 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   private var camera: GlintCamera? = null
   private var active = true
   private var surfaceReady = false
+  /** The app is in the background: the camera (and torch) must be off, whatever JS last asked for. */
+  private var paused = false
+  /** Times of the automatic reopens after a lost camera, so a broken camera isn't retried for ever. */
+  private val reopens = ArrayDeque<Long>()
+  private val reopen = Runnable { maybeOpen() }
   /** The screen as a light (two-light bands, Lights-off FULL white). Created on first use; main thread only. */
   private var light: ScreenLight? = null
   /** ScreenLight generation of the running screen-mode Lights-off test (its darkScreen() calls must match it). */
@@ -102,11 +107,31 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (value == active) return
     active = value
     if (!active) hideLight() // screen blur: never leave the white panel or the brightness override behind
-    if (active) maybeOpen() else camera?.close()
+    main.removeCallbacks(reopen)
+    if (active) { reopens.clear(); maybeOpen() } else camera?.close()
+  }
+
+  /** Home, screen lock, app switcher: let go of the camera and the torch, and take them back on return. Main thread. */
+  fun setPaused(value: Boolean) {
+    if (value == paused) return
+    paused = value
+    main.removeCallbacks(reopen)
+    if (paused) { hideLight(); camera?.close() } else { reopens.clear(); maybeOpen() }
+  }
+
+  /** Another app took the camera, or it failed: try again twice, then leave it to the user. */
+  private fun reopenSoon(): Boolean {
+    val now = android.os.SystemClock.elapsedRealtime()
+    while (reopens.isNotEmpty() && now - reopens.first() > REOPEN_WINDOW_MS) reopens.removeFirst()
+    if (!active || paused || !surfaceReady || reopens.size >= MAX_REOPENS) return false
+    reopens.addLast(now)
+    main.removeCallbacks(reopen)
+    main.postDelayed(reopen, REOPEN_DELAY_MS * reopens.size)
+    return true
   }
 
   private fun maybeOpen() {
-    if (!active || !surfaceReady) return
+    if (!active || paused || !surfaceReady) return
     val cam = camera ?: GlintCamera(context, this).also { camera = it }
     cam.facing = facing
     cam.setPreviewTorch(previewTorch)
@@ -233,6 +258,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   }
 
   fun destroy() {
+    main.removeCallbacks(reopen)
     hideLight()
     camera?.release()
     camera = null
@@ -248,7 +274,12 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   override fun camProgress(data: Map<String, Any?>) = main.post { onProgress(clean(data)) }.let {}
   override fun camView(data: Map<String, Any?>) = main.post { onViewCaptured(clean(data)) }.let {}
   override fun camComplete(data: Map<String, Any?>) = main.post { onScanComplete(clean(data)) }.let {}
-  override fun camError(message: String) = main.post { hideLight(); onCameraError(mapOf("message" to message)) }.let {}
+  override fun camError(message: String): Unit = main.post {
+    hideLight()
+    val closed = camera?.isOpen != true
+    val retrying = closed && reopenSoon()
+    onCameraError(mapOf("message" to message, "closed" to closed, "retrying" to retrying))
+  }.let {}
   override fun camDark(data: Map<String, Any?>) = main.post {
     if (data["kind"] == "stopped" && darkLightGen >= 0) hideLight()
     onDarkTrigger(clean(data))
@@ -260,4 +291,10 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (tlRunning) { tlRunning = false; light?.hide(gen) }
     onTwoLightComplete(clean(data))
   }.let {}
+
+  private companion object {
+    const val MAX_REOPENS = 2
+    const val REOPEN_WINDOW_MS = 30_000L
+    const val REOPEN_DELAY_MS = 600L
+  }
 }

@@ -217,7 +217,8 @@ export type GlintCameraViewProps = {
   onProgress?: Ev<ProgressEvent>;
   onViewCaptured?: Ev<ViewCapturedEvent>;
   onScanComplete?: Ev<ScanCompleteEvent>;
-  onCameraError?: Ev<{ message: string }>;
+  /** closed: the camera is gone; retrying: it is being reopened (a 'ready' state follows if that works) */
+  onCameraError?: Ev<{ message: string; closed?: boolean; retrying?: boolean }>;
   /** Lights-off test (docs/DARK_TRIGGER.md §5) */
   onDarkTrigger?: Ev<DarkEvent>;
   /** two-light lens test result (docs/TWO_LIGHT.md §5) */

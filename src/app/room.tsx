@@ -12,7 +12,7 @@ import { useCameraPermission } from '@/lib/useCameraPermission';
 import { useRoomLight } from '@/lib/useRoomLight';
 import { CameraStage } from '@/ui/CameraStage';
 import { LightWarning } from '@/ui/LightWarning';
-import { IconButton, ModeTabs, Shutter, Tag, TopBar, Txt } from '@/ui/controls';
+import { IconButton, ModeTabs, Shutter, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
 type Phase = 'frame' | 'metering' | 'sweep' | 'analysing';
@@ -31,6 +31,7 @@ export default function RoomScan() {
   const [found, setFound] = useState({ look: 0, unsure: 0 });
   const [slow, setSlow] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [lost, setLost] = useState(false);
   const lastLook = useRef(0);
   const light = useRoomLight(focused && phase !== 'analysing');
 
@@ -64,6 +65,14 @@ export default function RoomScan() {
     }
   };
 
+  /** The camera could not be reopened by itself (GlintView already tried twice): start again from scratch. */
+  const restartCamera = () => {
+    setLost(false);
+    setHint(null);
+    setFocused(false);
+    setTimeout(() => setFocused(true), 300);
+  };
+
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <TopBar
@@ -83,7 +92,7 @@ export default function RoomScan() {
           previewTorch={st.previewTorch && phase === 'frame'}
           onState={(e) => {
             const s = e.nativeEvent.state;
-            if (s === 'ready') setReady(true);
+            if (s === 'ready') { setReady(true); setLost(false); setHint(null); }
             if (s === 'metering') { setPhase('metering'); feedback.say('Hold still.'); }
             if (s === 'scanning') { setPhase('sweep'); feedback.say('Now turn slowly in a full circle.'); }
             if (s === 'analysing') setPhase('analysing');
@@ -120,7 +129,12 @@ export default function RoomScan() {
             else { feedback.done(); feedback.say('Room scan finished. No spots flagged.'); }
             router.push('/room-result');
           }}
-          onCameraError={(e) => { setPhase('frame'); setHint(e.nativeEvent.message); }}
+          onCameraError={(e) => {
+            const { message, closed, retrying } = e.nativeEvent;
+            setPhase('frame');
+            if (closed) { setReady(false); setLost(!retrying); }
+            setHint(retrying ? 'The camera stopped. Starting it again…' : message);
+          }}
         />
         {sweeping ? <Crosshair /> : null}
         <LightWarning level={light} />
@@ -133,6 +147,7 @@ export default function RoomScan() {
             <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 24, marginTop: 4 }}>
               {hint ?? 'Stand in the middle of the room. Tap, then turn slowly in a full circle.'}
             </Txt>
+            {lost ? <TextButton label="Restart camera" onPress={restartCamera} /> : null}
           </>
         ) : null}
         {sweeping ? (

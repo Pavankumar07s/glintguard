@@ -120,10 +120,10 @@ export default function Find() {
     : lock.dir ? (o && room ? projectDir(o.matrix, lock.dir, room, stage, 0) : null)
     : frameToStage(lock.x, lock.y, frame.current, stage);
   const locked = !!lockPt;
+  const lockedNow = locked && !wasLocked.current;
   if (locked !== wasLocked.current) {
     wasLocked.current = locked;
     console.log(`GLINT_FIND ${JSON.stringify({ spot: roomSpot, locked, sep: Math.round(sep), lock })}`);
-    if (locked) feedback.say('Locked on. Centre the blue ring.');
   }
   const onTarget = locked
     ? Math.hypot(lockPt!.x - stage.w / 2, lockPt!.y - stage.h / 2) < Math.min(stage.w, stage.h) * 0.1
@@ -132,6 +132,8 @@ export default function Find() {
     wasOn.current = onTarget;
     if (onTarget) { feedback.alert(); feedback.say('You are facing it. Look closely at the centre.'); }
   }
+  // one prompt at a time: when both become true together, "you are facing it" is the useful one
+  if (lockedNow && !onTarget) feedback.say('Locked on. Centre the blue ring.');
   const turn = Math.abs(dbS) < ON_TARGET / 2 ? '' : `Turn ${Math.round(Math.abs(db))}° ${db > 0 ? 'right' : 'left'}`;
   const tilt = Math.abs(de) < ON_TARGET ? '' : `tilt ${de > 0 ? 'up' : 'down'} ${Math.round(Math.abs(de))}°`;
   const angle = (Math.atan2(-de, dbS) * 180) / Math.PI; // screen angle for the arrow (0 = right)

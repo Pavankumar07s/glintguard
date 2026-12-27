@@ -164,6 +164,9 @@ class GlintCamera(
   private var frameIdx = 0
   private var lag = -1
   private var lastPh = -1
+  private var captureNoted = false
+  private var activeLens: String? = null
+  private var lensSwitches = 0
   private val calib = ArrayList<Pair<Int, Float>>()
   private val pendingPhase = HashMap<Long, Int>()
   private val flashStates = HashMap<Long, Int>()
@@ -192,6 +195,8 @@ class GlintCamera(
   /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
   @Volatile private var previewZoom = 1f
   @Volatile var hasFlash = false; private set
+  /** False once the device is gone (closed, taken by another app, failed): it has to be opened again. */
+  @Volatile var isOpen = false; private set
   private var manual = false
   private var canManualFocus = false
   private var perFrameControl = false
@@ -254,6 +259,7 @@ class GlintCamera(
               d.close(); if (released) quitSoon(); return
             }
             device = d
+            isOpen = true
             createSession(myGen)
           }
           override fun onDisconnected(d: CameraDevice) {
@@ -315,6 +321,7 @@ class GlintCamera(
     session = null
     runCatching { device?.close() }
     device = null
+    isOpen = false
     // review 13 / dark review 12: the test modes count as busy too
     val busy = mode == "metering" || mode == "scanning" || mode.startsWith("tl_") || mode.startsWith("dark")
     val wasScan = mode == "metering" || mode == "scanning"
@@ -588,6 +595,9 @@ class GlintCamera(
       sc.info.put("perFrameControl", perFrameControl)
       sc.info.put("meteredExposureNs", meteredExp)
       sc.info.put("meteredIso", meteredIso)
+      // Boost above 100 while metering means the locked frames come out darker than metered. Recorded, not corrected:
+      // the thresholds were tuned this way (FINAL_PLAN F3).
+      sc.info.put("meteredBoost", r?.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1)
       sc.info.put("exposureNs", lockedExposureNs)
       sc.info.put("iso", lockedIso)
       sc.info.put("evBias", opts.evBias)
@@ -598,6 +608,7 @@ class GlintCamera(
       sc.info.put("sensorOrientation", sensorOrientation)
     }
     frameIdx = 0; lag = -1; lastPh = -1
+    captureNoted = false; activeLens = null; lensSwitches = 0
     calib.clear(); pendingPhase.clear(); flashStates.clear(); diag.clear()
     resetCycle()
     scanStartNs = System.nanoTime()
@@ -641,12 +652,36 @@ class GlintCamera(
     }
     override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
       lastResult = result
+      noteCapture(result)
       if (opts.diagnostic) {
         val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
         flashStates[ts] = result.get(CaptureResult.FLASH_STATE) ?: -1
         if (flashStates.size > 256) flashStates.clear()
       }
     }
+  }
+
+  /** What the phone really did with the burst: saved with the scan, and a lens switch spoils the current cycle. */
+  private fun noteCapture(r: TotalCaptureResult) {
+    val lens = r.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+    val info = scan?.info ?: return
+    if (!captureNoted) {
+      captureNoted = true
+      info.put("processing", JSONObject()
+        .put("noiseReduction", r.get(CaptureResult.NOISE_REDUCTION_MODE) ?: -1)
+        .put("edge", r.get(CaptureResult.EDGE_MODE) ?: -1)
+        .put("tonemap", r.get(CaptureResult.TONEMAP_MODE) ?: -1)
+        .put("stabilisation", r.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE) ?: -1))
+      info.put("usedBoost", r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1)
+      info.put("activeLens", lens ?: "unknown")
+    }
+    if (lens != null && activeLens != null && lens != activeLens) {
+      lensSwitches++
+      info.put("lensSwitches", lensSwitches)
+      cycleMaxSpeed = Double.MAX_VALUE // lit and unlit would come from different lenses: never a view
+      Log.w(tag, "lens changed during the scan: $activeLens -> $lens")
+    }
+    if (lens != null) activeLens = lens
   }
 
   private fun onImage(r: ImageReader) {
@@ -716,27 +751,19 @@ class GlintCamera(
     val R = opts.runLength
     val period = 2 * R
 
-    // 1) torch lag: 0 on per-frame-control devices, otherwise estimated over the first 3 cycles
+    // 1) torch lag, measured over the first 3 cycles on every phone (see TorchLag)
     if (lag < 0) {
       calib.add(phase to luma)
       if (opts.diagnostic) diag.add(mapOf("i" to frameIdx, "phase" to phase, "flash" to flashState, "luma" to luma, "lit" to null))
       if (calib.size < 3 * period) return
-      var bestLag = 0; var bestContrast = -1e9f
-      for (L in (if (perFrameControl) 0..0 else 0 until period)) {
-        var on = 0f; var nOn = 0; var off = 0f; var nOff = 0
-        for ((p, l) in calib) {
-          val ph = ((p - L) % period + period) % period
-          if (!keep(ph % R)) continue
-          if (ph < R) { on += l; nOn++ } else { off += l; nOff++ }
-        }
-        val c = if (nOn > 0 && nOff > 0) on / nOn - off / nOff else -1e9f
-        if (c > bestContrast) { bestContrast = c; bestLag = L }
-      }
-      lag = bestLag
+      val t = TorchLag.estimate(calib, R, ::keep)
+      lag = t.lag
       scan?.info?.put("torchLagFrames", lag)
-      scan?.info?.put("torchContrast", bestContrast.toDouble())
-      Log.i(tag, "torch lag=$lag contrast=$bestContrast perFrame=$perFrameControl")
-      if (bestContrast < 1.0f) {
+      scan?.info?.put("torchContrast", t.contrast.toDouble())
+      scan?.info?.put("torchContrastAtZero", t.contrastAtZero.toDouble())
+      scan?.info?.put("torchContrastBest", t.best.toDouble())
+      Log.i(tag, "torch lag=$lag contrast=${t.contrast} atZero=${t.contrastAtZero} best=${t.best} perFrame=$perFrameControl")
+      if (!t.usable) {
         listener.camProgress(mapOf("warning" to "The torch barely changes the picture. Move closer to the object."))
       }
       return

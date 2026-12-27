@@ -109,6 +109,14 @@ object CameraProbe {
       "maxDigitalZoom" to ch.get(SCALER_AVAILABLE_MAX_DIGITAL_ZOOM),
       "syncLatency" to ch.get(SYNC_MAX_LATENCY),
       "pipelineMaxDepth" to ch.get(REQUEST_PIPELINE_MAX_DEPTH)?.toInt(),
+      "nrModes" to ch.get(NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)?.toList(),
+      "edgeModes" to ch.get(EDGE_AVAILABLE_EDGE_MODES)?.toList(),
+      "tonemapModes" to ch.get(TONEMAP_AVAILABLE_TONE_MAP_MODES)?.toList(),
+      "stabilisationModes" to ch.get(CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.toList(),
+      "boostRange" to ch.get(CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)?.let { listOf(it.lower, it.upper) },
+      "physicalSizeMm" to ch.get(SENSOR_INFO_PHYSICAL_SIZE)?.let { listOf(it.width, it.height) },
+      "timestampSource" to ch.get(SENSOR_INFO_TIMESTAMP_SOURCE),
+      "sensorOrientation" to ch.get(SENSOR_ORIENTATION),
       "oisModes" to ch.get(LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.toList(),
     )
     if (Build.VERSION.SDK_INT >= 30) {

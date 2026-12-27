@@ -32,7 +32,7 @@ export default function ScanScreen() {
   const [saved, setSaved] = useState(0);
   const [slow, setSlow] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [lost, setLost] = useState(false);
   const [sheet, setSheet] = useState(false);
   const cancelledAnalysis = useRef(false);
   const total = st.views;
@@ -71,12 +71,20 @@ export default function ScanScreen() {
         stepDeg: 3,
         stableRadPerSec: 0.25,
         maxSeconds: 25,
-        zoomRatio: zoom,
+        zoomRatio: 1, // 2x and 3x may switch to a lens further from the torch: not measured yet
         export: settings.get().saveScans,
       });
     } catch (e) {
       setHint(String(e).includes('E_NOT_READY') ? 'Camera is still starting. Try again.' : String(e));
     }
+  };
+
+  /** The camera could not be reopened by itself (GlintView already tried twice): start again from scratch. */
+  const restartCamera = () => {
+    setLost(false);
+    setHint(null);
+    setFocused(false);
+    setTimeout(() => setFocused(true), 300);
   };
 
   const analyse = async (scanId: string) => {
@@ -134,17 +142,16 @@ export default function ScanScreen() {
       )}
 
       {/* live camera */}
-      <CameraStage grid={st.grid} zoom={zoom} onZoom={phase === 'frame' ? setZoom : undefined}>
+      <CameraStage grid={st.grid}>
         <GlintCameraView
           ref={cam}
           style={StyleSheet.absoluteFill}
           active={focused}
           facing="back"
           previewTorch={st.previewTorch && phase === 'frame'}
-          zoom={zoom}
           onState={(e) => {
             const s = e.nativeEvent.state;
-            if (s === 'ready') setReady(true);
+            if (s === 'ready') { setReady(true); setLost(false); setHint(null); }
             if (s === 'metering') { setPhase('metering'); feedback.say('Hold still.'); }
             if (s === 'scanning') { setPhase('sweep'); feedback.say('Now move slowly to the right. Pause at each buzz.'); }
             if (s === 'cancelled') { setPhase('frame'); setHint('Scan stopped.'); }
@@ -171,7 +178,12 @@ export default function ScanScreen() {
             }
             analyse(r.scanId);
           }}
-          onCameraError={(e) => { setPhase('frame'); setHint(e.nativeEvent.message); }}
+          onCameraError={(e) => {
+            const { message, closed, retrying } = e.nativeEvent;
+            setPhase('frame');
+            if (closed) { setReady(false); setLost(!retrying); }
+            setHint(retrying ? 'The camera stopped. Starting it again…' : message);
+          }}
         />
         {phase === 'analysing' ? <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,9,10,0.35)' }]} /> : null}
         <LightWarning level={light} />
@@ -183,6 +195,7 @@ export default function ScanScreen() {
           <>
             <ModeTabs value="object" />
             {hint ? <Txt v="caption" style={{ textAlign: 'center', paddingHorizontal: 20 }}>{hint}</Txt> : null}
+            {lost ? <TextButton label="Restart camera" onPress={restartCamera} /> : null}
           </>
         ) : null}
         {sweeping ? (
