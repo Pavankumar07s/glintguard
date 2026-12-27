@@ -24,6 +24,8 @@ export type Start = {
 
 /** What the screen gives the scans. It changes as the screen renders; the scans read it when they need it. */
 export type Hooks = {
+  /** the orange arrow was explained in this visit */
+  saidWayBack?: boolean;
   camera: GlintCameraViewRef | null;
   direction: Direction | null;
   stage: Stage;

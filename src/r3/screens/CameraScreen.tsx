@@ -454,8 +454,15 @@ function WayBack({ session }: { session: Session }) {
   };
   const g = gap();
   const t = turn();
+  const back = g === null && t !== null && Math.abs(t) > OUT_OF_VIEW;
+  const { hooks } = session;
+  useEffect(() => {
+    if (!back || hooks.saidWayBack) return;
+    hooks.saidWayBack = true; // once per visit: after that they know what it is
+    message.show({ text: SCAN.wayBack });
+  }, [back, hooks]);
   if (g !== null) return <EdgeArrow key="gap" shown={Math.abs(g) > GAP_OUT_OF_VIEW} turn={() => gap() ?? 0} tone="green" />;
-  return <EdgeArrow key="find" shown={t !== null && Math.abs(t) > OUT_OF_VIEW} turn={() => turn() ?? 0} tone="orange" />;
+  return <EdgeArrow key="find" shown={back} turn={() => turn() ?? 0} tone="orange" />;
 }
 
 /** 31: where to stand next. There is no arrow to it: nobody knows where the bed is (ROUND3, decision 3). */

@@ -126,5 +126,6 @@ export function actionsOf(v: Pick<FindView, 'find' | 'case'>, o: { way: boolean;
   if (o.readOnly) return { tiles: state === 'confirmed' || closed ? ['report'] : [], rows: [] };
   if (state === 'confirmed') return { tiles: ['what', 'report', 'fine'], rows: o.way ? ['take'] : [] };
   if (state === 'fine') return { tiles: ['again', ...(closed ? ['report' as const] : []), 'wrong'], rows: [] };
-  return { tiles: [o.way ? 'take' : 'side', 'camera', 'fine'], rows: o.way ? ['side'] : [] };
+  // Always the same buttons in the same places: without a direction "Take me there" is greyed out and says why
+  return { tiles: ['take', 'camera', 'fine'], rows: ['side'] };
 }

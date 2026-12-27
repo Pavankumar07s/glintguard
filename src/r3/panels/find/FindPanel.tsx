@@ -99,13 +99,14 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
     what: onSteps,
     report: () => router.navigate(links.report({ kind: 'find', placeId, findId })),
   };
-  const items = tiles.map((key): Action => ({ key, ...TILE[key], ...(key === 'fine' ? { onMenu: whyFine } : { onPress: run[key] }) }));
+  const items = tiles.map((key): Action => ({ key, ...TILE[key], disabled: key === 'take' && !way, ...(key === 'fine' ? { onMenu: whyFine } : { onPress: run[key] }) }));
 
   return (
     <>
       <PanelHeader title={find.label} sub={findWords(find)} subColor={STATES[shownAs(find)].textColor} onClose={onClose} />
       <View style={styles.body}>
         {items.length > 0 ? <ActionTiles items={items} /> : null}
+        {tiles[0] === 'take' && !way ? <Txt t="hint" color={K.text2}>{wayOf(view.observations) ? FIND.noDirection : FIND.neverHad}</Txt> : null}
         {torchOn || torchOff || !other
           ? <TorchPhotos on={torchOn?.pictureId ?? null} off={torchOff?.pictureId ?? null} name={find.label} />
           : <OnePhoto pictureId={other.pictureId} name={find.label} words={REPORT.photoKinds[other.kind]} />}
@@ -113,7 +114,7 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
         <Because view={view} />
         {rows.length > 0 ? (
           <Group>
-            {rows.map((key) => (key === 'fine' ? null : <ValueRow key={key} title={TILE[key].label} opens="page" onPress={run[key]} />))}
+            {rows.map((key) => (key === 'fine' ? null : <ValueRow key={key} title={TILE[key].label} value={key === 'side' ? FIND.sideHow : undefined} opens="page" onPress={run[key]} />))}
           </Group>
         ) : null}
       </View>
