@@ -273,3 +273,18 @@ Pending, in order:
 - `npm install` fails with ERESOLVE (react-dom 19.3.1 against react 19.3.0); `npm install --legacy-peer-deps` works.
 - v1.3 (`GlintGuard-1.3.apk`) installed on the A52s over the Dec 19 build. Device tests still pending: voice prompts,
   lights-on warning, Find it ring, Two-light Gate A, Lights-off D0–D9.
+
+### 2026-12-27 (evening) — v1.4.1 on the A52s; Round 3 screens in progress
+- **Final fixes (branch `final-fixes`, v1.4.1, installed on the A52s):** torch lag is measured on every phone
+  (`TorchLag.kt`), the camera closes in the background and recovers after errors, object scans stay at 1x, scans record
+  what the phone did (lag, boost, lens, processing), one voice at a time, and prompts play when the phone is on silent.
+- **Checked on the A52s:** lag 0 in the sync test and in the object and room scans; camera back after Home and after lock; no crashes.
+  Metered boost was 100 in both saved scans, so the "locked frames too dark" risk did not show there.
+- **Voice bug (since v1.1):** expo-audio skipped every recorded prompt on a silent phone because `playsInSilentMode`
+  was not passed. Confirmed on the phone: prompts started once the ringer was on. To check on v1.4.1: voice on silent.
+- **Heat:** after about 7 minutes of testing on USB power the phone reported thermal status 3 and the AI text was
+  skipped. Plan demos with a cool, unplugged phone.
+- **Round 3 (branch `round3-ui`):** foundation done and its Kotlin compiles; the main path screens are being written.
+  Nothing of Round 3 has run on a phone yet. It will be tested as a separate app, "GlintGuard R3".
+- **Next:** 1) voice on silent; 2) merge `final-fixes` into `master`; 3) build GlintGuard R3 and test the main path;
+  4) pinhole test, by 30 Dec (6 scans with a hidden lens, 6 without, labelled); 5) the remaining Round 3 screens.
