@@ -19,8 +19,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **Round 2 scoring:** Technical 35, Innovation 20, Business viability 20, Phone readiness 15, Video 10.
 - **Deadlines:**
   - **Round 2 is due 2026-12-20:** working APK, repo link, demo video, deck.
-  - Top 15 announced on Dec 22.
-  - **Final on Dec 26–27 in Bengaluru, on a loaned iQOO 16** (Snapdragon 8 Elite Gen 6). HackTracker logs
+  - **We are in the top 15** and invited to the Final.
+  - **Final on Jan 2–3, 2027 (moved from Dec 26–27), on a loaned iQOO 16** (Snapdragon 8 Elite Gen 6). HackTracker logs
     battery, temperature, CPU and AI steps.
 - **Stack:**
   - Expo SDK 58 / React Native 0.88, with Expo Router screens in `src/app/`.
@@ -37,7 +37,7 @@ Requirements: Node 22+ (24 recommended; the tests run `.ts` directly), JDK 17, t
 
 ```bash
 git clone https://github.com/Pavankumar07s/glintguard.git && cd glintguard
-npm install
+npm install --legacy-peer-deps   # plain npm install fails on a react-dom peer conflict (2026-12-27)
 npx expo prebuild --platform android --no-install   # generates android/ (not in git)
 cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 adb install -r app/build/outputs/apk/release/app-release.apk
@@ -207,7 +207,7 @@ real night-vision camera (D12) supports a stronger claim.
   - **Add the measured results** from `docs/RESULTS.md`.
 - [ ] **Repo link:** https://github.com/Pavankumar07s/glintguard. Make sure the README is current.
 
-### Step 5: Final prep (Dec 26–27, iQOO 16)
+### Step 5: Final prep (Jan 2–3, 2027, iQOO 16)
 - At check-in, run the camera probe and the torch sync test on the iQOO 16 (Settings → Developer).
 - Re-run 5–10 scans; thresholds were tuned on the A52s.
 - Download the "Detailed" AI model on venue Wi-Fi and try the GPU (TEST_PLAN AI tests T2–T4, T9).

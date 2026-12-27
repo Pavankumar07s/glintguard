@@ -2,7 +2,7 @@
 
 _Written 2026-12-17. Research basis: RESEARCH.md._
 **Goal 1:** qualify in Round 2 (submit by **Dec 20**) with a working app on a **Samsung Galaxy A52s 5G** and a demo video.
-**Goal 2:** move the app to the **iQOO 16** at the Final (Dec 26–27).
+**Goal 2:** move the app to the **iQOO 16** at the Final (Jan 2–3, 2027).
 
 ## 0. Key decisions
 
@@ -266,3 +266,10 @@ Pending, in order:
   `197a198`), deliberately **not marked latest**: the website's download button
   (`releases/latest/download/GlintGuard-round2.apk`) keeps serving the checked v1.2. After a passing phone test:
   `gh release edit v1.3 --latest` and upload the same APK as `GlintGuard-round2.apk`.
+
+### 2026-12-27 — Top 15; the Final moved to Jan 2–3, 2027
+- Pavan's laptop is in sync with master at `75ecb43`. Checks there: tsc clean; npm test 137 pass / 0 fail / 1 skipped;
+  test_pipeline and test_twolight ALL OK. No release build was made on that laptop.
+- `npm install` fails with ERESOLVE (react-dom 19.3.1 against react 19.3.0); `npm install --legacy-peer-deps` works.
+- v1.3 (`GlintGuard-1.3.apk`) installed on the A52s over the Dec 19 build. Device tests still pending: voice prompts,
+  lights-on warning, Find it ring, Two-light Gate A, Lights-off D0–D9.

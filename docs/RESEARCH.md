@@ -10,7 +10,7 @@ _Compiled 2026-12-17. Sources: team deck (GlintGuard_iQOO_Hack.pdf), iqoobuilder
 | Our track | Smart Living |
 | Round 2 (prototype) | Dec 16–20, **submit by Dec 20** on the Reskilll portal: repo + team video (+ deck). Any Android phone is allowed. US$50 AI credits + a mentor. |
 | R2 results | Evaluated Dec 21–22, **top 15 announced Dec 22**, RSVP Dec 22–23 |
-| Final | Dec 26–27, Bengaluru. 30-hour build clock. iQOO 16 loaned at check-in with **HackTracker** installed. Repo locked at build freeze. |
+| Final | Moved to Jan 2–3, 2027 (was Dec 26–27, Bengaluru). 30-hour build clock. iQOO 16 loaned at check-in with **HackTracker** installed. Repo locked at build freeze. |
 | Prize pool | INR 30 lakh (split not yet announced) |
 | Allowed tools | Public AI tools/models, standard Android tooling, open source with attribution. You can't bring in a finished product; the work must be built during the hackathon window. |
 

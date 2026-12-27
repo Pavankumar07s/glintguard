@@ -56,7 +56,7 @@ About 20 scans in total; at 1–2 minutes each, roughly 45 minutes including lab
 | 5 | Hidden pinhole-like lens: phone camera behind a 2–3 mm hole in a box or clock, 2 distances | 6 | The real use case (all lenses so far were visible modules) |
 | 6 | Second room / different objects | 5 | Shows it is not tuned to one room |
 
-## Before the Final (Dec 26–27, iQOO 16)
+## Before the Final (Jan 2–3, 2027, iQOO 16)
 
 | # | Test | Why |
 |---|---|---|

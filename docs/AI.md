@@ -187,7 +187,7 @@ keeps the template text; Settings shows a short message (for example "Not enough
 ## Measured performance
 
 A52s numbers from the `GlintAI` logs and the Settings self-test (2026-12-18). iQOO 16 columns are measured at the
-Final (Dec 26–27) on the loaned phone; nothing there is quoted before then.
+Final (Jan 2–3, 2027) on the loaned phone; nothing there is quoted before then.
 
 | Measure | A52s · Fast · CPU | iQOO 16 · Detailed · CPU | iQOO 16 · Detailed · GPU |
 |---|---|---|---|

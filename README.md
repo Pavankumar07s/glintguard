@@ -281,7 +281,7 @@ back to a template if the model claims something the numbers don't support. See 
 - [ ] Find it lock ring that stays on the object while you move (v1.3): built, device test pending
 - [ ] Lights-off test: built and unit-tested on simulated cameras, device test pending
 - [ ] Two-light test: built and unit-tested, device go/no-go pending
-- [ ] Re-tuning on the iQOO 16 for the Final (Dec 26–27)
+- [ ] Re-tuning on the iQOO 16 for the Final (Jan 2–3, 2027)
 
 Full status and next steps: [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
