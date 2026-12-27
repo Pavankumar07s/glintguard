@@ -21,7 +21,9 @@ let modeSet = false;
 function ensureAudioMode() {
   if (modeSet) return;
   modeSet = true;
-  setAudioModeAsync({ interruptionMode: 'mixWithOthers', shouldPlayInBackground: false }).catch(() => {
+  // playsInSilentMode must be spelled out: expo-audio passes a missing value on as "false" and then skips every
+  // prompt on a phone set to silent, without an error. The app's own Voice switch decides instead.
+  setAudioModeAsync({ interruptionMode: 'mixWithOthers', shouldPlayInBackground: false, playsInSilentMode: true }).catch(() => {
     modeSet = false; // try again on the next prompt
   });
 }
