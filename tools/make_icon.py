@@ -1,26 +1,44 @@
-import subprocess, os
-S=1024
-def sym(color, box, uid):
-    # the symbol exactly as docs/design/Logo.dc.html draws it, in a box of `box` px centred on the canvas
-    o=(S-box)/2; k=box/100
-    return f'''<g transform="translate({o} {o}) scale({k})">
-<defs><clipPath id="{uid}a"><polygon points="77.4,-14.5 18,112.3 -60,112.3 -60,-14.5"/></clipPath>
-<clipPath id="{uid}b"><polygon points="82,-12.3 160,-12.3 160,114.5 22.6,114.5"/></clipPath>
-<mask id="{uid}m" maskUnits="userSpaceOnUse" x="-20" y="-20" width="140" height="140"><rect x="-20" y="-20" width="140" height="140" fill="#FFFFFF"/><circle cx="50" cy="50" r="10" fill="#000000"/></mask></defs>
-<circle cx="50" cy="50" r="40" fill="{color}" clip-path="url(#{uid}a)" mask="url(#{uid}m)"/>
-<g transform="translate(-3 6.3)"><circle cx="50" cy="50" r="40" fill="{color}" clip-path="url(#{uid}b)" mask="url(#{uid}m)"/></g></g>'''
-VIS = S*72/108   # what a launcher shows of an adaptive icon
-BOX = VIS*58/96  # spec: 58 px symbol on a 96 px tile
+"""Draws the app icon, the splash mark and the favicon from the Round 3 logo (assets/r3/icons/glintguard-green.svg).
+
+  python3 -I tools/make_icon.py <output folder>     # then copy the PNGs over assets/, and run expo prebuild
+
+The logo may be white, black or green, but its shape, tilt and proportions never change (handoff docs/04, Logo).
+The handoff's own launcher icon is white on Night; ours is green, the app's colour, so it is told apart from the old blue one.
+"""
+import os
+import subprocess
+import sys
+
+S = 1024
+NIGHT, GREEN, WHITE = "#050807", "#2EE592", "#FFFFFF"
+# one circle, one slit, one opening: paths from the handoff's glintguard-green.svg, 100 units wide
+HOLE = "M50 0a50 50 0 1 0 0 100 50 50 0 0 0 0-100zM48 40a10 10 0 1 1 0 20 10 10 0 0 1 0-20z"
+
+
+def mark(color, box):
+    o, k = (S - box) / 2, box / 100
+    return (f'<defs><clipPath id="m"><path clip-rule="evenodd" d="{HOLE}"/></clipPath></defs>'
+            f'<g transform="translate({o} {o}) scale({k})"><g clip-path="url(#m)" fill="{color}">'
+            '<path d="M77.4-14.5 18 112.3H-60V-14.5z"/><path d="M82-12.3H160V114.5H22.6z"/></g></g>')
+
+
+night = f'<rect width="{S}" height="{S}" fill="{NIGHT}"/>'
+ADAPTIVE = S * 50 / 108  # the handoff's ic_launcher_foreground: 50 of 108 dp
 files = {
-  'icon':       f'<rect width="{S}" height="{S}" fill="#111214"/>' + sym('#456BEE', S*58/96, 'i'),
-  'background': f'<rect width="{S}" height="{S}" fill="#111214"/>',
-  'foreground': sym('#456BEE', BOX, 'f'),
-  'monochrome': sym('#FFFFFF', BOX, 'm'),
-  'splash':     sym('#456BEE', S, 's'),
+    "icon": night + mark(GREEN, S * 50 / 72),  # what a launcher shows of the adaptive one
+    "android-icon-background": night,
+    "android-icon-foreground": mark(GREEN, ADAPTIVE),
+    "android-icon-monochrome": mark(WHITE, ADAPTIVE),
+    "splash-icon": mark(GREEN, S),
 }
-for k,v in files.items():
-    svg=f'<svg xmlns="http://www.w3.org/2000/svg" width="{S}" height="{S}" viewBox="0 0 {S} {S}">{v}</svg>'
-    open(f'{k}.html','w').write(f'<html><body style="margin:0;background:transparent">{svg}</body></html>')
-    subprocess.run(['google-chrome','--headless=new','--disable-gpu','--no-sandbox','--hide-scrollbars','--default-background-color=00000000',
-        f'--window-size={S},{S}', f'--screenshot={os.getcwd()}/{k}.png', f'file://{os.getcwd()}/{k}.html'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-print('BOX', round(BOX), 'of', S)
+out = os.path.abspath(sys.argv[1])
+os.makedirs(out, exist_ok=True)
+for name, body in files.items():
+    page = os.path.join(out, name + ".html")
+    with open(page, "w") as f:
+        f.write(f'<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" width="{S}" height="{S}">{body}</svg></body>')
+    subprocess.run(["google-chrome", "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+                    "--default-background-color=00000000", f"--window-size={S},{S}",
+                    f"--screenshot={os.path.join(out, name)}.png", "file://" + page],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=True)
+    os.remove(page)
