@@ -54,7 +54,8 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
   const flat = picture === 'none' || picture === 'error' || !onPicture;
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+    // Its own layer: Android flattens a plain view away, and the markers' zIndex then put them over the panel
+    <View style={[StyleSheet.absoluteFill, styles.own]} collapsable={false} pointerEvents="box-none">
       {stage.pictureId !== null && picture !== 'error' ? (
         <View
           style={[StyleSheet.absoluteFill, flat && styles.hidden]} pointerEvents={flat ? 'none' : 'box-none'}
@@ -78,6 +79,9 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
     </View>
   );
 }
+
+/** dp a marker's middle keeps from the panel, so it is never cut in half by it */
+const MARKER_CLEAR = 14;
 
 /** Where the markers are, moved without rendering anything: this comes 30 times a second. */
 function createPlaces() {
@@ -110,7 +114,8 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, re
       if (!m) continue;
       const half = markerArea(m.state) / 2;
       placeOf(p.id).setValue({ x: p.x - half, y: p.y - half });
-      if (p.visible) now.add(p.id);
+      // Only over the picture itself: not under the top bar, and not where the panel is
+      if (p.visible && p.y > space.top && p.y < space.height - space.bottom - MARKER_CLEAR) now.add(p.id);
     }
     setInView((was) => (was.size === now.size && [...now].every((id) => was.has(id)) ? was : now));
   };
@@ -230,6 +235,7 @@ function Flat({ stage, space, selectedId, onMarker, first, empty, onRetry }: {
 }
 
 const styles = StyleSheet.create({
+  own: { zIndex: 0 },
   hidden: { opacity: 0 },
   layers: { position: 'absolute', right: S.side - 1, zIndex: 1000 }, // over the markers, which have their own order
   marker: { position: 'absolute', left: 0, top: 0 },
