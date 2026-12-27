@@ -7,6 +7,7 @@ export type GlintModuleEvents = {
   onAiState: (e: AiStateEvent) => void;
   onAiToken: (e: AiTokenEvent) => void;
   onAiDownload: (e: AiDownloadEvent) => void;
+  onDeviceState: (e: DeviceStateEvent) => void;
 };
 export type NetDevice = {
   ip: string; name: string; category: 'review' | 'unknown' | 'ordinary'; score: number;
@@ -65,7 +66,12 @@ export type ScanOptions = {
   /** room scan: turn in place, the whole room is mapped */
   room?: boolean;
   sensitivity?: 'low' | 'standard' | 'high';
+  /** room scan: also make a picture of the room. It is kept in the vault, so delete it if the scan isn't kept (RoomResult.pictureId) */
+  picture?: boolean;
 };
+
+/** A spot the sweep would report if it ended now. [id] stays the same during one sweep (= RoomSpot.liveId). */
+export type LiveRoomSpot = { id: number; bearing: number; elevation: number; look: boolean };
 
 /** [n] stays the same for a glow while it is tracked; [misses] > 0: not seen in the latest frames (fading). */
 export type IrMark = { id: number; n: number; x: number; y: number; r: number; strength: number; tint: 'purple' | 'white'; cluster: number; misses: number };
@@ -81,6 +87,14 @@ export type ProgressEvent = {
   hint?: string;
   warning?: string;
   roomLook?: number;
+  /** room scan: all spots found so far (replaces the last list), after each analysed part of the sweep */
+  roomSpots?: LiveRoomSpot[];
+  /** room scan: parts analysed, parts asked for so far. Goes on after the sweep ends, until the result */
+  roomWindows?: [done: number, total: number];
+  /** making the room picture, after the analysis: real steps done, all steps */
+  roomBuild?: [done: number, total: number];
+  /** sent with frameW and frameH when a room scan starts: pass all three to GlintLiquidView */
+  focalPx?: number;
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
   ir?: IrMark[];
   irMean?: number;
@@ -92,7 +106,8 @@ export type ProgressEvent = {
   /** two-light test progress (docs/TWO_LIGHT.md §4) */
   twoLight?: TwoLightProgress;
 };
-export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number };
+export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number;
+  /** room scan: direction of coverage bin 0 */ startBearing?: number };
 export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
 export type ScanCompleteEvent = {
   scanId: string;
@@ -125,8 +140,20 @@ export type RoomSpot = {
   /** glint position inside cropLit (px) */
   cropGx?: number;
   cropGy?: number;
+  /** id this spot had in ProgressEvent.roomSpots */
+  liveId?: number;
+  /** its place in the room picture (only with pictureId). On walls of an ASSUMED size: never make a distance from it */
+  x?: number;
+  y?: number;
+  z?: number;
 };
 export type RoomResult = {
+  /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
+  pictureId?: string;
+  /** small JPEG of it (data URI), not stored */
+  thumb?: string;
+  /** views the picture was made from */
+  pictureViews?: number;
   spots: RoomSpot[];
   flaggedCount: number;
   uncertainCount: number;
@@ -334,3 +361,132 @@ export type AiBudget = {
 export type AiErrorCode =
   | 'E_AI_UNSUPPORTED' | 'E_AI_MODEL_ID' | 'E_AI_NO_MODEL' | 'E_AI_LOW_MEMORY' | 'E_AI_LOAD' | 'E_AI_GENERATE'
   | 'E_AI_STUCK' | 'E_AI_BUSY' | 'E_AI_URL' | 'E_AI_NO_SPACE' | 'E_AI_DOWNLOAD' | 'E_AI_CHECKSUM' | 'E_AI_CANCELLED';
+
+// ---- Round 3 (docs/ROUND3.md): native services ----
+
+export type DeviceStateInfo = {
+  /** percent, -1 = unknown */
+  battery: number;
+  charging: boolean;
+  /** free storage for this app */
+  freeBytes: number;
+  /** the phone has a torch (not: the torch is on) */
+  torch: boolean;
+  /** sound goes to wired, USB or Bluetooth output now. A Bluetooth speaker counts too: Android can't tell without a permission */
+  headphones: boolean;
+  /** "Remove animations" is on */
+  animationsOff: boolean;
+  /** PowerManager.THERMAL_STATUS_*: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown */
+  thermal: number;
+  powerSave: boolean;
+  /** the phone has a microphone and isn't in a call; says nothing about the permission */
+  micAvailable: boolean;
+  /** ISO 3166 capitals such as 'IN', '' = unknown */
+  simCountry: string;
+  networkCountry: string;
+};
+export type DeviceStateEvent = DeviceStateInfo & { changed: 'thermal' | 'headphones' };
+
+/** sha256: lower-case hex of the picture's own bytes */
+export type VaultImageRef = { id: string; sha256: string; bytes: number };
+/** CORRUPT, KEY and IO: the entry exists but can't be opened. It is kept on the phone. */
+export type VaultErrorCode =
+  | 'E_VAULT_NAME' | 'E_VAULT_CORRUPT' | 'E_VAULT_KEY' | 'E_VAULT_IO' | 'E_VAULT_FULL' | 'E_VAULT_IMAGE';
+
+export type ReportImage = {
+  /** data:image/jpeg|png|webp;base64,... */
+  uri: string;
+  /** default: 'contain' for the first picture (the room), 'cover' for the photos below it */
+  fit?: 'contain' | 'cover';
+  /** small line under the picture, e.g. "Shape is approximate" */
+  caption?: string;
+  /** orange dot at [x, y], 0..1 of the picture */
+  mark?: [number, number];
+};
+/** Drawn exactly as given: wording, order and honesty are the caller's job. Empty parts are left out. */
+export type ReportSpec = {
+  title: string;
+  subtitle?: string;
+  date?: string;
+  /** the first is large, the rest two to a row */
+  images?: (string | ReportImage)[];
+  /** [label, value] */
+  rows?: [string, string][];
+  /** [room, result] */
+  checks?: [string, string][];
+  footnote?: string;
+  /** fingerprints of the ORIGINAL photos: hash, or [label, hash] */
+  sha256s?: (string | [string, string])[];
+};
+export type ReportErrorCode =
+  | 'E_PDF_JSON' | 'E_PDF_MEMORY' | 'E_SHARE_IO' | 'E_SHARE_CLEARED'
+  | 'E_SHARE_MIME' | 'E_SHARE_PATH' | 'E_SHARE_GONE' | 'E_SHARE_OPEN';
+
+// ---- Round 3: native drawing (docs/ROUND3.md) ----
+
+export type GlintLiquidViewProps = {
+  /** how well each 5 degrees is checked, 0..1: 72 numbers (or the 36 native bins), [0] = the start direction, clockwise. Missing = nothing checked */
+  coverage?: readonly number[] | null;
+  /** world direction of coverage[0], degrees */
+  startBearing?: number | null;
+  /** how much scan liquid, 0..1 */
+  amount?: number;
+  /** 0 green .. 1 orange */
+  alarm?: number;
+  /** a new id (not 0) starts a wave from that direction; without a bearing it starts at the shutter button */
+  wave?: { id: number; bearing?: number; elevation?: number; strength?: number } | null;
+  /** a bright point at a known direction */
+  glint?: { bearing: number; elevation: number; amount?: number } | null;
+  /** of the preview it lies on, at its current zoom: from ProgressEvent or RoomResult */
+  focalPx?: number;
+  frameW?: number;
+  frameH?: number;
+  /** stop drawing and let go of the rotation sensor; the last picture stays */
+  paused?: boolean;
+  /** "Remove animations" is on: a still tint, no waves */
+  still?: boolean;
+  style?: StyleProp<ViewStyle>;
+};
+
+export type RoomSource =
+  | { kind: 'asset'; name: 'bedroom' | 'bathroom' | 'changing-room' }
+  | { kind: 'vault'; id: string };
+/** metres: x to the right of the start direction, y along it, z up (the user's own room: 0,0 is where they stood) */
+export type RoomMarker = { id: string; x: number; y: number; z: number };
+/** x and y in dp from the view's top left. visible = in front of us and inside the view (walls are not considered) */
+export type ProjectedMarker = { id: string; x: number; y: number; depth: number; visible: boolean };
+export type RoomProjectEvent = { points: ProjectedMarker[]; yaw: number; pitch: number; distance: number };
+export type RoomStateEvent = { state: 'loading' | 'ready' | 'error'; message?: string };
+
+export type GlintRoomViewProps = {
+  source?: RoomSource | null;
+  /** degrees the view is turned; default -34 */
+  yaw?: number;
+  /** degrees looking down; default 33 */
+  pitch?: number;
+  /** 1.1 (default) shows the whole room in a full-width view; smaller is closer */
+  distance?: number;
+  /** where the middle of the room sits, dp from the top; default 42% of the height */
+  centreY?: number;
+  /** 0..1: the room appears from where the person stood outwards */
+  reveal?: number;
+  /** 1 (default) = seen from outside. 0 = standing in it, looking along `look`: animate 0 to 1 to step out of the room */
+  outside?: number;
+  /** focalDp: focalPx x max(viewW / frameW, viewH / frameH), so that 0 lines up with the camera picture */
+  look?: { yaw: number; pitch: number; focalDp?: number } | null;
+  /** 2 = "checked well": green and amber from coverage */
+  layer?: 0 | 2;
+  /** like GlintLiquidView; with layer 0, directions that aren't checked fade out. Missing = show everything */
+  coverage?: readonly number[] | null;
+  /** 0..1 darker, behind panels */
+  dim?: number;
+  markers?: readonly RoomMarker[] | null;
+  /** drag, pinch, two fingers, double tap to reset; default true */
+  gestures?: boolean;
+  /** "Remove animations" is on: jump to the end state */
+  still?: boolean;
+  /** when the room or a marker moved on the screen, at most 30 a second; the last position always arrives */
+  onProject?: Ev<RoomProjectEvent>;
+  onRoomState?: Ev<RoomStateEvent>;
+  style?: StyleProp<ViewStyle>;
+};

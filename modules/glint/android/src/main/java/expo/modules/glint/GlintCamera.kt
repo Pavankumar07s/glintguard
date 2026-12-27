@@ -105,6 +105,7 @@ class GlintCamera(
     val zoomRatio: Float = 1f,
     val room: Boolean = false,       // room scan: turn in place, views stream into RoomProcessor
     val sensitivity: String = "standard",
+    val picture: Boolean = false,    // room scan: also paint a picture of the room (RoomPicture) and keep it in the vault
   ) {
     fun validated() = copy(
       views = if (room) 1000 else views.coerceIn(1, 12),
@@ -129,6 +130,8 @@ class GlintCamera(
   private val orientation = OrientationTracker(context)
   private var room: RoomProcessor? = null
   private var roomViews = 0
+  /** Picture of the room, painted beside the analysis from the same views. Null = not asked for. */
+  private var picture: RoomPicture? = null
   /** Orientation when the chosen torch-on frame of this cycle arrived (glint pixels live in that frame). */
   private var bestLitMatrix: FloatArray? = null
   /** Camera bearing of the last room view: steps are measured as the real turn, not gyro yaw. */
@@ -308,6 +311,8 @@ class GlintCamera(
     orientation.stop()
     room?.cancel()
     room = null
+    picture?.cancel()
+    picture = null
     gen++
     scanGen++ // stale metering/timeout timers become no-ops (don't clear the queue: a pending open() may be in it)
     motion.stop()
@@ -474,6 +479,8 @@ class GlintCamera(
         orientation.stop()
         room?.cancel()
         room = null
+        picture?.cancel()
+        picture = null
         scan = null
         startPreview()
         listener.camState("cancelled", "Scan cancelled")
@@ -491,6 +498,9 @@ class GlintCamera(
     meterStartNs = System.nanoTime()
     lastLockedResult = null
     listener.camState("metering", "Hold still: locking focus and exposure")
+    // room: how directions land on the preview, for what is drawn over it during the sweep
+    if (opts.room) listener.camProgress(mapOf(
+      "focalPx" to focalPx * opts.zoomRatio, "frameW" to frameSize.height, "frameH" to frameSize.width))
     guard("metering") {
       val b = baseRequest(withReader = false) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
@@ -618,10 +628,13 @@ class GlintCamera(
         "high" -> GlintPipeline.Params(bandLook = 0.62, minPeakLook = 70.0)
         else -> GlintPipeline.Params()
       }
-      RoomProcessor(focalPx * opts.zoomRatio, params.copy(persistenceInFrame = true)) { look ->
-        listener.camProgress(mapOf("roomLook" to look))
+      RoomProcessor(focalPx * opts.zoomRatio, params.copy(persistenceInFrame = true)) { live ->
+        listener.camProgress(mapOf(
+          "roomLook" to live.look, "roomSpots" to live.spots, "roomWindows" to listOf(live.done, live.total)))
       }
     } else null
+    picture?.cancel()
+    picture = if (opts.room && opts.picture) RoomPicture(focalPx * opts.zoomRatio) else null
     mode = "scanning"
     guard("setRepeatingBurst") { s.setRepeatingBurst(burst, scanCallback, handler) }
     if (mode != "scanning") return
@@ -814,12 +827,14 @@ class GlintCamera(
         val m = bestLitMatrix ?: orientation.matrix?.copyOf()
         val bin = rp.add(ViewPair(roomViews, uw, uh, litUp, unlitUp, vMeta, lit2Up), m)
         roomViews++
+        val start = rp.startBearing
+        if (m != null && start != null) picture?.offer(litUp, uw, uh, m, start)
         motion.mark()
         val bearing = m?.let { OrientationTracker.forward(it).first }
         lastViewBearing = bearing ?: lastViewBearing
         val rel = if (bearing != null && rp.startBearing != null) OrientationTracker.angleDiff(bearing, rp.startBearing!!) else 0.0
         listener.camView(mapOf("index" to roomViews - 1, "count" to roomViews, "target" to 0,
-          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel, "bin" to bin))
+          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel, "bin" to bin, "startBearing" to start))
         if (rp.coveredBins() >= 36) { finishScan("done"); return }
       } else {
         val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
@@ -855,6 +870,8 @@ class GlintCamera(
     scan = null
     val rp = room
     room = null
+    val pic = picture
+    picture = null
     if (rp != null) {
       orientation.stop()
       val base = mapOf<String, Any?>("scanId" to s.id, "views" to roomViews, "reason" to reason, "room" to true, "frames" to frameIdx)
@@ -866,7 +883,7 @@ class GlintCamera(
             mapOf("spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to 0, "windows" to 0,
               "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
           }
-          listener.camComplete(base + ("roomResult" to (result + mapOf(
+          listener.camComplete(base + ("roomResult" to (withPicture(result, pic) + mapOf(
             "absoluteBearing" to orientation.absolute,
             // what Find it needs to project a spot onto the live preview
             "epoch" to orientation.epoch,
@@ -874,7 +891,7 @@ class GlintCamera(
             "frameW" to frameSize.height, "frameH" to frameSize.width,
           ))))
         }
-      }.onFailure { listener.camComplete(base) }
+      }.onFailure { pic?.cancel(); listener.camComplete(base) }
       return
     }
     s.info.put("endReason", reason)
@@ -900,6 +917,21 @@ class GlintCamera(
         listener.camComplete(payload)
       }
     }.onFailure { listener.camComplete(payload) }
+  }
+
+  /** Adds the room picture and each spot's place in it. The finds are the same with or without it. Export thread. */
+  private fun withPicture(result: Map<String, Any?>, pic: RoomPicture?): Map<String, Any?> {
+    if (pic == null) return result
+    if (result["error"] != null) { pic.cancel(); return result }
+    val p = pic.finish(context) { done ->
+      listener.camProgress(mapOf("roomBuild" to listOf(done, RoomPicture.STEPS)))
+    } ?: return result
+    val spots = (result["spots"] as? List<*>).orEmpty().map { s ->
+      val m = s as Map<*, *>
+      val at = RoomPicture.place((m["relBearing"] as Number).toDouble(), (m["elevation"] as Number).toDouble())
+      m + mapOf("x" to at[0], "y" to at[1], "z" to at[2])
+    }
+    return result + mapOf("spots" to spots, "pictureId" to p.id, "thumb" to p.thumb, "pictureViews" to p.views)
   }
 
   // ------------------------------------------------------------------ Lights-off test (docs/DARK_TRIGGER.md §4)

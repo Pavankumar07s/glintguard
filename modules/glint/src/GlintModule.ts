@@ -9,8 +9,10 @@ import {
   AiStatus,
   AnalysisResult,
   CameraProbeResult,
+  DeviceStateInfo,
   GlintModuleEvents,
   NetworkScanResult,
+  VaultImageRef,
 } from './Glint.types';
 
 declare class GlintModule extends NativeModule<GlintModuleEvents> {
@@ -19,6 +21,7 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   getPref(key: string): string | null;
   setPref(key: string, value: string): void;
   saveEvidence(name: string, dataUri: string): string;
+  /** every scan, evidence image, the encrypted vault with its key, and files made for sharing; false = something is left */
   deleteAllData(): boolean;
   scanNetwork(): Promise<NetworkScanResult>;
   listSavedScans(): string[];
@@ -59,6 +62,57 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   // ---- Two-light lens test (docs/TWO_LIGHT.md §5) ----
   /** one logcat line (or numbered parts) under GLINT_2L */
   twoLightTrace(json: string): void;
+
+  // ---- Round 3: sound and touch (handoff docs/06-sound-and-touch.md). Use src/r3/fx.ts; these never throw. ----
+  /**
+   * Plays ONE of [files] (names from EVENTS[x].files), picked at random: pass all of `drop`, but only the right one of `near`.
+   * volume 0..1, pan -1 (left) .. 1 (right). False = silent, vibrate or Do Not Disturb, still loading, or unknown name.
+   * The "stay quiet" settings are the caller's job.
+   */
+  fxPlay(files: readonly string[], volume: number, pan: number): boolean;
+  /**
+   * waveform = EVENTS[x].vibrationMs (on, off, on; [] = none). composition = the event name: crisp primitives on phones that
+   * have them; null = always the waveform. Follows Android's touch feedback setting.
+   */
+  fxVibrate(waveform: readonly number[], composition: string | null): boolean;
+  /** cuts every sound now (headphones pulled out) */
+  fxStop(): void;
+
+  // ---- Round 3: encrypted storage. Calls run one at a time in the order made. Errors reject with VaultErrorCode. ----
+  // Names: 1 to 100 of A-Z a-z 0-9 . _ - and starting with a letter or digit.
+  /** null = no such entry. An entry that exists but can't be opened REJECTS and is kept: never treat that as empty. */
+  vaultRead(name: string): Promise<string | null>;
+  /** all or nothing. If the old entry could not be opened, it is moved aside first, not overwritten */
+  vaultWrite(name: string, text: string): Promise<void>;
+  /** fine if there is none; also removes copies that were moved aside */
+  vaultDelete(name: string): Promise<void>;
+  /** entry names (no pictures) that start with prefix, sorted; '' = all */
+  vaultList(prefix: string): Promise<string[]>;
+  /** data:image/jpeg|png|webp;base64,... The bytes are kept as they are; sha256 is the fingerprint of those bytes */
+  vaultPutImage(dataUri: string): Promise<VaultImageRef>;
+  /** null = no such picture; rejects like vaultRead */
+  vaultImage(id: string): Promise<string | null>;
+  vaultDeleteImage(id: string): Promise<void>;
+  /** everything in the vault and its keys; false = something could not be deleted */
+  vaultWipe(): Promise<boolean>;
+
+  // ---- Round 3: the phone ----
+  /** needs no permission; changes of `thermal` and `headphones` also arrive as onDeviceState */
+  deviceState(): DeviceStateInfo;
+  /** deviceState().headphones on its own: cheap enough to ask before every sound */
+  headphonesOn(): boolean;
+  /** opens the dialler with the number filled in; false = no dialler (show the number instead) */
+  openDialer(number: string): boolean;
+  /** this app's page in Android settings */
+  openAppSettings(): boolean;
+  /** true = no screenshots, no screen recording, blank in Recents */
+  setSecure(on: boolean): void;
+
+  // ---- Round 3: report. Errors reject with ReportErrorCode. ----
+  /** json = JSON.stringify(spec satisfies ReportSpec). Returns a file path for shareFile; the file is deleted after an hour */
+  makeReportPdf(json: string): Promise<string>;
+  /** Android's share sheet. Only takes paths made by makeReportPdf. Resolves when the sheet opens, not when something is sent */
+  shareFile(path: string, mime: string, title: string): Promise<void>;
 }
 
 export default requireNativeModule<GlintModule>('Glint');

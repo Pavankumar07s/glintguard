@@ -1,7 +1,23 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <!-- Nothing is backed up (cloud) or moved to another phone: the app promises scans stay on this phone. The generated
+       app manifest sets neither attribute, so they merge without a conflict. -->
+  <application
+    android:dataExtractionRules="@xml/glint_data_extraction_rules"
+    android:fullBackupContent="@xml/glint_backup_rules"
+    tools:targetApi="31">
     <!-- LiteRT-LM GPU backend (opt-in). Harmless when absent; effective on API 31+. -->
     <uses-native-library android:name="libOpenCL.so" android:required="false"/>
     <uses-native-library android:name="libvndksupport.so" android:required="false"/>
+
+    <!-- Reports the user chose to send. Own class and authority, so it can't clash with another library's provider. -->
+    <provider
+      android:name="expo.modules.glint.GlintFileProvider"
+      android:authorities="${applicationId}.glintfiles"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/glint_file_paths"/>
+    </provider>
   </application>
 </manifest>

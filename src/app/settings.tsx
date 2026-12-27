@@ -287,7 +287,7 @@ export default function SettingsScreen() {
           trailing={<Icon name="rescan" color={C.muted} />}
         />
         <Divider />
-        {[['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (
+        {[['Round 3 parts', '/r3-parts'], ['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (
           <View key={href}>
             <Row title={t} onPress={() => router.push(href as any)} trailing={<Icon name="open" color={C.muted} />} />
             <Divider />

@@ -2,6 +2,9 @@ import { useSyncExternalStore } from 'react';
 
 import Glint, { type AiModelId } from '@glint';
 
+/** When a spoken find, or a beep that leads to one, may be heard. */
+export type Loud = 'never' | 'headphones' | 'always';
+
 /** User settings, persisted on the phone (SharedPreferences via the native module). */
 export type Settings = {
   onboarded: boolean;
@@ -16,9 +19,16 @@ export type Settings = {
   aiExplain: boolean; // on-device AI explanations (nothing runs until a model is installed)
   aiModel: AiModelId | null; // null = the recommended model for this phone
   aiGpu: boolean; // experimental: try the GPU backend, falls back to CPU
+  // Round 3 (docs/06-sound-and-touch.md of the handoff): quiet by default, because a hidden camera may also hear
+  sayFinds: Loud; // words and sounds about a find
+  beeps: Loud; // sounds that lead to a find
+  sounds: boolean; // every other sound
+  touch: boolean; // vibration of the Round 3 screens
 };
 
 const AI_MODEL_IDS: readonly AiModelId[] = ['lfm25-350m-q8', 'lfm25-1.2b-q4'];
+
+const LOUD: readonly Loud[] = ['never', 'headphones', 'always'];
 
 const DEFAULTS: Settings = {
   onboarded: false,
@@ -33,12 +43,20 @@ const DEFAULTS: Settings = {
   aiExplain: true,
   aiModel: null,
   aiGpu: false,
+  sayFinds: 'never',
+  beeps: 'headphones',
+  sounds: true,
+  touch: true,
 };
 
 function load(): Settings {
   try {
     const raw = Glint.getPref('settings');
-    const s: Settings = raw ? { ...DEFAULTS, ...JSON.parse(raw) } : { ...DEFAULTS };
+    const saved: Partial<Settings> = raw ? JSON.parse(raw) : {};
+    const s: Settings = { ...DEFAULTS, ...saved };
+    if (saved.touch === undefined) s.touch = s.vibration; // vibration was already turned off before Round 3
+    if (!LOUD.includes(s.sayFinds)) s.sayFinds = DEFAULTS.sayFinds;
+    if (!LOUD.includes(s.beeps)) s.beeps = DEFAULTS.beeps;
     if (s.aiModel !== null && !AI_MODEL_IDS.includes(s.aiModel)) s.aiModel = null; // stale id from an older catalog
     return s;
   } catch {

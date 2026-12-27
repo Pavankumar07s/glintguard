@@ -1,0 +1,287 @@
+// Pure functions over one place's record: reading it safely, taking things out of it, and what the screens show of it.
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { currentFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
+import type { Case, Find, KeepFor, Observation, Photo, Place, PlaceRecord, Report, Room, Scan, Zone } from './types';
+
+/** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
+export const SCHEMA = 1;
+export type Migration = (old: Record<string, unknown>) => Record<string, unknown>;
+/** MIGRATIONS[n] turns version n into n + 1. */
+export const MIGRATIONS: Record<number, Migration> = {};
+
+/** damaged = can't be read; newer = written by a newer version of the app. Both are left alone on the phone. */
+export type Problem = 'damaged' | 'newer';
+
+const LISTS = ['rooms', 'scans', 'finds', 'observations', 'photos', 'cases', 'reports'] as const;
+
+export function parseRecord(text: string, id: string, migrations = MIGRATIONS, schema = SCHEMA): PlaceRecord | Problem {
+  try {
+    let raw = JSON.parse(text) as Record<string, unknown>;
+    if (raw === null || typeof raw !== 'object' || typeof raw.v !== 'number') return 'damaged';
+    if (raw.v > schema) return 'newer';
+    while ((raw.v as number) < schema) {
+      const from = raw.v as number;
+      const step = migrations[from];
+      if (!step) return 'damaged';
+      raw = { ...step(raw), v: from + 1 };
+    }
+    const place = raw.place as Place | undefined;
+    if (place?.id !== id || typeof place.name !== 'string' || LISTS.some((k) => !Array.isArray(raw[k]))) return 'damaged';
+    return raw as unknown as PlaceRecord;
+  } catch {
+    return 'damaged';
+  }
+}
+
+export const emptyRecord = (place: Place): PlaceRecord => ({
+  v: SCHEMA, place, rooms: [], scans: [], finds: [], observations: [], photos: [], cases: [], reports: [],
+});
+
+/** Vault ids of every picture in a record. */
+export const picturesOf = (rec: Pick<PlaceRecord, 'rooms' | 'photos'>): string[] => [
+  ...rec.photos.map((p) => p.pictureId), ...rec.rooms.flatMap((r) => (r.pictureId ? [r.pictureId] : [])),
+];
+
+// ---- taking things out ----
+
+/** A room with everything that belongs to it, and the record without it. */
+export function takeRoom(rec: PlaceRecord, roomId: string): { rest: PlaceRecord; taken: PlaceRecord } {
+  const finds = new Set(rec.finds.filter((f) => f.roomId === roomId).map((f) => f.id));
+  const cases = new Set(rec.cases.filter((c) => finds.has(c.findId)).map((c) => c.id));
+  const mine = {
+    rooms: (r: Room) => r.id === roomId,
+    scans: (s: Scan) => s.roomId === roomId,
+    finds: (f: Find) => finds.has(f.id),
+    observations: (o: Observation) => finds.has(o.findId),
+    photos: (p: Photo) => p.roomId === roomId,
+    cases: (c: Case) => cases.has(c.id),
+    // "What was checked" is about the whole place and stays
+    reports: (r: Report) => (r.findId !== null && finds.has(r.findId)) || (r.caseId !== null && cases.has(r.caseId)),
+  };
+  const split = <T>(list: T[], is: (x: T) => boolean): [T[], T[]] => [list.filter((x) => !is(x)), list.filter(is)];
+  const [rooms, tRooms] = split(rec.rooms, mine.rooms);
+  if (tRooms.length === 0) return { rest: rec, taken: { ...emptyRecord(rec.place) } };
+  const [scans, tScans] = split(rec.scans, mine.scans);
+  const [fs, tFinds] = split(rec.finds, mine.finds);
+  const [observations, tObs] = split(rec.observations, mine.observations);
+  const [photos, tPhotos] = split(rec.photos, mine.photos);
+  const [cs, tCases] = split(rec.cases, mine.cases);
+  const [reports, tReports] = split(rec.reports, mine.reports);
+  return {
+    rest: { ...rec, rooms, scans, finds: fs, observations, photos, cases: cs, reports },
+    taken: { ...rec, rooms: tRooms, scans: tScans, finds: tFinds, observations: tObs, photos: tPhotos, cases: tCases, reports: tReports },
+  };
+}
+
+/** Moves a room and all of it to another place: its case and report go with it. */
+export function moveRoomBetween(from: PlaceRecord, to: PlaceRecord, roomId: string): { from: PlaceRecord; to: PlaceRecord } {
+  const { rest, taken } = takeRoom(from, roomId);
+  if (taken.rooms.length === 0 || to.rooms.some((r) => r.id === roomId)) return { from: rest, to };
+  const order = 1 + Math.max(-1, ...to.rooms.map((r) => r.order));
+  return {
+    from: rest,
+    to: {
+      ...to,
+      rooms: [...to.rooms, ...taken.rooms.map((r) => ({ ...r, order, unit: '' }))],
+      scans: [...to.scans, ...taken.scans], finds: [...to.finds, ...taken.finds],
+      observations: [...to.observations, ...taken.observations], photos: [...to.photos, ...taken.photos],
+      cases: [...to.cases, ...taken.cases], reports: [...to.reports, ...taken.reports],
+    },
+  };
+}
+
+/** A photo, with the blurred copy made from it or the original it was made from: deleting one must not leave the other. */
+export function photoFamily(rec: PlaceRecord, photoId: string): Photo[] {
+  const p = rec.photos.find((x) => x.id === photoId);
+  if (!p) return [];
+  const root = p.blurredFrom ?? p.id;
+  return rec.photos.filter((x) => x.id === root || x.blurredFrom === root);
+}
+
+export function withoutPhotos(rec: PlaceRecord, gone: ReadonlySet<string>): PlaceRecord {
+  if (gone.size === 0) return rec;
+  const keep = (id: string | null) => (id !== null && gone.has(id) ? null : id);
+  return {
+    ...rec,
+    photos: rec.photos.filter((p) => !gone.has(p.id)),
+    observations: rec.observations.map((o) =>
+      gone.has(o.torchOnPhotoId ?? '') || gone.has(o.torchOffPhotoId ?? '')
+        ? { ...o, torchOnPhotoId: keep(o.torchOnPhotoId), torchOffPhotoId: keep(o.torchOffPhotoId) }
+        : o),
+  };
+}
+
+/** A scan and the finds that were first seen in it (Discard). A find the user decided about stays. */
+export function withoutScan(rec: PlaceRecord, scanId: string): PlaceRecord {
+  const cased = new Set(rec.cases.map((c) => c.findId));
+  const gone = new Set(
+    rec.finds.filter((f) => f.firstSeenScanId === scanId && f.userVerdict === 'none' && !cased.has(f.id)).map((f) => f.id),
+  );
+  return {
+    ...rec,
+    scans: rec.scans.filter((s) => s.id !== scanId),
+    finds: rec.finds.filter((f) => !gone.has(f.id)),
+    observations: rec.observations.filter((o) => !gone.has(o.findId)),
+    photos: rec.photos.filter((p) => p.findId === null || !gone.has(p.findId)),
+  };
+}
+
+/** A confirmed camera or an open case: nothing here is ever removed by itself. */
+export const isGuarded = (rec: PlaceRecord) =>
+  rec.finds.some((f) => f.userVerdict === 'confirmed') || rec.cases.some((c) => c.closedAt === null);
+
+/**
+ * "Keep scans for": without the old scans in which nothing was found. Null = the whole place can go. A scan with a likely or
+ * "Not sure" find stays, however old, and so does one with a time in the future (the clock was changed).
+ */
+export function withoutOld(rec: PlaceRecord, keepFor: KeepFor, now: number): PlaceRecord | null {
+  if (keepFor === 'always' || isGuarded(rec)) return rec;
+  const limit = now - keepFor * 86_400_000;
+  const open = new Set(rec.finds.filter((f) => shownAs(f) !== 'fine').map((f) => f.id));
+  const kept = new Set(rec.finds.filter((f) => open.has(f.id)).map((f) => f.firstSeenScanId));
+  for (const o of rec.observations) if (open.has(o.findId)) kept.add(o.scanId);
+  const old = rec.scans.filter((s) => s.state !== 'running' && (s.endedAt ?? s.startedAt) < limit && !kept.has(s.id));
+  // things checked one by one, without a scan
+  const loose = new Set(rec.finds.filter((f) => f.firstSeenScanId === null && !open.has(f.id) && f.at < limit).map((f) => f.id));
+  if (old.length === 0 && loose.size === 0) return rec;
+  const oldIds = new Set(old.map((s) => s.id));
+  const goneFinds = new Set(rec.finds.filter((f) => !open.has(f.id) && (loose.has(f.id) || oldIds.has(f.firstSeenScanId ?? ''))).map((f) => f.id));
+  const scans = rec.scans.filter((s) => !oldIds.has(s.id));
+  const finds = rec.finds.filter((f) => !goneFinds.has(f.id));
+  // A room that was scanned and has nothing left goes too. One that was never scanned is still on the user's list.
+  const used = new Set([...scans.map((s) => s.roomId), ...finds.map((f) => f.roomId)]);
+  const had = new Set([...old.map((s) => s.roomId), ...rec.finds.filter((f) => goneFinds.has(f.id)).map((f) => f.roomId)]);
+  const rooms = rec.rooms.filter((r) => used.has(r.id) || !had.has(r.id));
+  if (used.size === 0 && !rooms.some((r) => r.createdAt >= limit)) return null;
+  const roomIds = new Set(rooms.map((r) => r.id));
+  return {
+    ...rec, rooms, scans, finds,
+    observations: rec.observations.filter((o) => !goneFinds.has(o.findId)),
+    photos: rec.photos.filter((p) => roomIds.has(p.roomId) && !(p.findId !== null && goneFinds.has(p.findId))),
+    cases: rec.cases.filter((c) => !goneFinds.has(c.findId)),
+    reports: rec.reports.filter((r) => r.findId === null || !goneFinds.has(r.findId)),
+  };
+}
+
+/** Scans that were running when the app was killed. */
+export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
+  if (!rec.scans.some((s) => s.state === 'running')) return rec;
+  return { ...rec, scans: rec.scans.map((s) => (s.state === 'running' ? { ...s, state: 'paused', pausedWhy: 'closed' } : s)) };
+}
+
+// ---- views ----
+
+export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId'> & { status: RoomStatus };
+/** What lists need, kept in the index so they don't have to open every place. */
+export type PlaceSummary = Place & {
+  rooms: RoomSummary[];
+  status: PlaceStatus;
+  firstScanAt: number | null;
+  lastScanAt: number | null;
+  /** of the last scan, for its dates */
+  zone: Zone | null;
+  guarded: boolean;
+};
+
+export const sortRooms = <T extends Pick<Room, 'order' | 'id'>>(rooms: readonly T[]): T[] =>
+  [...rooms].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+
+export function summarise(rec: PlaceRecord): PlaceSummary {
+  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId }) =>
+    ({ id, name, kind, floor, unit, order, pictureId, status: roomStatus(rec, id) }));
+  const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
+  const last = scans.at(-1);
+  return {
+    ...rec.place, rooms, status: placeStatus(rooms.map((r) => r.status)), firstScanAt: scans[0]?.startedAt ?? null,
+    lastScanAt: last ? (last.endedAt ?? last.startedAt) : null, zone: last?.zone ?? null, guarded: isGuarded(rec),
+  };
+}
+
+export type RoomView = {
+  place: Place;
+  room: Room;
+  status: RoomStatus;
+  /** what to look at first, first */
+  finds: Find[];
+  /** newest first */
+  scans: Scan[];
+  /** a scan to carry on: newScan(room.kind, openScan.spots) */
+  openScan: Scan | null;
+  photos: Photo[];
+};
+
+export function roomView(rec: PlaceRecord, roomId: string): RoomView | null {
+  const room = rec.rooms.find((r) => r.id === roomId);
+  if (!room) return null;
+  const scans = scansOf(rec, roomId);
+  return {
+    place: rec.place, room, status: roomStatus(rec, roomId), finds: currentFinds(rec, roomId), scans,
+    openScan: scans[0] && scans[0].state !== 'done' ? scans[0] : null, photos: rec.photos.filter((p) => p.roomId === roomId),
+  };
+}
+
+export type FindView = {
+  place: Place;
+  room: Room;
+  find: Find;
+  /** newest first */
+  observations: Observation[];
+  photos: Photo[];
+  /** for the torch on / torch off slider: from the newest look that has both */
+  torchOn: Photo | null;
+  torchOff: Photo | null;
+  /** the newest one, open or closed */
+  case: Case | null;
+};
+
+export function findView(rec: PlaceRecord, findId: string): FindView | null {
+  const find = rec.finds.find((f) => f.id === findId);
+  const room = rec.rooms.find((r) => r.id === find?.roomId);
+  if (!find || !room) return null;
+  const observations = rec.observations.filter((o) => o.findId === findId).sort((a, b) => b.at - a.at);
+  const pair = observations.find((o) => o.torchOnPhotoId && o.torchOffPhotoId) ?? observations.find((o) => o.torchOnPhotoId);
+  const photo = (id: string | null | undefined) => rec.photos.find((p) => p.id === id) ?? null;
+  return {
+    place: rec.place, room, find, observations, photos: rec.photos.filter((p) => p.findId === findId),
+    torchOn: photo(pair?.torchOnPhotoId), torchOff: photo(pair?.torchOffPhotoId),
+    case: rec.cases.filter((c) => c.findId === findId).sort((a, b) => b.openedAt - a.openedAt)[0] ?? null,
+  };
+}
+
+// ---- names and lists ----
+
+export const NAME_MAX = 40;
+const EXTENDS = /^[\p{M}\u200d\ufe0e\ufe0f\u{1f3fb}-\u{1f3ff}]$/u;
+
+/** A name as it is stored: one line, no hidden direction marks, at most 40 characters, never cut inside an emoji. */
+export function cleanName(raw: string): string {
+  const s = raw.normalize('NFC').replace(/[\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const chars = Array.from(s);
+  if (chars.length <= NAME_MAX) return s;
+  let n = NAME_MAX;
+  while (n > 0 && (EXTENDS.test(chars[n]) || chars[n - 1] === '\u200d')) n--;
+  return chars.slice(0, n || NAME_MAX).join('').trim();
+}
+
+const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase();
+export const sameName = (a: string, b: string) => fold(a) === fold(b);
+
+/** Every word must be somewhere: the place, its note, a room, a floor or a room number. */
+export function searchPlaces<T extends PlaceSummary>(places: readonly T[], query: string): T[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...places];
+  return places.filter((p) => {
+    const all = fold([p.name, p.unit, p.note, ...p.rooms.flatMap((r) => [r.name, r.floor, r.unit])].join(' '));
+    return words.every((w) => all.includes(w));
+  });
+}
+
+const CURRENT_MS = 48 * 3_600_000;
+export const placeTime = (p: Pick<PlaceSummary, 'lastScanAt' | 'createdAt'>) => p.lastScanAt ?? p.createdAt;
+
+/** The large card (the newest place scanned in the last 48 hours) and the rest, newest first. */
+export function splitPlaces<T extends PlaceSummary>(places: readonly T[], now: number): { current: T | null; rest: T[] } {
+  const sorted = [...places].sort((a, b) => placeTime(b) - placeTime(a) || (a.id < b.id ? -1 : 1));
+  const current = sorted.find((p) => p.lastScanAt !== null && now - p.lastScanAt < CURRENT_MS) ?? null;
+  return { current, rest: sorted.filter((p) => p !== current) };
+}

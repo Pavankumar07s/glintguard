@@ -21,7 +21,7 @@ import kotlin.math.sin
 class RoomProcessor(
   private val focalPx: Double,
   private val params: GlintPipeline.Params,
-  private val onCandidates: (Int) -> Unit, // spots to check so far
+  private val onWindow: (Live) -> Unit, // after each analysed part of the sweep, on the analysis thread
 ) {
   companion object {
     const val WINDOW = 5
@@ -49,6 +49,14 @@ class RoomProcessor(
   }
 
   class RoomView(val view: ViewPair, val matrix: FloatArray?)
+
+  /** What the sweep knows so far, for the live screen. Read-only copies. */
+  class Live(
+    val look: Int, // spots to check so far
+    val spots: List<Map<String, Any>>, // {id, bearing, elevation, look}
+    val done: Int, // windows analysed, of [total] asked for so far
+    val total: Int,
+  )
 
   class Spot(
     var bearing: Double, var elevation: Double, var score: Double,
@@ -137,11 +145,30 @@ class RoomProcessor(
     } finally {
       windowsDone++
       releaseBefore(from + STRIDE)
-      if (!cancelled) onCandidates(lookCount())
+      if (!cancelled) onWindow(live())
     }
   }
 
   private fun lookCount() = spots.count { it.windows >= MIN_WINDOWS && it.lookWindows >= MIN_LOOK_WINDOWS }.coerceAtMost(MAX_LOOK)
+
+  /**
+   * The spots the final result would list now, by the same rules as [buildResult]. Reads only. The id is the spot's place
+   * in [spots], which only ever grows, so it stays the same for the whole sweep (and is "liveId" in the result).
+   */
+  private fun live(): Live {
+    val kept = spots.indices.filter { spots[it].windows >= MIN_WINDOWS }
+    val strong = kept.filter { spots[it].lookWindows >= MIN_LOOK_WINDOWS }.sortedByDescending { spots[it].score }.take(MAX_LOOK).toSet()
+    val listed = kept.sortedWith(compareBy({ if (it in strong) 0 else 1 }, { -spots[it].score })).take(12)
+    val asked = synchronized(this) { nextStart / STRIDE }
+    return Live(
+      lookCount(),
+      listed.map {
+        val s = spots[it]
+        mapOf("id" to it, "bearing" to round1(s.bearing), "elevation" to round1(s.elevation), "look" to (it in strong))
+      },
+      windowsDone, maxOf(asked, windowsDone),
+    )
+  }
 
   private fun merge(window: Int, b: Double, el: Double, t: GlintPipeline.Track, v: ViewPair, x: Double, y: Double) {
     val look = t.band == "look_closer"
@@ -219,6 +246,7 @@ class RoomProcessor(
     val out = ordered.mapIndexed { i, s ->
       mapOf(
         "id" to i,
+        "liveId" to spots.indexOf(s),
         "bearing" to round1(s.bearing),
         "relBearing" to round1(OrientationTracker.angleDiff(s.bearing, start)),
         "elevation" to round1(s.elevation),

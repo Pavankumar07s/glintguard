@@ -1,0 +1,218 @@
+// The report (screens 70, 73 and 74) from what is really stored: one structure for the page on the screen and for the PDF.
+// It says what was seen and what the guest said, never who did it, and leaves out what isn't known. Pure.
+import type { ReportSpec } from '@glint';
+
+import type { Case, Find, Photo, PlaceRecord, Report, Room } from './types';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { BUILDING, REPORT, ROOM_NAMES, SPOT_BY_KEY } from './copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { clock, dateRange, fullMoment, longDate, zoneText } from './dates.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { findView, sortRooms } from './records.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { isDismissal, roomStatus } from './verdict.ts';
+
+export type ReportPicture = {
+  /** vault id; read it with readPicture */
+  pictureId: string;
+  what: 'room' | 'photo';
+  caption: string;
+  /** orange dot, 0..1 of the picture */
+  mark: [number, number] | null;
+};
+
+export type ReportView = {
+  title: string;
+  subtitle: string;
+  date: string;
+  pictures: ReportPicture[];
+  rows: [string, string][];
+  checks: [string, string][];
+  footnote: string;
+  /** fingerprints of the original photos, by the picture that shows them */
+  hashes: { pictureId: string; label: string; sha256: string }[];
+  /** for db.addReport once the PDF is made */
+  record: Pick<Report, 'kind' | 'caseId' | 'findId' | 'hidesUnit' | 'replacesReportId'>;
+};
+
+export type ReportOptions = {
+  /** "Hide my room number" */
+  hideUnit?: boolean;
+  /** the text of lib/explain, or its template */
+  summary?: string;
+  /** where the find is on the room picture, if the picture's maker knows */
+  mark?: [number, number] | null;
+};
+
+// ---- hiding the room number ----
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Takes the room number out of free text: "Room 12B" as written, and "12B" on its own, because people also put it in the
+ * name of a place or a find. A single digit alone stays: "Bedroom 1" is not a room number.
+ */
+export function hideUnits(text: string, units: readonly string[]): string {
+  const parts = units.flatMap((u) => [u, ...(u.match(/[\p{L}\d-]*\d[\p{L}\d-]*/gu) ?? []).filter((x) => x.length > 1)]);
+  let out = text;
+  for (const p of [...new Set(parts)].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(p)}(?![\\p{L}\\p{N}])`, 'giu'), '');
+  }
+  return out === text ? text : out.replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').replace(/(\s*,)+(?=\s*(,|$))/g, '').replace(/^[\s,]+|[\s,]+$/g, '');
+}
+
+function names(rec: PlaceRecord, hide: boolean) {
+  const units = [rec.place.unit, ...rec.rooms.map((r) => r.unit)].filter(Boolean);
+  const text = (s: string) => (hide ? hideUnits(s, units) : s);
+  return {
+    text,
+    room: (r: Room) => text(r.name) || ROOM_NAMES[r.kind],
+    where: (unit: string) => [text(rec.place.name), hide ? '' : unit].filter(Boolean).join(', '),
+  };
+}
+
+// ---- one find ----
+
+/** What the pictures of a find show: the torch pair and the newest close-up. A blurred copy stands in for its original. */
+function photosOf(rec: PlaceRecord, find: Find): { shown: Photo; original: Photo }[] {
+  const v = findView(rec, find.id);
+  if (!v) return [];
+  const closeUp = v.photos.filter((p) => p.kind === 'closeUp' && p.blurredFrom === null).sort((a, b) => b.at - a.at)[0];
+  return [v.torchOn, v.torchOff, closeUp].flatMap((p) => {
+    if (!p) return [];
+    const original = p.blurredFrom ? (rec.photos.find((x) => x.id === p.blurredFrom) ?? p) : p;
+    return [{ original, shown: rec.photos.find((x) => x.blurredFrom === original.id) ?? p }];
+  });
+}
+
+function checkedFrom(rec: PlaceRecord, find: Find): string {
+  const scan = rec.scans.find((s) => s.id === find.firstSeenScanId);
+  const spots = (scan?.spots ?? []).filter((v) => v.state === 'done').map((v) => SPOT_BY_KEY[v.key].short);
+  if (spots.length === 0) return REPORT.closeUpOnly;
+  const all = spots.join(', ');
+  return all.charAt(0).toUpperCase() + all.slice(1);
+}
+
+/** The report of a find: the first one, or the corrected one once its case was closed. Null = no such find. */
+export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions = {}): ReportView | null {
+  const v = findView(rec, findId);
+  if (!v) return null;
+  const { find, room } = v;
+  const hide = o.hideUnit === true;
+  const n = names(rec, hide);
+  const c = v.case;
+  const closed = c && c.closedAt !== null && c.closedWhy !== null && isDismissal(find.userVerdict) ? { ...c, closedAt: c.closedAt, closedWhy: c.closedWhy } : null;
+  const roomPicture: ReportPicture[] = room.pictureId
+    ? [{ pictureId: room.pictureId, what: 'room', caption: BUILDING.approximate, mark: closed ? null : (o.mark ?? null) }]
+    : [];
+  const subtitle = n.where(room.unit || rec.place.unit);
+  const where: [string, string] = [REPORT.where, [n.text(find.label), n.room(room)].filter(Boolean).join(', ')];
+  const found: [string, string] = [REPORT.found, fullMoment(find.at, find.zone)];
+  if (closed) return corrected(rec, find, closed, { roomPicture, subtitle, where, found, hide });
+
+  const photos = photosOf(rec, find);
+  const confirmed = find.userVerdict === 'confirmed' && find.decidedAt !== null
+    ? [REPORT.confirmedBy(fullMoment(find.decidedAt, c?.zone ?? find.zone)), ...(c?.steps[1] ? [REPORT.notTouched] : [])].join(' ')
+    : REPORT.notConfirmed;
+  const summary = n.text(o.summary?.trim() ?? '');
+  return {
+    title: find.verdict === 'likely' || find.userVerdict === 'confirmed' ? REPORT.possible : REPORT.unsure,
+    subtitle,
+    date: longDate(find.at, find.zone),
+    pictures: [
+      ...roomPicture,
+      ...photos.map(({ shown }): ReportPicture => ({ pictureId: shown.pictureId, what: 'photo', caption: REPORT.photoKinds[shown.kind], mark: null })),
+    ],
+    rows: [
+      found, where,
+      [REPORT.why, { likely: REPORT.whyLikely, unsure: REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
+      [REPORT.checkedFrom, checkedFrom(rec, find)],
+      [REPORT.sinceThen, confirmed],
+      ...(c?.policeRef ? [[REPORT.policeRef, c.policeRef] as [string, string]] : []),
+      ...(summary ? [[REPORT.summary, summary] as [string, string]] : []),
+    ],
+    checks: [],
+    footnote: [...(photos.length > 0 ? [REPORT.photosNote] : []), REPORT.notProof].join(' '),
+    hashes: photos.map(({ shown, original }) => ({
+      pictureId: shown.pictureId, label: `${REPORT.photoKinds[original.kind]}, ${longDate(original.at, original.zone)}, ${clock(original.at, original.zone)}`, sha256: original.sha256,
+    })),
+    record: { kind: 'find', caseId: c?.id ?? null, findId, hidesUnit: hide, replacesReportId: null },
+  };
+}
+
+function corrected(rec: PlaceRecord, find: Find, c: Case & { closedAt: number; closedWhy: keyof typeof REPORT.reasons }, x: {
+  roomPicture: ReportPicture[]; subtitle: string; where: [string, string]; found: [string, string]; hide: boolean;
+}): ReportView {
+  const first = rec.reports.filter((r) => r.kind === 'find' && r.findId === find.id).sort((a, b) => a.createdAt - b.createdAt)[0];
+  return {
+    // "It's mine" and "I was told about it" don't say that it is no camera.
+    title: c.closedWhy === 'notCamera' ? REPORT.notACamera : REPORT.notHidden,
+    subtitle: x.subtitle,
+    date: longDate(c.closedAt, c.zone),
+    pictures: x.roomPicture,
+    rows: [
+      first ? [REPORT.firstReport, fullMoment(first.createdAt, first.zone)] : x.found,
+      x.where,
+      [REPORT.closed, REPORT.byGuest(fullMoment(c.closedAt, c.zone))],
+      [REPORT.reason, REPORT.reasons[c.closedWhy]],
+      ...(first ? [[REPORT.whatChanged, REPORT.replaces] as [string, string]] : []),
+    ],
+    checks: [],
+    footnote: first ? REPORT.sendToo : '',
+    hashes: [],
+    record: { kind: 'corrected', caseId: c.id, findId: find.id, hidesUnit: x.hide, replacesReportId: first?.id ?? null },
+  };
+}
+
+// ---- a whole place ----
+
+/** "What was checked": every room, also the ones that weren't. */
+export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit' | 'summary'> = {}): ReportView {
+  const hide = o.hideUnit === true;
+  const n = names(rec, hide);
+  const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
+  const last = scans.at(-1);
+  const rooms = sortRooms(rec.rooms).map((room) => ({ room, s: roomStatus(rec, room.id) }));
+  const zone = last?.zone ?? null;
+  const summary = n.text(o.summary?.trim() ?? '');
+  const notes = [
+    ...(rooms.some(({ s }) => s.confirmed + s.look + s.unsure > 0) ? [REPORT.notProof] : []),
+    ...(rooms.some(({ s }) => s.tone === 'green') ? [REPORT.notAPromise] : []),
+  ];
+  return {
+    title: REPORT.checked,
+    subtitle: n.where(rec.place.unit),
+    date: last && zone ? dateRange(scans[0].startedAt, last.endedAt ?? last.startedAt, zone, last.startedAt, true) : '',
+    pictures: [],
+    rows: [...(zone ? [[REPORT.timeZone, zoneText(zone)] as [string, string]] : []), ...(summary ? [[REPORT.summary, summary] as [string, string]] : [])],
+    checks: rooms.map(({ room, s }) => [
+      [n.room(room), room.floor, hide ? '' : room.unit].filter(Boolean).join(', '),
+      s.tone === 'grey' ? REPORT.notScanned
+        // "1 of 3 spots" already says how far it got
+        : s.spotsDone === 0 || (s.unfinished && s.confirmed + s.look + s.unsure === 0) ? s.words
+          : REPORT.from(s.words, s.spotsDone),
+    ]),
+    footnote: notes.join(' '),
+    hashes: [],
+    record: { kind: 'checked', caseId: null, findId: null, hidesUnit: hide, replacesReportId: null },
+  };
+}
+
+/**
+ * What makeReportPdf takes. `images`: data URIs by vault id. A picture that could not be read is left out together with its
+ * fingerprint, so the page never lists a photo it doesn't show.
+ */
+export function toSpec(v: ReportView, images: ReadonlyMap<string, string>): ReportSpec {
+  const text = (s: string) => (s ? s : undefined);
+  const hashes = v.hashes.filter((h) => images.has(h.pictureId));
+  const footnote = hashes.length > 0 ? v.footnote : v.footnote.replace(REPORT.photosNote, '').trim();
+  return {
+    title: v.title, subtitle: text(v.subtitle), date: text(v.date),
+    images: v.pictures.flatMap((p) => {
+      const uri = images.get(p.pictureId);
+      return uri ? [{ uri, caption: text(p.caption), mark: p.mark ?? undefined, fit: p.what === 'room' ? 'contain' as const : 'cover' as const }] : [];
+    }),
+    rows: v.rows, checks: v.checks, footnote: text(footnote),
+    sha256s: hashes.map((h): [string, string] => [h.label, h.sha256]),
+  };
+}

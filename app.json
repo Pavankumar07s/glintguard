@@ -47,7 +47,12 @@
             "./assets/fonts/Geist-Medium.ttf",
             "./assets/fonts/Geist-SemiBold.ttf",
             "./assets/fonts/IBMPlexMono-Regular.ttf",
-            "./assets/fonts/IBMPlexMono-Medium.ttf"
+            "./assets/fonts/IBMPlexMono-Medium.ttf",
+            "./assets/r3/fonts/RedHatDisplay-Bold.ttf",
+            "./assets/r3/fonts/RedHatText-Regular.ttf",
+            "./assets/r3/fonts/RedHatText-Medium.ttf",
+            "./assets/r3/fonts/RedHatText-SemiBold.ttf",
+            "./assets/r3/fonts/RedHatText-Bold.ttf"
           ]
         }
       ],

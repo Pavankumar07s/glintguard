@@ -12,6 +12,11 @@ export default function RootLayout() {
     'Geist-SemiBold': require('../../assets/fonts/Geist-SemiBold.ttf'),
     'IBMPlexMono-Regular': require('../../assets/fonts/IBMPlexMono-Regular.ttf'),
     'IBMPlexMono-Medium': require('../../assets/fonts/IBMPlexMono-Medium.ttf'),
+    'RedHatDisplay-Bold': require('../../assets/r3/fonts/RedHatDisplay-Bold.ttf'),
+    'RedHatText-Regular': require('../../assets/r3/fonts/RedHatText-Regular.ttf'),
+    'RedHatText-Medium': require('../../assets/r3/fonts/RedHatText-Medium.ttf'),
+    'RedHatText-SemiBold': require('../../assets/r3/fonts/RedHatText-SemiBold.ttf'),
+    'RedHatText-Bold': require('../../assets/r3/fonts/RedHatText-Bold.ttf'),
   });
   if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
   const dev = { headerShown: false };
@@ -35,6 +40,7 @@ export default function RootLayout() {
         <Stack.Screen name="guide" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="dark-trigger" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="twolight" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="r3-parts" options={{ ...dev, title: 'Round 3 parts' }} />
         <Stack.Screen name="probe" options={{ ...dev, title: 'Camera probe' }} />
         <Stack.Screen name="sync" options={{ ...dev, title: 'Torch sync test' }} />
         <Stack.Screen name="parity" options={{ ...dev, title: 'Pipeline parity' }} />

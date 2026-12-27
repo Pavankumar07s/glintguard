@@ -1,0 +1,177 @@
+// What a glint is called, and what that makes of a room and a place. Pure: Node runs it directly.
+// docs/ROUND3.md, decision 2. Measured on our 10 labelled scans: every flag taken together was right 9 of 24 times, the
+// strongest spot of a close-up with a score of 0.85 or more was right 7 of 7 times. Only that one may say "Likely a camera".
+import type { SpotBand } from '@glint';
+
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { DECIDED_WORDS, FIND_WORDS, STATUS } from './copy.ts';
+import type { Find, PlaceRecord, Scan, UserVerdict, Verdict } from './types';
+
+export const LIKELY_MIN_SCORE = 0.85;
+
+export type Judged = { id: number; score: number; band: SpotBand; dropped?: string | null };
+
+/**
+ * The one place that turns detector output into a verdict. Only spots worth keeping are in the answer: an ordinary or
+ * dropped spot is not a find. `source`: 'object' = close-up, 'room' = room sweep (never more than "Not sure").
+ */
+export function verdictsOf(source: 'object' | 'room', spots: readonly Judged[]): Map<number, 'likely' | 'unsure'> {
+  const flagged = spots.filter((s) => s.band !== 'ordinary' && !s.dropped);
+  const top = strongest(flagged);
+  return new Map(
+    flagged.map((s) => [s.id, source === 'object' && s === top && s.band === 'look_closer' && s.score >= LIKELY_MIN_SCORE ? 'likely' : 'unsure']),
+  );
+}
+
+function strongest<T extends Judged>(spots: readonly T[]): T | null {
+  return spots.reduce<T | null>((best, s) => (best === null || s.score > best.score ? s : best), null);
+}
+
+export type CloseUp = {
+  /** null = it could not be judged (too few views): say so, and change nothing */
+  verdict: Verdict | null;
+  /** the spot to show, if any was flagged */
+  spotId: number | null;
+};
+
+/** The answer of a close-up scan of one thing. */
+export function closeUpVerdict(r: { spots: readonly Judged[]; enoughViews: boolean }): CloseUp {
+  if (!r.enoughViews) return { verdict: null, spotId: null };
+  const verdicts = verdictsOf('object', r.spots);
+  const top = strongest(r.spots.filter((s) => verdicts.has(s.id)));
+  return top ? { verdict: verdicts.get(top.id) ?? 'unsure', spotId: top.id } : { verdict: 'fine', spotId: null };
+}
+
+/**
+ * A find that is looked at again. A lens only shines back within a few degrees of the way it faces, so one look without a
+ * shine doesn't clear something that looked like a lens before: it goes to "Not sure", not to "Looks fine".
+ */
+export function afterCloseUp(before: Verdict, now: Verdict | null): Verdict {
+  if (now === null) return before;
+  if (before === 'likely') return now === 'fine' ? 'unsure' : 'likely';
+  return now;
+}
+
+// ---- one find ----
+
+/** Names of the marker states (parts/Marker.tsx STATES). */
+export type FindShown = 'confirmed' | 'likely' | 'unsure' | 'fine';
+
+/** What the user decided always wins. */
+export function shownAs(f: Pick<Find, 'verdict' | 'userVerdict'>): FindShown {
+  if (f.userVerdict === 'confirmed') return 'confirmed';
+  return f.userVerdict === 'none' ? f.verdict : 'fine';
+}
+
+export function findWords(f: Pick<Find, 'verdict' | 'userVerdict'>): string {
+  return f.userVerdict === 'none' ? FIND_WORDS[f.verdict] : DECIDED_WORDS[f.userVerdict];
+}
+
+const RANK: Record<FindShown, number> = { confirmed: 0, likely: 1, unsure: 2, fine: 3 };
+
+/** What to look at first: confirmed, likely, not sure, fine; the strongest first within each; then the oldest. */
+export function sortFinds(finds: readonly Find[], scoreOf: (findId: string) => number): Find[] {
+  return [...finds].sort(
+    (a, b) => RANK[shownAs(a)] - RANK[shownAs(b)] || scoreOf(b.id) - scoreOf(a.id) || a.at - b.at || (a.id < b.id ? -1 : 1),
+  );
+}
+
+// ---- a room ----
+
+/** Which list colour to use: orangeText, amberText, mint or text2 in tokens.ts. */
+export type Tone = 'orange' | 'amber' | 'green' | 'grey';
+
+export type RoomStatus = {
+  tone: Tone;
+  words: string;
+  confirmed: number;
+  /** likely, not decided yet */
+  look: number;
+  unsure: number;
+  /** the newest scan stopped halfway: offer "Carry on" */
+  unfinished: boolean;
+  /** of the newest scan that counts */
+  spotsDone: number;
+  spotsTotal: number;
+  scannedAt: number | null;
+};
+
+const doneSpots = (s: Scan) => s.spots.filter((v) => v.state === 'done').length;
+const newestFirst = (a: Scan, b: Scan) => b.startedAt - a.startedAt;
+
+/** Scans of a room, newest first. */
+export const scansOf = (rec: PlaceRecord, roomId: string): Scan[] => rec.scans.filter((s) => s.roomId === roomId).sort(newestFirst);
+
+/**
+ * The finds that describe the room now: those of the newest scan that finished at least one spot and anything newer, plus
+ * older ones that are confirmed or likely. A new scan that simply missed something must not make it disappear, and finds of
+ * two scans can't be matched without positions (ROUND3 decision 5).
+ */
+export function currentFinds(rec: PlaceRecord, roomId: string): Find[] {
+  const scans = scansOf(rec, roomId);
+  const base = scans.find((s) => doneSpots(s) > 0) ?? scans[0];
+  const since = base?.startedAt ?? -Infinity;
+  const seen = new Map<string, number>();
+  const score = new Map<string, number>();
+  for (const o of rec.observations) {
+    seen.set(o.findId, Math.max(seen.get(o.findId) ?? -Infinity, o.at));
+    score.set(o.findId, Math.max(score.get(o.findId) ?? 0, o.score));
+  }
+  const now = rec.finds.filter((f) => {
+    if (f.roomId !== roomId) return false;
+    const s = shownAs(f);
+    return s === 'confirmed' || s === 'likely' || f.firstSeenScanId === base?.id || Math.max(f.at, seen.get(f.id) ?? 0) >= since;
+  });
+  return sortFinds(now, (id) => score.get(id) ?? 0);
+}
+
+export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
+  const scans = scansOf(rec, roomId);
+  const newest = scans[0];
+  const base = scans.find((s) => doneSpots(s) > 0) ?? newest;
+  const finds = currentFinds(rec, roomId);
+  const n = (k: FindShown) => finds.filter((f) => shownAs(f) === k).length;
+  const [confirmed, look, unsure] = [n('confirmed'), n('likely'), n('unsure')];
+  // A "done" scan without one finished spot checked nothing: never call that "Nothing found".
+  const unfinished = !!newest && (newest.state !== 'done' || doneSpots(newest) === 0);
+  const s = {
+    confirmed, look, unsure, unfinished,
+    spotsDone: base ? doneSpots(base) : 0,
+    spotsTotal: base ? base.spots.length : 0,
+    scannedAt: newest ? (newest.endedAt ?? newest.startedAt) : null,
+  };
+  const more = unsure > 0 ? [STATUS.notSure(unsure)] : [];
+  if (confirmed > 0) return { ...s, tone: 'orange', words: [STATUS.confirmed, ...(look > 0 ? [STATUS.toLookAt(look)] : []), ...more].join(', ') };
+  if (look > 0) return { ...s, tone: 'orange', words: [STATUS.toLookAt(look), ...more].join(', ') };
+  if (unsure > 0) return { ...s, tone: 'amber', words: STATUS.notSure(unsure) };
+  if (unfinished) return { ...s, tone: 'amber', words: unfinishedWords(newest) };
+  if (!newest) return { ...s, tone: 'grey', words: STATUS.notScanned };
+  return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none') ? STATUS.nothingLeft : STATUS.nothing };
+}
+
+function unfinishedWords(s: Scan): string {
+  const done = doneSpots(s);
+  const progress = done > 0 ? STATUS.spots(done, s.spots.length) : STATUS.started;
+  if (s.pausedWhy !== 'call') return progress;
+  return `${STATUS.pausedByCall}, ${done > 0 ? progress : progress.toLowerCase()}`;
+}
+
+// ---- a place ----
+
+export type PlaceStatus = { tone: Tone; words: string };
+
+/** From the status of its rooms, so the list of places doesn't have to open every place. */
+export function placeStatus(rooms: readonly RoomStatus[]): PlaceStatus {
+  const sum = (k: 'confirmed' | 'look' | 'unsure') => rooms.reduce((n, r) => n + r[k], 0);
+  const scanned = rooms.filter((r) => r.scannedAt !== null);
+  const left = rooms.filter((r) => r.scannedAt === null || r.unfinished).length;
+  if (sum('confirmed') > 0) return { tone: 'orange', words: STATUS.confirmed };
+  if (sum('look') > 0) return { tone: 'orange', words: STATUS.toLookAt(sum('look')) };
+  if (sum('unsure') > 0) return { tone: 'amber', words: STATUS.notSure(sum('unsure')) };
+  if (scanned.length === 0) return { tone: 'grey', words: STATUS.notScanned };
+  if (left > 0) return { tone: 'amber', words: STATUS.roomsLeft(left) };
+  return { tone: 'green', words: STATUS.nothing };
+}
+
+/** Closing a case needs a reason; confirming is not one. */
+export const isDismissal = (u: UserVerdict): u is Exclude<UserVerdict, 'none' | 'confirmed'> => u !== 'none' && u !== 'confirmed';

@@ -22,12 +22,13 @@ class ScanOptionsRecord : Record {
   @Field val zoomRatio: Double = 1.0
   @Field val room: Boolean = false
   @Field val sensitivity: String = "standard"
+  @Field val picture: Boolean = false
 
   fun toOptions() = GlintCamera.ScanOptions(
     views = views, stepDeg = stepDeg, runLength = runLength, dropFirst = dropFirst,
     evBias = evBias, maxSeconds = maxSeconds, stableRadPerSec = stableRadPerSec,
     export = export, diagnostic = diagnostic, zoomRatio = zoomRatio.toFloat(),
-    room = room, sensitivity = sensitivity,
+    room = room, sensitivity = sensitivity, picture = picture,
   )
 }
 
@@ -104,6 +105,14 @@ class GlintModule : Module() {
   // Last "active" prop per camera view, so the LLM reacts only to false -> true transitions (minor 9).
   private val cameraActive = java.util.WeakHashMap<GlintView, Boolean>()
 
+  // Round 3 services (docs/ROUND3.md). Both hold system resources: released in OnDestroy.
+  private var fxPlayer: Fx? = null
+  private var deviceWatch: DeviceWatch? = null
+  // FLAG_SECURE belongs to the window, and a recreated activity starts without it: put back when we return to the front.
+  @Volatile private var secure = false
+
+  private fun fx(): Fx = synchronized(this) { fxPlayer ?: Fx(context).also { fxPlayer = it } }
+
   private var orient: OrientationTracker? = null
   private var lastOrientEvent = 0L
   private val prefs
@@ -115,12 +124,14 @@ class GlintModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("Glint")
 
-    Events("onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload")
+    Events("onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload", "onDeviceState")
 
     // ---- On-device LLM explanations (docs/LLM_SPEC.md §3.5 + docs/LLM_CRITIQUE.md). Errors: CodedException E_AI_*. ----
     OnCreate {
       LlmEngine.listener = aiStateListener
       ModelStore.listener = aiDownloadListener
+      runCatching { fx() } // decode the sounds before the first button press
+      runCatching { ShareFiles.sweep(context) }
     }
     OnDestroy {
       val ours = LlmEngine.listener === aiStateListener
@@ -128,6 +139,13 @@ class GlintModule : Module() {
       if (ModelStore.listener === aiDownloadListener) ModelStore.listener = null
       // A newer module (JS reload) may already be using the engine: only unload if nobody took over.
       if (ours) LlmEngine.unloadAsync("destroy")
+      synchronized(this@GlintModule) { fxPlayer?.release(); fxPlayer = null }
+      deviceWatch?.stop()
+      deviceWatch = null
+      orient?.let { it.stop(); it.listener = null }
+      orient = null
+      // A light test cut off by a JS reload must not leave the window dimmed.
+      appContext.currentActivity?.let { act -> act.runOnUiThread { WindowLight.release(act, DARK_WINDOW_OWNER) } }
     }
     // Downloads keep running; the engine unloads 10 s after the activity pauses unless it comes back (M13).
     OnActivityEntersBackground {
@@ -138,7 +156,10 @@ class GlintModule : Module() {
         WindowLight.release(appContext.currentActivity, DARK_WINDOW_OWNER)
       }
     }
-    OnActivityEntersForeground { LlmEngine.onForeground() }
+    OnActivityEntersForeground {
+      LlmEngine.onForeground()
+      if (secure) Intents.secure(appContext.currentActivity, true)
+    }
 
     Function("aiStatus") { ModelStore.status(context) }
     // sourceUrl null = pinned Hugging Face URL; http://127.0.0.1:<port>/<file> = dev sideload over adb reverse
@@ -285,14 +306,65 @@ class GlintModule : Module() {
       f.absolutePath
     }
 
-    // Removes every scan in RAM and every exported scan, label and evidence image on this phone.
+    // Removes every scan in RAM, every exported scan, label and evidence image, the encrypted vault with its key, and
+    // the files made for sharing. False = something could not be deleted.
     Function("deleteAllData") {
       ScanStore.dropAll()
-      listOf("scans", "evidence", "synth", "twolight", "dark").forEach {
+      val files = listOf("scans", "evidence", "synth", "twolight", "dark").map {
         java.io.File(context.getExternalFilesDir(null), it).deleteRecursively()
-      }
-      true
+      }.all { it }
+      val shared = ShareFiles.clear(context)
+      val vault = Vault.wipeAndWait(context)
+      files && shared && vault
     }
+
+    // ---- Round 3: sound and touch (Fx.kt). Never throw.
+    Function("fxPlay") { files: List<String>, volume: Double, pan: Double ->
+      runCatching { fx().play(files, volume, pan) }.getOrDefault(false)
+    }
+    Function("fxVibrate") { waveform: List<Double>, composition: String? ->
+      runCatching { fx().vibrate(waveform, composition) }.getOrDefault(false)
+    }
+    Function("fxStop") { runCatching { fx().stop() }; Unit }
+
+    // ---- Round 3: encrypted storage (Vault.kt). One queue, so calls take effect in the order JS made them.
+    AsyncFunction("vaultRead") { name: String -> Vault.read(context, name) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultWrite") { name: String, text: String -> Vault.write(context, name, text) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultDelete") { name: String -> Vault.delete(context, name) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultList") { prefix: String -> Vault.list(context, prefix) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultPutImage") { dataUri: String -> Vault.putImage(context, dataUri) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultImage") { id: String -> Vault.image(context, id) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultDeleteImage") { id: String -> Vault.deleteImage(context, id) }.runOnQueue(Vault.scope)
+    AsyncFunction("vaultWipe") { Vault.wipe(context) }.runOnQueue(Vault.scope)
+
+    // ---- Round 3: phone state (DeviceState.kt). The watcher runs only while JS listens.
+    Function("deviceState") { DeviceState.read(context) }
+    // Only the headphones question, cheap enough to ask before every sound. Unknown counts as no.
+    Function("headphonesOn") {
+      runCatching { DeviceState.headphones(context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager) }
+        .getOrDefault(false)
+    }
+    OnStartObserving("onDeviceState") {
+      runCatching {
+        val w = deviceWatch ?: DeviceWatch(context) { this@GlintModule.sendEvent("onDeviceState", it) }.also { deviceWatch = it }
+        w.start()
+      }
+    }
+    OnStopObserving("onDeviceState") { deviceWatch?.stop() }
+
+    // ---- Round 3: Android's own screens (Intents.kt)
+    Function("openDialer") { number: String -> Intents.dial(context, appContext.currentActivity, number) }
+    Function("openAppSettings") { Intents.appSettings(context, appContext.currentActivity) }
+    Function("setSecure") { on: Boolean ->
+      secure = on
+      Intents.secure(appContext.currentActivity, on)
+    }
+
+    // ---- Round 3: report (ReportPdf.kt, ShareFiles.kt)
+    AsyncFunction("makeReportPdf") { json: String -> ReportPdf.make(context, json) }.runOnQueue(ReportPdf.scope)
+    AsyncFunction("shareFile") { path: String, mime: String, title: String ->
+      ShareFiles.share(context, appContext.currentActivity, path, mime, title)
+    }.runOnQueue(Queues.MAIN)
 
     // Frames are RAM-only; drop them when the user is done with a result.
     Function("dropScan") { id: String -> ScanStore.drop(id) }
@@ -331,6 +403,43 @@ class GlintModule : Module() {
         if (cameraActive.remove(view) == true) LlmEngine.onCameraActive(context, cameraActive.containsValue(true))
         view.destroy()
       }
+    }
+
+    // ---- Round 3 drawing (docs/ROUND3.md). The first View above stays the module's default one; these go by name.
+    View(GlintLiquidView::class) {
+      Name("GlintLiquidView")
+      Prop("coverage") { view: GlintLiquidView, v: List<Double>? -> view.setCoverage(v) }
+      Prop("startBearing") { view: GlintLiquidView, v: Double? -> view.setStartBearing(v) }
+      Prop("amount") { view: GlintLiquidView, v: Double? -> view.setAmount(v) }
+      Prop("alarm") { view: GlintLiquidView, v: Double? -> view.setAlarm(v) }
+      Prop("wave") { view: GlintLiquidView, v: WaveRecord? -> view.setWave(v) }
+      Prop("glint") { view: GlintLiquidView, v: LiquidGlintRecord? -> view.setGlint(v) }
+      Prop("focalPx") { view: GlintLiquidView, v: Double? -> view.setFocalPx(v) }
+      Prop("frameW") { view: GlintLiquidView, v: Double? -> view.setFrameW(v) }
+      Prop("frameH") { view: GlintLiquidView, v: Double? -> view.setFrameH(v) }
+      Prop("paused") { view: GlintLiquidView, v: Boolean? -> view.setPaused(v) }
+      Prop("still") { view: GlintLiquidView, v: Boolean? -> view.setStill(v) }
+      OnViewDestroys { view: GlintLiquidView -> view.destroy() }
+    }
+
+    View(GlintRoomView::class) {
+      Name("GlintRoomView")
+      Events("onProject", "onRoomState")
+      Prop("source") { view: GlintRoomView, v: RoomSourceRecord? -> view.setSource(v) }
+      Prop("yaw") { view: GlintRoomView, v: Double? -> view.setYaw(v) }
+      Prop("pitch") { view: GlintRoomView, v: Double? -> view.setPitch(v) }
+      Prop("distance") { view: GlintRoomView, v: Double? -> view.setDistance(v) }
+      Prop("centreY") { view: GlintRoomView, v: Double? -> view.setCentreY(v) }
+      Prop("reveal") { view: GlintRoomView, v: Double? -> view.setReveal(v) }
+      Prop("outside") { view: GlintRoomView, v: Double? -> view.setOutside(v) }
+      Prop("look") { view: GlintRoomView, v: RoomLookRecord? -> view.setLook(v) }
+      Prop("layer") { view: GlintRoomView, v: Int? -> view.setLayer(v) }
+      Prop("coverage") { view: GlintRoomView, v: List<Double>? -> view.setCoverage(v) }
+      Prop("dim") { view: GlintRoomView, v: Double? -> view.setDim(v) }
+      Prop("markers") { view: GlintRoomView, v: List<RoomMarkerRecord>? -> view.setMarkers(v) }
+      Prop("gestures") { view: GlintRoomView, v: Boolean? -> view.setGestures(v) }
+      Prop("still") { view: GlintRoomView, v: Boolean? -> view.setStill(v) }
+      OnViewDestroys { view: GlintRoomView -> view.destroy() }
     }
   }
 }

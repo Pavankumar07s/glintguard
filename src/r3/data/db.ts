@@ -1,0 +1,892 @@
+// The store of places, rooms, scans and finds (handoff docs/09-data.md), over a small storage interface: the encrypted vault
+// in the app (store.ts), memory in the tests (tools/r3-data.test.mjs). No React and no React Native in here.
+//
+// Entries: `place-<id>` one place and everything in it: the truth.
+//          `index`      what lists need of every place. Only a cache: it is rebuilt from the places when it can't be read.
+//          `pics-<id>`  picture ids of a place, written before the place uses them, so no picture is ever left behind.
+//          `trash-...`  a delete that must be finished, also after the app was killed. `move-...` the same for a move.
+//
+// Changes are made in memory at once and written in the order they were made, one job at a time. Changing calls return
+// straight away; a write that fails is kept, shows in `saveError`, and is tried again with the next change or `retry()`.
+// A place that can't be read is listed with its problem and never written to, so it can't harm itself or the others.
+import type { NewGlint } from './glints';
+import type {
+  Case, CloseWhy, Find, KeepFor, Observation, PauseWhy, Photo, PhotoKind, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
+  Scan, SpotKey, SpotVisit, UserVerdict, Zone,
+} from './types';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { defaultFindName, ROOM_NAMES } from './copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { zoneAt } from './dates.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutPhotos, withoutScan } from './records.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { afterCloseUp, shownAs } from './verdict.ts';
+
+export interface Storage {
+  /** null = no such entry; rejects when it is there but can't be opened */
+  read(name: string): Promise<string | null>;
+  /** all or nothing */
+  write(name: string, text: string): Promise<void>;
+  remove(name: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+  putImage(dataUri: string): Promise<{ id: string; sha256: string }>;
+  removeImage(id: string): Promise<void>;
+  /** false = something could not be deleted */
+  wipe(): Promise<boolean>;
+}
+
+export type DbOptions = {
+  now?: () => number;
+  newId?: () => string;
+  zone?: (at: number) => Zone;
+  /** returns the function that cancels it */
+  after?: (ms: number, run: () => void) => () => void;
+};
+
+/** Undo is offered for 5 s; the half second more is for a tap at the last moment. */
+export const UNDO_MS = 5500;
+
+export type SaveError = 'full' | 'failed';
+export type PlacesSnapshot = {
+  /** failed = the storage can't be opened now: offer "Try again" (open()) and don't call it empty */
+  state: 'loading' | 'ready' | 'failed';
+  /** newest first is up to splitPlaces(); a place with a problem has only what the index knew */
+  places: (PlaceSummary & { problem: Problem | null })[];
+  saveError: SaveError | null;
+};
+export type PlaceSnapshot = { state: 'loading' | 'ready' | 'missing' | Problem; rec: PlaceRecord | null };
+
+/** A delete that can still be taken back. */
+export type Deletion = {
+  /** false = too late */
+  undo: () => boolean;
+  /** delete it now instead of after 5 s (the message has gone) */
+  finish: () => Promise<void>;
+};
+
+type Slot = {
+  id: string;
+  summary: PlaceSummary | null;
+  rec: PlaceRecord | null;
+  problem: Problem | null;
+  loading: Promise<PlaceRecord | null> | null;
+  ledger: Set<string> | null;
+};
+type TrashKind = 'p' | 'r' | 'f';
+type Trash = { name: string; kind: TrashKind; placeId: string; itemId: string; cancel: (() => void) | null };
+
+const INDEX = 'index';
+const placeName = (id: string) => `place-${id}`;
+const picsName = (id: string) => `pics-${id}`;
+
+export type NewRoom = { name?: string; kind: RoomKind; floor?: string; unit?: string };
+export type Db = ReturnType<typeof createDb>;
+
+export function createDb(storage: Storage, options: DbOptions = {}) {
+  const now = options.now ?? Date.now;
+  const zone = options.zone ?? zoneAt;
+  // letters and digits only: ids are part of entry names, which join them with "-"
+  const newId = options.newId ?? (() => {
+    const random = () => Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+    return `x${Date.now().toString(36)}${random()}`;
+  });
+  const after = options.after ?? ((ms: number, run: () => void) => {
+    const t = setTimeout(run, ms);
+    return () => clearTimeout(t);
+  });
+
+  let state: PlacesSnapshot['state'] = 'loading';
+  let slots = new Map<string, Slot>();
+  let trash = new Map<string, Trash>();
+  /** changed since the last start: checked again at the next one, in case the app was killed between two writes */
+  let touched = new Set<string>();
+  let indexText: string | null = null;
+  /** places whose last write failed */
+  const unsaved = new Set<string>();
+  const queued = new Set<string>();
+  let saveError: SaveError | null = null;
+  let wiping = false;
+  let opening: Promise<void> | null = null;
+
+  // ---- telling the screens ----
+
+  const listeners = new Set<() => void>();
+  let placesCache: PlacesSnapshot | null = null;
+  const placeCache = new Map<string, PlaceSnapshot>();
+  function changed(placeId?: string) {
+    placesCache = null;
+    if (placeId === undefined) placeCache.clear();
+    else placeCache.delete(placeId);
+    [...listeners].forEach((l) => l());
+  }
+
+  const inTrash = (kind: TrashKind, placeId: string, itemId: string) => trash.has(trashName(kind, placeId, itemId));
+  const trashName = (kind: TrashKind, placeId: string, itemId: string) => `trash-${kind}-${placeId}-${itemId}`;
+  const placeHidden = (id: string) => inTrash('p', id, id);
+
+  /** The record without what is waiting to be deleted. */
+  function visible(rec: PlaceRecord): PlaceRecord {
+    let out = rec;
+    for (const t of trash.values()) {
+      if (t.placeId !== rec.place.id) continue;
+      if (t.kind === 'r') out = takeRoom(out, t.itemId).rest;
+      if (t.kind === 'f') out = withoutPhotos(out, new Set(photoFamily(out, t.itemId).map((p) => p.id)));
+    }
+    return out;
+  }
+
+  /** An entry of the list for a place that could not be read and isn't in the index. */
+  const unknownPlace = (id: string): PlaceSummary => ({
+    id, type: 'other', name: '', unit: '', previousStayId: null, createdAt: 0, note: '', rooms: [], status: { tone: 'grey', words: '' },
+    firstScanAt: null, lastScanAt: null, zone: null, guarded: true,
+  });
+
+  function getPlaces(): PlacesSnapshot {
+    placesCache ??= {
+      state,
+      places: [...slots.values()].filter((s) => !placeHidden(s.id)).map((s) => ({ ...(s.summary ?? unknownPlace(s.id)), problem: s.problem })),
+      saveError,
+    };
+    return placesCache;
+  }
+
+  const MISSING: PlaceSnapshot = { state: 'missing', rec: null };
+  const LOADING: PlaceSnapshot = { state: 'loading', rec: null };
+  function getPlace(id: string): PlaceSnapshot {
+    const slot = slots.get(id);
+    if (!slot || placeHidden(id)) return state === 'ready' ? MISSING : LOADING;
+    const cached = placeCache.get(id);
+    if (cached) return cached;
+    const snap: PlaceSnapshot = slot.rec ? { state: 'ready', rec: visible(slot.rec) } : slot.problem && !slot.loading ? { state: slot.problem, rec: null } : LOADING;
+    placeCache.set(id, snap);
+    return snap;
+  }
+
+  // ---- writing, one job after another ----
+
+  let tail: Promise<unknown> = Promise.resolve();
+  function job<T>(run: () => Promise<T>): Promise<T> {
+    const p = tail.then(run);
+    tail = p.catch(() => undefined);
+    return p;
+  }
+  function failed(e: unknown) {
+    saveError = (e as { code?: string } | null)?.code === 'E_VAULT_FULL' ? 'full' : 'failed';
+    changed();
+  }
+
+  async function writeIndex() {
+    const places = [...slots.values()].flatMap((s) => (s.summary && !placeHidden(s.id) ? [s.summary] : []));
+    const text = JSON.stringify({ v: 1, places, touched: [...touched] });
+    if (text === indexText) return;
+    await storage.write(INDEX, text);
+    indexText = text;
+  }
+
+  async function ledgerOf(slot: Slot): Promise<Set<string>> {
+    if (slot.ledger) return slot.ledger;
+    let ids: unknown = [];
+    try {
+      ids = JSON.parse((await storage.read(picsName(slot.id))) ?? '[]');
+    } catch {
+      // Damaged: the place itself knows the pictures it uses.
+    }
+    slot.ledger = new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []);
+    return slot.ledger;
+  }
+  const writeLedger = (slot: Slot, ids: Set<string>) => storage.write(picsName(slot.id), JSON.stringify([...ids])).then(() => { slot.ledger = ids; });
+
+  /** The next start looks at this place again. */
+  async function touch(slot: Slot) {
+    if (touched.has(slot.id)) return;
+    touched.add(slot.id);
+    await writeIndex();
+  }
+
+  /** These pictures belong to another place now, or still do: never delete them on behalf of this one. */
+  async function forgetPictures(slot: Slot, ids: string[]) {
+    const ledger = await ledgerOf(slot);
+    if (ids.some((id) => ledger.has(id))) await writeLedger(slot, new Set([...ledger].filter((id) => !ids.includes(id))));
+  }
+
+  async function savePlace(slot: Slot) {
+    if (!slot.rec || slots.get(slot.id) !== slot) return;
+    const rec = slot.rec;
+    await touch(slot);
+    const ledger = await ledgerOf(slot);
+    const pics = picturesOf(rec);
+    if (pics.some((id) => !ledger.has(id))) await writeLedger(slot, new Set([...ledger, ...pics]));
+    await storage.write(placeName(slot.id), JSON.stringify(rec));
+    await writeIndex();
+  }
+
+  function saveSoon(id: string) {
+    for (const x of new Set([id, ...unsaved])) {
+      if (queued.has(x)) continue;
+      queued.add(x);
+      job(async () => {
+        queued.delete(x); // a change made from here on needs another write
+        const slot = slots.get(x);
+        if (slot) await savePlace(slot);
+        unsaved.delete(x);
+        if (unsaved.size === 0 && saveError) {
+          saveError = null;
+          changed();
+        }
+      }).catch((e) => {
+        if (slots.has(x)) unsaved.add(x);
+        failed(e);
+      });
+    }
+  }
+
+  function setRec(slot: Slot, rec: PlaceRecord) {
+    slot.rec = rec;
+    slot.summary = summarise(visible(rec));
+    slot.problem = null;
+    changed(slot.id);
+  }
+
+  /** Every change of a place goes through here. False = it isn't open (load it first), or it is gone. */
+  function change(placeId: string, f: (rec: PlaceRecord) => PlaceRecord): boolean {
+    const slot = slots.get(placeId);
+    if (state !== 'ready' || wiping || !slot?.rec || placeHidden(placeId)) return false;
+    const before = slot.rec;
+    const rec = f(before);
+    if (rec === before) return true;
+    setRec(slot, rec);
+    saveSoon(placeId);
+    const still = new Set(picturesOf(rec));
+    dropPictures(slot, picturesOf(before).filter((id) => !still.has(id)));
+    return true;
+  }
+
+  /** Deletes pictures a place no longer uses, after the place was saved without them. If it fails, the next start does it. */
+  function dropPictures(slot: Slot, ids: string[]) {
+    if (ids.length === 0) return;
+    job(async () => {
+      if (unsaved.has(slot.id) || slots.get(slot.id) !== slot) return;
+      await removePictures(slot, ids);
+    }).catch(failed);
+  }
+
+  async function removePictures(slot: Slot, ids: string[]) {
+    for (const id of ids) await storage.removeImage(id);
+    await forgetPictures(slot, ids);
+  }
+
+  // ---- opening ----
+
+  function newSlot(id: string, summary: PlaceSummary | null): Slot {
+    return { id, summary, rec: null, problem: null, loading: null, ledger: null };
+  }
+
+  /** Reads a place. Null = it can't be read (its snapshot says why) or there is none. */
+  function load(id: string): Promise<PlaceRecord | null> {
+    const slot = slots.get(id);
+    if (!slot) return Promise.resolve(null);
+    if (slot.rec) return Promise.resolve(slot.rec);
+    slot.loading ??= (async () => {
+      let found: PlaceRecord | Problem;
+      try {
+        const text = await storage.read(placeName(id));
+        found = text === null ? 'damaged' : parseRecord(text, id);
+      } catch {
+        found = 'damaged'; // perhaps only for now (the key can be busy): opening it again tries again
+      }
+      slot.loading = null;
+      if (slots.get(id) !== slot) return null;
+      if (typeof found === 'string') {
+        slot.problem = found;
+        changed(id);
+        return null;
+      }
+      setRec(slot, found);
+      job(writeIndex).catch(failed);
+      return found;
+    })();
+    return slot.loading;
+  }
+
+  type Index = { places: PlaceSummary[]; touched: string[] };
+  async function readIndex(): Promise<Index | null> {
+    try {
+      const text = await storage.read(INDEX);
+      if (text === null) return null;
+      const x = JSON.parse(text) as { v: number } & Index;
+      if (x.v !== 1 || !Array.isArray(x.places) || !Array.isArray(x.touched)) return null;
+      indexText = text;
+      return x;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Start here, once. Safe to call again after `failed`. */
+  function open(): Promise<void> {
+    opening ??= job(start).catch(() => {
+      state = 'failed';
+      changed();
+    }).finally(() => { opening = null; });
+    return opening;
+  }
+
+  async function start() {
+    if (state === 'ready') return;
+    if (state === 'failed') {
+      state = 'loading';
+      changed();
+    }
+    const names = await storage.list(''); // when this fails nothing is known: never treat it as "no places"
+    const index = await readIndex();
+    const known = new Map((index?.places ?? []).map((p) => [p.id, p]));
+    const next = new Map<string, Slot>();
+    for (const n of names) {
+      if (n.startsWith('place-')) next.set(n.slice(6), newSlot(n.slice(6), known.get(n.slice(6)) ?? null));
+    }
+    slots = next;
+    trash = new Map();
+    for (const n of names) {
+      const [what, kind, placeId, itemId] = n.split('-');
+      if (what === 'trash' && itemId && (kind === 'p' || kind === 'r' || kind === 'f')) trash.set(n, { name: n, kind, placeId, itemId, cancel: null });
+    }
+    const suspect = new Set([...(index?.touched ?? []), ...[...slots.values()].filter((s) => !s.summary).map((s) => s.id)]);
+
+    // A move that was cut off: the room must be in exactly one of the two places.
+    let moveLeft = false;
+    for (const n of names.filter((x) => x.startsWith('move-'))) {
+      const [, from, to, roomId] = n.split('-');
+      suspect.add(from).add(to);
+      const [a, b] = [slots.get(from), slots.get(to)];
+      if (a && b) {
+        await load(from);
+        await load(to);
+        if (!a.rec || !b.rec) {
+          moveLeft = true; // one can't be read now: next time
+          continue;
+        }
+        if (b.rec.rooms.some((r) => r.id === roomId)) await finishMove(a, b, roomId);
+        else await forgetPictures(b, picturesOf(takeRoom(a.rec, roomId).taken)); // it never got there
+      }
+      await storage.remove(n);
+    }
+
+    for (const id of suspect) {
+      const rec = await load(id);
+      const slot = slots.get(id);
+      if (!rec || !slot) continue;
+      const fixed = pauseCutOff(rec);
+      if (fixed !== rec) {
+        setRec(slot, fixed);
+        await savePlace(slot);
+      }
+      // Pictures that were stored, or taken out of the place, just before the app was killed.
+      if (!moveLeft) {
+        const used = new Set(picturesOf(fixed));
+        const left = [...(await ledgerOf(slot))].filter((x) => !used.has(x));
+        if (left.length > 0) await removePictures(slot, left).catch(() => undefined);
+      }
+    }
+    // Places that can't be read now are looked at again next time.
+    touched = new Set([...slots.values()].filter((s) => s.problem === 'damaged').map((s) => s.id));
+    state = 'ready';
+    changed();
+    if (slots.size > 0 || index) job(writeIndex).catch(failed);
+    for (const t of [...trash.values()]) void finishTrash(t);
+  }
+
+  // ---- deleting ----
+
+  function toTrash(kind: TrashKind, placeId: string, itemId: string): Deletion | null {
+    const slot = slots.get(placeId);
+    const name = trashName(kind, placeId, itemId);
+    if (state !== 'ready' || wiping || !slot || trash.has(name) || placeHidden(placeId)) return null;
+    const t: Trash = { name, kind, placeId, itemId, cancel: null };
+    trash.set(name, t);
+    if (slot.rec) slot.summary = summarise(visible(slot.rec));
+    changed(placeId);
+    job(async () => {
+      await storage.write(name, '1');
+      await writeIndex();
+    }).catch(failed);
+    t.cancel = after(UNDO_MS, () => void finishTrash(t));
+    return {
+      undo() {
+        if (!t.cancel || trash.get(name) !== t) return false;
+        t.cancel();
+        trash.delete(name);
+        if (slot.rec) slot.summary = summarise(visible(slot.rec));
+        changed(placeId);
+        job(async () => {
+          await storage.remove(name);
+          await writeIndex();
+        }).catch(failed);
+        return true;
+      },
+      finish: () => (trash.get(name) === t ? finishTrash(t) : Promise.resolve()),
+    };
+  }
+
+  /** For good. If any part fails, the entry stays and the next start finishes it; it stays hidden until then. */
+  function finishTrash(t: Trash): Promise<void> {
+    t.cancel?.();
+    t.cancel = null;
+    return job(async () => {
+      if (trash.get(t.name) !== t) return;
+      const slot = slots.get(t.placeId);
+      if (t.kind === 'p') {
+        const s = slot ?? newSlot(t.placeId, null);
+        const rec = s.rec ?? (slot ? await load(t.placeId) : null);
+        for (const id of new Set([...(await ledgerOf(s)), ...(rec ? picturesOf(rec) : [])])) await storage.removeImage(id);
+        await storage.remove(placeName(t.placeId));
+        await storage.remove(picsName(t.placeId));
+        slots.delete(t.placeId);
+        touched.delete(t.placeId);
+        unsaved.delete(t.placeId);
+        await writeIndex();
+      } else if (slot) {
+        const rec = slot.rec ?? (await load(t.placeId));
+        if (!rec) return; // can't be read now: next time
+        const rest = t.kind === 'r' ? takeRoom(rec, t.itemId).rest : withoutPhotos(rec, new Set(photoFamily(rec, t.itemId).map((p) => p.id)));
+        const used = new Set(picturesOf(rest));
+        // Pictures first: they need no free space, and the trash entry makes sure the rest follows.
+        await removePictures(slot, picturesOf(rec).filter((id) => !used.has(id)));
+        const newest = slot.rec ?? rec; // it may have been changed while we waited
+        setRec(slot, t.kind === 'r' ? takeRoom(newest, t.itemId).rest : withoutPhotos(newest, new Set(photoFamily(newest, t.itemId).map((p) => p.id))));
+        await savePlace(slot);
+      }
+      await storage.remove(t.name);
+      trash.delete(t.name);
+      changed(t.placeId);
+    }).catch(failed);
+  }
+
+  // ---- moving ----
+
+  /** The other place has the room: take it out of this one. Safe to do twice. */
+  async function finishMove(from: Slot, to: Slot, roomId: string) {
+    if (!from.rec || !to.rec) return;
+    setRec(from, takeRoom(from.rec, roomId).rest);
+    await savePlace(from);
+    // Its pictures belong to the other place now: forget them here, but don't delete them.
+    await forgetPictures(from, picturesOf(takeRoom(to.rec, roomId).taken));
+  }
+
+  /** Moves a room with its finds, photos, case and report. A place that is left empty goes away. */
+  async function moveRoom(fromId: string, roomId: string, toId: string): Promise<boolean> {
+    if (fromId === toId || !(await load(fromId)) || !(await load(toId))) return false;
+    // A photo that is waiting to be deleted must not come back in the other place.
+    for (const t of [...trash.values()]) if (t.placeId === fromId && t.kind === 'f') await finishTrash(t);
+    const ok = await job(async () => {
+      const [from, to] = [slots.get(fromId), slots.get(toId)];
+      if (wiping || !from?.rec || !to?.rec || placeHidden(fromId) || placeHidden(toId) || inTrash('r', fromId, roomId)) return false;
+      if (!from.rec.rooms.some((r) => r.id === roomId)) return false;
+      const marker = `move-${fromId}-${toId}-${roomId}`;
+      await storage.write(marker, '1');
+      const moved = moveRoomBetween(from.rec, to.rec, roomId);
+      setRec(from, moved.from);
+      setRec(to, moved.to);
+      try {
+        await savePlace(to); // first: a crash in between gives two copies, never none
+      } catch (e) {
+        const back = moveRoomBetween(to.rec, from.rec, roomId);
+        setRec(to, back.from);
+        setRec(from, back.to);
+        try {
+          await savePlace(to); // it may already have been written with the room
+          await forgetPictures(to, picturesOf(takeRoom(back.to, roomId).taken));
+          await storage.remove(marker);
+        } catch {
+          unsaved.add(toId); // and the marker makes the next start look at both
+        }
+        throw e;
+      }
+      try {
+        await finishMove(from, to, roomId);
+        await storage.remove(marker);
+      } catch (e) {
+        unsaved.add(fromId); // moved; the marker makes the next start finish the old place
+        failed(e);
+      }
+      return true;
+    }).catch((e) => {
+      failed(e);
+      return false;
+    });
+    if (ok && slots.get(fromId)?.rec?.rooms.length === 0) await toTrash('p', fromId, fromId)?.finish();
+    return ok;
+  }
+
+  // ---- places and rooms ----
+
+  const roomOf = (r: NewRoom, order: number): Room => ({
+    id: newId(), name: cleanName(r.name ?? '') || ROOM_NAMES[r.kind], kind: r.kind, floor: cleanName(r.floor ?? ''), unit: cleanName(r.unit ?? ''),
+    order, createdAt: now(), pictureId: null,
+  });
+
+  /** Null only before the store is ready. A hotel with the same name as an earlier one is linked to it as another stay. */
+  function createPlace(p: { type: PlaceType; name: string; unit?: string; note?: string; rooms: NewRoom[] }): { placeId: string; roomIds: string[] } | null {
+    if (state !== 'ready' || wiping) return null;
+    const name = cleanName(p.name) || 'New place';
+    const earlier = p.type !== 'hotel' || !cleanName(p.name) ? undefined : [...slots.values()]
+      .filter((s) => s.summary?.type === 'hotel' && !placeHidden(s.id) && sameName(s.summary.name, name))
+      .sort((a, b) => (b.summary?.createdAt ?? 0) - (a.summary?.createdAt ?? 0))[0];
+    const place: Place = {
+      id: newId(), type: p.type, name, unit: cleanName(p.unit ?? ''), previousStayId: earlier?.id ?? null, createdAt: now(), note: cleanName(p.note ?? ''),
+    };
+    const rec: PlaceRecord = { ...emptyRecord(place), rooms: p.rooms.map(roomOf) };
+    const slot = newSlot(place.id, null);
+    slot.ledger = new Set();
+    slots.set(place.id, slot);
+    setRec(slot, rec);
+    saveSoon(place.id);
+    return { placeId: place.id, roomIds: rec.rooms.map((r) => r.id) };
+  }
+
+  const nextOrder = (rec: PlaceRecord) => 1 + Math.max(-1, ...rec.rooms.map((r) => r.order));
+
+  function addRoom(placeId: string, r: NewRoom): string | null {
+    let id: string | null = null;
+    const ok = change(placeId, (rec) => {
+      const room = roomOf(r, nextOrder(rec));
+      id = room.id;
+      return { ...rec, rooms: [...rec.rooms, room] };
+    });
+    return ok ? id : null;
+  }
+
+  /** "I've changed rooms": the same stay with a new room number, an empty bedroom and bathroom; the old rooms stay above. */
+  function changeUnit(placeId: string, unit: string): string[] | null {
+    const u = cleanName(unit);
+    if (!u) return null;
+    let ids: string[] = [];
+    const ok = change(placeId, (rec) => {
+      const old = rec.rooms.map((r) => ({ ...r, unit: r.unit || rec.place.unit }));
+      const o = nextOrder(rec);
+      const fresh = [roomOf({ kind: 'bedroom', unit: u }, o), roomOf({ kind: 'bathroom', unit: u }, o + 1)];
+      ids = fresh.map((r) => r.id);
+      return { ...rec, place: { ...rec.place, unit: u }, rooms: [...old, ...fresh] };
+    });
+    return ok ? ids : null;
+  }
+
+  /** An empty name keeps the old one. */
+  function updatePlace(placeId: string, p: { name?: string; unit?: string; note?: string; type?: PlaceType }): boolean {
+    return change(placeId, (rec) => ({
+      ...rec,
+      place: {
+        ...rec.place,
+        name: cleanName(p.name ?? '') || rec.place.name,
+        unit: p.unit === undefined ? rec.place.unit : cleanName(p.unit),
+        note: p.note === undefined ? rec.place.note : cleanName(p.note),
+        type: p.type ?? rec.place.type,
+      },
+    }));
+  }
+
+  function updateRoom(placeId: string, roomId: string, p: { name?: string; kind?: RoomKind; floor?: string }): boolean {
+    return change(placeId, (rec) => ({
+      ...rec,
+      rooms: rec.rooms.map((r) => (r.id !== roomId ? r : {
+        ...r, name: cleanName(p.name ?? '') || r.name, kind: p.kind ?? r.kind, floor: p.floor === undefined ? r.floor : cleanName(p.floor),
+      })),
+    }));
+  }
+
+  /** Deleting the only room left deletes the place. */
+  function deleteRoom(placeId: string, roomId: string): Deletion | null {
+    const rec = getPlace(placeId).rec;
+    if (!rec?.rooms.some((r) => r.id === roomId)) return null;
+    return rec.rooms.length === 1 ? toTrash('p', placeId, placeId) : toTrash('r', placeId, roomId);
+  }
+
+  // ---- scans ----
+
+  function startScan(placeId: string, roomId: string, s: { spots: SpotVisit[]; appVersion: string; phoneModel: string }): string | null {
+    const at = now();
+    const id = newId();
+    const ok = change(placeId, (rec) => {
+      if (!rec.rooms.some((r) => r.id === roomId)) return rec;
+      const scan: Scan = { id, roomId, startedAt: at, endedAt: null, zone: zone(at), state: 'running', pausedWhy: null, ...s };
+      return { ...rec, scans: [...rec.scans, scan] };
+    });
+    return ok && slots.get(placeId)?.rec?.scans.some((x) => x.id === id) ? id : null;
+  }
+
+  function patchScan(placeId: string, scanId: string, f: (s: Scan) => Scan): boolean {
+    return change(placeId, (rec) => ({ ...rec, scans: rec.scans.map((s) => (s.id === scanId ? f(s) : s)) }));
+  }
+
+  /** The machine's saveScan effect. */
+  const setScanState = (placeId: string, scanId: string, to: Scan['state'], why: PauseWhy | null) =>
+    patchScan(placeId, scanId, (s) => ({ ...s, state: to, pausedWhy: to === 'paused' ? why : null, endedAt: to === 'done' ? now() : null }));
+
+  /** The machine's startSweep effect: notes when a spot was begun. */
+  const startSpot = (placeId: string, scanId: string, key: SpotKey) =>
+    patchScan(placeId, scanId, (s) => ({ ...s, spots: s.spots.map((v) => (v.key === key && v.startedAt === null ? { ...v, startedAt: now() } : v)) }));
+
+  /** The machine's saveSpot effect. A spot added during the scan is added here too. */
+  function saveSpot(placeId: string, scanId: string, visit: SpotVisit): boolean {
+    return patchScan(placeId, scanId, (s) => {
+      const old = s.spots.find((v) => v.key === visit.key);
+      const v: SpotVisit = {
+        ...visit, startedAt: old?.startedAt ?? visit.startedAt, endedAt: visit.state === 'todo' ? null : (old?.endedAt ?? now()),
+      };
+      return { ...s, spots: old ? s.spots.map((x) => (x.key === visit.key ? v : x)) : [...s.spots, v] };
+    });
+  }
+
+  /** Discard: the scan and what was first found in it, now and for good. */
+  const discardScan = (placeId: string, scanId: string) => change(placeId, (rec) => withoutScan(rec, scanId));
+
+  // ---- pictures ----
+
+  /** Stores a picture and then links it. If its place has gone in the meantime, the picture is deleted again. */
+  function storePicture(placeId: string, uri: string, link: (pic: { id: string; sha256: string }) => boolean): Promise<boolean> {
+    return job(async () => {
+      const slot = slots.get(placeId);
+      if (wiping || !slot?.rec) return false;
+      await touch(slot);
+      const pic = await storage.putImage(uri);
+      try {
+        // at once, so a picture can't be left behind if the app is killed before the place is saved
+        await writeLedger(slot, new Set([...(await ledgerOf(slot)), pic.id]));
+      } catch (e) {
+        await storage.removeImage(pic.id).catch(() => undefined);
+        throw e;
+      }
+      if (link(pic)) return true;
+      await removePictures(slot, [pic.id]);
+      return false;
+    }).catch((e) => {
+      failed(e);
+      return false;
+    });
+  }
+
+  function addPhoto(placeId: string, p: { roomId: string; findId: string | null; kind: PhotoKind; uri: string; blurredFrom?: string | null; at?: number }, observationId?: string): Promise<string | null> {
+    const at = p.at ?? now();
+    const id = newId();
+    return storePicture(placeId, p.uri, (pic) => {
+      let linked = false;
+      change(placeId, (rec) => {
+        const home = p.findId === null ? rec.rooms.some((r) => r.id === p.roomId) : rec.finds.some((f) => f.id === p.findId);
+        if (!home) return rec;
+        linked = true;
+        const photo: Photo = {
+          id, findId: p.findId, roomId: p.roomId, pictureId: pic.id, kind: p.kind, at, zone: zone(at), sha256: pic.sha256, blurredFrom: p.blurredFrom ?? null,
+        };
+        const slot = p.kind === 'torchOn' ? 'torchOnPhotoId' : p.kind === 'torchOff' ? 'torchOffPhotoId' : null;
+        return {
+          ...rec, photos: [...rec.photos, photo],
+          observations: slot && observationId ? rec.observations.map((o) => (o.id === observationId ? { ...o, [slot]: id } : o)) : rec.observations,
+        };
+      });
+      return linked;
+    }).then((ok) => (ok ? id : null));
+  }
+
+  /** Replaces the picture of a room; null removes it. */
+  function setRoomPicture(placeId: string, roomId: string, uri: string | null): Promise<boolean> {
+    const link = (pictureId: string | null) => {
+      let linked = false;
+      change(placeId, (rec) => {
+        linked = rec.rooms.some((r) => r.id === roomId);
+        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId } : r)) } : rec;
+      });
+      return linked;
+    };
+    return uri === null ? Promise.resolve(link(null)) : storePicture(placeId, uri, (pic) => link(pic.id));
+  }
+
+  // ---- finds ----
+
+  function observationOf(findId: string, scanId: string | null, spotKey: SpotKey | null, g: NewGlint, at: number): Observation {
+    return {
+      id: newId(), findId, scanId, spotKey, source: spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
+      reasons: g.reasons, features: g.features, windows: g.windows, torchOnPhotoId: null, torchOffPhotoId: null,
+    };
+  }
+
+  /**
+   * Stores finds the moment they are known; their photos follow (`photos` resolves when they are in, false = some are not).
+   * `spotKey` null = a thing checked on its own. The finds of a room sweep come from glintsOfSweep, a close-up's from
+   * glintOfCloseUp.
+   */
+  function addFinds(placeId: string, roomId: string, from: { scanId: string | null; spotKey: SpotKey | null; label?: string }, glints: readonly NewGlint[]): { findIds: string[]; photos: Promise<boolean> } | null {
+    const at = now();
+    const made: { find: Find; seen: Observation; g: NewGlint }[] = [];
+    const ok = change(placeId, (rec) => {
+      if (!rec.rooms.some((r) => r.id === roomId) || glints.length === 0) return rec;
+      const used = new Set(rec.finds.filter((f) => f.roomId === roomId).map((f) => f.label));
+      let n = 1;
+      for (const g of glints) {
+        while (used.has(defaultFindName(n))) n++;
+        const label = (glints.length === 1 && cleanName(from.label ?? '')) || defaultFindName(n);
+        used.add(label);
+        const find: Find = {
+          id: newId(), roomId, label, verdict: g.verdict, userVerdict: 'none', firstSeenScanId: from.scanId, at, zone: zone(at), decidedAt: null,
+        };
+        made.push({ find, seen: observationOf(find.id, from.scanId, from.spotKey, g, at), g });
+      }
+      return { ...rec, finds: [...rec.finds, ...made.map((m) => m.find)], observations: [...rec.observations, ...made.map((m) => m.seen)] };
+    });
+    if (!ok) return null;
+    const photos = made.flatMap(({ find, seen, g }) => g.photos.map((p) => addPhoto(placeId, { roomId, findId: find.id, at, ...p }, seen.id)));
+    return { findIds: made.map((m) => m.find.id), photos: Promise.all(photos).then((ids) => ids.every((x) => x !== null)) };
+  }
+
+  /** A find looked at again from close up. The user's own verdict is never touched. */
+  function addCloseUp(placeId: string, findId: string, g: NewGlint): { photos: Promise<boolean> } | null {
+    const at = now();
+    const seen = observationOf(findId, null, null, g, at);
+    let roomId = '';
+    const ok = change(placeId, (rec) => {
+      const find = rec.finds.find((f) => f.id === findId);
+      if (!find) return rec;
+      roomId = find.roomId;
+      return {
+        ...rec, observations: [...rec.observations, seen],
+        finds: rec.finds.map((f) => (f.id === findId ? { ...f, verdict: afterCloseUp(f.verdict, g.verdict) } : f)),
+      };
+    });
+    if (!ok || !roomId) return null;
+    const photos = g.photos.map((p) => addPhoto(placeId, { roomId, findId, at, ...p }, seen.id));
+    return { photos: Promise.all(photos).then((ids) => ids.every((x) => x !== null)) };
+  }
+
+  const patchFind = (placeId: string, findId: string, f: (x: Find) => Find) =>
+    change(placeId, (rec) => ({ ...rec, finds: rec.finds.map((x) => (x.id === findId ? f(x) : x)) }));
+
+  const renameFind = (placeId: string, findId: string, label: string) => patchFind(placeId, findId, (f) => ({ ...f, label: cleanName(label) || f.label }));
+
+  /**
+   * What the user decided. 'confirmed' opens a case (or finds the open one) and returns its id. Taking back a confirmed
+   * camera leaves its case open: ask "Not a camera after all?" and call closeCase.
+   */
+  function decide(placeId: string, findId: string, verdict: UserVerdict): string | null {
+    let caseId: string | null = null;
+    change(placeId, (rec) => {
+      if (!rec.finds.some((f) => f.id === findId)) return rec;
+      const at = now();
+      const finds = rec.finds.map((f) => (f.id === findId ? { ...f, userVerdict: verdict, decidedAt: verdict === 'none' ? null : at } : f));
+      if (verdict !== 'confirmed') return { ...rec, finds };
+      const open = rec.cases.find((c) => c.findId === findId && c.closedAt === null);
+      caseId = open?.id ?? newId();
+      if (open) return { ...rec, finds };
+      const c: Case = {
+        id: caseId, findId, openedAt: at, zone: zone(at), closedAt: null, closedWhy: null, steps: [false, false, false, false, false], policeRef: '',
+      };
+      return { ...rec, finds, cases: [...rec.cases, c] };
+    });
+    return caseId;
+  }
+
+  /** "Looks wrong": back to "Not sure", whatever the app or the user said before. */
+  const flagAgain = (placeId: string, findId: string) =>
+    patchFind(placeId, findId, (f) => (shownAs(f) === 'fine' ? { ...f, verdict: 'unsure', userVerdict: 'none', decidedAt: null } : f));
+
+  // ---- cases and reports ----
+
+  const patchCase = (placeId: string, caseId: string, f: (c: Case) => Case) =>
+    change(placeId, (rec) => ({ ...rec, cases: rec.cases.map((c) => (c.id === caseId ? f(c) : c)) }));
+
+  const setStep = (placeId: string, caseId: string, step: 0 | 1 | 2 | 3 | 4, done: boolean) =>
+    patchCase(placeId, caseId, (c) => ({ ...c, steps: c.steps.map((s, i) => (i === step ? done : s)) as Case['steps'] }));
+
+  const setPoliceRef = (placeId: string, caseId: string, ref: string) => patchCase(placeId, caseId, (c) => ({ ...c, policeRef: cleanName(ref) }));
+
+  /** Closes a case and gives the find the reason as the user's verdict. */
+  function closeCase(placeId: string, caseId: string, why: CloseWhy): boolean {
+    return change(placeId, (rec) => {
+      const c = rec.cases.find((x) => x.id === caseId);
+      if (!c || c.closedAt !== null) return rec;
+      const at = now();
+      return {
+        ...rec,
+        cases: rec.cases.map((x) => (x.id === caseId ? { ...x, closedAt: at, closedWhy: why } : x)),
+        finds: rec.finds.map((f) => (f.id === c.findId ? { ...f, userVerdict: why, decidedAt: at } : f)),
+      };
+    });
+  }
+
+  /** Notes that a report was made (when its PDF is ready), so a corrected one can name the first. */
+  function addReport(placeId: string, r: Pick<Report, 'kind' | 'caseId' | 'findId' | 'hidesUnit' | 'replacesReportId'>): string | null {
+    const at = now();
+    const id = newId();
+    return change(placeId, (rec) => ({ ...rec, reports: [...rec.reports, { ...r, id, createdAt: at, zone: zone(at) }] })) ? id : null;
+  }
+
+  // ---- all of it ----
+
+  /** "Keep scans for". Run it after open() and when the setting changes. Returns how many places were removed or changed. */
+  async function cleanUp(keepFor: KeepFor): Promise<number> {
+    if (keepFor === 'always' || state !== 'ready') return 0;
+    const at = now();
+    let n = 0;
+    for (const slot of [...slots.values()]) {
+      const first = slot.summary?.firstScanAt ?? slot.summary?.createdAt ?? at;
+      if (slot.problem || slot.summary?.guarded || placeHidden(slot.id) || first >= at - keepFor * 86_400_000) continue;
+      const rec = await load(slot.id);
+      if (!rec || slot.rec !== rec) continue;
+      const kept = withoutOld(rec, keepFor, at);
+      if (kept === rec) continue;
+      n++;
+      if (kept) change(slot.id, () => kept);
+      else await toTrash('p', slot.id, slot.id)?.finish();
+    }
+    return n;
+  }
+
+  /** "Delete every scan". True only when really nothing is left; otherwise the store shows what still is. */
+  async function wipe(): Promise<boolean> {
+    wiping = true;
+    for (const t of trash.values()) t.cancel?.();
+    // Jobs that are waiting find no places and do nothing; the one that is running ends before the wipe.
+    slots = new Map();
+    const gone = await job(() => storage.wipe()).catch(() => false);
+    for (const m of [trash, touched, unsaved, queued]) m.clear();
+    indexText = null;
+    saveError = null;
+    wiping = false;
+    state = gone ? 'ready' : 'loading';
+    changed();
+    if (!gone) await open();
+    return gone;
+  }
+
+  /** Waits for every write asked for so far. True = everything is on the phone. */
+  async function flush(): Promise<boolean> {
+    let seen: Promise<unknown>;
+    do {
+      seen = tail;
+      await seen;
+    } while (seen !== tail);
+    return saveError === null && unsaved.size === 0;
+  }
+
+  /** "Try again" after a failed save. */
+  function retry(): Promise<boolean> {
+    saveError = null;
+    changed();
+    const [first] = unsaved;
+    if (first !== undefined) saveSoon(first);
+    for (const t of trash.values()) if (!t.cancel) void finishTrash(t);
+    return flush();
+  }
+
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    open, load, flush, retry, cleanUp, wipe, getPlaces, getPlace,
+    createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
+    addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture,
+    startScan, setScanState, startSpot, saveSpot, discardScan,
+    addFinds, addCloseUp, renameFind, decide, flagAgain,
+    addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
+    setStep, setPoliceRef, closeCase, addReport,
+  };
+}
