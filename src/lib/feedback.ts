@@ -27,11 +27,13 @@ function ensureAudioMode() {
 }
 
 function release(player: AudioPlayer) {
-  try {
-    player.pause(); // on Android remove() only forgets the player: it would play on, under the next prompt
-    player.remove();
-  } catch {
-    // already released
+  // On Android remove() alone leaves the player running, so the next prompt would talk over this one.
+  for (const stop of [() => player.pause(), () => player.release()]) {
+    try {
+      stop();
+    } catch {
+      // already released
+    }
   }
 }
 
@@ -41,8 +43,9 @@ function speakWithSystemVoice(text: string) {
 
 function stopAll() {
   Speech.stop();
-  if (playing) release(playing);
-  playing = null;
+  const player = playing;
+  playing = null; // first, so a late event of the old player can't act on the new one
+  if (player) release(player);
 }
 
 /** Plays the recorded clip for this prompt; false when there is none or it can't play. */
@@ -55,10 +58,10 @@ function playClip(text: string): boolean {
     const player = createAudioPlayer(source);
     player.addListener('playbackStatusUpdate', (status) => {
       if (!status.didJustFinish && !status.error) return;
-      const current = playing === player; // a prompt that was cut off must not speak again
-      if (current) playing = null;
+      if (playing !== player) return; // already stopped or replaced
+      playing = null;
       release(player);
-      if (current && status.error) speakWithSystemVoice(text);
+      if (status.error) speakWithSystemVoice(text); // never leave a prompt silent
     });
     playing = player;
     player.play();

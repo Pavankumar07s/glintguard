@@ -152,13 +152,14 @@ class GlintModule : Module() {
       LlmEngine.onBackground()
       // Home / app switcher: stop the light tests natively and give the window back, even if JS is already suspended
       appContext.currentActivity?.runOnUiThread {
-        cameraActive.keys.toList().forEach { it.cancelTwoLight(); it.darkBackground() }
+        cameraActive.keys.toList().forEach { it.cancelTwoLight(); it.darkBackground(); it.setPaused(true) }
         WindowLight.release(appContext.currentActivity, DARK_WINDOW_OWNER)
       }
     }
     OnActivityEntersForeground {
       LlmEngine.onForeground()
       if (secure) Intents.secure(appContext.currentActivity, true)
+      appContext.currentActivity?.runOnUiThread { cameraActive.keys.toList().forEach { it.setPaused(false) } }
     }
 
     Function("aiStatus") { ModelStore.status(context) }
