@@ -58,7 +58,8 @@ function HeaderButton({ icon, label, onPress, style }: {
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 20, paddingBottom: 14 },
   words: { flex: 1, minWidth: 0, paddingTop: 2 },
-  titleButton: { flexGrow: 0, flexShrink: 1, flexBasis: 'auto', minHeight: 48, marginLeft: -8, paddingHorizontal: 8 },
+  // Takes the room that is left: with its own width as the basis it shrank to nothing beside `right`, one letter a line
+  titleButton: { minHeight: 48, marginLeft: -8, paddingHorizontal: 8 },
   besideBack: { minHeight: 48, justifyContent: 'center', paddingTop: 0 },
   shrink: { flexShrink: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },

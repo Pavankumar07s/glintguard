@@ -327,7 +327,7 @@ export const SCAN = {
   there: 'I’m there',
   stop: 'Stop',
   turn: TURN,
-  nearly: 'Nearly there. Keep turning.',
+  nearly: 'Nearly there. Follow the green arrow.',
   spotDone: 'That’s every spot. Well done.',
   hold: 'Hold still',
   /** shown when it stays quiet about a find */
@@ -401,6 +401,9 @@ export const ROOM = {
   earlier: 'Earlier scans',
   overTime: (name: string) => `${name} over time`,
   scanAgain: 'Scan again',
+  faint: (n: number) => count(n, 'fainter glint', 'fainter glints'),
+  faintWhy: 'Shone back less, or not every time',
+  faintLess: 'Show fewer',
 };
 
 export const FIND = {
@@ -639,6 +642,9 @@ export const REWORDED: Record<string, string> = {
   'Something shines back. I’m staying quiet, in case it can hear.': 'objects are not recognised',
   'Something shines back.': 'objects are not recognised',
   'Lost my place. Point back at where you started': 'the general form given in docs/03-screens.md, 39',
+  'Shone back less, or not every time': 'new: a real room gives more glints than anyone can look at',
+  'Show fewer': 'new: folds them again',
+  'Nearly there. Follow the green arrow.': 'was "Keep turning": after a full circle that does not say where to',
   'Phone is warm': 'was "so I’ve slowed down", which the scan does not do',
   'Your photos may not be saved.': 'was "Enough for this room, not for the next", which can’t be known',
   'Most mobile phones connect this number to local emergency services': 'new: a country that is not in the list',

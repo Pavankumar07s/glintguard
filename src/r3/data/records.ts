@@ -1,6 +1,6 @@
 // Pure functions over one place's record: reading it safely, taking things out of it, and what the screens show of it.
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { currentFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
+import { currentFinds, fainterFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
 import type { Case, Find, KeepFor, Observation, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
 
 /** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
@@ -222,6 +222,8 @@ export type RoomView = {
   /** what to look at first, first */
   finds: Find[];
   /** newest first */
+  /** weaker glints, listed on request */
+  faint: Find[];
   scans: Scan[];
   /** a scan to carry on: newScan(room.kind, openScan.spots) */
   openScan: Scan | null;
@@ -233,7 +235,7 @@ export function roomView(rec: PlaceRecord, roomId: string): RoomView | null {
   if (!room) return null;
   const scans = scansOf(rec, roomId);
   return {
-    place: rec.place, room, status: roomStatus(rec, roomId), finds: currentFinds(rec, roomId), scans,
+    place: rec.place, room, status: roomStatus(rec, roomId), finds: currentFinds(rec, roomId), faint: fainterFinds(rec, roomId), scans,
     openScan: scans[0] && scans[0].state !== 'done' ? scans[0] : null, photos: rec.photos.filter((p) => p.roomId === roomId),
   };
 }

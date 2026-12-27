@@ -85,17 +85,34 @@ test('coverage: 36 bins are 72 slices, and the other spots need 124 degrees', ()
   assert.deepEqual(M.neededSlices(1).flatMap((v, i) => (v ? [i] : [])), [...FULL.slice(0, 12), ...FULL.slice(0, 12).map((i) => i + 60)]);
   assert.equal(M.degreesOf(M.toSlices(bins([0, 1, 2]))), 30);
 
-  const r = new Run().start().sweep(FULL).do('shutter').began().views(ARC.slice(0, -1));
+  assert.deepEqual(M.lookedAt(bins([0])).flatMap((v, i) => (v ? [i] : [])), [0, 1, 35], 'a picture also sees the directions beside it');
+  const r = new Run().start().sweep(FULL).do('shutter').began().views(ARC.filter((b) => b !== 4 && b !== 5));
   assert.ok(!r.kinds.includes('finishSweep'));
   assert.ok(M.progressOf(r.m) > 0.9 && M.progressOf(r.m) < 1);
   r.views([20]);
   assert.ok(!r.kinds.includes('finishSweep'), 'behind them doesn’t count');
-  r.views([ARC.at(-1)]);
+  r.views([5]);
   assert.ok(r.kinds.includes('finishSweep'));
 });
 
+test('a slice that was turned past too fast does not keep a finished circle open, a real gap does', () => {
+  const missed = FULL.filter((b) => b !== 7 && b !== 20 && b !== 33);
+  assert.ok(new Run().start().began().views(missed).kinds.includes('finishSweep'), 'three single slices missed');
+  const r = new Run().start().began().views(FULL.filter((b) => b < 20 || b > 23));
+  assert.ok(!r.kinds.includes('finishSweep'), '40 degrees missed');
+  assert.equal(M.openPart(r.m, 0), 220, 'and the arrow points to the middle of it');
+  assert.ok(r.views([21, 22]).kinds.includes('finishSweep'));
+  assert.equal(M.openPart(new Run().start().began().views([0, 1]).m, 0), null, 'too much open to point at one place');
+});
+
+test('a sweep that is only starting shows what was there before', () => {
+  const r = new Run().start().began().views(FULL.slice(0, 18)).do('shutter').result(FULL.slice(0, 18)).do('shutter');
+  assert.equal(r.m.sweep.state, 'starting');
+  assert.equal(M.degreesOf(M.liveCoverage(r.m)), 200);
+});
+
 test('"Nearly there" is said once per spot', () => {
-  const r = new Run().start().began().views(FULL.slice(0, 35));
+  const r = new Run().start().began().views(FULL.slice(0, 33));
   assert.deepEqual(r.said, [SCAN.nearly]);
 });
 
@@ -106,7 +123,7 @@ test('a pause ends the sweep; carrying on adds to the same spot, turned by where
   assert.deepEqual(r.kinds, ['saveScan', 'finishSweep']);
   r.result(FULL.slice(0, 18));
   assert.deepEqual([r.m.phase, r.m.sweep, r.kinds], ['paused', null, ['saveSpot']]);
-  assert.equal(M.degreesOf(r.m.visits[0].coverage), 180);
+  assert.equal(M.degreesOf(r.m.visits[0].coverage), 200, '180 turned, and 10 seen beyond each end');
   r.do('shutter');
   assert.deepEqual([r.m.phase, r.kinds], ['scanning', ['saveScan', 'say', 'startSweep']]);
   // starts at 270: that is 170 degrees to the right of the spot's 0, so 18 to 35 are its first bins, one later
@@ -119,9 +136,9 @@ test('a pause ends the sweep; carrying on adds to the same spot, turned by where
 test('carrying on in another orientation session starts the spot over: old directions mean nothing', () => {
   const r = new Run().start().began().views(FULL.slice(0, 30)).do('shutter').result(FULL.slice(0, 30)).do('shutter');
   r.began(at(5, 's:2')).views([0, 1]);
-  assert.equal(M.degreesOf(M.liveCoverage(r.m)), 20);
+  assert.equal(M.degreesOf(M.liveCoverage(r.m)), 40);
   r.do('shutter').result([0, 1, 2], { heading: at(5, 's:2') });
-  assert.deepEqual([M.degreesOf(r.m.visits[0].coverage), r.m.visits[0].heading], [30, at(5, 's:2')]);
+  assert.deepEqual([M.degreesOf(r.m.visits[0].coverage), r.m.visits[0].heading], [50, at(5, 's:2')]);
 });
 
 test('carrying on before the last sweep is analysed waits for it: never two sweeps at once', () => {
@@ -155,7 +172,7 @@ test('a sweep that failed or was cancelled has checked nothing', () => {
 
 test('a sweep that runs out of time keeps what it has and waits', () => {
   const r = new Run().start().began().views(FULL.slice(0, 9)).result(FULL.slice(0, 9), { reason: 'timeout' });
-  assert.deepEqual([r.m.phase, r.m.paused.why, M.degreesOf(r.m.visits[0].coverage)], ['paused', 'tooLong', 90]);
+  assert.deepEqual([r.m.phase, r.m.paused.why, M.degreesOf(r.m.visits[0].coverage)], ['paused', 'tooLong', 110]);
 });
 
 test('too fast over 95, clear under 60', () => {
@@ -428,9 +445,9 @@ test('back in every state never loses anything', () => {
   }
 });
 
-test('heat: said at severe, paused at critical', () => {
+test('heat: noted at severe without hiding which spot this is, paused at critical', () => {
   const r = new Run().start().began().do({ type: 'heat', thermal: 3 });
-  assert.deepEqual([r.m.phase, M.pillOf(r.m).text], ['scanning', 'Phone is warm']);
+  assert.deepEqual([r.m.phase, r.m.hot, M.pillOf(r.m).text], ['scanning', true, 'Spot 1 of 3']);
   r.do({ type: 'heat', thermal: 4 });
   assert.deepEqual([r.m.phase, r.m.paused.why], ['paused', 'hot']);
   assert.equal(new Run().do({ type: 'heat', thermal: 5 }).m.phase, 'ready');

@@ -137,6 +137,17 @@ test('marks: the nearest new one, one at a time, and directions that move with t
   assert.equal(L.nearestTurn(m.marks(), 0), null);
 });
 
+test('marks: a room full of shiny things stops the person three times, not at every one', () => {
+  const m = L.createMarks();
+  m.see([1, 2, 3, 4, 5, 6].map((id) => ({ id, bearing: id * 40, elevation: 0, look: true })));
+  let stops = 0;
+  while (m.next(null)) { m.keep(); stops++; }
+  assert.equal(stops, L.MAX_STOPS);
+  m.clear(); // another spot
+  m.see([{ id: 9, bearing: 10, elevation: 0, look: true }]);
+  assert.ok(m.next(null));
+});
+
 test('progress is only made of real counts', () => {
   const w = (o) => L.workDone({ ...L.NO_WORK, ...o }, false);
   assert.equal(w({}), null);

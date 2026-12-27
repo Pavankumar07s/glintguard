@@ -10,7 +10,7 @@ import { useRoomLight } from '@/lib/useRoomLight';
 import { db, usePlace, usePlaces } from '../data';
 import { BEFORE, BUILDING, CAMERA, COMMON, LEAVE, NEW_PLACE, PLACES, SCAN, SPOTS } from '../data/copy';
 import { roomView } from '../data/records';
-import { LIMITS, liveCoverage, type Machine } from '../data/scanMachine';
+import { LIMITS, liveCoverage, type Machine, openPart } from '../data/scanMachine';
 import type { Find, PlaceType, RoomKind } from '../data/types';
 import { CameraPill, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
 import { type CloseUpAnswer, closeUpPill } from '../scan/closeUp';
@@ -123,6 +123,14 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     saidLit.current = true;
     message.show({ text: CAMERA.lightsOn });
   }, [lit]);
+  // The same for heat: in the pill it stood where "Spot 1 of 3" belongs, for the whole scan
+  const hot = isRoom && m.hot;
+  const saidHot = useRef(false);
+  useEffect(() => {
+    if (!hot || saidHot.current) return;
+    saidHot.current = true;
+    message.show({ text: SCAN.hot });
+  }, [hot]);
   useEffect(() => {
     room.send({ type: 'heat', thermal: Glint.deviceState().thermal });
     const warm = Glint.addListener('onDeviceState', (e) => {
@@ -427,14 +435,27 @@ function Candidate({ session, m }: { session: Session; m: Machine }) {
 }
 /** Turn past it and it is on the edge (30). */
 const OUT_OF_VIEW = 34;
+const GAP_OUT_OF_VIEW = 12;
+/** Orange back to what was marked; once the circle is nearly closed, green to the part that is still open. */
 function WayBack({ session }: { session: Session }) {
   useFrames(true, 8);
+  const gap = () => {
+    const now = session.hooks.direction?.now;
+    const { machine } = session.room.get();
+    const zero = zeroOf(machine);
+    if (!now || !zero) return null;
+    const facing = turnTo(zero.bearing, now.bearing);
+    const open = openPart(machine, facing);
+    return open === null ? null : turnTo(facing, open);
+  };
   const turn = () => {
     const now = session.hooks.direction?.now;
     return now ? nearestTurn(session.room.get().marks, now.bearing) : null;
   };
+  const g = gap();
   const t = turn();
-  return <EdgeArrow shown={t !== null && Math.abs(t) > OUT_OF_VIEW} turn={() => turn() ?? 0} tone="orange" />;
+  if (g !== null) return <EdgeArrow key="gap" shown={Math.abs(g) > GAP_OUT_OF_VIEW} turn={() => gap() ?? 0} tone="green" />;
+  return <EdgeArrow key="find" shown={t !== null && Math.abs(t) > OUT_OF_VIEW} turn={() => turn() ?? 0} tone="orange" />;
 }
 
 /** 31: where to stand next. There is no arrow to it: nobody knows where the bed is (ROUND3, decision 3). */

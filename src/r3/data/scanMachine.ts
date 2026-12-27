@@ -187,8 +187,16 @@ export function neededSlices(index: number): boolean[] {
 const offsetOf = (visit: SpotVisit, sweep: Heading | null): number | null =>
   visit.heading === null || sweep === null || visit.heading.session !== sweep.session ? null : turnTo(visit.heading.bearing, sweep.bearing);
 
+/**
+ * What a sweep has looked at. A picture is wider than the 10 degrees it is filed under (about 27 to each side on the A52s,
+ * and the design counts 15), so it covers its neighbours too. Without this, one slice turned past a little too fast kept a
+ * finished circle open for ever (found on the phone, 2026-12-27).
+ */
+export const lookedAt = (bins: readonly boolean[]): boolean[] => bins.map((b, i) => b || bins[(i + bins.length - 1) % bins.length] || bins[(i + 1) % bins.length]);
+
 function withBins({ torchWeak, ...visit }: SpotVisit, bins: readonly boolean[], heading: Heading | null, weak = false): SpotVisit {
   const offset = offsetOf(visit, heading);
+  bins = lookedAt(bins);
   // Not comparable: only the new sweep can be trusted, and its start becomes the spot's 0.
   if (offset === null) return { ...visit, coverage: toSlices(bins), heading, ...(weak ? { torchWeak: true } : {}) };
   const add = toSlices(bins, offset);
@@ -207,7 +215,29 @@ export type Covered = Pick<Machine, 'visits' | 'at' | 'sweep'>;
 /** The spot being scanned, with what the running sweep has turned past so far. For the strip and the liquid. */
 export function liveCoverage(m: Covered): number[] {
   const v = m.visits[m.at];
-  return m.sweep ? withBins(v, m.sweep.bins, m.sweep.heading).coverage : v.coverage;
+  // A sweep that is only starting has no direction yet: show what was there, not an empty circle
+  return m.sweep?.heading ? withBins(v, m.sweep.bins, m.sweep.heading).coverage : v.coverage;
+}
+
+/**
+ * When a spot is nearly done: the middle of the nearest part that is still open, in degrees from slice 0, so an arrow can
+ * lead there. Null when nothing is open, or too much of it to point at one place.
+ */
+export function openPart(m: Covered, facing: number): number | null {
+  const need = neededSlices(m.at);
+  const cover = liveCoverage(m);
+  const open = cover.map((v, i) => need[i] && !(v > 0));
+  const n = open.filter(Boolean).length;
+  if (n === 0 || share(cover, m.at) < LIMITS.nearlyAt) return null;
+  let best: number | null = null;
+  for (let i = 0; i < SLICES; i++) {
+    if (!open[i] || open[(i + SLICES - 1) % SLICES]) continue; // only where a gap begins
+    let len = 1;
+    while (len < SLICES && open[(i + len) % SLICES]) len++;
+    const middle = (i + len / 2) * (360 / SLICES);
+    if (best === null || Math.abs(turnTo(facing, middle)) < Math.abs(turnTo(facing, best))) best = middle;
+  }
+  return best;
 }
 
 /** 0..1 of the slices this spot needs. */
@@ -244,7 +274,6 @@ export function pillOf(m: Machine): { text: string; warn: boolean } {
       if (m.tooFast || m.slow) return warn(SCAN.slow);
       if (m.light === 'dark') return warn(SCAN.dark);
       if (m.light === 'bright') return warn(SCAN.bright);
-      if (m.hot) return warn(SCAN.hot);
       return { text: SCAN.spot(m.at + 1, m.spots.length), warn: false };
   }
 }

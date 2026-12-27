@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { COMMON, RESULT, ROOM, SCAN, STATUS } from '../data/copy';
@@ -19,14 +20,16 @@ export function RoomPanel({ rec, view, onMenu, onScan }: {
   /** left out: an earlier stay, which is over */
   onScan?: () => void;
 }) {
-  const { room, status, finds, openScan } = view;
+  const { room, status, finds, faint, openScan } = view;
+  const [all, setAll] = useState(false);
+  const shown = all ? [...finds, ...faint] : finds;
   return (
     <>
       <PanelHeader
         title={room.name} sub={status.words} subColor={TONE[status.tone]} onTitle={onMenu} titleSpoken={`${ROOM.options(room.name)}. ${status.words}`}
         right={onScan ? <ScanButton label={openScan ? SCAN.carryOn : COMMON.scan} onPress={onScan} /> : undefined}
       />
-      {finds.map((f, i) => {
+      {shown.map((f, i) => {
         const v = findView(rec, f.id);
         const photo = v?.torchOn ?? v?.photos[0] ?? null;
         return (
@@ -36,6 +39,12 @@ export function RoomPanel({ rec, view, onMenu, onScan }: {
           />
         );
       })}
+      {faint.length > 0 ? (
+        <Row
+          first={shown.length === 0} title={all ? ROOM.faintLess : ROOM.faint(faint.length)} sub={all ? undefined : ROOM.faintWhy}
+          thumb={<Thumb icon={all ? 'close' : 'eye-sensitivity'} />} onPress={() => setAll(!all)}
+        />
+      ) : null}
     </>
   );
 }
