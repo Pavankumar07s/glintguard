@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { K } from '../tokens';
 import { Icon } from './Icon';
+import { type Anchor, useAnchor } from './Menu';
 import { Press } from './Press';
 import { Txt } from './Txt';
 
@@ -11,11 +12,14 @@ import { Txt } from './Txt';
  * the title opens a menu (room and place names); `right` is usually a ScanButton.
  */
 export function PanelHeader({ title, sub, subColor = K.text2, onClose, onBack, onTitle, titleSpoken, right }: {
-  title: string; sub?: string; subColor?: string; onClose?: () => void; onBack?: () => void; onTitle?: () => void;
+  title: string; sub?: string; subColor?: string; onClose?: () => void; onBack?: () => void;
+  /** Handed the place of the title, for the Menu that grows from it. */
+  onTitle?: (from: Anchor) => void;
   /** What TalkBack says for the title as a button, for example "Bedroom, room options". */
   titleSpoken?: string;
   right?: ReactNode;
 }) {
+  const [titleRef, measure] = useAnchor();
   const words = (
     <>
       <View style={styles.titleRow}>
@@ -29,7 +33,7 @@ export function PanelHeader({ title, sub, subColor = K.text2, onClose, onBack, o
     <View style={[styles.header, onBack ? { minHeight: 70, paddingTop: 12 } : { minHeight: right ? 88 : 84, paddingTop: right ? 14 : 16 }]}>
       {onBack ? <HeaderButton icon="back" label="Back" onPress={onBack} style={{ marginLeft: -12, marginRight: 4 }} /> : null}
       {onTitle ? (
-        <Press label={titleSpoken ?? title} onPress={onTitle} sound="tick" hint="Opens a menu" style={[styles.words, styles.titleButton]}>
+        <Press ref={titleRef} label={titleSpoken ?? title} onPress={() => measure(onTitle)} sound="tick" hint="Opens a menu" style={[styles.words, styles.titleButton]}>
           {words}
         </Press>
       ) : (

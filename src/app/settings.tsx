@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { type AiDownloadEvent, type AiModelId, type AiModelInfo, type AiStatus } from '@glint';
@@ -13,6 +13,13 @@ import { Divider, IconButton, Row, SectionHead, Switch, TextButton, TopBar, Txt 
 import { C, T } from '@/ui/theme';
 
 const cycle = <V,>(list: V[], v: V) => list[(list.indexOf(v) + 1) % list.length];
+
+/** Back to the first screen of the app the switch chose, with nothing of the other one left behind it. */
+function openApp(round3: boolean) {
+  settings.set({ round3 });
+  if (router.canDismiss()) router.dismissAll();
+  router.replace('/');
+}
 
 type Ask = { title: string; body: string; action: string; tone: 'danger' | 'focus'; run: () => void };
 
@@ -40,6 +47,9 @@ function meteredNow(fallback: boolean): boolean {
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const st = useSettings();
+  const { at } = useLocalSearchParams<{ at?: string }>(); // 'developer' from the Round 3 home
+  const list = useRef<ScrollViewInstance>(null);
+  const jump = useRef(at === 'developer'); // until the user scrolls: rows above it still come in
   const ai = useAiStatus();
   const [ask, setAsk] = useState<Ask | null>(null);
   const [deleted, setDeleted] = useState(false);
@@ -188,7 +198,7 @@ export default function SettingsScreen() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       <TopBar left={<IconButton icon="back" label="Back" onPress={() => router.back()} />} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 32 }}>
+      <ScrollView ref={list} onScrollBeginDrag={() => { jump.current = false; }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 32 }}>
         <Txt v="title" style={{ marginTop: 12, marginBottom: 20 }}>Settings</Txt>
 
         <SectionHead title="General" />
@@ -198,6 +208,13 @@ export default function SettingsScreen() {
         <Row icon="vibrate" title="Vibrate on capture" trailing={<Switch label="Vibrate on capture" value={st.vibration} onChange={(v) => settings.set({ vibration: v })} />} />
         <Divider />
         <Row icon="sound" title="Voice prompts" subtitle="Spoken guidance while you scan" trailing={<Switch label="Voice prompts" value={st.voice} onChange={(v) => settings.set({ voice: v })} />} />
+        <Divider />
+        {/* The first minute can set it, so it must be possible to take it back; also in the camera options */}
+        <Row
+          icon="sound" title="Say finds out loud" subtitle="A hidden camera may be able to hear too"
+          onPress={() => settings.set({ sayFinds: cycle(['never', 'headphones', 'always'] as const, st.sayFinds) })}
+          trailing={value({ never: 'Never', headphones: 'In headphones', always: 'Always' }[st.sayFinds])}
+        />
         <Divider />
         {/* intro.tsx goes back here when it ends, because the user is already onboarded */}
         <Row icon="help" title="Show intro again" subtitle="How GlintGuard finds a lens, in 20 seconds" onPress={() => router.push('/intro')} trailing={<Icon name="open" color={C.muted} />} />
@@ -264,7 +281,11 @@ export default function SettingsScreen() {
         <Divider />
 
         <View style={{ height: 24 }} />
-        <SectionHead title="Developer" />
+        <View onLayout={(e) => { if (jump.current) list.current?.scrollTo({ y: e.nativeEvent.layout.y, animated: false }); }}>
+          <SectionHead title="Developer" />
+        </View>
+        <Divider />
+        <Row title="Round 3 app" subtitle={st.round3 ? 'On. Switch off to open the Round 2 app' : 'Off. Switch on to open the new app'} trailing={<Switch label="Round 3 app" value={st.round3} onChange={openApp} />} />
         <Divider />
         <Row
           title="Replay a saved scan"

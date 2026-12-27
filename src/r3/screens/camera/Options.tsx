@@ -1,0 +1,60 @@
+import { StyleSheet, View } from 'react-native';
+
+import { settings, useSettings } from '@/lib/settings';
+
+import { CAMERA, OPTIONS } from '../../data/copy';
+import { Icon, Press, SwitchDisc, Txt } from '../../parts';
+
+const LEVELS = ['low', 'standard', 'high'] as const;
+/** From quiet in two steps, back to quiet in one. */
+const LOUD = ['never', 'headphones', 'always'] as const;
+
+/**
+ * 26, inside the pill. Only what works: there is no torch strength (the scan sets the torch itself, so a slider would do
+ * nothing for it), and the torch has its own button below.
+ */
+export function Options({ onClose }: { onClose: () => void }) {
+  const st = useSettings();
+  const level = OPTIONS.levels[st.sensitivity];
+  return (
+    <View style={styles.all}>
+      <View style={styles.top}>
+        <Txt t="barTitle" heading style={styles.title}>{CAMERA.options}</Txt>
+        <Press label={OPTIONS.close} sound="tick" onPress={onClose} style={styles.close}>
+          <View style={styles.disc}><Icon name="close" size={19} stroke={2.2} /></View>
+        </Press>
+      </View>
+      <View style={styles.row}>
+        <SwitchDisc icon="voice" label={OPTIONS.voice} on={st.voice} onChange={(voice) => settings.set({ voice })} size={52} />
+        <SwitchDisc icon="sound" label={OPTIONS.sounds} on={st.sounds} onChange={(sounds) => settings.set({ sounds })} size={52} />
+        <Press
+          label={`${OPTIONS.finds}, ${OPTIONS.sayFinds[st.sayFinds]}`} sound="detent" style={styles.closely}
+          onPress={() => settings.set({ sayFinds: LOUD[(LOUD.indexOf(st.sayFinds) + 1) % LOUD.length] })}
+        >
+          <View style={styles.level}><Icon name="layer-glint" size={25} stroke={1.75} /></View>
+          <Txt t="hint" center style={styles.levelText}>{OPTIONS.sayFinds[st.sayFinds]}</Txt>
+        </Press>
+        <SwitchDisc icon="grid" label={OPTIONS.grid} offLabel={OPTIONS.noGrid} on={st.grid} onChange={(grid) => settings.set({ grid })} size={52} />
+        <Press
+          label={OPTIONS.closely(level)} sound="detent" style={styles.closely}
+          onPress={() => settings.set({ sensitivity: LEVELS[(LEVELS.indexOf(st.sensitivity) + 1) % LEVELS.length] })}
+        >
+          <View style={styles.level}><Icon name="eye-sensitivity" size={25} stroke={1.75} /></View>
+          <Txt t="hint" center style={styles.levelText}>{level}</Txt>
+        </Press>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  all: { paddingHorizontal: 4, paddingTop: 10 },
+  top: { flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 4, minHeight: 48, marginBottom: 14 },
+  title: { flex: 1 },
+  close: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  disc: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.13)' },
+  row: { flexDirection: 'row' },
+  closely: { flex: 1, alignItems: 'center', gap: 6 },
+  level: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.11)' },
+  levelText: { lineHeight: 16 },
+});

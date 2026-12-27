@@ -1,0 +1,435 @@
+// Runs a room scan: feeds the scan machine with what the phone reports and carries its effects out, on the camera and in the
+// store. No React and no React Native, so the whole path is tested in Node (tools/r3-camera.test.mjs).
+//
+// What is known is stored at once: a spot when its sweep is analysed, its finds in the same moment, their photos behind them.
+// Only the running sweep can be lost, because nobody has looked at it yet.
+import type { ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } from '@glint';
+
+import type { Db } from '../data/db';
+import type { DeviceCheck, Effect, Machine, ScanEvent } from '../data/scanMachine';
+import type { Heading, RoomKind, Scan } from '../data/types';
+import type { FxName } from '../tokens';
+import type { SweepCamera, SweepDriver, SweepPhase } from './sweepDriver';
+import type { TargetStore } from './target';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { BUILDING, SCAN } from '../data/copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { glintsOfSweep } from '../data/glints.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { degreesOf, finishesSpot, LIMITS, newScan, next } from '../data/scanMachine.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type Work, workDone } from './live.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { createSweepDriver } from './sweepDriver.ts';
+
+export type Say = (text: string, about: 'find' | 'other', quiet?: string) => void;
+
+export type RoomScanDeps = {
+  db: Db;
+  target: TargetStore;
+  /** a sweep on the real camera; `picture`: also make a picture of the room */
+  camera: (picture: boolean) => SweepCamera;
+  after: (ms: number, run: () => void) => () => void;
+  /** where the phone points, and in which orientation session; null = not known */
+  facing: () => { bearing: number; elevation: number } | null;
+  heading: (bearing: number, epoch?: number) => Heading | null;
+  /** is this direction in the camera picture now? Left out = by angle */
+  sees?: (m: Mark) => boolean;
+  fx: (name: FxName, about: 'find' | 'other') => void;
+  say: Say;
+  /** a room picture that nobody will use */
+  dropPicture: (id: string) => Promise<unknown>;
+  /** time to go away: everything is stored. A finished scan stays (machine.outcome) until back is pressed */
+  left: (how: 'saved' | 'discarded' | 'nothing') => void;
+  /** something could not be stored */
+  notSaved: () => void;
+  about: { appVersion: string; phoneModel: string };
+};
+
+export type RoomScanState = {
+  machine: Machine;
+  sweep: SweepPhase;
+  /** real counts of the work after a sweep; `done` 0..1 for the ring, null = nothing to show */
+  work: number | null;
+  /** the room picture is still to come and may be left out */
+  canSkip: boolean;
+  /** the point to hold still on */
+  candidate: Mark | null;
+  marks: readonly Mark[];
+  /** goes up with every glint that was kept, for the orange wave */
+  found: number;
+  foundAt: Mark | null;
+  /** the user has left; we wait until the last part is stored */
+  leaving: 'saved' | 'discarded' | null;
+};
+
+/** Longer than this nobody waits for the last part of a scan that is already saved. */
+const LEAVE_MS = 100_000;
+
+export type RoomScan = ReturnType<typeof createRoomScan>;
+
+export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<Scan, 'id' | 'spots'>) {
+  const { db, target } = deps;
+  let machine = newScan(kind, saved?.spots);
+  let scanId: string | null = saved?.id ?? null;
+  let work: Work = NO_WORK;
+  let skip = false;
+  /** the native side measured that the torch hardly changes the picture in this sweep */
+  let weak = false;
+  /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
+  let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
+  let hasPicture = false;
+  let linking: Promise<unknown> = Promise.resolve();
+  let photos: Promise<unknown>[] = [];
+  let leaving: RoomScanState['leaving'] = null;
+  let stopLeave: (() => void) | null = null;
+  let over = false;
+  let found = 0;
+  let foundAt: Mark | null = null;
+  /** "Turn slowly" must not be said while the camera still measures and the phone has to be held still */
+  let toSay: Extract<Effect, { type: 'say' }>[] = [];
+  const marks = createMarks();
+
+  // ---- telling the screen ----
+
+  const listeners = new Set<() => void>();
+  let state: RoomScanState | null = null;
+  function changed() {
+    state = null;
+    if (!over) [...listeners].forEach((l) => l());
+  }
+
+  const driver: SweepDriver = createSweepDriver({
+    started: () => {
+      const f = deps.facing();
+      send({ type: 'sweepStarted', heading: f ? deps.heading(f.bearing) : null });
+      if (machine.phase === 'scanning') toSay.forEach((e) => deps.say(e.text, e.about, e.quiet));
+      toSay = [];
+    },
+    lost: (why) => send({ type: 'sweepLost', why }),
+    changed: () => {
+      changed();
+      leaveIfReady();
+    },
+  }, deps.after);
+
+  // ---- events in, effects out, one after the other ----
+
+  const queue: ScanEvent[] = [];
+  let busy = false;
+  function send(e: ScanEvent) {
+    if (over) return;
+    queue.push(e);
+    if (busy) return;
+    busy = true;
+    try {
+      for (let x = queue.shift(); x; x = queue.shift()) {
+        const before = machine;
+        const step = next(machine, x);
+        machine = step.machine;
+        if (before.phase === 'holdStill' && machine.phase !== 'holdStill') {
+          if (machine.marks > before.marks) kept();
+        }
+        if (machine.at !== before.at) marks.clear(); // directions are from where they stand
+        // While holding still only the clock of the hold moves, many times a second: nothing to draw for that
+        const onlyHold = before.phase === 'holdStill' && machine.phase === 'holdStill' && before.tooFast === machine.tooFast && x.type === 'motion';
+        if (machine !== before && !onlyHold) changed();
+        const starts = step.effects.some((y) => y.type === 'startSweep');
+        if (starts) toSay = step.effects.flatMap((y) => (y.type === 'say' ? [y] : []));
+        for (const y of step.effects) if (!starts || y.type !== 'say') carryOut(y);
+      }
+    } finally {
+      busy = false;
+    }
+    leaveIfReady();
+  }
+
+  /** A glint held still, or was turned past before the analysis got to it. */
+  function kept() {
+    foundAt = marks.keep();
+    found++;
+    changed();
+  }
+
+  /** The machine decides, this does. A call that the store refuses means the place is gone or can't be opened. */
+  function carryOut(e: Effect) {
+    const t = target.get();
+    const stored = (ok: boolean) => {
+      if (!ok) deps.notSaved();
+    };
+    switch (e.type) {
+      case 'startSweep': {
+        marks.newSweep();
+        skip = false;
+        weak = false;
+        // From the middle only: that one turns all the way round. The others would make a picture of a part.
+        const wantsPicture = machine.at === 0;
+        work = { ...NO_WORK, wantsPicture };
+        if (t && scanId) db.startSpot(t.placeId, scanId, e.spot);
+        return driver.start(deps.camera(wantsPicture));
+      }
+      case 'finishSweep':
+        return driver.finish();
+      case 'cancelSweep':
+        return driver.cancel();
+      case 'saveSpot':
+        return stored(!!t && !!scanId && db.saveSpot(t.placeId, scanId, e.visit));
+      case 'saveScan': {
+        if (scanId && t) return stored(db.setScanState(t.placeId, scanId, e.state, e.why));
+        const to = target.ensure();
+        scanId = to && db.startScan(to.placeId, to.roomId, { spots: machine.visits, ...deps.about });
+        return stored(scanId !== null);
+      }
+      case 'discardScan':
+        if (t && scanId) db.discardScan(t.placeId, scanId);
+        return;
+      case 'buildPicture':
+        void build();
+        return;
+      case 'stopPicture':
+        void withoutPicture();
+        return;
+      case 'fx':
+        return deps.fx(e.name, e.about);
+      case 'say':
+        // "Result saved without the picture" only when it is. If not, the store's own message says so (useSaveError).
+        if (e.text === BUILDING.without) return void db.flush().then((ok) => ok && deps.say(e.text, e.about, e.quiet));
+        return deps.say(e.text, e.about, e.quiet);
+      case 'exit':
+        if (machine.outcome === 'saved' || machine.outcome === 'discarded') leave(machine.outcome);
+        else finish('nothing');
+    }
+  }
+
+  // ---- the result of a sweep ----
+
+  function complete(e: ScanCompleteEvent) {
+    const r: RoomResult | null = e.roomResult && Array.isArray(e.roomResult.spots) ? e.roomResult : null;
+    const drop = () => {
+      if (r?.pictureId) deps.dropPicture(r.pictureId).catch(() => undefined);
+    };
+    if (!driver.complete() || !machine.sweep || machine.outcome === 'discarded' || over) {
+      drop();
+      driver.next();
+      return leaveIfReady();
+    }
+    const at = machine.at;
+    const t = target.get();
+    const ok = r !== null && !r.error;
+    const heading = r ? deps.heading(r.startBearing, r.epoch) : null;
+    const good = ok && r !== null && r.views >= LIMITS.minViews;
+    // Stored before the machine goes on: "done" must never be written before what was found.
+    if (good && heading && t && scanId && finishesSpot(machine, at, r.coverage, heading)) {
+      // What an unfinished part found before the app was restarted is among the finds of this one
+      db.dropOldLook(t.placeId, scanId, machine.visits[at].key, heading.session);
+    }
+    if (good) keepFinds(r, at, heading);
+    if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
+    else drop();
+    send({ type: 'sweepDone', ok, views: r?.views ?? 0, bins: r?.coverage ?? [], heading, reason: e.reason, torchWeak: weak });
+    driver.next();
+  }
+
+  function keepFinds(r: RoomResult, at: number, heading: Heading | null) {
+    const t = target.get();
+    if (!t || !scanId) return deps.notSaved();
+    const v = machine.visits[at];
+    const id = scanId;
+    const known = (db.getPlace(t.placeId).rec?.observations ?? [])
+      .flatMap((o) => (o.scanId === id && o.spotKey === v.key && o.direction ? [o.direction] : []));
+    const glints = onlyNew(glintsOfSweep(r, heading, v.heading ?? heading), known);
+    if (glints.length === 0) return;
+    const saving = db.addFinds(t.placeId, t.roomId, { scanId: id, spotKey: v.key }, glints);
+    if (!saving) return deps.notSaved();
+    const total = glints.reduce((n, g) => n + g.photos.length, 0);
+    const had = work.photos ?? [0, 0];
+    work = { ...work, photos: [had[0], had[1] + total] };
+    photos.push(saving.photos.then(() => {
+      work = { ...work, photos: [(work.photos?.[0] ?? 0) + total, work.photos?.[1] ?? total] };
+      progress();
+    }));
+  }
+
+  // ---- the picture of the room ----
+
+  /** How far round the picture that the room has was turned. Null = it has none. */
+  function hadPicture(): { degrees: number | null; ours: boolean } {
+    const t = target.get();
+    const rec = t ? db.getPlace(t.placeId).rec : null;
+    const room = rec?.rooms.find((x) => x.id === t?.roomId);
+    if (!room?.pictureId) return { degrees: null, ours: false };
+    const from = room.pictureFrom;
+    const visit = rec?.scans.find((s) => s.id === from?.scanId)?.spots.find((s) => s.key === from?.spotKey);
+    return { degrees: visit ? degreesOf(visit.coverage) : 0, ours: from?.scanId === scanId };
+  }
+
+  let bestDegrees: number | null = null;
+  function keepPicture(id: string, thumb: string | null, at: number, heading: Heading | null, degrees: number) {
+    const had = hadPicture();
+    if (!betterPicture(degrees, bestDegrees ?? had.degrees)) {
+      deps.dropPicture(id).catch(() => undefined);
+      return;
+    }
+    bestDegrees = degrees;
+    if (waiting) deps.dropPicture(waiting.id).catch(() => undefined);
+    waiting = { id, spot: machine.visits[at].key, heading, thumb };
+    hasPicture = true;
+    // An earlier scan's picture stays until this scan is kept: Discard must bring everything back as it was.
+    if (had.degrees === null || had.ours) link();
+  }
+
+  function link() {
+    const t = target.get();
+    if (!waiting || !t || !scanId) return;
+    const p = waiting;
+    waiting = null;
+    linking = db.linkRoomPicture(t.placeId, t.roomId, p.id, { scanId, spotKey: p.spot, heading: p.heading }, p.thumb).then((ok) => {
+      if (!ok) hasPicture = false;
+    });
+  }
+
+  /** "Skip the picture", and Discard: no picture of this scan stays behind. */
+  async function withoutPicture() {
+    if (waiting) deps.dropPicture(waiting.id).catch(() => undefined);
+    waiting = null;
+    hasPicture = false;
+    await linking;
+    const t = target.get();
+    if (t && hadPicture().ours) await db.setRoomPicture(t.placeId, t.roomId, null);
+  }
+
+  /** The picture itself was made with the sweep; what is left is storing it and the photos. */
+  async function build() {
+    if (skip) return send({ type: 'skipPicture' });
+    link();
+    progress();
+    await Promise.all([linking, ...photos]);
+    await db.flush();
+    if (!over) send({ type: 'built', picture: hasPicture || hadPicture().ours });
+  }
+
+  function progress() {
+    changed();
+    const p = workDone(work, machine.sweep === null);
+    if (p !== null && machine.phase === 'building') send({ type: 'buildProgress', progress: p });
+  }
+
+  // ---- leaving ----
+
+  /** Not before the last sweep has given its result: it is stored, or its picture is deleted. */
+  function leave(how: 'saved' | 'discarded') {
+    if (leaving) return;
+    leaving = how;
+    changed();
+    stopLeave = deps.after(LEAVE_MS, () => finish(how));
+    leaveIfReady();
+  }
+  let ending = false;
+  function leaveIfReady() {
+    if (!leaving || ending || machine.sweep || driver.phase() !== 'idle') return;
+    ending = true;
+    const how = leaving;
+    void (async () => {
+      if (how === 'saved') {
+        link();
+        await Promise.all([linking, ...photos]);
+      } else {
+        await withoutPicture();
+        await target.undo();
+      }
+      await db.flush();
+    })().catch(() => undefined).then(() => finish(how));
+  }
+  function finish(how: 'saved' | 'discarded' | 'nothing') {
+    if (over) return;
+    stopLeave?.();
+    over = true;
+    deps.left(how);
+  }
+
+  return {
+    get(): RoomScanState {
+      if (state) return state;
+      const s = driver.phase();
+      const ending_ = machine.phase === 'building' || s === 'analysing' || s === 'finishing';
+      state = {
+        machine, sweep: s, work: machine.phase === 'building' ? machine.buildProgress : ending_ ? workDone(work, false) : null,
+        canSkip: !skip && work.wantsPicture && s === 'analysing', candidate: machine.phase === 'holdStill' ? marks.candidate() : null,
+        marks: marks.marks(), found, foundAt, leaving,
+      };
+      return state;
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    scanId: () => scanId,
+    send,
+
+    /** The big button when nothing runs. False = the store isn't open, so nothing could be kept. */
+    start(device: DeviceCheck): boolean {
+      if (db.getPlaces().state !== 'ready') return false;
+      send({ type: 'start', device });
+      return true;
+    },
+    /** Leaves out the picture that is being made. What was found doesn't depend on it. */
+    skipPicture() {
+      skip = true;
+      changed();
+      if (machine.phase === 'building') send({ type: 'skipPicture' });
+    },
+
+    // ---- from the camera ----
+    onState: (s: string) => driver.state(s),
+    onError: () => driver.error(),
+    onComplete: complete,
+    onView(v: ViewCapturedEvent, t: number) {
+      if (driver.phase() !== 'running') return;
+      send({ type: 'steady', steady: true, t });
+      if (v.bin !== undefined && v.bin >= 0) send({ type: 'view', bin: v.bin, heading: v.startBearing === undefined ? null : deps.heading(v.startBearing) });
+    },
+    onProgress(p: ProgressEvent, t: number) {
+      const s = driver.phase();
+      if (s === 'running' && p.steady !== undefined) send({ type: 'steady', steady: p.steady, t });
+      if (s !== 'idle' && p.warning) weak = true;
+      if (s === 'running' && p.warning) deps.say(SCAN.torchWeak, 'other');
+      if (p.roomWindows || p.roomBuild) {
+        work = { ...work, windows: p.roomWindows ?? work.windows, picture: p.roomBuild ?? work.picture };
+        if (s !== 'running') progress();
+      }
+      // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.
+      if (s === 'running' && p.roomSpots) {
+        marks.see(p.roomSpots);
+        if (machine.phase === 'holdStill' && marks.candidate() === null) send({ type: 'candidateGone' });
+        const at = machine.phase === 'scanning' ? marks.next(deps.facing(), deps.sees) : null;
+        if (at?.inView) send({ type: 'candidate', t });
+        else if (at) {
+          // The camera has already turned past it: mark it, and the arrow shows the way back.
+          kept();
+          deps.fx('found', 'find');
+          deps.say(SCAN.foundAloud, 'find', SCAN.foundQuiet);
+        } else if (p.roomSpots.length > 0) changed();
+      }
+    },
+    /** Home, a call, the screen went off. What was turned past since the last spot is lost with the camera. */
+    interrupt(why: 'call' | 'hidden') {
+      send({ type: 'interrupt', why });
+      driver.tell();
+    },
+    /** The screen has gone. */
+    dispose() {
+      const t = target.get();
+      // Taken away in the middle, without the question: it is kept, to carry on.
+      if (!over && t && scanId && !['ready', 'lowBattery', 'building', 'done'].includes(machine.phase)) {
+        db.setScanState(t.placeId, scanId, 'paused', machine.paused?.why ?? 'hidden');
+      }
+      if (!over) link();
+      over = true;
+      stopLeave?.();
+      driver.dispose();
+      listeners.clear();
+    },
+  };
+}

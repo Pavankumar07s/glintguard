@@ -1,7 +1,7 @@
 // Pure functions over one place's record: reading it safely, taking things out of it, and what the screens show of it.
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { currentFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
-import type { Case, Find, KeepFor, Observation, Photo, Place, PlaceRecord, Report, Room, Scan, Zone } from './types';
+import type { Case, Find, KeepFor, Observation, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
 
 /** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
 export const SCHEMA = 1;
@@ -39,7 +39,7 @@ export const emptyRecord = (place: Place): PlaceRecord => ({
 
 /** Vault ids of every picture in a record. */
 export const picturesOf = (rec: Pick<PlaceRecord, 'rooms' | 'photos'>): string[] => [
-  ...rec.photos.map((p) => p.pictureId), ...rec.rooms.flatMap((r) => (r.pictureId ? [r.pictureId] : [])),
+  ...rec.photos.map((p) => p.pictureId), ...rec.rooms.flatMap((r) => [r.pictureId, r.thumbId].filter((id) => !!id) as string[]),
 ];
 
 // ---- taking things out ----
@@ -117,9 +117,27 @@ export function withoutScan(rec: PlaceRecord, scanId: string): PlaceRecord {
   const gone = new Set(
     rec.finds.filter((f) => f.firstSeenScanId === scanId && f.userVerdict === 'none' && !cased.has(f.id)).map((f) => f.id),
   );
+  return { ...withoutFinds(rec, gone), scans: rec.scans.filter((s) => s.id !== scanId) };
+}
+
+/**
+ * For a spot that was turned past again in another orientation session: its earlier part found the same things, but those
+ * directions can't be compared with the new ones and mean nothing now, so each would be listed twice. Stays: what the user
+ * decided, what has a case or a report, and what was looked at in any other way.
+ */
+export function withoutOldLook(rec: PlaceRecord, scanId: string, spotKey: SpotKey, session: string): PlaceRecord {
+  const used = new Set([...rec.cases.map((c) => c.findId), ...rec.reports.map((r) => r.findId)]);
+  const gone = new Set(rec.finds.filter((f) => {
+    if (f.firstSeenScanId !== scanId || f.userVerdict !== 'none' || used.has(f.id)) return false;
+    const seen = rec.observations.filter((o) => o.findId === f.id);
+    return seen.length > 0 && seen.every((o) => o.scanId === scanId && o.spotKey === spotKey && o.direction?.heading?.session !== session);
+  }).map((f) => f.id));
+  return gone.size > 0 ? withoutFinds(rec, gone) : rec;
+}
+
+function withoutFinds(rec: PlaceRecord, gone: ReadonlySet<string>): PlaceRecord {
   return {
     ...rec,
-    scans: rec.scans.filter((s) => s.id !== scanId),
     finds: rec.finds.filter((f) => !gone.has(f.id)),
     observations: rec.observations.filter((o) => !gone.has(o.findId)),
     photos: rec.photos.filter((p) => p.findId === null || !gone.has(p.findId)),
@@ -171,7 +189,7 @@ export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
 
 // ---- views ----
 
-export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId'> & { status: RoomStatus };
+export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId' | 'thumbId'> & { status: RoomStatus };
 /** What lists need, kept in the index so they don't have to open every place. */
 export type PlaceSummary = Place & {
   rooms: RoomSummary[];
@@ -187,8 +205,8 @@ export const sortRooms = <T extends Pick<Room, 'order' | 'id'>>(rooms: readonly 
   [...rooms].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 
 export function summarise(rec: PlaceRecord): PlaceSummary {
-  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId }) =>
-    ({ id, name, kind, floor, unit, order, pictureId, status: roomStatus(rec, id) }));
+  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId, thumbId }) =>
+    ({ id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), status: roomStatus(rec, id) }));
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
   return {

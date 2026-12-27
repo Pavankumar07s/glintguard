@@ -1,0 +1,296 @@
+// Places and rooms of Round 3 (src/r3/screens/lists.ts, src/r3/panels/find/openers.ts): what opens first, what is next, how
+// lists are grouped, what a result may say, the small room pictures, and Undo that lasts as long as its message. Run: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { createDb } from '../src/r3/data/db.ts';
+import { roomView } from '../src/r3/data/records.ts';
+import * as Copy from '../src/r3/data/copy.ts';
+import { createOpeners } from '../src/r3/panels/find/openers.ts';
+import * as L from '../src/r3/screens/lists.ts';
+import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
+
+const zone = () => ({ name: 'Asia/Kolkata', offsetMin: 330 });
+const DAY = 86_400_000;
+const FULL = new Array(72).fill(1);
+const ARC = FULL.map((_, i) => (i < 12 || i >= 60 ? 1 : 0));
+
+async function opened(memory = new Memory(), time = fakeTime()) {
+  const db = createDb(memory, { now: time.now, after: time.after, zone });
+  await db.open();
+  await db.flush();
+  return { db, memory, time };
+}
+
+/** `states`: what became of each spot. The last argument leaves the scan open. */
+function scan(db, placeId, roomId, states, state = 'done') {
+  const keys = ['middle', 'bed', 'desk'];
+  const visit = (key, s, i) => ({ key, state: s, startedAt: null, endedAt: null, coverage: s === 'done' ? (i ? ARC : FULL) : new Array(72).fill(0), heading: null });
+  const id = db.startScan(placeId, roomId, { spots: states.map((s, i) => visit(keys[i], s, i)), appVersion: '1', phoneModel: 'x' });
+  db.setScanState(placeId, id, state, state === 'paused' ? 'saved' : null);
+  return id;
+}
+const glint = (verdict, score = 0.9) => ({ verdict, score, band: 'look_closer', direction: null, reasons: [], features: null, windows: null, photos: [] });
+const result = (db, placeId, roomId) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId));
+const three = ['done', 'done', 'done'];
+const rooms2 = [{ kind: 'bedroom' }, { kind: 'bathroom' }];
+
+test('first page: the room scanned last, none before the first scan, and never a place that can’t be read', async () => {
+  const { db, time } = await opened();
+  assert.equal(L.lastRoom(db.getPlaces().places), null);
+  const a = db.createPlace({ type: 'hotel', name: 'A', rooms: rooms2 });
+  assert.equal(L.lastRoom(db.getPlaces().places), null, 'a place without a scan is not a scan');
+  scan(db, a.placeId, a.roomIds[1], three);
+  time.pass(1000);
+  const b = db.createPlace({ type: 'house', name: 'B', rooms: rooms2 });
+  scan(db, b.placeId, b.roomIds[0], ['done', 'todo', 'todo'], 'paused');
+  assert.deepEqual(L.lastRoom(db.getPlaces().places), { placeId: b.placeId, roomId: b.roomIds[0] }, 'also one that was left halfway');
+  const broken = db.getPlaces().places.map((p) => (p.id === b.placeId ? { ...p, problem: 'damaged' } : p));
+  assert.deepEqual(L.lastRoom(broken), { placeId: a.placeId, roomId: a.roomIds[1] });
+});
+
+test('next room: after this one first, then from the start; half-finished ones count, this one never does', async () => {
+  const { db } = await opened();
+  const p = db.createPlace({ type: 'house', name: 'H', rooms: [{ kind: 'bedroom' }, { kind: 'bathroom' }, { kind: 'living' }] });
+  const [bed, bath, living] = p.roomIds;
+  const next = (after) => L.nextRoom(L.roomsOf(db.getPlace(p.placeId).rec), after)?.id ?? null;
+  assert.deepEqual([next(), next(bed), next(bath), next(living)], [bed, bath, living, bed]);
+  scan(db, p.placeId, bed, three);
+  scan(db, p.placeId, living, three);
+  assert.deepEqual([next(), next(living), next(bath)], [bath, bath, null]);
+  scan(db, p.placeId, bath, ['done', 'todo', 'todo'], 'paused');
+  assert.equal(next(bed), bath);
+  const rec = db.getPlace(p.placeId).rec;
+  assert.deepEqual(L.scanOf(rec, bath), { placeId: p.placeId, roomId: bath, resume: '1' });
+  assert.deepEqual(L.scanOf(rec, bath, true), { placeId: p.placeId, roomId: bath });
+  assert.deepEqual(L.scanOf(rec, bed), { placeId: p.placeId, roomId: bed });
+});
+
+test('places: the stay of the last 48 hours on its own, the rest by month, search shows matches only', async () => {
+  const { db, time } = await opened(new Memory(), fakeTime(Date.UTC(2026, 9, 20, 12)));
+  const add = (name, days) => {
+    const p = db.createPlace({ type: 'hotel', name, unit: '', rooms: [{ kind: 'bedroom' }] });
+    scan(db, p.placeId, p.roomIds[0], three);
+    time.pass(days * DAY);
+  };
+  add('Autumn', 20); // 20 Oct
+  add('First', 1); // 9 Nov
+  add('Second', 40); // 10 Nov
+  add('Now', 0); // 20 Dec
+  const page = (q, now = time.now()) => {
+    const x = L.placePage(db.getPlaces().places, q, now);
+    return [x.current?.name ?? null, x.sections.map((s) => [s.title, s.data.map((p) => p.name)]), x.empty];
+  };
+  assert.deepEqual(page(''), ['Now', [['November', ['Second', 'First']], ['October', ['Autumn']]], null]);
+  assert.deepEqual(page('now bed'), [null, [['December', ['Now']]], null]);
+  assert.deepEqual(page('zzz'), [null, [], 'noMatch']);
+  assert.deepEqual(page('', time.now() + 3 * DAY)[0], null, 'after 48 hours it is in its month');
+  assert.deepEqual(L.placePage([], '', time.now()).empty, 'none');
+  // nothing is known about this one but that it is there
+  const unknown = { ...db.getPlaces().places[0], id: 'zz', name: '', createdAt: 0, firstScanAt: null, lastScanAt: null, problem: 'damaged' };
+  const with_ = L.placePage([unknown, ...db.getPlaces().places], '', time.now());
+  assert.deepEqual([with_.sections.at(-1).title, with_.sections.at(-1).data.length], ['', 1], 'not "January 1970"');
+});
+
+test('rooms are grouped by room number, else by floor, else not at all', () => {
+  const r = (id, unit, floor) => ({ id, unit, floor });
+  const g = (rooms, unit = '') => L.groupRooms(rooms, unit).map((x) => [x.label, x.rooms.map((y) => y.id).join('')]);
+  assert.deepEqual(g([r('a', '', ''), r('b', '', '')], 'Room 9'), [['', 'ab']]);
+  assert.deepEqual(g([r('a', 'Room 9', ''), r('b', 'Room 11', ''), r('c', '', '')], 'Room 11'), [['Room 9', 'a'], ['Room 11', 'bc']]);
+  assert.deepEqual(g([r('a', '', ''), r('b', '', 'Upstairs'), r('c', '', 'Downstairs')]), [['Upstairs', 'b'], ['Downstairs', 'c'], ['', 'a']]);
+  assert.deepEqual(g([]), []);
+});
+
+test('room pictures fit the free space, at most three in a row, and never get tiny', () => {
+  const groups = (...n) => n.map((k, i) => ({ label: `g${i}`, rooms: Array.from({ length: k }, (_, j) => j) }));
+  const shape = (rows) => rows.map((r) => r.rooms.length);
+  const space = { width: 393, height: 440 };
+  assert.deepEqual([1, 2, 3, 4, 5, 7].map((n) => shape(L.tileRows([{ label: '', rooms: new Array(n).fill(0) }], space))), [[1], [2], [2, 1], [2, 2], [3, 2], [3, 3, 1]]);
+  assert.deepEqual(shape(L.tileRows(groups(2, 3, 4), space)), [2, 3, 3, 1]);
+  assert.deepEqual(L.tileRows(groups(2, 4), space).map((r) => r.label), ['g0', 'g1', ''], 'the label is there once');
+  for (const height of [0, 120, 440, 900]) {
+    for (const scale of [1, 2]) {
+      for (const row of L.tileRows(groups(2, 3), { width: 360, height }, scale)) {
+        assert.ok(row.size >= L.TILE.min && row.size <= L.TILE.max && row.size * row.rooms.length <= 361, `${height} ${scale} ${row.size}`);
+      }
+    }
+  }
+  const used = L.tileRows(groups(2, 3), space).reduce((h, r) => h + r.size + L.TILE.name + L.TILE.label + L.TILE.gap, 0);
+  assert.ok(used <= space.height + 2, `${used}`);
+});
+
+test('names: a usual name says the kind, a free one is found, a bare number is a room number', () => {
+  assert.deepEqual(['Bathroom', 'bathroom 2', 'Living area', 'Bedroom 1', 'Kids’ room', ''].map(L.kindOfName), ['bathroom', 'bathroom', 'living', 'bedroom', null, null]);
+  assert.deepEqual([L.freeName('bedroom', []), L.freeName('bedroom', ['Bedroom']), L.freeName('bedroom', ['bedroom', 'Bedroom 2'])], ['Bedroom', 'Bedroom 2', 'Bedroom 3']);
+  assert.deepEqual([' 12 ', 'Suite 4', 'Room 7', ''].map(L.unitName), ['Room 12', 'Suite 4', 'Room 7', '']);
+  assert.deepEqual(['hotel', 'house', 'shop', 'other'].map((t) => L.firstTicks(t).filter(Boolean).length), [2, 2, 1, 1]);
+});
+
+test('result: nothing found only when a spot was finished, and always with "no scan is a promise"', async () => {
+  const { db, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const [room, other] = p.roomIds;
+  assert.deepEqual([result(db, p.placeId, room).title, result(db, p.placeId, room).facts], [Copy.STATUS.notScanned, []]);
+
+  scan(db, p.placeId, room, three);
+  let r = result(db, p.placeId, room);
+  assert.deepEqual([r.title, r.sub, r.tone, r.first, r.unfinished], ['Nothing found', Copy.RESULT.goodSign, 'green', null, false]);
+  assert.deepEqual(r.facts, [{ label: 'Stood at', value: '3 spots' }, { label: 'Turned past', value: 'All the way round' }]);
+
+  scan(db, p.placeId, other, ['skipped', 'skipped', 'skipped']);
+  r = result(db, p.placeId, other);
+  assert.notEqual(r.title, 'Nothing found', 'a scan that checked nothing found nothing out');
+  assert.deepEqual([r.tone, r.unfinished, r.sub], ['amber', true, 'You’re still on the first of 3 spots.']);
+  assert.deepEqual(r.facts, [{ label: 'Stood at', value: '0 spots' }, { label: 'Not stood at', value: '3 spots' }]);
+
+  time.pass(1000);
+  scan(db, p.placeId, other, ['done', 'todo', 'todo'], 'paused');
+  r = result(db, p.placeId, other);
+  assert.deepEqual([r.title, r.sub, r.unfinished], ['1 of 3 spots', 'You’ve done 1 of 3 spots.', true]);
+});
+
+test('result: skipped spots are said, finds come first, and only a likely one is "to look at"', async () => {
+  const { db } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const room = p.roomIds[0];
+  const scanId = scan(db, p.placeId, room, ['done', 'skipped', 'done']);
+  assert.deepEqual(result(db, p.placeId, room).facts.map((f) => f.label), ['Stood at', 'Not stood at', 'Turned past']);
+  assert.deepEqual(result(db, p.placeId, room).spots.map(L.spotWords), ['Checked from here', 'Skipped', 'Checked from here']);
+  assert.deepEqual(result(db, p.placeId, room).spots.map(L.spotTurned), ['All the way round', undefined, '120°']);
+
+  const { findIds } = db.addFinds(p.placeId, room, { scanId, spotKey: 'middle' }, [glint('unsure'), glint('unsure', 0.5)]);
+  let r = result(db, p.placeId, room);
+  assert.deepEqual([r.title, r.sub, r.tone, r.first.id], ['2 things I’m not sure about', Copy.RESULT.unsureText, 'amber', findIds[0]]);
+
+  db.addCloseUp(p.placeId, findIds[1], glint('likely'));
+  r = result(db, p.placeId, room);
+  assert.deepEqual([r.title, r.sub, r.tone, r.first.id], ['1 thing to look at', 'Glint 2. I’d check that first.', 'orange', findIds[1]]);
+  assert.deepEqual(r.facts[1], { label: 'Not sure', value: '1 thing' });
+
+  db.decide(p.placeId, findIds[1], 'confirmed');
+  assert.deepEqual([result(db, p.placeId, room).title, result(db, p.placeId, room).sub], ['Camera confirmed', 'Glint 2']);
+  for (const id of findIds) db.decide(p.placeId, id, 'mine');
+  r = result(db, p.placeId, room);
+  assert.deepEqual([r.title, r.first, r.sub], ['Nothing to look at', null, Copy.RESULT.goodSign]);
+});
+
+test('a room where only one thing was checked close up is where the app opens, and is not drawn as unseen', async () => {
+  const { db, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  assert.equal(L.lastRoom(db.getPlaces().places), null);
+  time.pass(1000);
+  const { findIds: [id] } = db.addFinds(p.placeId, p.roomIds[1], { scanId: null, spotKey: null }, [glint('likely')]);
+  assert.deepEqual(L.lastRoom(db.getPlaces().places), { placeId: p.placeId, roomId: p.roomIds[1] });
+  db.decide(p.placeId, id, 'confirmed');
+  const [bed, bath] = L.roomsOf(db.getPlace(p.placeId).rec).map((r) => r.status);
+  assert.deepEqual([L.isUnseen(bed), L.isUnseen(bath), bath.words], [true, false, 'Camera confirmed']);
+  assert.equal(L.nextRoom(L.roomsOf(db.getPlace(p.placeId).rec), p.roomIds[0]).id, p.roomIds[1], 'it still was never scanned');
+});
+
+test('result: with a torch that barely showed there is no good sign, only another try', async () => {
+  const { db } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const spots = ['middle', 'bed'].map((key, i) => ({ key, state: 'done', startedAt: null, endedAt: null, coverage: new Array(72).fill(1), heading: null, ...(i ? { torchWeak: true } : {}) }));
+  const scanId = db.startScan(p.placeId, p.roomIds[0], { spots, appVersion: '1', phoneModel: 't' });
+  db.setScanState(p.placeId, scanId, 'done', null);
+  const r = result(db, p.placeId, p.roomIds[0]);
+  assert.deepEqual([r.title, r.sub, r.tone, r.unfinished], ['The torch barely showed', Copy.RESULT.torchWeak, 'amber', true]);
+  assert.deepEqual(r.spots.map(L.spotWords), ['Checked from here', 'The torch barely showed']);
+});
+
+test('signs: orange, amber for not sure or unfinished, a tick only for green', () => {
+  assert.deepEqual([['orange', true], ['amber', true], ['amber', false], ['green', false], ['grey', false]].map((x) => L.badgeOf(...x)), ['likely', 'unsure', 'unfinished', 'fine', 'unseen']);
+});
+
+test('openFind: the newest page that has the find shows it, a page that is gone does not', () => {
+  const o = createOpeners();
+  const seen = [];
+  const page = (name, placeId, ids) => o.add({ placeId, has: (id) => ids.includes(id), open: (id) => seen.push(`${name}:${id}`) });
+  assert.equal(o.open('p', 'a'), false);
+  page('one', 'p', ['a', 'b']);
+  const away = page('two', 'p', ['b']);
+  assert.deepEqual([o.open('p', 'a'), o.open('p', 'b'), o.open('q', 'a'), o.open('p', 'c')], [true, true, false, false]);
+  away();
+  o.open('p', 'b');
+  assert.deepEqual(seen, ['one:a', 'two:b', 'one:b']);
+});
+
+// ---- small additions to the store ----
+
+const FROM = { scanId: 's', spotKey: 'middle', heading: null };
+
+test('small room picture: in the list after a restart, replaced and deleted with the big one', async () => {
+  const { db, memory, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const room = p.roomIds[0];
+  const link = async (n) => {
+    memory.entries.set(`roompic.${n}`, 'x');
+    assert.equal(await db.linkRoomPicture(p.placeId, room, `roompic.${n}`, FROM, `thumb${n}`), true);
+    await db.flush();
+  };
+  await link(1);
+  const again = await opened(memory, time);
+  const id = again.db.getPlaces().places[0].rooms[0].thumbId;
+  assert.equal(memory.images.get(id), 'thumb1');
+  await db.load(p.placeId);
+  await link(2);
+  assert.deepEqual([[...memory.images.values()], memory.entries.has('roompic.1'), memory.entries.has('roompic.2')], [['thumb2'], false, true]);
+  await db.deleteRoom(p.placeId, room).finish();
+  assert.deepEqual([memory.images.size, memory.entries.has('roompic.2')], [0, false]);
+});
+
+test('small room picture: when it can’t be kept the room still gets its picture, and nothing is left behind', async () => {
+  const { db, memory } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  await db.flush();
+  memory.entries.set('roompic.1', 'x');
+  memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_FULL' : null);
+  assert.equal(await db.linkRoomPicture(p.placeId, p.roomIds[0], 'roompic.1', FROM, 'thumb'), true);
+  memory.fail = () => null;
+  const [room] = db.getPlace(p.placeId).rec.rooms;
+  assert.deepEqual([room.pictureId, room.thumbId, memory.images.size], ['roompic.1', null, 0]);
+  memory.entries.set('roompic.2', 'x');
+  assert.equal(await db.linkRoomPicture(p.placeId, 'nobody', 'roompic.2', FROM, 'thumb'), false);
+  assert.deepEqual([memory.images.size, memory.entries.has('roompic.2')], [0, false], 'the room had gone');
+});
+
+test('small room picture: moves with its room', async () => {
+  const { db, memory } = await opened();
+  const a = db.createPlace({ type: 'hotel', name: 'A', rooms: rooms2 });
+  const b = db.createPlace({ type: 'house', name: 'B', rooms: [] });
+  memory.entries.set('roompic.1', 'x');
+  await db.linkRoomPicture(a.placeId, a.roomIds[0], 'roompic.1', FROM, 'thumb');
+  assert.equal(await db.moveRoom(a.placeId, a.roomIds[0], b.placeId), true);
+  await db.deletePlace(a.placeId).finish();
+  assert.deepEqual([[...memory.images.values()], db.getPlace(b.placeId).rec.rooms[0].thumbId !== null], [['thumb'], true]);
+});
+
+test('undo works as long as its message stays, however long that is', async () => {
+  const { db, time, memory } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const d = db.deleteRoom(p.placeId, p.roomIds[0]);
+  d.hold();
+  time.pass(60_000);
+  await db.flush();
+  assert.equal(d.undo(), true);
+  assert.equal(db.getPlace(p.placeId).rec.rooms.length, 2);
+  const e = db.deleteRoom(p.placeId, p.roomIds[0]);
+  e.hold();
+  time.pass(60_000);
+  await e.finish();
+  assert.deepEqual([e.undo(), db.getPlace(p.placeId).rec.rooms.length], [false, 1]);
+  // closed before the message had gone: the next start finishes it
+  db.deleteRoom(p.placeId, p.roomIds[1]).hold();
+  await db.flush();
+  const next = await opened(memory, time);
+  await next.db.flush();
+  assert.deepEqual(next.db.getPlaces().places, []);
+});
+
+test('a corrected room number follows to the rooms that carry it', async () => {
+  const { db } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', unit: 'Room 3', rooms: [{ kind: 'bedroom' }] });
+  db.changeUnit(p.placeId, 'Room 45');
+  db.updatePlace(p.placeId, { unit: 'Room 46' });
+  assert.deepEqual(db.getPlace(p.placeId).rec.rooms.map((r) => r.unit), ['Room 3', 'Room 46', 'Room 46']);
+});

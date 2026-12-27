@@ -94,6 +94,10 @@ export type RoomStatus = {
   spotsDone: number;
   spotsTotal: number;
   scannedAt: number | null;
+  /** the last time anything happened here, also a close-up without a scan */
+  lastAt: number | null;
+  /** at a finished spot the torch hardly showed: finding nothing there means nothing */
+  torchWeak: boolean;
 };
 
 const doneSpots = (s: Scan) => s.spots.filter((v) => v.state === 'done').length;
@@ -139,6 +143,8 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
     spotsDone: base ? doneSpots(base) : 0,
     spotsTotal: base ? base.spots.length : 0,
     scannedAt: newest ? (newest.endedAt ?? newest.startedAt) : null,
+    lastAt: lastAtOf(rec, roomId, newest),
+    torchWeak: !!base?.spots.some((v) => v.state === 'done' && v.torchWeak),
   };
   const more = unsure > 0 ? [STATUS.notSure(unsure)] : [];
   if (confirmed > 0) return { ...s, tone: 'orange', words: [STATUS.confirmed, ...(look > 0 ? [STATUS.toLookAt(look)] : []), ...more].join(', ') };
@@ -146,7 +152,19 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   if (unsure > 0) return { ...s, tone: 'amber', words: STATUS.notSure(unsure) };
   if (unfinished) return { ...s, tone: 'amber', words: unfinishedWords(newest) };
   if (!newest) return { ...s, tone: 'grey', words: STATUS.notScanned };
-  return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none') ? STATUS.nothingLeft : STATUS.nothing };
+  if (s.torchWeak) return { ...s, tone: 'amber', words: STATUS.torchWeak };
+  // Something that was marked once and then looked fine, or was decided about, was still found
+  const marked = new Set(rec.observations.filter((o) => o.band !== 'none').map((o) => o.findId));
+  return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };
+}
+
+function lastAtOf(rec: PlaceRecord, roomId: string, newest: Scan | undefined): number | null {
+  const mine = new Set(rec.finds.filter((f) => f.roomId === roomId).map((f) => f.id));
+  const times = [
+    ...(newest ? [newest.endedAt ?? newest.startedAt] : []),
+    ...rec.finds.filter((f) => mine.has(f.id)).map((f) => f.at), ...rec.observations.filter((o) => mine.has(o.findId)).map((o) => o.at),
+  ];
+  return times.length > 0 ? Math.max(...times) : null;
 }
 
 function unfinishedWords(s: Scan): string {
@@ -170,7 +188,8 @@ export function placeStatus(rooms: readonly RoomStatus[]): PlaceStatus {
   if (sum('unsure') > 0) return { tone: 'amber', words: STATUS.notSure(sum('unsure')) };
   if (scanned.length === 0) return { tone: 'grey', words: STATUS.notScanned };
   if (left > 0) return { tone: 'amber', words: STATUS.roomsLeft(left) };
-  return { tone: 'green', words: STATUS.nothing };
+  if (rooms.some((r) => r.torchWeak)) return { tone: 'amber', words: STATUS.torchWeak };
+  return { tone: 'green', words: rooms.some((r) => r.words === STATUS.nothingLeft) ? STATUS.nothingLeft : STATUS.nothing };
 }
 
 /** Closing a case needs a reason; confirming is not one. */

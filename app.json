@@ -2,7 +2,7 @@
   "expo": {
     "name": "GlintGuard",
     "slug": "glintguard",
-    "version": "1.4.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -16,7 +16,7 @@
       "predictiveBackGestureEnabled": false,
       "allowBackup": false,
       "package": "com.redstring.glintguard",
-      "versionCode": 14,
+      "versionCode": 20,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.VIBRATE",

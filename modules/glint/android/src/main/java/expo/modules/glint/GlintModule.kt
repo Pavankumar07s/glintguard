@@ -233,6 +233,7 @@ class GlintModule : Module() {
       mapOf("available" to o.available, "absolute" to o.absolute, "epoch" to o.epoch)
     }
     Function("stopOrientation") { orient?.stop(); Unit }
+    Function("orientationEpoch") { OrientationHub.current }
 
     // Local-network camera check (ONVIF, SSDP, port sweep, RTSP/HTTP probes). Blocks ~15 s on a background queue.
     AsyncFunction("scanNetwork") {

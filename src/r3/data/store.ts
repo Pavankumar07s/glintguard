@@ -33,6 +33,16 @@ export const db = createDb(vault);
 /** One id per start of the app: see Heading.session in types.ts. */
 const START = Math.random().toString(36).slice(2, 10);
 export const sessionOf = (epoch: number) => `${START}:${epoch}`;
+/**
+ * False = that direction can't be compared with anything now: the app was started again since, or the sensor was let go
+ * after 15 minutes without use. Read when it is drawn; the guide still says so itself if it ends a moment later.
+ */
+export function isComparable(h: Heading | null | undefined): boolean {
+  if (!h?.session.startsWith(`${START}:`)) return false;
+  if (typeof Glint.orientationEpoch !== 'function') return true; // an older build can't tell
+  const now = Glint.orientationEpoch();
+  return now !== null && h.session === sessionOf(now);
+}
 /** RoomResult and startOrientation() give bearing and epoch. */
 export const headingOf = (bearing: number, epoch: number | undefined): Heading | null =>
   epoch === undefined ? null : { bearing, session: sessionOf(epoch) };

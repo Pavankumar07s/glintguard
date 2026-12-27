@@ -1,0 +1,747 @@
+// The Round 3 camera (src/r3/scan): one sweep at a time whatever the camera does, a whole room scan with the real store,
+// every way to leave it, the close-up and its answer, and "Take me there". Run: npm test
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { CLOSE_UP, FIND, GUIDE, SCAN, WAY } from '../src/r3/data/copy.ts';
+import { createDb } from '../src/r3/data/db.ts';
+import { newScan, next } from '../src/r3/data/scanMachine.ts';
+import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
+import * as G from '../src/r3/scan/guide.ts';
+import * as L from '../src/r3/scan/live.ts';
+import { createRoomScan } from '../src/r3/scan/roomScan.ts';
+import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
+import { createTarget } from '../src/r3/scan/target.ts';
+import { readyPill, roomButton, roomPill } from '../src/r3/scan/words.ts';
+import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} vs ${b}`);
+const OK = { battery: 80, charging: false, freeBytes: 5e9, torch: true, orientation: true };
+const ALL = Array.from({ length: 36 }, (_, i) => i);
+const ARC = [0, 1, 2, 3, 4, 5, 6, 29, 30, 31, 32, 33, 34, 35];
+
+// ---- one sweep at a time ----
+
+function driver() {
+  const time = fakeTime();
+  const log = [];
+  const d = createSweepDriver({ started: () => log.push('started'), lost: (w) => log.push(`lost ${w}`) }, time.after);
+  const cam = (name = '', fail = false) => ({
+    start: async () => { log.push(`start${name}`); if (fail) throw new Error('E_NOT_READY'); },
+    finish: async () => { log.push('finish'); },
+    cancel: async () => { log.push('cancel'); },
+  });
+  return { d, log, time, cam };
+}
+
+test('driver: a sweep from start to result, and results that belong to nobody are refused', () => {
+  const { d, log, cam } = driver();
+  assert.equal(d.complete(), false);
+  d.start(cam());
+  d.state('metering');
+  d.state('scanning');
+  d.finish();
+  d.state('analysing');
+  assert.equal(d.phase(), 'analysing');
+  d.error(); // the camera went away: the analysis doesn't need it
+  assert.equal(d.complete(), true);
+  assert.equal(d.complete(), false);
+  assert.deepEqual(log, ['start', 'started', 'finish']);
+});
+
+test('driver: after a cancel the next one waits, so its "cancelled" isn’t taken for the new one', () => {
+  const { d, log, time, cam } = driver();
+  d.start(cam(1));
+  d.cancel();
+  d.start(cam(2));
+  assert.deepEqual(log, ['start1', 'cancel']);
+  d.state('metering'); // late, of the first
+  d.state('cancelled');
+  assert.deepEqual(log, ['start1', 'cancel', 'start2']);
+  d.state('scanning');
+  assert.equal(d.phase(), 'running');
+  // the native side had nothing to cancel and says nothing
+  d.cancel();
+  d.start(cam(3));
+  time.pass(WAIT.cancel);
+  assert.equal(log.at(-1), 'start3');
+});
+
+test('driver: every way a sweep can die ends in one "lost"', async () => {
+  const lost = (log) => log.filter((x) => x.startsWith('lost'));
+  const run = (f) => { const x = driver(); x.d.start(x.cam()); f(x); return x; };
+  // the camera says so
+  let x = run(({ d }) => { d.state('scanning'); d.error(); d.state('cancelled'); d.error(); });
+  assert.deepEqual([lost(x.log), x.d.phase()], [['lost camera'], 'idle']);
+  // stopped by itself, reason told a moment later
+  x = run(({ d, time }) => { d.state('scanning'); d.state('cancelled'); time.pass(WAIT.reason); time.pass(WAIT.analyse); });
+  assert.deepEqual(lost(x.log), ['lost camera']);
+  // asked to finish when it had already gone
+  x = run(({ d }) => { d.state('scanning'); d.state('cancelled'); d.finish(); });
+  assert.deepEqual(lost(x.log), ['lost camera']);
+  // asked to finish and nothing ever came
+  x = run(({ d, time }) => { d.state('scanning'); d.finish(); time.pass(WAIT.finish); });
+  assert.deepEqual([lost(x.log), x.log.at(-2)], [['lost failed'], 'cancel']);
+  // never got ready
+  x = run(({ time }) => time.pass(WAIT.open));
+  assert.deepEqual(lost(x.log), ['lost failed']);
+  // the analysis never ended, and its late result is refused
+  x = run(({ d, time }) => { d.state('scanning'); d.state('analysing'); time.pass(WAIT.analyse); });
+  assert.deepEqual([lost(x.log), x.d.complete()], [['lost failed'], false]);
+  // startScan rejected
+  x = driver();
+  x.d.start(x.cam('', true));
+  await tick();
+  assert.deepEqual(lost(x.log), ['lost camera']);
+  // finish with nothing there: the scan must not wait for ever
+  x = driver();
+  x.d.finish();
+  assert.deepEqual(lost(x.log), ['lost failed']);
+});
+
+// ---- small helpers ----
+
+test('speed: steady readings, a bunch after a pause, and the sensor coming back', () => {
+  const s = L.createSpeed();
+  let v = null;
+  for (let t = 0; t <= 1000; t += 50) v = s({ t, bearing: 350 + t * 0.09, elevation: 0 }); // 90 a second, over north
+  near(v, 90, 1);
+  // 400 ms of nothing, then eight readings at once: never more than it was, so nobody "lost their place"
+  for (let i = 1; i <= 8; i++) assert.ok(s({ t: 1400 + i, bearing: 350 + (1000 + i * 50) * 0.09, elevation: 0 }) <= 91);
+  assert.equal(s({ t: 9000, bearing: 10, elevation: 0 }), null, 'no speed from before a gap');
+  const up = L.createSpeed();
+  up({ t: 0, bearing: 0, elevation: 80 });
+  near(up({ t: 200, bearing: 90, elevation: 80 }), L.separation(0, 80, 90, 80) * 5, 0.1, 'near the ceiling a bearing is small');
+});
+
+test('marks: the nearest new one, one at a time, and directions that move with the analysis', () => {
+  const m = L.createMarks();
+  const at = (id, bearing, look = true) => ({ id, bearing, elevation: 0, look });
+  m.see([at(0, 100), at(1, 20), at(2, 5, false)]);
+  assert.deepEqual(m.next({ bearing: 15, elevation: 0 }), { bearing: 20, elevation: 0, inView: true });
+  assert.deepEqual(m.candidate(), { bearing: 20, elevation: 0 });
+  assert.deepEqual(m.keep(), { bearing: 20, elevation: 0 });
+  const second = m.next({ bearing: 15, elevation: 0 });
+  assert.deepEqual([second.bearing, second.inView], [100, false]);
+  assert.equal(m.next({ bearing: 15, elevation: 0 }), null, 'not the uncertain one');
+  m.keep();
+  m.see([at(0, 103), at(1, 20, false)]);
+  assert.deepEqual(m.marks().map((x) => x.bearing), [20, 103]);
+  m.newSweep(); // the numbers start again
+  m.see([at(0, 200)]);
+  assert.deepEqual(m.marks().map((x) => x.bearing), [20, 103]);
+  assert.equal(L.nearestTurn(m.marks(), 350), 30);
+  assert.equal(L.nearestTurn(m.marks(), 110), -7);
+  m.clear();
+  assert.equal(L.nearestTurn(m.marks(), 0), null);
+});
+
+test('progress is only made of real counts', () => {
+  const w = (o) => L.workDone({ ...L.NO_WORK, ...o }, false);
+  assert.equal(w({}), null);
+  assert.equal(w({ windows: [0, 0] }), 0);
+  near(w({ windows: [5, 10] }), 0.425, 1e-9);
+  near(w({ windows: [10, 10], wantsPicture: true }), 0.65, 1e-9);
+  near(w({ windows: [10, 10], picture: [2, 4], wantsPicture: true }), 0.75, 1e-9);
+  near(L.workDone({ ...L.NO_WORK, photos: [1, 4] }, true), 0.8875, 1e-9);
+  assert.ok(L.betterPicture(90, null) && L.betterPicture(360, 360) && L.betterPicture(280, 360) && !L.betterPicture(100, 200));
+});
+
+test('the liquid leaves alone what a later spot doesn’t need', () => {
+  let m = newScan('bedroom');
+  assert.equal(L.liquidCoverage(m).filter(Boolean).length, 0);
+  m = { ...m, at: 1 };
+  assert.equal(L.liquidCoverage(m).filter((v) => v === 0).length, 24); // 124 degrees
+});
+
+// ---- a room scan with the real store ----
+
+const spot = (id, relBearing, o = {}) => ({
+  id, bearing: 0, relBearing, elevation: 5, score: 0.9, band: 'look_closer', windows: 3, lookWindows: 2, features: {}, reasons: [],
+  cropLit: `lit${id}`, cropUnlit: `dark${id}`, cropGx: 30, cropGy: 120, ...o,
+});
+
+async function room(o = {}) {
+  const time = fakeTime();
+  const memory = o.memory ?? new Memory();
+  let n = o.from ?? 0;
+  const db = createDb(memory, { now: time.now, newId: () => `id${++n}`, after: time.after, zone: () => ({ name: 'Asia/Kolkata', offsetMin: 330 }) });
+  await db.open();
+  if (o.placeId) await db.load(o.placeId);
+  const log = [];
+  const said = [];
+  const dropped = [];
+  let facing = { bearing: 100, elevation: 0 };
+  const kind = o.kind ?? 'bedroom';
+  const target = createTarget(db, { placeId: o.placeId ?? null, roomId: o.roomId ?? null, kind });
+  const heading = (bearing) => ({ bearing, session: o.session ?? 's:1' });
+  const scan = createRoomScan({
+    db, target, heading, after: time.after, facing: () => facing,
+    camera: (picture) => ({ start: async () => { log.push(picture ? 'start+picture' : 'start'); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); } }),
+    fx: (name) => log.push(`fx ${name}`), say: (text, about, quiet) => said.push(about === 'find' ? quiet : text),
+    dropPicture: async (id) => { dropped.push(id); }, left: (how) => log.push(`left ${how}`), notSaved: () => log.push('not saved'),
+    about: { appVersion: '1', phoneModel: 'test' },
+  }, kind, o.saved);
+  let t = 0;
+  const r = {
+    scan, db, memory, time, log, said, dropped, target, m: () => scan.get().machine, face: (f) => { facing = f; },
+    rec: () => { const p = db.getPlaces().places[0]; return p ? db.getPlace(p.id).rec : null; },
+    open(bearing = 100) { scan.onState('metering'); scan.onState('scanning'); r.start = bearing; },
+    views: (bins) => bins.forEach((bin) => scan.onView({ index: 0, count: 1, target: 0, bin, startBearing: r.start }, (t += 200))),
+    result(bins, x = {}) {
+      scan.onState('analysing');
+      scan.onComplete({ scanId: 'n', views: bins.length, reason: 'done', room: true, roomResult: {
+        spots: [], views: bins.length, coverage: ALL.map((i) => bins.includes(i)), startBearing: r.start, epoch: 1, error: null, ...x } });
+    },
+    sweep(bins, x, bearing) { r.open(bearing); r.views(bins); r.result(bins, x); },
+    motion(dps, ms) { for (let i = 0; i < ms; i += 50) scan.send({ type: 'motion', dps, t: (t += 50) }); },
+    live: (spots) => scan.onProgress({ roomSpots: spots, roomLook: spots.length, roomWindows: [1, 2] }, (t += 10)),
+  };
+  return r;
+}
+
+test('a whole room scan: place, spots, finds, photos and picture are on the phone at each step', async () => {
+  const r = await room();
+  assert.equal(r.db.getPlaces().places.length, 0, 'nothing is made before the scan begins');
+  assert.equal(r.scan.start(OK), true);
+  assert.deepEqual([r.rec().place.name, r.rec().place.type, r.rec().rooms[0].name, r.rec().scans[0].state], ['New place', 'other', 'Bedroom', 'running']);
+  assert.ok(r.log.includes('start+picture'));
+  r.sweep(ALL, { spots: [spot(0, 40), spot(1, -90, { band: 'uncertain', score: 0.5 })], pictureId: 'roompic.a' });
+  // before spot 2 begins
+  assert.deepEqual(r.rec().finds.map((f) => [f.label, f.verdict]), [['Glint 1', 'unsure'], ['Glint 2', 'unsure']], 'never "likely" from a sweep');
+  assert.equal(r.rec().scans[0].spots[0].state, 'done');
+  assert.deepEqual(r.rec().observations[0].direction, { rel: 40, elevation: 5, heading: { bearing: 100, session: 's:1' } });
+  assert.deepEqual(r.rec().observations[0].cropAt, [30, 120]);
+  assert.equal(r.m().phase, 'moving');
+  await r.db.flush();
+  assert.deepEqual([r.rec().rooms[0].pictureId, r.rec().rooms[0].pictureFrom.spotKey], ['roompic.a', 'middle']);
+  assert.equal(r.rec().photos.length, 4);
+
+  r.scan.send({ type: 'shutter' });
+  assert.equal(r.log.at(-1), 'start', 'no picture from the other spots');
+  r.sweep(ARC);
+  r.scan.send({ type: 'skip' });
+  assert.equal(r.m().phase, 'building');
+  assert.equal(r.rec().scans[0].state, 'done', 'saved before building');
+  await r.db.flush();
+  await tick();
+  await tick();
+  assert.deepEqual([r.m().phase, r.m().picture, r.m().outcome], ['done', true, 'finished']);
+  assert.deepEqual(r.rec().scans[0].spots.map((s) => s.state), ['done', 'done', 'skipped']);
+  r.scan.send({ type: 'back' });
+  assert.equal(r.log.at(-1), 'left nothing');
+  assert.deepEqual(r.dropped, []);
+});
+
+test('no room picture: it says so, and it is not called a picture', async () => {
+  const r = await room({ kind: 'changing' });
+  r.scan.start(OK);
+  r.sweep(ALL);
+  r.scan.send({ type: 'skip' });
+  await r.db.flush(); await tick(); await tick();
+  assert.deepEqual([r.m().phase, r.m().picture, r.said.at(-1)], ['done', false, 'Result saved without the picture']);
+});
+
+test('"Scan one spot" and "Skip the picture" while it is made: finds stay, the picture goes', async () => {
+  const r = await room();
+  r.scan.start({ ...OK, battery: 9 });
+  assert.equal(r.m().phase, 'lowBattery');
+  assert.equal(r.rec(), null, 'closing this leaves no empty place behind');
+  r.scan.send({ type: 'scanOne' });
+  r.open();
+  r.views(ALL);
+  assert.ok(L.endingScan(r.m()));
+  assert.equal(r.scan.get().work, null, 'no number before there is one');
+  r.scan.onState('analysing');
+  r.scan.onProgress({ roomWindows: [8, 16] }, 1);
+  near(r.scan.get().work, 0.325, 1e-9);
+  assert.equal(r.scan.get().canSkip, true);
+  r.scan.skipPicture();
+  assert.equal(r.scan.get().canSkip, false);
+  r.result(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.a' });
+  await r.db.flush(); await tick(); await tick();
+  assert.deepEqual([r.m().phase, r.m().picture, r.dropped, r.rec().rooms[0].pictureId], ['done', false, ['roompic.a'], null]);
+  assert.equal(r.rec().finds.length, 1);
+});
+
+test('hold still: marked when held, not when moved away, and marked at once when already turned past', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open();
+  r.live([{ id: 0, bearing: 104, elevation: 0, look: true }]);
+  assert.deepEqual([r.m().phase, r.scan.get().candidate], ['holdStill', { bearing: 104, elevation: 0 }]);
+  r.motion(3, 2100);
+  assert.deepEqual([r.m().phase, r.scan.get().found, r.said.at(-1)], ['scanning', 1, SCAN.foundQuiet]);
+  assert.deepEqual(r.scan.get().marks.map((m) => m.bearing), [104]);
+  r.live([{ id: 0, bearing: 104, elevation: 0, look: true }, { id: 1, bearing: 108, elevation: 0, look: true }]);
+  r.motion(50, 600);
+  assert.deepEqual([r.m().phase, r.scan.get().found], ['scanning', 1], 'moved away: no mark');
+  r.face({ bearing: 170, elevation: 0 });
+  r.live([{ id: 2, bearing: 120, elevation: 0, look: true }]);
+  assert.deepEqual([r.m().phase, r.scan.get().found], ['scanning', 2]);
+  // Only the uncertain list, or after the sweep: nobody is asked to hold still
+  r.live([{ id: 3, bearing: 170, elevation: 0, look: false }]);
+  assert.equal(r.m().phase, 'scanning');
+  r.views(ALL);
+  r.scan.onState('analysing');
+  r.live([{ id: 4, bearing: 170, elevation: 0, look: true }]);
+  assert.equal(r.m().phase, 'scanning');
+});
+
+test('a pause and carry on: the spot goes on, and the same glint is not listed twice', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open(100);
+  r.views(ALL.slice(0, 20));
+  r.scan.send({ type: 'shutter' });
+  assert.equal(r.log.at(-1), 'finish');
+  r.result(ALL.slice(0, 20), { spots: [spot(0, 150)], pictureId: 'roompic.a' });
+  assert.deepEqual([r.m().phase, r.rec().scans[0].state, r.rec().finds.length], ['paused', 'paused', 1]);
+  await r.db.flush();
+  r.scan.send({ type: 'shutter' });
+  // the second part starts at 270, so 150 from the spot's 0 is -20 from here
+  r.sweep(ALL.slice(0, 20), { spots: [spot(0, -21), spot(1, 60)], pictureId: 'roompic.b' }, 270);
+  assert.deepEqual(r.rec().observations.map((o) => o.direction.rel), [150, -130]);
+  assert.equal(r.m().phase, 'moving');
+  await r.db.flush();
+  assert.equal(r.rec().rooms[0].pictureId, 'roompic.b');
+  assert.ok(!r.memory.entries.has('roompic.a'));
+});
+
+test('a spot done over in another orientation session replaces what its first part found', async () => {
+  const start = async () => {
+    const r = await room();
+    r.scan.start(OK);
+    r.open(100);
+    r.views(ALL.slice(0, 20));
+    r.scan.send({ type: 'back' });
+    r.scan.send({ type: 'saveForLater' });
+    r.result(ALL.slice(0, 20), { spots: [spot(0, 40), spot(1, 90)] });
+    await r.db.flush(); await tick(); await tick();
+    const rec = r.rec();
+    assert.equal(rec.finds.length, 2);
+    return { r, rec };
+  };
+  const again = async ({ r, rec }, session, before) => {
+    const a = await room({ memory: r.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: rec.scans[0], session });
+    before?.(a);
+    a.scan.start(OK);
+    return a;
+  };
+  const labels = (a) => a.rec().finds.map((f) => f.label);
+
+  let a = await again(await start(), 's:2');
+  a.sweep(ALL, { spots: [spot(0, 10), spot(1, 60)] }, 30);
+  assert.deepEqual(labels(a), ['Glint 1', 'Glint 2'], 'not four');
+  assert.ok(a.rec().observations.every((o) => o.direction.heading.session === 's:2'));
+  await a.db.flush();
+  assert.equal(a.memory.images.size, 4, 'and the old photos are gone');
+
+  // in two parts: the old ones go when the spot is done, not before
+  a = await again(await start(), 's:2');
+  a.open(30);
+  a.views(ALL.slice(0, 10));
+  a.scan.send({ type: 'shutter' });
+  a.result(ALL.slice(0, 10), { spots: [spot(0, 10)] });
+  assert.equal(a.rec().finds.length, 3);
+  a.scan.send({ type: 'shutter' });
+  a.sweep(ALL, { spots: [spot(0, 10), spot(1, 60)] }, 30);
+  assert.equal(a.rec().finds.length, 2);
+
+  // the same session compares directions, and what the user decided or looked at again stays
+  a = await again(await start(), 's:1');
+  a.sweep(ALL, { spots: [spot(0, 40), spot(1, 90)] }, 100);
+  assert.equal(a.rec().finds.length, 2);
+  a = await again(await start(), 's:2', (x) => {
+    const [one, two] = x.rec().finds;
+    x.db.decide(x.rec().place.id, one.id, 'confirmed');
+    x.db.addCloseUp(x.rec().place.id, two.id, { verdict: 'likely', score: 0.9, band: 'look_closer', direction: null, reasons: [], features: null, windows: null, photos: [] });
+  });
+  a.sweep(ALL, { spots: [spot(0, 10)] }, 30);
+  assert.deepEqual(labels(a), ['Glint 1', 'Glint 2', 'Glint 3']);
+});
+
+test('"Save for later" while the whole spot is being read: it is done, and carrying on goes to the next', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL);
+  r.scan.send({ type: 'back' });
+  r.scan.send({ type: 'saveForLater' });
+  r.result(ALL);
+  await r.db.flush(); await tick(); await tick();
+  const rec = r.rec();
+  assert.deepEqual([rec.scans[0].state, rec.scans[0].spots.map((s) => s.state)], ['paused', ['done', 'todo', 'todo']]);
+  const a = await room({ memory: r.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: rec.scans[0] });
+  a.scan.start(OK);
+  assert.deepEqual([a.m().phase, a.m().at], ['moving', 1]);
+});
+
+test('"saved without the picture" is not said when nothing was saved', async () => {
+  for (const end of ['built', 'skipPicture', 'back']) {
+    const r = await room({ kind: 'changing' });
+    r.memory.fail = (op) => (op === 'write' || op === 'putImage' ? 'E_VAULT_FULL' : null);
+    r.scan.start(OK);
+    r.sweep(ALL, { spots: [spot(0, 40)] });
+    r.scan.send({ type: 'skip' });
+    if (end !== 'built') r.scan.send({ type: end });
+    await r.db.flush(); await tick(); await tick();
+    assert.deepEqual([r.m().outcome, r.db.getPlaces().saveError, r.memory.entries.size], ['finished', 'full', 0], end);
+    assert.ok(!r.said.includes('Result saved without the picture'), end);
+  }
+});
+
+test('a torch that barely shows: the spot remembers, so the room is not called "Nothing found"', async () => {
+  const r = await room({ kind: 'changing' });
+  r.scan.start(OK);
+  r.open();
+  r.scan.onProgress({ warning: 'The torch barely changes the picture.' }, 5);
+  assert.equal(r.said.at(-1), SCAN.torchWeak);
+  r.views(ALL);
+  r.result(ALL);
+  assert.equal(r.rec().scans[0].spots[0].torchWeak, true);
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ARC);
+  assert.equal('torchWeak' in r.rec().scans[0].spots[1], false, 'each sweep measures its own');
+});
+
+test('hidden in the middle: paused, only the running sweep is lost, and nothing waits for ever', async () => {
+  for (const order of ['state first', 'news first']) {
+    const r = await room();
+    r.scan.start(OK);
+    r.sweep(ALL);
+    r.scan.send({ type: 'shutter' });
+    r.open();
+    r.views([0, 1, 2]);
+    if (order === 'state first') r.scan.onState('cancelled');
+    r.scan.interrupt('call');
+    if (order === 'news first') r.scan.onState('cancelled');
+    r.time.pass(WAIT.finish);
+    assert.deepEqual([r.m().phase, r.m().paused.why, r.m().sweep, r.scan.get().sweep], ['paused', 'call', null, 'idle'], order);
+    const s = r.rec().scans[0];
+    assert.deepEqual([s.state, s.pausedWhy, s.spots[0].state, s.spots[1].state, s.spots[1].coverage.some(Boolean)], ['paused', 'call', 'done', 'todo', false]);
+    r.scan.send({ type: 'shutter' });
+    assert.equal(r.m().phase, 'scanning');
+    assert.equal(r.log.at(-1), 'start');
+  }
+});
+
+test('Save for later waits for the last part; carrying on later starts at the next spot', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.sweep(ALL);
+  r.scan.send({ type: 'shutter' });
+  r.open();
+  r.views([0, 1, 2, 3]);
+  r.scan.send({ type: 'back' });
+  assert.equal(r.m().phase, 'leaving');
+  r.scan.send({ type: 'saveForLater' });
+  assert.equal(r.scan.get().leaving, 'saved');
+  await tick(); await tick();
+  assert.ok(!r.log.includes('left saved'), 'still being analysed');
+  r.result([0, 1, 2, 3], { spots: [spot(0, 12)] });
+  await r.db.flush(); await tick(); await tick();
+  assert.equal(r.log.at(-1), 'left saved');
+  const rec = r.rec();
+  assert.deepEqual([rec.scans[0].state, rec.scans[0].pausedWhy, rec.finds.length, rec.scans[0].spots[1].coverage.some(Boolean)], ['paused', 'saved', 1, true]);
+
+  const again = await room({ memory: r.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: rec.scans[0] });
+  assert.equal(again.m().at, 1);
+  again.scan.start(OK);
+  assert.equal(again.m().phase, 'moving');
+  assert.equal(again.rec().scans.length, 1, 'the same scan');
+  assert.equal(again.rec().scans[0].state, 'running');
+});
+
+test('Discard: the scan, its finds, its picture and the place made for it are gone; an earlier scan keeps its picture', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL.slice(0, 9));
+  r.scan.send({ type: 'back' });
+  r.scan.send({ type: 'discard' });
+  assert.ok(!r.log.includes('left discarded'), 'waits, or its picture would stay');
+  r.result(ALL.slice(0, 9), { spots: [spot(0, 10)], pictureId: 'roompic.a' });
+  await tick(); await r.db.flush(); await tick(); await tick();
+  assert.equal(r.log.at(-1), 'left discarded');
+  assert.deepEqual([r.dropped, r.db.getPlaces().places.length], [['roompic.a'], 0]);
+  assert.deepEqual([...r.memory.entries.keys()].filter((k) => k.startsWith('place-')), []);
+
+  const a = await room();
+  a.scan.start(OK);
+  a.sweep(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.old' });
+  a.scan.send({ type: 'back' });
+  a.scan.send({ type: 'saveForLater' });
+  await a.db.flush(); await tick(); await tick();
+  const rec = a.rec();
+  const b = await room({ memory: a.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id });
+  b.scan.start(OK);
+  b.sweep(ALL, { spots: [spot(0, 70)], pictureId: 'roompic.new' });
+  await b.db.flush();
+  assert.equal(b.rec().rooms[0].pictureId, 'roompic.old', 'not replaced before the scan is kept');
+  b.scan.send({ type: 'back' });
+  b.scan.send({ type: 'discard' });
+  await b.db.flush(); await tick(); await tick(); await tick();
+  assert.deepEqual([b.dropped, b.rec().rooms[0].pictureId, b.rec().finds.length, b.rec().scans.length], [['roompic.new'], 'roompic.old', 1, 1]);
+});
+
+test('a sweep that failed stores nothing and its picture goes', async () => {
+  // Two views can't be judged. We ended that sweep ourselves, so the spot is simply swept again.
+  for (const [bad, phase] of [[{ error: 'took too long' }, 'paused'], [{ views: 2 }, 'scanning']]) {
+    const r = await room();
+    r.scan.start(OK);
+    r.sweep(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.a', ...bad });
+    assert.deepEqual([r.m().phase, r.rec().finds.length, r.dropped], [phase, 0, ['roompic.a']]);
+    assert.equal(r.rec().scans[0].spots[0].coverage.some(Boolean), false);
+    assert.equal(r.log.filter((x) => x.startsWith('start')).length, phase === 'paused' ? 1 : 2);
+  }
+});
+
+test('taken away without a question, the scan can be carried on', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open();
+  r.scan.dispose();
+  assert.deepEqual([r.rec().scans[0].state, r.log.at(-1)], ['paused', 'cancel']);
+  r.scan.onState('scanning'); // late events change nothing
+  r.result(ALL, { pictureId: 'roompic.a' });
+  assert.deepEqual(r.dropped, ['roompic.a']);
+});
+
+test('the store is not open: the scan does not begin', async () => {
+  const time = fakeTime();
+  const db = createDb(new Memory(), { after: time.after });
+  const scan = createRoomScan({ db, target: createTarget(db, { placeId: null, roomId: null, kind: 'other' }), after: time.after }, 'other');
+  assert.equal(scan.start(OK), false);
+  assert.equal(scan.get().machine.phase, 'ready');
+});
+
+test('machine: the first view says where bin 0 points', () => {
+  let m = newScan('bedroom');
+  for (const e of [{ type: 'start', device: OK }, { type: 'sweepStarted', heading: { bearing: 90, session: 's' } }, { type: 'view', bin: 0, heading: { bearing: 97, session: 's' } }, { type: 'view', bin: 1 }]) m = next(m, e).machine;
+  assert.deepEqual(L.zeroOf(m), { bearing: 97, session: 's' });
+});
+
+test('the pill says what is happening: hold still while it measures, then turn, then what it waits for', async () => {
+  const r = await room();
+  const pill = (camera = 'ready') => roomPill(r.scan.get(), camera).text;
+  assert.deepEqual([pill(), pill('starting'), pill('retrying'), pill('lost')],
+    ['Press to scan the room', 'Starting the camera', 'The camera stopped. Starting it again', 'The camera stopped']);
+  assert.equal(readyPill('ready', 'Fill the frame').text, 'Fill the frame');
+  r.scan.start(OK);
+  assert.deepEqual([pill(), r.said], [SCAN.hold, []], '"Turn slowly" waits until the phone may move');
+  r.open();
+  assert.deepEqual([pill(), r.said], ['Spot 1 of 3', [SCAN.turn]]);
+  r.views(ALL);
+  assert.equal(pill(), SCAN.reading);
+  r.result(ALL);
+  assert.deepEqual([pill(), pill('lost'), roomButton(r.m()).label], ['Spot 2 of 3', 'The camera stopped', 'I’m there']);
+  r.scan.send({ type: 'shutter' });
+  r.open();
+  r.scan.interrupt('call');
+  assert.deepEqual([pill(), roomButton(r.m()).hint], [SCAN.pausedCall, SCAN.tapCarryOn]);
+  r.scan.send({ type: 'back' });
+  r.scan.send({ type: 'saveForLater' });
+  assert.equal(pill(), SCAN.saving);
+});
+
+// ---- the close-up ----
+
+const analysis = (spots, o = {}) => ({ scanId: 'scan_1', enoughViews: true, spots, overview: 'wide', ...o });
+const glint = (id, score, band = 'look_closer') => ({ id, x: 0, y: 0, score, band, dropped: null, reasons: [], features: {}, cropLit: 'lit', cropUnlit: 'dark' });
+
+async function closeUp(answer, o = {}) {
+  const time = fakeTime();
+  let n = 0;
+  const db = createDb(new Memory(), { now: time.now, newId: () => `id${++n}`, after: time.after, zone: () => ({ name: 'UTC', offsetMin: 0 }) });
+  if (o.open !== false) await db.open();
+  const target = createTarget(db, { placeId: null, roomId: null, kind: 'bedroom' });
+  let findId = null;
+  if (o.find) {
+    const t = target.ensure();
+    findId = db.addFinds(t.placeId, t.roomId, { scanId: null, spotKey: 'middle' }, [{ verdict: 'unsure', score: 0.9, band: 'look_closer', direction: null, reasons: [], features: null, windows: 1, photos: [] }]).findIds[0];
+    if (o.find !== 'unsure') db.decide(t.placeId, findId, o.find);
+  }
+  const log = [];
+  const scan = createCloseUp({
+    db, target, findId, after: time.after, views: () => 5, analyse: async () => { if (answer instanceof Error) throw answer; return answer; },
+    camera: (views) => ({ start: async () => { log.push(`start ${views}`); }, finish: async () => {}, cancel: async () => { log.push('cancel'); } }),
+    drop: (id) => log.push(`drop ${id}`), fx: (name) => log.push(`fx ${name}`), say: () => {},
+  });
+  const rec = () => { const p = db.getPlaces().places[0]; return p ? db.getPlace(p.id).rec : null; };
+  const go = async (views = 5) => {
+    scan.start();
+    scan.onState('metering');
+    scan.onState('scanning');
+    for (let i = 1; i <= views; i++) scan.onView({ index: i - 1, count: i, target: 5 });
+    scan.onComplete({ scanId: 'scan_1', views, reason: 'done' });
+    await tick(); await tick();
+  };
+  return { scan, db, rec, log, go, findId };
+}
+
+test('close-up: only the strongest spot over 0.85 is "Likely a camera", and it is stored before it is shown', async () => {
+  const c = await closeUp(analysis([glint(0, 0.8), glint(1, 0.93)]));
+  await c.go();
+  const { phase, answer } = c.scan.get();
+  assert.deepEqual([phase, answer.glint.verdict, answer.saved], ['answer', 'likely', true]);
+  assert.deepEqual([c.rec().finds.length, c.rec().finds[0].verdict, c.rec().finds[0].firstSeenScanId], [1, 'likely', null]);
+  assert.deepEqual(answerWords(answer, null), { title: 'Likely a camera', text: FIND.because, state: 'likely' });
+  assert.ok(c.log.includes('drop scan_1'), 'frames are let go');
+  const weak = await closeUp(analysis([glint(0, 0.84)]));
+  await weak.go();
+  assert.equal(answerWords(weak.scan.get().answer, null).title, 'Not sure');
+  const none = await closeUp(analysis([]));
+  await none.go();
+  assert.equal(answerWords(none.scan.get().answer, null).title, 'Looks fine');
+});
+
+test('close-up: couldn’t tell, too few views, a failed analysis: nothing is stored and there is a way on', async () => {
+  let c = await closeUp(analysis([glint(0, 0.99)], { enoughViews: false }));
+  await c.go();
+  assert.deepEqual([c.scan.get().phase, answerWords(c.scan.get().answer, null), c.rec()], ['answer', { title: FIND.couldNotTell, text: '', state: null }, null]);
+  c = await closeUp(analysis([]));
+  await c.go(1);
+  assert.deepEqual([c.scan.get().phase, c.scan.get().hint, c.rec()], ['ready', CLOSE_UP.few, null]);
+  c = await closeUp(new Error('E_NO_SCAN'));
+  await c.go();
+  assert.deepEqual([c.scan.get().phase, c.scan.get().hint, c.rec()], ['ready', CLOSE_UP.failed, null]);
+  await c.go();
+  assert.equal(c.log.filter((x) => x.startsWith('start')).length, 2, 'can be tried again');
+});
+
+test('close-up with a torch that barely shows: finding nothing is no answer, and changes nothing', async () => {
+  const weak = async (c) => {
+    c.scan.start();
+    c.scan.onState('metering');
+    c.scan.onState('scanning');
+    c.scan.onProgress({ warning: 'The torch barely changes the picture.' });
+    for (let i = 1; i <= 5; i++) c.scan.onView({ index: i - 1, count: i, target: 5 });
+    c.scan.onComplete({ scanId: 'scan_1', views: 5, reason: 'done' });
+    await tick(); await tick();
+    return c.scan.get().answer;
+  };
+  let c = await closeUp(analysis([]), { find: 'unsure' });
+  let a = await weak(c);
+  assert.deepEqual(answerWords(a, c.rec().finds[0]), { title: FIND.couldNotTell, text: CLOSE_UP.torchWeak, state: null });
+  assert.deepEqual([c.rec().finds[0].verdict, c.rec().observations.length], ['unsure', 1], 'not cleared by a look that saw nothing');
+  c.scan.again();
+  await c.go();
+  assert.equal(c.scan.get().answer.glint.verdict, 'fine', 'the next try starts afresh');
+  c = await closeUp(analysis([glint(0, 0.5)]));
+  a = await weak(c);
+  assert.equal(a.glint.verdict, 'unsure', 'what did shine back still counts');
+});
+
+test('close-up where something else shone back: it doesn’t say that nothing did', async () => {
+  for (const answer of [analysis([glint(0, 0.2, 'ordinary')]), analysis([{ ...glint(0, 0.9), dropped: 'One of 6 similar reflections close together' }]), analysis([], { ignoredCount: 3 })]) {
+    const c = await closeUp(answer);
+    await c.go();
+    assert.equal(answerWords(c.scan.get().answer, null).text, FIND.otherShine);
+    assert.equal(c.rec().observations[0].otherShine, true);
+  }
+  const none = await closeUp(analysis([], { ignoredCount: 0 }));
+  await none.go();
+  assert.equal(answerWords(none.scan.get().answer, null).text, FIND.fineText);
+});
+
+test('close-up of a find: added to it, and what the user decided is what it is called', async () => {
+  const c = await closeUp(analysis([glint(0, 0.95)]), { find: 'unsure' });
+  await c.go();
+  assert.deepEqual([c.rec().finds.length, c.rec().finds[0].verdict, c.scan.get().answer.findId], [1, 'likely', c.findId]);
+  c.scan.again();
+  await c.go();
+  assert.deepEqual([c.rec().finds.length, c.rec().observations.length], [1, 3]);
+  const fresh = await closeUp(analysis([glint(0, 0.95)]));
+  await fresh.go();
+  fresh.scan.again();
+  await fresh.go();
+  assert.equal(fresh.rec().finds.length, 1, '"Check again" is about the same thing');
+  const mine = await closeUp(analysis([glint(0, 0.95)]), { find: 'mine' });
+  await mine.go();
+  assert.equal(answerWords(mine.scan.get().answer, mine.rec().finds[0]).title, 'Yours');
+});
+
+test('close-up: stopped while it runs or while it is analysed: no answer comes later', async () => {
+  const c = await closeUp(analysis([glint(0, 0.95)]));
+  c.scan.start();
+  c.scan.onState('scanning');
+  c.scan.stop();
+  assert.deepEqual([c.scan.get().phase, c.scan.get().hint, c.log.at(-1)], ['ready', CLOSE_UP.stopped, 'cancel']);
+  c.scan.onState('cancelled');
+  c.scan.start();
+  c.scan.onState('scanning');
+  c.scan.onComplete({ scanId: 'scan_1', views: 5, reason: 'done' });
+  c.scan.stop();
+  await tick(); await tick();
+  assert.deepEqual([c.scan.get().phase, c.rec()], ['ready', null]);
+  // the store is closed: the answer is shown, and it says it wasn't saved
+  const shut = await closeUp(analysis([glint(0, 0.95)]), { open: false });
+  await shut.go();
+  assert.deepEqual([shut.scan.get().phase, shut.scan.get().answer.saved], ['answer', false]);
+});
+
+test('close-up pill: the step, from the views that were really taken', () => {
+  const s = { phase: 'moving', views: 0, total: 5, slow: false };
+  assert.equal(closeUpPill(s).text, SCAN.hold);
+  assert.equal(closeUpPill({ ...s, views: 2 }).text, 'Move a little to the right, 3 of 5');
+  assert.deepEqual(closeUpPill({ ...s, views: 2, slow: true }), { text: SCAN.slow, warn: true });
+});
+
+// ---- take me there ----
+
+/** Android's rotation matrix for a phone held upright whose camera looks at a bearing and elevation. */
+function matrix(bearing, elevation) {
+  const [b, e] = [(bearing * Math.PI) / 180, (elevation * Math.PI) / 180];
+  const f = [Math.cos(e) * Math.sin(b), Math.cos(e) * Math.cos(b), Math.sin(e)];
+  const x = [Math.cos(b), -Math.sin(b), 0];
+  const y = [x[1] * -f[2] - x[2] * -f[1], x[2] * -f[0] - x[0] * -f[2], x[0] * -f[1] - x[1] * -f[0]].map((v) => -v);
+  return [x[0], y[0], -f[0], x[1], y[1], -f[1], x[2], y[2], -f[2]];
+}
+const optics = { focalPx: 1000, frameW: 960, frameH: 1280 };
+const stage = { w: 393, h: 852 };
+const way = { rel: 30, elevation: 0, heading: { bearing: 100, session: 's:1' } };
+const phone = (bearing, elevation = 0, session = 's:1') => ({ bearing, elevation, matrix: matrix(bearing, elevation), heading: { bearing, session } });
+
+test('guide: left, right, behind, ahead, and nothing at all when the direction is gone', () => {
+  const at = (b, e, was = null) => G.guideView(way, phone(b, e), null, { optics, stage }, was);
+  assert.deepEqual([at(60).words, at(60).arrow, at(200).words, at(320).words], [WAY.right, true, WAY.left, WAY.behind]);
+  const on = at(130);
+  assert.deepEqual([on.words, on.centred, on.arrow, on.locked], [WAY.ahead, true, false, false]);
+  near(on.mark.x, 196.5, 0.5);
+  near(on.mark.y, 426, 0.5);
+  assert.deepEqual([at(122).words, at(122).centred], [WAY.ahead, false]);
+  assert.equal(at(118).words, WAY.right);
+  assert.equal(at(118, 0, at(122)).words, WAY.ahead, 'words don’t flicker at the edge');
+  assert.equal(G.guideView(way, phone(130, 0, 's:2'), null, { optics, stage }, null), null);
+  assert.equal(G.guideView({ ...way, heading: null }, phone(130), null, { optics, stage }, null), null);
+  assert.deepEqual([at(130, -40).words, at(130, 40).words, at(130, -40).centred], [GUIDE.higher, GUIDE.lower, false]);
+  assert.ok(at(130).aim > at(100).aim && at(320).aim >= 0);
+});
+
+test('guide: the ring follows the picture lock, and only a good match near the direction counts', () => {
+  const history = [{ t: 1000, m: matrix(125, 0) }];
+  const o = { off: 5, history, optics, stage };
+  const p = (x, y, over = {}) => ({ lock: { x, y, score: 0.8, margin: 0.2, scale: 1, ...over }, lockMs: 0, frameW: 960, frameH: 1280 });
+  const l = G.nextLock(null, p(0.5, 0.5), 1060, o);
+  const v = G.guideView(way, phone(125), l, { optics, stage }, null);
+  assert.deepEqual([v.locked, v.centred], [true, true]);
+  // the phone turns on: the ring stays on the thing
+  assert.ok(G.guideView(way, phone(128), l, { optics, stage }, null).mark.x < v.mark.x - 20);
+  for (const bad of [p(0.5, 0.5, { score: 0.5 }), p(0.5, 0.5, { margin: 0.01 }), { lock: null }]) assert.equal(G.nextLock(null, bad, 1060, o), null);
+  assert.equal(G.nextLock(null, p(0.5, 0.5), 1060, { ...o, off: 40 }), null);
+  assert.equal(G.nextLock(l, { lock: null }, 1500, o), l, 'kept over one bad frame');
+  assert.equal(G.nextLock(l, { lock: null }, 2000, o), null);
+  // no focal length yet: the place in the frame is used
+  const plain = G.nextLock(null, p(0.5, 0.5), 1060, { ...o, optics: null });
+  assert.equal(plain.dir, null);
+  assert.equal(G.guideView(way, phone(125), plain, { optics: null, stage }, null).centred, true);
+});
+
+test('guide: the way comes from the newest look that has one', () => {
+  const o = (at, direction) => ({ id: `${at}`, at, direction });
+  assert.equal(G.wayOf([o(1, way), o(3, null), o(2, { ...way, rel: 5 })]).direction.rel, 5);
+  assert.equal(G.wayOf([o(3, null)]), null);
+  assert.ok(G.crossed(19, 21) && !G.crossed(21, 29) && !G.crossed(-179, 179));
+});

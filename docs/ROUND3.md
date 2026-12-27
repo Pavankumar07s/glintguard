@@ -25,6 +25,8 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
 3. **Spots.** One spot = one native room sweep. Spot 1 = full circle. Spots 2 and 3 = 124 degrees centred on where the person
    faces when they press "I'm there" (JS calls `finishScan()` when those bins are covered). No arrow or distance to the next
    spot: the card says where to stand and the shutter means "I'm there".
+   A spot where the native side measured that the torch barely shows (`SpotVisit.torchWeak`) never counts as "Nothing found",
+   and a close-up like that has no answer.
 4. **Coverage** is the native 36 bins of 10 degrees, drawn as 72 bars. It is direction coverage; say "turned past", not "every surface".
 5. **Same thing seen from two spots** can't be matched without positions, so finds are kept per spot and "Seen from" says 1 side.
 6. **The room picture** is made from our own frames, painted on a box of assumed size: caption "Shape is approximate".
@@ -42,8 +44,13 @@ src/r3/parts/           design parts, one file each, exported from parts/index.t
 src/r3/fx.ts            fx(name, opts): sound + vibration by event name; quiet rules
 src/r3/springs.ts       useSpring/springTo with the token springs (RN Animated; no new dependency)
 src/r3/data/            types.ts, db.ts (persistent store), verdict.ts, scanMachine.ts, copy.ts
-src/r3/panels/          one file per panel (opened over a room or place)
+src/r3/shell/           the frame of every screen: top bar, room stage, panels, back, captions, permission. How to use it: shell/index.ts
+src/r3/scan/            the running scan, without drawing: sweepDriver (one native sweep at a time), roomScan, closeUp, guide, words
+src/r3/panels/          find (056 to 059) and safety (064 to 069, 072): panels over a room. How to use them: the index.ts of each
+src/r3/report/          the page of a report, its summary and the dot on the room picture
 src/r3/screens/         screen bodies; src/app/*.tsx are thin routes
+src/r3/screens/intro, practice   the first minute and the practice room; their pictures are made by tools/make_intro_views.py
+src/r3/screens/links.ts  every Round 3 route and its parameters (camera: placeId, roomId, resume)
 modules/glint/...       native: Fx.kt, Vault.kt, DeviceState.kt, ReportPdf.kt, LiquidView.kt, RoomGlView.kt, RoomPicture.kt
 ```
 Old screens stay reachable under Settings → Developer until their replacement is checked on a phone.

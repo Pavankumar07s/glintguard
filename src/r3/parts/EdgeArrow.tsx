@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { dropPath, edgeDirection, framePath, rim, rimPoint, rimTowards } from '../liquid';
+import { dropBox, dropPath, edgeDirection, framePath, rim, rimPoint, rimTowards } from '../liquid';
 import { clamp } from '../springMath';
-import { type Live, read, useFrames, usePresence, useReducedMotion } from '../springs';
+import { fadeOf, type Live, read, useFrames, usePresence, useReducedMotion } from '../springs';
 import { K } from '../tokens';
 import { Txt, useTextScale } from './Txt';
 
@@ -45,16 +45,17 @@ function Drop({ shown, turn, tone = 'green', distance, corner = 48, w, h }: Edge
   const still = useReducedMotion();
   const scale = useTextScale();
   const [swell, present] = usePresence(shown, 'sf');
-  const time = useFrames(present, 30);
+  const time = useFrames(present, FPS);
   const edge = useMemo(() => rim(w, h, corner), [corner, h, w]);
-  const frame = useMemo(() => framePath(edge), [edge]);
   // The target may jump from one edge to the other. The drop slides there along the rim, the short way round.
-  const at = useRef<number | null>(null);
+  const at = useRef<{ s: number; time: number } | null>(null);
   const goal = present ? rimTowards(edge, edgeDirection(read(turn))) : 0;
-  const slid = slide(at.current, goal, edge.length, still);
+  // By the time that passed: when only the parent renders again nothing moves, so nothing is painted again
+  const was = at.current;
+  const slid = slide(was?.s ?? null, goal, edge.length, still, time - (was?.time ?? time));
   useEffect(() => {
-    at.current = present ? slid : null;
-  }, [present, slid]);
+    at.current = present ? { s: slid, time } : null;
+  }, [present, slid, time]);
   if (!present) return null;
 
   const size = clamp(swell.now().x, 0, 1.15);
@@ -69,11 +70,15 @@ function Drop({ shown, turn, tone = 'green', distance, corner = 48, w, h }: Edge
   const inset = distance ? 15 : 34; // alone, the arrow sits in the middle of the drop
   const cx = p.x + p.nx * (inset - nudge);
   const cy = p.y + p.ny * (inset - nudge);
+  const box = dropBox(edge, slid, grow);
   const [number, unit] = (distance ?? '').split(' ');
   return (
     <>
-      <Svg width={w} height={h} style={StyleSheet.absoluteFill}>
-        <Path d={frame} fill={color} fillRule="evenodd" opacity={clamp(size)} />
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: fadeOf(swell) }]}><Frame w={w} h={h} corner={corner} color={color} /></Animated.View>
+      <Svg
+        width={box.w} height={box.h} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`}
+        style={[styles.box, { transform: [{ translateX: box.x }, { translateY: box.y }] }]}
+      >
         <Path d={dropPath(edge, slid, size, t, 2, grow)} fill={color} opacity={0.14} />
         <Path d={dropPath(edge, slid, size, t, 1, grow)} fill={color} opacity={0.26} />
         <Path d={dropPath(edge, slid, size, t, 0, grow)} fill={color} />
@@ -92,14 +97,23 @@ function Drop({ shown, turn, tone = 'green', distance, corner = 48, w, h }: Edge
   );
 }
 
-/** A fifth of the way there each frame, along the shorter side. */
-function slide(from: number | null, to: number, length: number, still: boolean): number {
+/** The line all round. Painted once: only its opacity changes. */
+const Frame = memo(function Frame({ w, h, corner, color }: { w: number; h: number; corner: number; color: string }) {
+  return <Svg width={w} height={h}><Path d={framePath(rim(w, h, corner))} fill={color} fillRule="evenodd" /></Svg>;
+});
+
+/** The drop breathes slowly, and every frame of it is painted by the processor while the camera and the detector run. */
+const FPS = 15;
+
+/** A fifth of the way there each thirtieth of a second, along the shorter side. */
+function slide(from: number | null, to: number, length: number, still: boolean, seconds: number): number {
   if (from === null || still) return to;
   const gap = ((((to - from) % length) + length * 1.5) % length) - length / 2;
-  return Math.abs(gap) < 0.5 ? to : from + gap * 0.2;
+  return Math.abs(gap) < 0.5 ? to : from + gap * (1 - 0.8 ** (Math.max(0, seconds) * 30));
 }
 
 const styles = StyleSheet.create({
+  box: { position: 'absolute', left: 0, top: 0 },
   number: { position: 'absolute', width: 120, height: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 },
   unit: { fontSize: 15, lineHeight: 20, paddingTop: 5 },
 });

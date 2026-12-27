@@ -6,6 +6,8 @@ import type { Case, Find, Photo, PlaceRecord, Report, Room } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { BUILDING, REPORT, ROOM_NAMES, SPOT_BY_KEY } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { ROOM_PICTURE } from './db.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { clock, dateRange, fullMoment, longDate, zoneText } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { findView, sortRooms } from './records.ts';
@@ -102,8 +104,10 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
   const n = names(rec, hide);
   const c = v.case;
   const closed = c && c.closedAt !== null && c.closedWhy !== null && isDismissal(find.userVerdict) ? { ...c, closedAt: c.closedAt, closedWhy: c.closedWhy } : null;
-  const roomPicture: ReportPicture[] = room.pictureId
-    ? [{ pictureId: room.pictureId, what: 'room', caption: BUILDING.approximate, mark: closed ? null : (o.mark ?? null) }]
+  // The 3D picture is not an image: a report shows the small one that was made with it
+  const shot = room.pictureId?.startsWith(ROOM_PICTURE) ? (room.thumbId ?? null) : room.pictureId;
+  const roomPicture: ReportPicture[] = shot
+    ? [{ pictureId: shot, what: 'room', caption: BUILDING.approximate, mark: closed ? null : (o.mark ?? null) }]
     : [];
   const subtitle = n.where(room.unit || rec.place.unit);
   const where: [string, string] = [REPORT.where, [n.text(find.label), n.room(room)].filter(Boolean).join(', ')];

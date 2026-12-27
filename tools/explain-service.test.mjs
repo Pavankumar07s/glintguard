@@ -205,3 +205,44 @@ svcTest('service: a finished download asks again for cards that showed no-model 
   gone.glint.emit('onAiDownload', { modelId: 'lfm25-350m-q8', state: 'done', bytes: 10, total: 10 });
   assert.equal(gone.glint.calls.length, 0);
 });
+
+svcTest('service: a warm phone skips it, and "Try again" or coming back asks again (it used to stay that way)', async () => {
+  const { glint, app, svc } = setup();
+  let budget = { ok: false, reason: 'thermal' };
+  glint.aiBudget = () => budget;
+  const w = watch(svc, ex('Desk lamp'));
+  assert.deepEqual([w.last().status, w.last().detail, w.last().text], ['skipped', 'Phone is warm', ex('Desk lamp').text]);
+  budget = { ok: false, reason: 'power_save' };
+  svc.retry();
+  assert.deepEqual([w.last().status, w.last().detail], ['skipped', 'Battery saver is on'], 'still not: it says why now');
+  budget = { ok: true, reason: 'ok' };
+  svc.retry();
+  assert.equal(w.last().status, 'loading');
+  svc.retry();
+  assert.equal(glint.calls.length, 1, 'one that is running is not asked twice');
+  ok(glint.calls[0], ex('Desk lamp').text);
+  await flush();
+  assert.equal(w.last().source, 'model');
+
+  budget = { ok: false, reason: 'thermal' };
+  const b = watch(svc, ex('Shelf'));
+  const gone = watch(svc, ex('Mirror'));
+  gone.stop();
+  budget = { ok: true, reason: 'ok' };
+  app.onActive.forEach((cb) => cb());
+  assert.equal(b.last().status, 'loading', 'also when the app comes back to the front');
+  assert.equal(glint.calls.length, 2, 'a card that left is not asked again');
+});
+
+svcTest('service: a failure is only tried again when the user asks', async () => {
+  const { glint, app, svc } = setup();
+  const w = watch(svc, ex('Desk lamp'));
+  glint.calls[0].reject(Object.assign(new Error('no'), { code: 'E_AI_LOAD' }));
+  await flush();
+  assert.equal(w.last().status, 'error');
+  app.onActive.forEach((cb) => cb());
+  assert.equal(glint.calls.length, 1);
+  svc.retry();
+  assert.equal(glint.calls.length, 2);
+  assert.equal(w.last().status, 'loading');
+});

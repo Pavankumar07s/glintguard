@@ -81,6 +81,7 @@ export type Machine = {
   hold: { since: number; last: number; turned: number } | null;
   /** glints that held still during this scan. The finds themselves come with each sweep's result. */
   marks: number;
+  /** too dark or too bright to read. Nothing measures that yet: a lamp that is on is only said once, by the camera screen */
   light: 'ok' | 'dark' | 'bright';
   hot: boolean;
   saidNearly: boolean;
@@ -110,10 +111,10 @@ export type ScanEvent =
   | { type: 'back' } | { type: 'keepGoing' } | { type: 'saveForLater' } | { type: 'discard' }
   /** native state 'scanning'. heading: from onOrientation, if known */
   | { type: 'sweepStarted'; heading: Heading | null }
-  /** onViewCaptured */
-  | { type: 'view'; bin: number }
+  /** onViewCaptured. heading: its startBearing, which is where bin 0 points (the phone may have turned since 'scanning') */
+  | { type: 'view'; bin: number; heading?: Heading | null }
   /** onScanComplete. ok = no error in the result. heading: RoomResult.startBearing with its session */
-  | { type: 'sweepDone'; ok: boolean; views: number; bins: readonly boolean[]; heading: Heading | null; reason: 'done' | 'timeout' | 'user' }
+  | { type: 'sweepDone'; ok: boolean; views: number; bins: readonly boolean[]; heading: Heading | null; reason: 'done' | 'timeout' | 'user'; /** the torch hardly changed the picture */ torchWeak?: boolean }
   /** native state 'cancelled', startScan rejected, or onCameraError */
   | { type: 'sweepLost'; why: 'camera' | 'failed' }
   /** t = any clock in ms that only goes forward */
@@ -149,7 +150,8 @@ const newVisit = (key: SpotKey): SpotVisit => ({ key, state: 'todo', startedAt: 
 
 /**
  * A scan that is ready to start. `saved` = the visits of a scan to carry on: finished and skipped spots stay as they are; a
- * half-finished one starts over, because after a restart nobody knows which way its 0 pointed.
+ * half-finished one starts over, because after a restart nobody knows which way its 0 pointed. With no spot left to do,
+ * starting goes straight to building.
  */
 export function newScan(kind: RoomKind, saved?: readonly SpotVisit[]): Machine {
   const base = SPOTS[kind];
@@ -185,16 +187,25 @@ export function neededSlices(index: number): boolean[] {
 const offsetOf = (visit: SpotVisit, sweep: Heading | null): number | null =>
   visit.heading === null || sweep === null || visit.heading.session !== sweep.session ? null : turnTo(visit.heading.bearing, sweep.bearing);
 
-function withBins(visit: SpotVisit, bins: readonly boolean[], heading: Heading | null): SpotVisit {
+function withBins({ torchWeak, ...visit }: SpotVisit, bins: readonly boolean[], heading: Heading | null, weak = false): SpotVisit {
   const offset = offsetOf(visit, heading);
   // Not comparable: only the new sweep can be trusted, and its start becomes the spot's 0.
-  if (offset === null) return { ...visit, coverage: toSlices(bins), heading };
+  if (offset === null) return { ...visit, coverage: toSlices(bins), heading, ...(weak ? { torchWeak: true } : {}) };
   const add = toSlices(bins, offset);
-  return { ...visit, coverage: visit.coverage.map((v, i) => (v || add[i] ? 1 : 0)) };
+  return { ...visit, coverage: visit.coverage.map((v, i) => (v || add[i] ? 1 : 0)), ...(weak || torchWeak ? { torchWeak: true } : {}) };
 }
 
+const isFull = (visit: SpotVisit, index: number) => share(visit.coverage, index) >= LIMITS.doneAt;
+
+/** Will a sweep with these directions finish the spot? */
+export const finishesSpot = (m: Machine, index: number, bins: readonly boolean[], heading: Heading | null): boolean =>
+  isFull(withBins(m.visits[index], bins, heading), index);
+
+/** What the coverage is worked out from: it stays the same object while nothing in it changes. */
+export type Covered = Pick<Machine, 'visits' | 'at' | 'sweep'>;
+
 /** The spot being scanned, with what the running sweep has turned past so far. For the strip and the liquid. */
-export function liveCoverage(m: Machine): number[] {
+export function liveCoverage(m: Covered): number[] {
   const v = m.visits[m.at];
   return m.sweep ? withBins(v, m.sweep.bins, m.sweep.heading).coverage : v.coverage;
 }
@@ -300,9 +311,13 @@ export function issuesOf(d: DeviceCheck): Issue[] {
 /** With one of these there is nothing to start. */
 export const blocked = (issues: readonly Issue[]) => issues.includes('torch') || issues.includes('gyro');
 
+const nothingToDo = (m: Machine) => !m.visits.some((v) => v.state === 'todo');
+
 function begin(m: Machine, onlyOne: boolean): Step {
   const run: Machine = { ...m, onlyOne, issues: [] };
   const effects: Effect[] = [fx('start'), { type: 'saveScan', state: 'running', why: null }];
+  // Saved while the last spot was being analysed: only the end was missing.
+  if (nothingToDo(run)) return then({ machine: run, effects }, nextSpot);
   // Carrying on: the person has to go to the next spot first, unless it is the first one, where they are now.
   if (run.at > 0) return then({ machine: run, effects }, toMoving);
   return then({ machine: { ...run, phase: 'scanning' }, effects: [...effects, say(run.spots[0].at)] }, sweepIfNeeded);
@@ -312,7 +327,7 @@ function begin(m: Machine, onlyOne: boolean): Step {
 function sweepIfNeeded(m: Machine): Step {
   if (m.phase !== 'scanning' || m.sweep) return same(m);
   const v = m.visits[m.at];
-  if (share(v.coverage, m.at) >= LIMITS.doneAt) return spotDone(m);
+  if (isFull(v, m.at)) return spotDone(m);
   return {
     machine: { ...m, sweep: { state: 'starting', heading: null, bins: new Array<boolean>(36).fill(false) } },
     effects: [{ type: 'startSweep', spot: v.key }],
@@ -335,10 +350,12 @@ function nextSpot(m: Machine): Step {
   const visits = m.visits.map((v) => (v.state === 'todo' ? { ...v, state: 'skipped' as const } : v));
   const end: Machine = { ...m, visits, phase: 'building', saidNearly: false, buildProgress: null };
   const left = visits.flatMap((v, i) => (v === m.visits[i] ? [] : [saveSpot(end, i)]));
+  // "Every spot" only when they stood at every one; the result says how many it was.
+  const all = visits.every((v) => v.state === 'done');
   // Saved as done before the picture is started: a crash while building loses only the picture.
   return {
     machine: end,
-    effects: [...left, { type: 'saveScan', state: 'done', why: null }, say(SCAN.spotDone), fx('build'), { type: 'buildPicture' }],
+    effects: [...left, { type: 'saveScan', state: 'done', why: null }, ...(all ? [say(SCAN.spotDone)] : []), fx('build'), { type: 'buildPicture' }],
   };
 }
 
@@ -376,14 +393,17 @@ function sweepDone(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): St
   const good = e.ok && e.views >= LIMITS.minViews;
   let r: Step = same({ ...m, sweep: null });
   if (good) {
-    const kept: Machine = { ...m, sweep: null, visits: m.visits.map((v, i) => (i === m.at ? withBins(v, e.bins, e.heading) : v)) };
+    let visit = withBins(m.visits[m.at], e.bins, e.heading, e.torchWeak);
+    // Not scanning now (paused, leaving, saved, lost, holding still): the scan doesn't go on yet, or never, but the spot is done.
+    if (m.phase !== 'scanning' && isFull(visit, m.at)) visit = { ...visit, state: 'done' };
+    const kept: Machine = { ...m, sweep: null, visits: m.visits.map((v, i) => (i === m.at ? visit : v)) };
     r = { machine: kept, effects: [saveSpot(kept)] };
   }
   if (activeOf(m.phase) === null) return r; // paused, leaving or ended: carrying on looks at the coverage again
   // Asked for by us because every direction was seen, or ended by itself.
   // Too few views is no failure when we ended it (paused and carried on at once): the next sweep goes on.
   if (!good && !(asked && e.ok)) return then(r, (x) => pause(x, 'failed'));
-  if (e.reason === 'timeout' && !asked && share(r.machine.visits[m.at].coverage, m.at) < LIMITS.doneAt) return then(r, (x) => pause(x, 'tooLong'));
+  if (e.reason === 'timeout' && !asked && !isFull(r.machine.visits[m.at], m.at)) return then(r, (x) => pause(x, 'tooLong'));
   return then(r, sweepIfNeeded); // in holdStill and lost this waits until they are over
 }
 
@@ -429,7 +449,7 @@ export function next(m: Machine, e: ScanEvent): Step {
   switch (e.type) {
     case 'start': {
       if (m.phase !== 'ready') return same(m);
-      const issues = issuesOf(e.device);
+      const issues = nothingToDo(m) ? [] : issuesOf(e.device);
       return issues.length > 0 ? same({ ...m, phase: 'lowBattery', issues }) : begin(m, false);
     }
     case 'scanOne':
@@ -489,9 +509,9 @@ export function next(m: Machine, e: ScanEvent): Step {
       return m.sweep?.state === 'starting' ? same({ ...m, sweep: { ...m.sweep, state: 'running', heading: e.heading } }) : same(m);
     case 'view': {
       if (!m.sweep || m.sweep.state === 'finishing' || e.bin < 0 || e.bin >= 36) return same(m);
-      const bins = m.sweep.bins.map((b, i) => b || i === e.bin);
       const isNew = !m.sweep.bins[e.bin];
-      const v: Machine = { ...m, slow: false, unsteadySince: null, sweep: { ...m.sweep, state: 'running', bins } };
+      const bins = isNew ? m.sweep.bins.map((b, i) => b || i === e.bin) : m.sweep.bins;
+      const v: Machine = { ...m, slow: false, unsteadySince: null, sweep: { state: 'running', heading: e.heading ?? m.sweep.heading, bins } };
       const p = progressOf(v);
       const drop = isNew ? [fx('drop')] : [];
       if (p >= LIMITS.doneAt) return then({ machine: v, effects: drop }, endSweep);
@@ -511,7 +531,8 @@ export function next(m: Machine, e: ScanEvent): Step {
     case 'steady': {
       if (m.phase !== 'scanning' || e.steady) return m.unsteadySince === null ? same(m) : same({ ...m, unsteadySince: null, slow: false });
       const since = m.unsteadySince ?? e.t;
-      return same({ ...m, unsteadySince: since, slow: e.t - since >= LIMITS.unsteadyMs });
+      const slow = e.t - since >= LIMITS.unsteadyMs;
+      return m.unsteadySince !== null && slow === m.slow ? same(m) : same({ ...m, unsteadySince: since, slow }); // four times a second
     }
     case 'candidate':
       if (m.phase !== 'scanning') return same(m); // one at a time; the others are in the sweep's result anyway

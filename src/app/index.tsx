@@ -1,5 +1,5 @@
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef } from 'react';
+import { Redirect, router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -7,11 +7,18 @@ import { settings } from '@/lib/settings';
 import { Logo } from '@/ui/Logo';
 import { C, T } from '@/ui/theme';
 
+/** Round 3 (its first minute until that was seen or skipped), or the Round 2 app when it is switched off in Settings, Developer. */
+export default function Start() {
+  const [round3] = useState(() => settings.get().round3); // changing the switch opens this route again
+  if (!round3) return <Splash />;
+  return <Redirect href={settings.get().onboarded3 ? '/r3/home' : '/r3/intro'} />;
+}
+
 /**
  * 01 Splash: symbol centred, wordmark + version at the bottom. The symbol picks up exactly where the
  * native splash left it, closes into one circle, then the lower half slides back along the cut.
  */
-export default function Splash() {
+function Splash() {
   const insets = useSafeAreaInsets();
   const slide = useRef(new Animated.Value(1)).current;
   const words = useRef(new Animated.Value(0)).current;

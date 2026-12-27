@@ -1,8 +1,10 @@
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import { View } from 'react-native';
 
+import { startStore } from '@/r3/shell/start';
 import { C } from '@/ui/theme';
 
 export default function RootLayout() {
@@ -18,6 +20,7 @@ export default function RootLayout() {
     'RedHatText-SemiBold': require('../../assets/r3/fonts/RedHatText-SemiBold.ttf'),
     'RedHatText-Bold': require('../../assets/r3/fonts/RedHatText-Bold.ttf'),
   });
+  useEffect(startStore, []);
   if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
   const dev = { headerShown: false };
   return (
@@ -25,6 +28,7 @@ export default function RootLayout() {
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.base }, animation: 'fade' }}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="r3" />
         <Stack.Screen name="intro" />
         <Stack.Screen name="welcome" />
         <Stack.Screen name="scan" />

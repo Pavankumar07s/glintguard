@@ -104,6 +104,25 @@ test('room status: words and colours in the order of docs/08', async () => {
   assert.equal(V.roomStatus(recOf(db, p.placeId), empty).words, 'Not scanned yet');
 });
 
+test('"Nothing found" is not said where something was marked once, or where the torch barely showed', async () => {
+  const { db } = await opened();
+  const p = scanned(db, { finds: [glint('unsure')] });
+  db.addCloseUp(p.placeId, p.findIds[0], glint('fine'));
+  assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['green', 'Nothing to look at']);
+  const rec = recOf(db, p.placeId);
+  assert.equal(Rec.summarise(rec).status.words, 'Nothing to look at');
+  assert.deepEqual(reportOfPlace(rec).checks[0][1], 'Nothing to look at, from 3 spots');
+
+  const q = scanned(db, { name: 'Dim' });
+  db.saveSpot(q.placeId, q.scanId, { ...visit('bed', 'done'), torchWeak: true });
+  assert.deepEqual([statusOf(db, q).tone, statusOf(db, q).words], ['amber', 'The torch barely showed']);
+  assert.deepEqual(Rec.summarise(recOf(db, q.placeId)).status, { tone: 'amber', words: 'The torch barely showed' });
+  const report = reportOfPlace(recOf(db, q.placeId));
+  assert.deepEqual([report.checks[0][1], report.footnote], ['The torch barely showed, from 3 spots', '']);
+  db.saveSpot(q.placeId, q.scanId, { ...visit('bed', 'skipped'), torchWeak: true });
+  assert.equal(statusOf(db, q).words, 'Nothing found', 'a skipped spot is not counted anyway');
+});
+
 test('a new scan hides old "not sure" finds but never a confirmed or likely one', async () => {
   const { db, time } = await opened();
   const p = scanned(db, { finds: [glint('likely', 0.9), glint('unsure'), glint('unsure')] });
@@ -167,7 +186,7 @@ test('a close-up gives one answer, or none when it could not be judged', () => {
 
 test('a new user starts with nothing', async () => {
   const { db, memory } = await opened();
-  assert.deepEqual(db.getPlaces(), { state: 'ready', places: [], saveError: null });
+  assert.deepEqual(db.getPlaces(), { state: 'ready', places: [], saveError: null, photosLost: 0 });
   assert.equal(memory.entries.size, 0, 'and nothing is written');
   assert.equal(db.getPlace('nope').state, 'missing');
 });
@@ -240,6 +259,64 @@ test('photos are linked to their find, and a full phone keeps the find', async (
   v = Rec.findView(recOf(db, p.placeId), b.findIds[0]);
   assert.equal(v.torchOn, null);
   assert.equal(v.find.label, 'Glint 2');
+});
+
+test('photos that could not be stored are kept, and stored by "Try again" or by the next save', async () => {
+  for (const how of ['retry', 'next save']) {
+    const { db, memory } = await opened();
+    const p = scanned(db);
+    await db.flush();
+    memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_FULL' : null);
+    const a = db.addFinds(p.placeId, p.roomId, { scanId: p.scanId, spotKey: 'middle' }, [glint('unsure', 0.5, PAIR)]);
+    assert.equal(await a.photos, false);
+    assert.equal(await db.flush(), false);
+    db.updatePlace(p.placeId, { name: 'Hill View' }); // the place fits, the photos still don't
+    assert.equal(await db.flush(), false);
+    assert.equal(db.getPlaces().saveError, 'full', `${how}: not cleared while photos wait`);
+    assert.equal(await db.retry(), false);
+    memory.fail = () => null;
+    if (how === 'retry') assert.equal(await db.retry(), true);
+    else {
+      db.updatePlace(p.placeId, { name: 'Lake View' });
+      assert.equal(await db.flush(), true);
+    }
+    assert.deepEqual([db.getPlaces().saveError, db.getPlaces().photosLost], [null, 0]);
+    const t = await opened(new Memory(memory));
+    await t.db.load(p.placeId);
+    const v = Rec.findView(recOf(t.db, p.placeId), a.findIds[0]);
+    assert.deepEqual([v.torchOn.sha256, v.torchOff.sha256, t.memory.images.size], ['sha-on', 'sha-off', 2], how);
+  }
+});
+
+test('waiting photos follow their room to another place, and go with a find that is gone', async () => {
+  const { db, memory } = await opened();
+  const [a, b] = [scanned(db, { name: 'A' }), scanned(db, { name: 'B' })];
+  await db.flush();
+  memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_FULL' : null);
+  const f = db.addFinds(a.placeId, a.roomId, { scanId: a.scanId, spotKey: 'middle' }, [glint('unsure', 0.5, PAIR)]);
+  const g = db.addFinds(b.placeId, b.roomId, { scanId: b.scanId, spotKey: 'middle' }, [glint('unsure', 0.5, PAIR)]);
+  await Promise.all([f.photos, g.photos]);
+  assert.equal(await db.moveRoom(a.placeId, a.roomId, b.placeId), true);
+  db.discardScan(b.placeId, b.scanId);
+  memory.fail = () => null;
+  assert.equal(await db.retry(), true);
+  assert.deepEqual([Rec.findView(recOf(db, b.placeId), f.findIds[0]).photos.length, recOf(db, b.placeId).photos.length, memory.images.size], [2, 2, 2]);
+});
+
+test('a photo that is given up is told as lost, not as something to try again', async () => {
+  const { db, memory } = await opened();
+  const p = scanned(db);
+  await db.flush();
+  memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_IMAGE' : null);
+  assert.equal(await db.addPhoto(p.placeId, { roomId: p.roomId, findId: null, kind: 'wide', uri: 'x' }), null);
+  assert.deepEqual([db.getPlaces().saveError, db.getPlaces().photosLost], [null, 1]);
+  memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_FULL' : null);
+  const big = 'x'.repeat(13_000_000);
+  for (let i = 0; i < 2; i++) await db.addPhoto(p.placeId, { roomId: p.roomId, findId: null, kind: 'wide', uri: big });
+  assert.deepEqual([db.getPlaces().saveError, db.getPlaces().photosLost], ['full', 2], 'the first waits, there is no room for the second');
+  memory.fail = () => null;
+  assert.equal(await db.retry(), true);
+  assert.equal(recOf(db, p.placeId).photos.length, 1);
 });
 
 test('a failed save is shown, kept, and written with the next one or by "Try again"', async () => {

@@ -11,7 +11,7 @@
 // A place that can't be read is listed with its problem and never written to, so it can't harm itself or the others.
 import type { NewGlint } from './glints';
 import type {
-  Case, CloseWhy, Find, KeepFor, Observation, PauseWhy, Photo, PhotoKind, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
+  Case, CloseWhy, Find, KeepFor, Observation, PauseWhy, Photo, PhotoKind, PictureFrom, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
   Scan, SpotKey, SpotVisit, UserVerdict, Zone,
 } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -19,7 +19,7 @@ import { defaultFindName, ROOM_NAMES } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { zoneAt } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutPhotos, withoutScan } from './records.ts';
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { afterCloseUp, shownAs } from './verdict.ts';
 
@@ -53,7 +53,10 @@ export type PlacesSnapshot = {
   state: 'loading' | 'ready' | 'failed';
   /** newest first is up to splitPlaces(); a place with a problem has only what the index knew */
   places: (PlaceSummary & { problem: Problem | null })[];
+  /** something waits to be stored, and "Try again" (retry()) can still do it */
   saveError: SaveError | null;
+  /** photos given up for good since the start: too many were waiting for space. "Try again" can't bring them back */
+  photosLost: number;
 };
 export type PlaceSnapshot = { state: 'loading' | 'ready' | 'missing' | Problem; rec: PlaceRecord | null };
 
@@ -61,6 +64,11 @@ export type PlaceSnapshot = { state: 'loading' | 'ready' | 'missing' | Problem; 
 export type Deletion = {
   /** false = too late */
   undo: () => boolean;
+  /**
+   * Stop the clock: whoever offers Undo now says when it is over, with finish(). For a message that stays longer because the
+   * phone is set to give more time. If the app is closed before that, the next start finishes the delete.
+   */
+  hold: () => void;
   /** delete it now instead of after 5 s (the message has gone) */
   finish: () => Promise<void>;
 };
@@ -74,9 +82,16 @@ type Slot = {
   ledger: Set<string> | null;
 };
 type TrashKind = 'p' | 'r' | 'f';
+/** A picture that could not be stored. It stays in memory until there is space, or until its find is gone. */
+type Waiting = { placeId: string; roomId: string; uri: string; link: LinkPicture };
+type LinkPicture = (placeId: string, pic: { id: string; sha256: string }) => boolean;
+/** Characters of data URI that may wait: 24 MB. A phone without space must not run out of memory as well. */
+const MAX_WAITING = 24_000_000;
 type Trash = { name: string; kind: TrashKind; placeId: string; itemId: string; cancel: (() => void) | null };
 
 const INDEX = 'index';
+/** Room pictures are entries that the native side writes itself (RoomPicture.kt), not images. */
+export const ROOM_PICTURE = 'roompic.';
 const placeName = (id: string) => `place-${id}`;
 const picsName = (id: string) => `pics-${id}`;
 
@@ -102,8 +117,13 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   /** changed since the last start: checked again at the next one, in case the app was killed between two writes */
   let touched = new Set<string>();
   let indexText: string | null = null;
+  /** room pictures that were there when the store was opened */
+  let oldRoomPictures: string[] = [];
   /** places whose last write failed */
   const unsaved = new Set<string>();
+  /** pictures that could not be stored, oldest first */
+  let waiting: Waiting[] = [];
+  let photosLost = 0;
   const queued = new Set<string>();
   let saveError: SaveError | null = null;
   let wiping = false;
@@ -146,7 +166,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     placesCache ??= {
       state,
       places: [...slots.values()].filter((s) => !placeHidden(s.id)).map((s) => ({ ...(s.summary ?? unknownPlace(s.id)), problem: s.problem })),
-      saveError,
+      saveError, photosLost,
     };
     return placesCache;
   }
@@ -230,10 +250,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
         const slot = slots.get(x);
         if (slot) await savePlace(slot);
         unsaved.delete(x);
-        if (unsaved.size === 0 && saveError) {
-          saveError = null;
-          changed();
-        }
+        if (unsaved.size > 0 || !saveError) return;
+        if (waiting.length > 0) return storeWaiting();
+        saveError = null;
+        changed();
       }).catch((e) => {
         if (slots.has(x)) unsaved.add(x);
         failed(e);
@@ -271,8 +291,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     }).catch(failed);
   }
 
+  const removePicture = (id: string) => (id.startsWith(ROOM_PICTURE) ? storage.remove(id) : storage.removeImage(id));
+
   async function removePictures(slot: Slot, ids: string[]) {
-    for (const id of ids) await storage.removeImage(id);
+    for (const id of ids) await removePicture(id);
     await forgetPictures(slot, ids);
   }
 
@@ -339,6 +361,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       changed();
     }
     const names = await storage.list(''); // when this fails nothing is known: never treat it as "no places"
+    oldRoomPictures = names.filter((n) => n.startsWith(ROOM_PICTURE));
     const index = await readIndex();
     const known = new Map((index?.places ?? []).map((p) => [p.id, p]));
     const next = new Map<string, Slot>();
@@ -424,6 +447,11 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
         }).catch(failed);
         return true;
       },
+      hold() {
+        if (!t.cancel || trash.get(name) !== t) return;
+        t.cancel();
+        t.cancel = () => {}; // still not finished, so undo and finish work
+      },
       finish: () => (trash.get(name) === t ? finishTrash(t) : Promise.resolve()),
     };
   }
@@ -438,7 +466,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       if (t.kind === 'p') {
         const s = slot ?? newSlot(t.placeId, null);
         const rec = s.rec ?? (slot ? await load(t.placeId) : null);
-        for (const id of new Set([...(await ledgerOf(s)), ...(rec ? picturesOf(rec) : [])])) await storage.removeImage(id);
+        for (const id of new Set([...(await ledgerOf(s)), ...(rec ? picturesOf(rec) : [])])) await removePicture(id);
         await storage.remove(placeName(t.placeId));
         await storage.remove(picsName(t.placeId));
         slots.delete(t.placeId);
@@ -487,12 +515,15 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       const moved = moveRoomBetween(from.rec, to.rec, roomId);
       setRec(from, moved.from);
       setRec(to, moved.to);
+      const theirs = waiting.filter((p) => p.placeId === fromId && p.roomId === roomId);
+      theirs.forEach((p) => { p.placeId = toId; });
       try {
         await savePlace(to); // first: a crash in between gives two copies, never none
       } catch (e) {
         const back = moveRoomBetween(to.rec, from.rec, roomId);
         setRec(to, back.from);
         setRec(from, back.to);
+        theirs.forEach((p) => { p.placeId = fromId; });
         try {
           await savePlace(to); // it may already have been written with the room
           await forgetPictures(to, picturesOf(takeRoom(back.to, roomId).taken));
@@ -575,6 +606,8 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   function updatePlace(placeId: string, p: { name?: string; unit?: string; note?: string; type?: PlaceType }): boolean {
     return change(placeId, (rec) => ({
       ...rec,
+      // after "I've changed rooms" the current rooms carry the number themselves
+      rooms: p.unit === undefined || !rec.place.unit ? rec.rooms : rec.rooms.map((r) => (r.unit === rec.place.unit ? { ...r, unit: cleanName(p.unit ?? '') } : r)),
       place: {
         ...rec.place,
         name: cleanName(p.name ?? '') || rec.place.name,
@@ -637,42 +670,78 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     });
   }
 
+  /** Before the finds of a sweep that does a spot over in another orientation session: see withoutOldLook. */
+  const dropOldLook = (placeId: string, scanId: string, key: SpotKey, session: string) =>
+    change(placeId, (rec) => withoutOldLook(rec, scanId, key, session));
+
   /** Discard: the scan and what was first found in it, now and for good. */
   const discardScan = (placeId: string, scanId: string) => change(placeId, (rec) => withoutScan(rec, scanId));
 
   // ---- pictures ----
 
-  /** Stores a picture and then links it. If its place has gone in the meantime, the picture is deleted again. */
-  function storePicture(placeId: string, uri: string, link: (pic: { id: string; sha256: string }) => boolean): Promise<boolean> {
-    return job(async () => {
-      const slot = slots.get(placeId);
-      if (wiping || !slot?.rec) return false;
-      await touch(slot);
-      const pic = await storage.putImage(uri);
-      try {
-        // at once, so a picture can't be left behind if the app is killed before the place is saved
-        await writeLedger(slot, new Set([...(await ledgerOf(slot)), pic.id]));
-      } catch (e) {
-        await storage.removeImage(pic.id).catch(() => undefined);
-        throw e;
-      }
-      if (link(pic)) return true;
-      await removePictures(slot, [pic.id]);
-      return false;
-    }).catch((e) => {
-      failed(e);
+  /** Part of a job: stores a picture and then links it. If its place has gone in the meantime, the picture is deleted again. */
+  async function putPicture({ placeId, uri, link }: Waiting): Promise<boolean> {
+    const slot = slots.get(placeId);
+    if (wiping || !slot?.rec) return false;
+    await touch(slot);
+    const pic = await storage.putImage(uri);
+    try {
+      // at once, so a picture can't be left behind if the app is killed before the place is saved
+      await writeLedger(slot, new Set([...(await ledgerOf(slot)), pic.id]));
+    } catch (e) {
+      await storage.removeImage(pic.id).catch(() => undefined);
+      throw e;
+    }
+    if (link(placeId, pic)) return true;
+    await removePictures(slot, [pic.id]);
+    return false;
+  }
+
+  /** False = not now. It is kept, and stored by the next save that works or by retry(). */
+  function storePicture(placeId: string, roomId: string, uri: string, link: LinkPicture): Promise<boolean> {
+    const p: Waiting = { placeId, roomId, uri, link };
+    return job(() => putPicture(p)).catch((e) => {
+      keepWaiting(p, e);
       return false;
     });
+  }
+
+  function keepWaiting(p: Waiting, e: unknown) {
+    const used = waiting.reduce((n, x) => n + x.uri.length, 0);
+    // A picture that the vault refuses as it is will never be stored
+    if ((e as { code?: string } | null)?.code === 'E_VAULT_IMAGE' || used + p.uri.length > MAX_WAITING) {
+      photosLost++;
+      changed();
+    } else {
+      waiting = [...waiting, p];
+      failed(e);
+    }
+  }
+
+  /** Part of a job. Stops at the first one that still can't be stored; the error then stays. */
+  async function storeWaiting() {
+    while (waiting.length > 0 && !wiping) {
+      const [p] = waiting;
+      try {
+        await putPicture(p);
+      } catch (e) {
+        if (waiting.includes(p)) return failed(e);
+      }
+      waiting = waiting.filter((x) => x !== p);
+    }
+    if (unsaved.size > 0 || !saveError) return;
+    saveError = null;
+    changed();
   }
 
   function addPhoto(placeId: string, p: { roomId: string; findId: string | null; kind: PhotoKind; uri: string; blurredFrom?: string | null; at?: number }, observationId?: string): Promise<string | null> {
     const at = p.at ?? now();
     const id = newId();
-    return storePicture(placeId, p.uri, (pic) => {
+    return storePicture(placeId, p.roomId, p.uri, (home, pic) => {
       let linked = false;
-      change(placeId, (rec) => {
-        const home = p.findId === null ? rec.rooms.some((r) => r.id === p.roomId) : rec.finds.some((f) => f.id === p.findId);
-        if (!home) return rec;
+      change(home, (rec) => {
+        const there = p.findId === null ? rec.rooms.some((r) => r.id === p.roomId) : rec.finds.some((f) => f.id === p.findId);
+        if (!there) return rec;
         linked = true;
         const photo: Photo = {
           id, findId: p.findId, roomId: p.roomId, pictureId: pic.id, kind: p.kind, at, zone: zone(at), sha256: pic.sha256, blurredFrom: p.blurredFrom ?? null,
@@ -687,17 +756,84 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     }).then((ok) => (ok ? id : null));
   }
 
-  /** Replaces the picture of a room; null removes it. */
-  function setRoomPicture(placeId: string, roomId: string, uri: string | null): Promise<boolean> {
-    const link = (pictureId: string | null) => {
+  /** Null = it could not be kept, and nothing of it is left. */
+  async function storeThumb(slot: Slot, uri: string): Promise<string | null> {
+    let id: string | null = null;
+    try {
+      id = (await storage.putImage(uri)).id;
+      await writeLedger(slot, new Set([...(await ledgerOf(slot)), id]));
+      return id;
+    } catch {
+      if (id) await storage.removeImage(id).catch(() => undefined);
+      return null;
+    }
+  }
+
+  /**
+   * Gives a room the 3D picture that a sweep made (RoomResult.pictureId), instead of the one it had. False = the room is
+   * gone or it could not be saved; the picture is then deleted, now or at the next start. `thumb` is RoomResult.thumb, the
+   * small picture for lists: if only that can't be saved, the room keeps the big one and lists show an icon.
+   */
+  function linkRoomPicture(placeId: string, roomId: string, pictureId: string, from: PictureFrom, thumb?: string | null): Promise<boolean> {
+    return job(async () => {
+      const slot = slots.get(placeId);
+      if (wiping || !pictureId.startsWith(ROOM_PICTURE)) return false;
+      if (!slot?.rec) {
+        await storage.remove(pictureId);
+        return false;
+      }
+      await touch(slot);
+      await writeLedger(slot, new Set([...(await ledgerOf(slot)), pictureId]));
+      const thumbId = thumb ? await storeThumb(slot, thumb) : null;
       let linked = false;
       change(placeId, (rec) => {
         linked = rec.rooms.some((r) => r.id === roomId);
-        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId } : r)) } : rec;
+        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId, pictureFrom: from, thumbId } : r)) } : rec;
+      });
+      if (!linked) await removePictures(slot, thumbId ? [pictureId, thumbId] : [pictureId]);
+      return linked;
+    }).catch((e) => {
+      failed(e);
+      return false;
+    });
+  }
+
+  /**
+   * Deletes room pictures that no room uses: the app was killed between a sweep and linkRoomPicture. Only those that were
+   * there when the store was opened, so never one of a scan that is running now. While any place can't be read nobody knows
+   * what it uses, so nothing is deleted. Returns how many.
+   */
+  function removeStrayRoomPictures(): Promise<number> {
+    return job(async () => {
+      if (state !== 'ready' || wiping || oldRoomPictures.length === 0) return 0;
+      // A room that is waiting to be deleted can still come back, and the summary doesn't have it.
+      for (const t of trash.values()) await load(t.placeId);
+      const used = new Set<string>();
+      for (const s of slots.values()) {
+        if (s.problem || (!s.rec && !s.summary)) return 0;
+        for (const r of s.rec?.rooms ?? s.summary?.rooms ?? []) if (r.pictureId) used.add(r.pictureId);
+      }
+      let n = 0;
+      for (const id of oldRoomPictures.filter((x) => !used.has(x))) {
+        await storage.remove(id);
+        n++;
+      }
+      oldRoomPictures = [];
+      return n;
+    }).catch(() => 0); // the next start tries again
+  }
+
+  /** Replaces the picture of a room; null removes it. */
+  function setRoomPicture(placeId: string, roomId: string, uri: string | null): Promise<boolean> {
+    const link = (home: string, pictureId: string | null) => {
+      let linked = false;
+      change(home, (rec) => {
+        linked = rec.rooms.some((r) => r.id === roomId);
+        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId, pictureFrom: null, thumbId: null } : r)) } : rec;
       });
       return linked;
     };
-    return uri === null ? Promise.resolve(link(null)) : storePicture(placeId, uri, (pic) => link(pic.id));
+    return uri === null ? Promise.resolve(link(placeId, null)) : storePicture(placeId, roomId, uri, (home, pic) => link(home, pic.id));
   }
 
   // ---- finds ----
@@ -706,6 +842,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     return {
       id: newId(), findId, scanId, spotKey, source: spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
       reasons: g.reasons, features: g.features, windows: g.windows, torchOnPhotoId: null, torchOffPhotoId: null,
+      ...(g.cropAt ? { cropAt: g.cropAt } : {}), ...(g.otherShine ? { otherShine: true } : {}),
     };
   }
 
@@ -847,6 +984,8 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     slots = new Map();
     const gone = await job(() => storage.wipe()).catch(() => false);
     for (const m of [trash, touched, unsaved, queued]) m.clear();
+    waiting = [];
+    photosLost = 0;
     indexText = null;
     saveError = null;
     wiping = false;
@@ -863,7 +1002,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       seen = tail;
       await seen;
     } while (seen !== tail);
-    return saveError === null && unsaved.size === 0;
+    return saveError === null && unsaved.size === 0 && waiting.length === 0;
   }
 
   /** "Try again" after a failed save. */
@@ -872,6 +1011,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     changed();
     const [first] = unsaved;
     if (first !== undefined) saveSoon(first);
+    if (waiting.length > 0) job(storeWaiting).catch(failed);
     for (const t of trash.values()) if (!t.cancel) void finishTrash(t);
     return flush();
   }
@@ -883,8 +1023,8 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     },
     open, load, flush, retry, cleanUp, wipe, getPlaces, getPlace,
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
-    addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture,
-    startScan, setScanState, startSpot, saveSpot, discardScan,
+    addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
+    startScan, setScanState, startSpot, saveSpot, dropOldLook, discardScan,
     addFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
     setStep, setPoliceRef, closeCase, addReport,

@@ -289,6 +289,60 @@ test('save for later, then carry on at the next spot', () => {
   assert.equal(first.m.phase, 'scanning', 'nothing done yet: begins at once');
 });
 
+test('a spot whose result comes after the scan was left is done, and carrying on goes to the next one', () => {
+  const leave = {
+    paused: (r) => r.do('shutter'), leaving: (r) => r.do('back'), saved: (r) => r.do('back', 'saveForLater'), hidden: (r) => r.do({ type: 'interrupt', why: 'hidden' }),
+    lost: (r) => r.motion(300, 200),
+  };
+  for (const [name, go] of Object.entries(leave)) {
+    const r = go(new Run().start().began().views(FULL)).result(FULL, { reason: 'done' });
+    assert.deepEqual([r.kinds, r.last[0].visit.state, M.spotsDone(r.m)], [['saveSpot'], 'done', 1], name);
+    assert.notEqual(r.m.phase, 'moving', `${name}: it doesn’t go on by itself`);
+    assert.equal(M.newScan('bedroom', r.m.visits).at, 1, name);
+  }
+  const p = leave.paused(new Run().start().began().views(FULL)).result(FULL).do('shutter');
+  assert.deepEqual([p.m.phase, p.m.at], ['moving', 1]);
+  // a part of the spot is still only a part
+  assert.equal(new Run().start().began().views([0, 1, 2]).do('shutter').result([0, 1, 2]).m.visits[0].state, 'todo');
+});
+
+test('carrying on with no spot left to do goes straight to building, whatever the battery', () => {
+  const r = new Run().start().sweep(FULL).do('skip', 'shutter').began().views(ARC).do('back', 'saveForLater').result(ARC);
+  assert.deepEqual(r.m.visits.map((v) => v.state), ['done', 'skipped', 'done']);
+  const n = new Run(M.newScan('bedroom', r.m.visits)).start({ battery: 5 });
+  assert.deepEqual([n.m.phase, n.m.visits.map((v) => v.state)], ['building', ['done', 'skipped', 'done']]);
+  assert.deepEqual(n.last.filter((e) => e.type === 'saveScan').map((e) => e.state), ['running', 'done']);
+  assert.ok(!n.kinds.includes('startSweep'));
+});
+
+test('"That’s every spot" only when they stood at every one', () => {
+  assert.deepEqual(new Run().start().sweep(FULL).do('shutter').sweep(ARC).do('shutter').sweep(ARC).said, [SCAN.spotDone]);
+  assert.ok(!new Run().start({ battery: 9 }).do('scanOne').sweep(FULL).said.includes(SCAN.spotDone));
+  assert.ok(!new Run().start().sweep(FULL).do('skip', 'skip').said.includes(SCAN.spotDone));
+});
+
+test('a torch that barely shows is kept with the spot, until the spot is started over', () => {
+  const weak = { torchWeak: true };
+  const r = new Run().start().began().views([0, 1, 2]).do('shutter').result([0, 1, 2], weak);
+  assert.equal(r.m.visits[0].torchWeak, true);
+  r.do('shutter').sweep(FULL);
+  assert.deepEqual([r.m.visits[0].state, r.m.visits[0].torchWeak], ['done', true], 'part of it was not really looked at');
+  const other = at(5, 's:2');
+  const q = new Run().start().began().views([0, 1, 2]).do('shutter').result([0, 1, 2], weak).do('shutter').sweep(FULL, other);
+  assert.deepEqual([q.m.visits[0].state, 'torchWeak' in q.m.visits[0]], ['done', false]);
+});
+
+test('unsteady again and again changes nothing, so nothing is drawn; coverage keeps its identity', () => {
+  const r = new Run().start().began().views([3]);
+  const unsteady = (t) => r.do({ type: 'steady', steady: false, t }).m;
+  const first = unsteady(0);
+  for (let t = 250; t < 1500; t += 250) assert.equal(unsteady(t), first);
+  const slow = unsteady(1500);
+  assert.deepEqual([slow === first, slow.slow], [false, true]);
+  assert.equal(unsteady(1750), slow);
+  assert.ok(slow.visits === first.visits && slow.sweep === first.sweep, 'what the coverage is worked out from is the same object');
+});
+
 test('discard: nothing of it is kept, not even a result that comes late', () => {
   const r = new Run().start().began().views([0, 1, 2]).do('back', 'discard');
   assert.deepEqual([r.m.outcome, r.kinds.slice(-3)], ['discarded', ['cancelSweep', 'discardScan', 'exit']]);

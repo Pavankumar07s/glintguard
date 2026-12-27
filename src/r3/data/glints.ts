@@ -9,6 +9,8 @@ import { closeUpVerdict, verdictsOf } from './verdict.ts';
 export type NewGlint = Pick<Observation, 'score' | 'band' | 'direction' | 'reasons' | 'features' | 'windows'> & {
   verdict: Verdict;
   photos: { kind: PhotoKind; uri: string }[];
+  cropAt?: Observation['cropAt'];
+  otherShine?: Observation['otherShine'];
 };
 
 const crops = (s: Pick<Spot, 'cropLit' | 'cropUnlit'>): NewGlint['photos'] => [
@@ -28,7 +30,8 @@ export function glintsOfSweep(r: RoomResult, heading: Heading | null, spot0: Hea
     const verdict = verdicts.get(s.id);
     if (!verdict) return [];
     const direction: Direction = { rel: wrap(s.relBearing + shift), elevation: s.elevation, heading: base };
-    return [{ verdict, score: s.score, band: s.band, direction, reasons: s.reasons, features: s.features, windows: s.windows, photos: crops(s) }];
+    return [{ verdict, score: s.score, band: s.band, direction, reasons: s.reasons, features: s.features, windows: s.windows, photos: crops(s),
+      ...(s.cropGx !== undefined && s.cropGy !== undefined ? { cropAt: [s.cropGx, s.cropGy] as [number, number] } : {}) }];
   });
 }
 
@@ -40,7 +43,11 @@ export function glintOfCloseUp(r: AnalysisResult): NewGlint | null {
   if (verdict === null) return null;
   const s = r.spots.find((x) => x.id === spotId);
   const wide: NewGlint['photos'] = r.overview ? [{ kind: 'closeUp', uri: r.overview }] : [];
-  if (!s) return { verdict, score: 0, band: 'none', direction: null, reasons: [], features: null, windows: null, photos: wide };
+  if (!s) {
+    // Something may still have shone back: the detector judged it, and it wasn't like a lens
+    const other = r.spots.length > 0 || (r.ignoredCount ?? 0) > 0;
+    return { verdict, score: 0, band: 'none', direction: null, reasons: [], features: null, windows: null, photos: wide, ...(other ? { otherShine: true as const } : {}) };
+  }
   return {
     verdict, score: s.score, band: s.band === 'ordinary' ? 'none' : s.band, direction: null, reasons: s.reasons, features: s.features,
     windows: null, photos: [...crops(s), ...wide],

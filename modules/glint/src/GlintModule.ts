@@ -27,6 +27,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   listSavedScans(): string[];
   startOrientation(): { available: boolean; absolute: boolean; epoch: number };
   stopOrientation(): void;
+  /** the session that directions can still be compared with; null = it is over (15 minutes without a user). Starts nothing */
+  orientationEpoch(): number | null;
   analyzeSavedScan(id: string, options: { sensitivity: 'low' | 'standard' | 'high' }): Promise<AnalysisResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
   scansDir(): string;

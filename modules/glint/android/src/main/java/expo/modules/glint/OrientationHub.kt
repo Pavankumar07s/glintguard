@@ -32,6 +32,8 @@ object OrientationHub : SensorEventListener {
   @Volatile var matrix: FloatArray? = null; private set
   /** Increments every time the sensor is (re)registered: directions from another epoch don't match. */
   @Volatile var epoch = 0; private set
+  /** The epoch that directions can still be compared with. Null = the sensor was let go, so the next use starts a new one. */
+  val current: Int? get() = synchronized(this) { if (registered) epoch else null }
 
   val available get() = sensor != null
   val absolute get() = sensor?.type == Sensor.TYPE_ROTATION_VECTOR

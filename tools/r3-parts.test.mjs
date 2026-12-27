@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { aboutOf, maySound, maySpeak } from '../src/r3/fxRules.ts';
-import { dropPath, edgeDirection, framePath, rim, rimPoint, rimTowards, voicePath } from '../src/r3/liquid.ts';
+import { dropBox, dropPath, edgeDirection, framePath, rim, rimPoint, rimTowards, voicePath } from '../src/r3/liquid.ts';
 import { ICONS, LOGO_HALVES } from '../src/r3/parts/iconPaths.ts';
 import { nearestIndex, noBounce, rubber, springAt, stripBars, stripPos, turnTo } from '../src/r3/springMath.ts';
 import { SPRING } from '../src/r3/tokens.ts';
@@ -129,6 +129,23 @@ test('liquid paths are finite numbers in every state', () => {
   }
   for (const layer of [0, 1, 2]) for (const at of [0, 300, 900, 2000]) ok(dropPath(SCREEN, at, 1.1, 2.3, layer, 1.3));
   ok(framePath(SCREEN));
+});
+
+test('the edge arrow is drawn in a box: all of the drop but its thin ends, and far less than the screen', () => {
+  const off = ({ x, y }) => Math.min(x, y, SCREEN.w - x, SCREEN.h - y); // how far inside the screen
+  for (let at = 0; at < SCREEN.length; at += 37) for (const grow of [1, 1.4]) {
+    const b = dropBox(SCREEN, at, grow);
+    assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= SCREEN.w && b.y + b.h <= SCREEN.h, `${at}: on the screen`);
+    if (grow === 1) assert.ok(b.w * b.h < 0.36 * SCREEN.w * SCREEN.h, `${at}: ${b.w} x ${b.h}`);
+    for (const layer of [0, 1, 2]) for (const t of [0.2, 0.5, 0.9]) {
+      for (const [, x, y] of dropPath(SCREEN, at, 1.15, t, layer, grow).matchAll(/(-?[\d.]+) (-?[\d.]+)/g)) {
+        const p = { x: Number(x), y: Number(y) };
+        const inside = p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+        const corner = Math.min(p.x, SCREEN.w - p.x) < 48 && Math.min(p.y, SCREEN.h - p.y) < 48; // there the rim itself is further in
+        assert.ok(inside || corner || off(p) < 3, `${at}, layer ${layer}: ${x} ${y} is cut off`);
+      }
+    }
+  }
 });
 
 test('every icon file has the same drawing in iconPaths.ts', () => {

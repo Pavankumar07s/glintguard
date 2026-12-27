@@ -155,6 +155,8 @@ class GlintCamera(
   private var scanGen = 0
   private var released = false
   private var pendingOpen = false
+  /** open() was called while an earlier open had not answered yet: open again on this texture when it has. Null = no. */
+  private var wanted: SurfaceTexture? = null
 
   @Volatile private var lastResult: TotalCaptureResult? = null
   private var lastLockedResult: TotalCaptureResult? = null
@@ -222,7 +224,8 @@ class GlintCamera(
   fun open(texture: SurfaceTexture) {
     handler.post {
       if (released) return@post
-      if (device != null || pendingOpen) return@post
+      if (device != null) return@post
+      if (pendingOpen) { wanted = texture; return@post }
       val myGen = ++gen
       try {
         val id = pickCamera() ?: run {
@@ -256,9 +259,22 @@ class GlintCamera(
         }
         pendingOpen = true
         cm.openCamera(id, object : CameraDevice.StateCallback() {
-          override fun onOpened(d: CameraDevice) {
+          private var answered = false
+
+          /** The first answer ends the wait. True = the camera was closed meanwhile and wanted again: it is being opened. */
+          private fun answer(): Boolean {
+            if (answered) return false // a late word about a device we had: another open may be pending by now
+            answered = true
             pendingOpen = false
-            if (myGen != gen || released || reader == null || previewSurface == null) {
+            val again = wanted
+            wanted = null
+            if (myGen == gen || again == null || released) return false
+            this@GlintCamera.open(again)
+            return true
+          }
+          override fun onOpened(d: CameraDevice) {
+            val again = answer() // only posts the next open: this device is closed first
+            if (again || myGen != gen || released || reader == null || previewSurface == null) {
               d.close(); if (released) quitSoon(); return
             }
             device = d
@@ -266,15 +282,16 @@ class GlintCamera(
             createSession(myGen)
           }
           override fun onDisconnected(d: CameraDevice) {
-            pendingOpen = false
+            val again = answer()
             d.close()
-            if (device === d) teardown("Camera disconnected (another app may be using it)")
+            // myGen == gen: also when it went before it was open, or nobody would hear of it
+            if (!again && (device === d || myGen == gen)) teardown("Camera disconnected (another app may be using it)")
             if (released) quitSoon()
           }
           override fun onError(d: CameraDevice, error: Int) {
-            pendingOpen = false
+            val again = answer()
             d.close()
-            if (device === d || myGen == gen) teardown("Camera error $error")
+            if (!again && (device === d || myGen == gen)) teardown("Camera error $error")
             if (released) quitSoon()
           }
         }, handler)
@@ -289,6 +306,7 @@ class GlintCamera(
   /** Stops the camera but keeps the thread so open() can be called again. */
   fun close() {
     handler.post {
+      wanted = null
       teardown(null)
       runCatching { reader?.close() }
       reader = null
@@ -300,6 +318,7 @@ class GlintCamera(
   fun release() {
     handler.post {
       released = true
+      wanted = null
       teardown(null)
       runCatching { reader?.close() }
       reader = null

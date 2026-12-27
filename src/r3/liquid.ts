@@ -191,6 +191,33 @@ export function dropPath(R: Rim, at: number, size: number, t: number, layer: 0 |
   return `M${inner.join('L')}L${edge.reverse().join('L')}Z`;
 }
 
+/** Further along the rim than this the drop is a film of 2 dp at most. */
+const FILM = 260;
+
+/**
+ * The part of the screen that dropPath() needs at `at`, whole dp. The drawing is made as small as this, because Android
+ * paints it on the processor and makes a new bitmap of its full size for every change.
+ */
+export function dropBox(R: Rim, at: number, grow = 1): { x: number; y: number; w: number; h: number } {
+  let [x0, y0, x1, y1] = [R.w, R.h, 0, 0];
+  const side = Math.abs(rimPoint(R, at).nx);
+  // The same numbers as dropPath, for the largest layer at its largest swell
+  const deep = 1.15 * (mix(66, 96, side) * grow * 1.025 * 1.34 + 27);
+  const wide = mix(74, 66, side) * grow * 1.32;
+  for (let d = -FILM; d <= FILM; d += 10) {
+    const p = rimPoint(R, at + d);
+    const w = 1.15 * 27 + deep * Math.exp(-Math.pow(Math.max(0, Math.abs(d) - 10) / wide, 2.5));
+    for (const k of [0, w]) {
+      x0 = Math.min(x0, p.x + p.nx * k);
+      y0 = Math.min(y0, p.y + p.ny * k);
+      x1 = Math.max(x1, p.x + p.nx * k);
+      y1 = Math.max(y1, p.y + p.ny * k);
+    }
+  }
+  const [x, y] = [Math.max(0, Math.floor(x0)), Math.max(0, Math.floor(y0))];
+  return { x, y, w: Math.ceil(Math.min(R.w, x1)) - x, h: Math.ceil(Math.min(R.h, y1)) - y };
+}
+
 /** Direction on the screen towards something `turn` degrees away: to the side, lower the further behind you it is. */
 export function edgeDirection(turn: number): number {
   const drop = clamp((Math.abs(turn) - 40) / 140) * 0.75;
