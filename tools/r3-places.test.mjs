@@ -201,10 +201,20 @@ test('result: no "Nothing found" while a part of a finished scan is open, in the
   assert.match(x.said, /was not finished/);
   // "Finish now" halfway through the second place
   x = add([visit('middle', 'done', 72), visit('place2', 'todo', 4, hidden)]);
-  assert.deepEqual([x.r.tone, x.place.tone], ['amber', 'amber']);
+  assert.deepEqual([x.r.title, x.r.tone, x.place], ['1 spot done, not finished', 'amber', { tone: 'amber', words: '1 spot done, not finished' }], 'not "20° turned past" of a room that was turned past all round');
   // 10 degrees were in the pictures beside them
   x = add([visit('middle', 'todo', 70), visit('place2', 'done', 72, hidden)]);
   assert.deepEqual([x.r.title, x.r.tone], ['Nothing found', 'green']);
+});
+
+test('fainter glints: behind one row, then the strongest few, then all of them', () => {
+  const list = Array.from({ length: 55 }, (_, i) => i);
+  const [none, some, all] = ['none', 'some', 'all'].map((v) => L.faintRows(list, v));
+  assert.deepEqual([none.shown.length, none.more.title, none.more.to, none.less], [0, '55 fainter glints', 'some', false]);
+  assert.deepEqual([some.shown, some.more.title, some.more.to, some.less], [list.slice(0, L.FAINT_FIRST), 'Show all 55', 'all', true]);
+  assert.deepEqual([all.shown.length, all.more, all.less], [55, null, true]);
+  assert.deepEqual([L.faintRows(list.slice(0, 10), 'some').shown.length, L.faintRows(list.slice(0, 10), 'some').more], [10, null]);
+  assert.deepEqual(L.faintRows([], 'all'), { shown: [], more: null, less: false });
 });
 
 test('result: what was turned past without a distance is said', async () => {

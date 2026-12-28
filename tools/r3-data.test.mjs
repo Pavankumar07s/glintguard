@@ -49,6 +49,16 @@ const statusOf = (db, p) => V.roomStatus(recOf(db, p.placeId), p.roomId);
 
 // ---- verdict ----
 
+test('one that needs a closer look is never folded away, however many there are and whatever its score', async () => {
+  const { db } = await opened();
+  const g = (score, band) => ({ ...glint('unsure', score), windows: 3, band });
+  const p = scanned(db, { finds: [...[0.9, 0.8, 0.7, 0.6, 0.55, 0.5].map((x) => g(x, 'uncertain')), ...[0.1, 0.2, 0.3, 0.4, 0.15, 0.25, 0.35].map((x) => g(x, 'look_closer'))] });
+  const main = V.currentFinds(recOf(db, p.placeId), p.roomId).map((f) => f.id);
+  const faint = V.fainterFinds(recOf(db, p.placeId), p.roomId).map((f) => f.id);
+  assert.deepEqual(main, [9, 12, 8, 11, 7, 10, 6].map((i) => p.findIds[i]), 'the strong ones, the best first');
+  assert.deepEqual(faint, [0, 1, 2, 3, 4, 5].map((i) => p.findIds[i]));
+});
+
 test('a room full of glints: the five strongest to look at, the rest behind one row, nothing decided is folded', async () => {
   const { db } = await opened();
   const g = (score) => ({ ...glint('unsure', score), windows: 3 });

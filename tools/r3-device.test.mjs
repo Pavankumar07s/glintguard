@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import * as Copy from '../src/r3/data/copyDevice.ts';
 import { SCAN, SPOTS } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
+import { gapsOf } from '../src/r3/data/gaps.ts';
 import { roomView } from '../src/r3/data/records.ts';
 import { newScan, next } from '../src/r3/data/scanMachine.ts';
 import { pageOf } from '../src/r3/lock/lateLink.ts';
@@ -465,6 +466,29 @@ test('End: what was not stood at is skipped, what was left halfway stays open, w
   endScan(s.db, q);
   const none = roomView(s.db.getPlace(q.placeId).rec, q.roomId).status;
   assert.deepEqual([none.words, none.unfinished], ['Only just started', true]);
+});
+
+test('End: what the first turn could not see is named, as when the scan ends by itself', async () => {
+  const s = await opened();
+  const slices = Array.from({ length: 72 }, (_, i) => ({ wall: 2.5, behind: 1.5, seen: 1, hidden: i < 8 || (i >= 32 && i < 42) ? 0.6 : 0 }));
+  const first = { ...visit('middle', 'done', 72), layout: { slices, floor: -1.4, ceiling: null } };
+  const end = async (spots, name) => {
+    const p = await scanned(s, spots, name);
+    s.db.setScanState(p.placeId, p.scanId, 'paused', 'hidden');
+    assert.equal(endScan(s.db, p), true);
+    const rec = s.db.getPlace(p.placeId).rec;
+    return [rec.scans[0].spots, gapsOf(rec, p.roomId)];
+  };
+  const [lone, two] = await end([first], 'Closed before the result');
+  assert.deepEqual([lone.map((v) => v.state), two.map((g) => [g.kind, g.rel, g.spot])], [['done', 'skipped', 'skipped'], [['skipped', -175, 'place2'], ['skipped', 20, 'place3']]]);
+  const asked = { ...visit('place2'), asked: { why: 'hidden', rel: -175, metres: 1.5 } };
+  const [way] = await end([first, asked], 'On the way');
+  assert.deepEqual(way.map((v) => [v.state, v.asked?.rel]), [['done', undefined], ['skipped', -175], ['skipped', 20]]);
+  // The scan's own end writes the same
+  const ended = next(next(newScan('bedroom', [first, asked]), { type: 'start', device: { battery: 80, charging: false, freeBytes: 5e9, torch: true, orientation: true } }).machine, { type: 'finishNow' }).machine;
+  assert.deepEqual(ended.visits.map((v) => [v.key, v.state, v.asked]), way.map((v) => [v.key, v.state, v.asked]));
+  const [open] = await end([{ ...first, state: 'todo', coverage: new Array(72).fill(1).fill(0, 40) }], 'Halfway');
+  assert.equal(open.length, 1, 'of a half turn the open part is named');
 });
 
 // ---- the widget ----

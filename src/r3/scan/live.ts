@@ -196,13 +196,18 @@ export const betterPicture = (now: number, had: number | null): boolean => had =
 /** Two sweeps from one spot overlap where the person paused. The native side merges within 3.5 degrees of one sweep. */
 const SAME_DEG = 5;
 
-/** The finds of a sweep without those that this spot already has. Directions of another session can't be compared. */
-export function onlyNew(glints: readonly NewGlint[], known: readonly { rel: number; elevation: number; heading: Heading | null }[]): NewGlint[] {
+/**
+ * The finds of a sweep without those that this spot already has. Directions of another session can't be compared.
+ * A strong one stays, also right beside a weak one: a lens is often next to something that shines.
+ */
+export function onlyNew(
+  glints: readonly NewGlint[], known: readonly { rel: number; elevation: number; heading: Heading | null; band?: NewGlint['band'] }[],
+): NewGlint[] {
   return glints.filter((g) => {
     const d = g.direction;
     if (!d?.heading) return true;
     const h = d.heading;
-    return !known.some((k) => k.heading?.session === h.session
+    return !known.some((k) => !(g.band === 'look_closer' && k.band === 'uncertain') && k.heading?.session === h.session
       && separation(h.bearing + d.rel, d.elevation, k.heading.bearing + k.rel, k.elevation) < SAME_DEG);
   });
 }

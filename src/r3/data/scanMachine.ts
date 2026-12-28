@@ -485,16 +485,21 @@ function setVisit(m: Machine, patch: Partial<SpotVisit>): Machine {
 
 /** A direction of another orientation session. */
 const isGone = (h: Heading, session: string | null) => session !== null && h.session !== session;
-const freeKey = (m: Machine): SpotKey | null => LATER.map((x) => x.key).find((k, i) => i >= m.visits.length - 1 && !m.visits.some((v) => v.key === k)) ?? null;
+const freeKey = ({ visits }: Pick<Machine, 'visits'>): SpotKey | null => LATER.map((x) => x.key).find((k, i) => i >= visits.length - 1 && !visits.some((v) => v.key === k)) ?? null;
 /** The place that comes after this one, -1 = none. With "Scan one spot" only one that the person added since. */
 const waiting = (m: Machine) => m.visits.findIndex((v, i) => i > m.at && v.state === 'todo' && (!m.onlyOne || v.asked?.why === 'own'));
 
-/** Adds a place that is asked for, or that nobody will go to any more (`skipped`). No free number = nothing is added. */
-function withPlace(m: Machine, asked: Asked, state: 'todo' | 'skipped' = 'todo'): Step {
-  const key = freeKey(m);
-  if (!key) return same(m);
-  const way = towards(m.visits[0], asked);
-  const a: Machine = { ...m, visits: [...m.visits, { ...newVisit(key, asked, way && isGone(way, m.session) ? null : way), state }] };
+/** The places with one more, that is asked for or that nobody will go to any more (`skipped`). No free number = nothing is added. */
+function placesWith(visits: readonly SpotVisit[], asked: Asked, state: 'todo' | 'skipped', session: string | null): SpotVisit[] {
+  const key = freeKey({ visits: [...visits] });
+  if (!key) return [...visits];
+  const way = towards(visits[0], asked);
+  return [...visits, { ...newVisit(key, asked, way && isGone(way, session) ? null : way), state }];
+}
+function withPlace(m: Machine, asked: Asked): Step {
+  const visits = placesWith(m.visits, asked, 'todo', m.session);
+  if (visits.length === m.visits.length) return same(m);
+  const a: Machine = { ...m, visits };
   return { machine: a, effects: [saveSpot(a, a.visits.length - 1)] };
 }
 const askFor = (g: RoomGap): Asked => ({ why: g.why === 'far' ? 'far' : 'hidden', rel: g.rel, metres: g.metres });
@@ -521,17 +526,22 @@ function nextPlace(m: Machine): Step {
 /** The most parts that are named as not seen, with those that were skipped ("Show at most three", docs/08). */
 const NAMED = 3;
 
-/** The scan ends, and what was not seen is written down: places nobody stood at, and parts nobody was asked to go to. */
-function finish(m: Machine): Step {
+/**
+ * The places of a scan that ends here, with what was not seen written down: places nobody stood at, and parts nobody was asked to
+ * go to. Also for a scan that is ended without being open (End, in the note).
+ */
+export function endVisits(visits: readonly SpotVisit[], session: string | null = null): SpotVisit[] {
   // One that was left halfway stays as it is: how much of it is open is known.
-  const visits = m.visits.map((v) => (v.state === 'todo' && !isBegun(v) ? { ...v, state: 'skipped' as const } : v));
-  let end: Step = { machine: { ...m, visits }, effects: visits.flatMap((v, i) => (v === m.visits[i] ? [] : [saveSpot({ ...m, visits }, i)])) };
+  const ended = visits.map((v) => (v.state === 'todo' && !isBegun(v) ? { ...v, state: 'skipped' as const } : v));
   // Of a turn that was left halfway the open part is named, and the rest of the room is not known
-  if (visits[0].state === 'done') {
-    const room = NAMED - visits.filter((v) => v.state === 'skipped').length;
-    for (const g of gapsLeft(m.layout, askedOf(visits)).slice(0, Math.max(0, room))) end = then(end, (x) => withPlace(x, askFor(g), 'skipped'));
-  }
-  const last = end.machine;
+  if (ended[0]?.state !== 'done') return ended;
+  const room = Math.max(0, NAMED - ended.filter((v) => v.state === 'skipped').length);
+  return gapsLeft(ended[0].layout ?? null, askedOf(ended)).slice(0, room).reduce((all, g) => placesWith(all, askFor(g), 'skipped', session), ended);
+}
+
+function finish(m: Machine): Step {
+  const last: Machine = { ...m, visits: endVisits(m.visits, m.session) };
+  const saved = last.visits.flatMap((v, i) => (v === m.visits[i] ? [] : [saveSpot(last, i)]));
   // Praise only when nothing is left open; the result says how many places it was.
   // Not after a scan whose distances are gone though they had sent somebody on: other parts may have been hidden too
   const all = last.visits.every((v) => v.state === 'done') && (last.layout !== null || !last.visits.some(isRound));
@@ -539,7 +549,7 @@ function finish(m: Machine): Step {
   // Saved as done before the picture is started: a crash while building loses only the picture.
   return {
     machine: { ...calm(last), phase: 'building', ending: false, endHere: false, sent: false, owesAgain: false, again: [], paused: null, leavingFrom: null, lostAt: null, saidNearly: false, buildProgress: null },
-    effects: [...end.effects, { type: 'saveScan', state: 'done', why: null }, ...(all ? [say(done)] : []), fx('build'), { type: 'buildPicture' }],
+    effects: [...saved, { type: 'saveScan', state: 'done', why: null }, ...(all ? [say(done)] : []), fx('build'), { type: 'buildPicture' }],
   };
 }
 

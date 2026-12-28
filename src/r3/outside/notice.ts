@@ -8,7 +8,7 @@ import type { PauseWhy, Scan } from '../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { NOTICE_SPOT } from '../data/copyDevice.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { nextOpen, progressOf } from '../data/scanMachine.ts';
+import { endVisits, nextOpen, progressOf } from '../data/scanMachine.ts';
 
 /** Stopped by something else than the person or the scan: they were away, or came back from another question of Android's. */
 const AWAY: readonly (PauseWhy | null)[] = ['hidden', 'call', 'screenOff', 'closed'];
@@ -36,13 +36,12 @@ export function noticeOf(placeId: string, scan: Pick<Scan, 'id' | 'roomId' | 'sp
   };
 }
 
-/** End: what was not stood at is skipped, never counted as checked. What was found stays. False = it could not be stored. */
+/** End: what was not seen is written down as the scan itself does it, never counted as checked. What was found stays. False = it could not be stored. */
 export function endScan(db: Db, { placeId, scanId }: ScanRef): boolean {
   const scan = db.getPlace(placeId).rec?.scans.find((s) => s.id === scanId);
   if (!scan || scan.state === 'done') return true;
-  // One that was left halfway stays open, and the result says how much of it is
-  const left = scan.spots.filter((v) => v.state === 'todo' && !v.coverage.some((c) => c > 0));
-  return left.every((v) => db.saveSpot(placeId, scanId, { ...v, state: 'skipped' })) && db.setScanState(placeId, scanId, 'done', null);
+  const changed = endVisits(scan.spots).filter((v, i) => v !== scan.spots[i]);
+  return changed.every((v) => db.saveSpot(placeId, scanId, v)) && db.setScanState(placeId, scanId, 'done', null);
 }
 
 export type NoticeDeps = {

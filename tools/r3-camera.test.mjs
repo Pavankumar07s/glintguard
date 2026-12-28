@@ -12,7 +12,7 @@ import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.
 import * as G from '../src/r3/scan/guide.ts';
 import { offersDepth } from '../src/r3/scan/depth.ts';
 import * as L from '../src/r3/scan/live.ts';
-import { createRoomScan } from '../src/r3/scan/roomScan.ts';
+import { createRoomScan, LEAVE_PLAN } from '../src/r3/scan/roomScan.ts';
 import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
 import { createTarget } from '../src/r3/scan/target.ts';
 import { readyPill, roomButton, roomPill } from '../src/r3/scan/words.ts';
@@ -893,7 +893,7 @@ test('3D room: why a room has no distances is asked when the turn ends, and kept
     assert.equal(r.rec().scans[0].flat, flat, `${why} ${!!layout}`);
     assert.equal('flat' in r.rec().scans[0], flat !== undefined);
   }
-  // Nobody can say, or the picture was left out by hand
+  // Nobody can say
   const old = await room();
   old.scan.start(OK);
   old.sweep(ALL);
@@ -905,7 +905,19 @@ test('3D room: why a room has no distances is asked when the turn ends, and kept
   skipped.scan.onState('analysing');
   skipped.scan.skipPicture();
   skipped.scan.onComplete({ scanId: 'n', views: 36, reason: 'done', room: true, roomResult: { spots: [], views: 36, coverage: ALL.map(() => true), startBearing: 100, epoch: 1, error: null } });
-  assert.equal(skipped.rec().scans[0].flat, undefined);
+  assert.equal(skipped.rec().scans[0].flat, 'failed', 'the picture was left out by hand, the distances were not');
+});
+
+test('3D room: "Skip the picture" leaves out the picture only, so why there are no distances is still said', async () => {
+  for (const [depthWhy, layout, flat] of [['hot', null, 'hot'], ['failed', null, 'failed'], ['slow', null, 'slow'], ['absent', null, undefined], [null, ONE, undefined]]) {
+    for (const early of [true, false]) {
+      const r = await found({ layout, depth: () => (depthWhy === 'hot' ? 'hot' : null), finds: early ? {} : { error: 'an older native part' } });
+      r.scan.skipPicture();
+      if (early) r.plan(layout);
+      r.end({ layout, depthWhy });
+      assert.deepEqual([r.rec().scans[0].flat, r.dropped], [flat, ['roompic.a']], `${depthWhy} ${early}`);
+    }
+  }
 });
 
 test('3D room: the phone says itself why there are no distances', async () => {
@@ -1032,14 +1044,19 @@ test('finds first: finds that can’t be judged are not stored early', async () 
   }
 });
 
-test('finds first: "Save for later" leaves at once, with what was hidden if it is known', async () => {
-  for (const [when, states] of [['found', ['done']], ['planned', ['done', 'todo']]]) {
-    const r = await found();
-    if (when === 'planned') r.plan();
-    r.scan.send({ type: 'back' });
-    r.scan.send({ type: 'saveForLater' });
+const later = (r) => { r.scan.send({ type: 'back' }); r.scan.send({ type: 'saveForLater' }); };
+
+test('finds first: "Save for later" leaves at once, when nothing more can come', async () => {
+  const half = ALL.slice(0, 20);
+  for (const [name, o, bins, plan, states] of [
+    ['what was hidden is known', {}, ALL, ONE, ['done', 'todo']], ['there are no distances', {}, ALL, null, ['done']],
+    ['none are worked out', { depth: () => 'hot' }, ALL, undefined, ['done']], ['a half turn starts over anyway', { stop: 'shutter' }, half, undefined, ['todo']],
+  ]) {
+    const r = await found(o, bins);
+    if (plan !== undefined) r.plan(plan);
+    later(r);
     await r.settle();
-    assert.deepEqual([r.log.at(-1), r.sees().slice(0, 2), r.rec().scans[0].state, r.rec().photos.length], ['left saved', [2, states], 'paused', 4], when);
+    assert.deepEqual([r.log.at(-1), r.sees().slice(0, 2), r.rec().scans[0].state, r.rec().photos.length], ['left saved', [2, states], 'paused', 4], name);
     assert.ok(r.log.includes('no picture'), 'nobody waits for it');
     r.end();
     assert.deepEqual(r.dropped, ['roompic.a'], 'a picture that comes all the same is deleted');
@@ -1050,8 +1067,54 @@ test('finds first: "Save for later" leaves at once, with what was hidden if it i
   await r.settle();
   assert.ok(!r.log.includes('left saved'));
   r.finds();
+  r.plan();
   await r.settle();
-  assert.deepEqual([r.log.at(-1), r.rec().finds.length], ['left saved', 2]);
+  assert.deepEqual([r.log.at(-1), r.sees().slice(0, 2)], ['left saved', [2, ['done', 'todo']]]);
+});
+
+test('finds first: "Save for later" waits a few seconds for what a whole turn could not see, or it would never be asked for', async () => {
+  for (const [name, come, states, flat] of [
+    ['the plan', (r) => r.plan(), ['done', 'todo'], undefined], ['a plan without distances', (r) => r.plan(null), ['done'], 'failed'],
+    ['the result', (r) => r.end(), ['done', 'todo'], undefined], ['nothing', (r) => r.time.pass(LEAVE_PLAN.go), ['done'], 'failed'],
+  ]) {
+    const r = await found();
+    later(r);
+    await r.settle();
+    assert.ok(!r.log.includes('left saved') && !r.log.includes('no picture'), `${name}: not hurried at once`);
+    r.time.pass(LEAVE_PLAN.hurry);
+    assert.equal(r.log.at(-1), 'no picture');
+    come(r);
+    await r.settle();
+    assert.deepEqual([r.log.at(-1), r.sees(), r.rec().scans[0].state], ['left saved', [2, states, flat], 'paused'], name);
+    const n = r.log.length;
+    r.time.pass(200_000);
+    assert.equal(r.log.length, n, `${name}: nothing comes after it`);
+    const { place, rooms, scans } = r.rec();
+    const a = await room({ memory: r.memory, from: 100, placeId: place.id, roomId: rooms[0].id, saved: scans[0] });
+    a.scan.start(OK);
+    assert.equal(a.m().phase, states.length > 1 ? 'moving' : 'building', name);
+  }
+});
+
+test('a "look closer" beside an older "not sure" is kept; the same one again, and a weak one beside a strong one, are not', async () => {
+  const weak = (id, rel) => spot(id, rel, { band: 'uncertain', score: 0.5 });
+  for (const [name, first, second, bands] of [
+    ['strong beside weak', weak(0, 40), spot(0, 42), ['uncertain', 'look_closer']], ['weak again', weak(0, 40), weak(0, 42), ['uncertain']],
+    ['strong again', spot(0, 40), spot(0, 42), ['look_closer']], ['weak beside strong', spot(0, 40), weak(0, 42), ['look_closer']],
+  ]) {
+    const r = await room();
+    r.scan.start(OK);
+    const half = ALL.slice(0, 20);
+    r.open();
+    r.views(half);
+    r.scan.send({ type: 'shutter' });
+    r.result(half, { spots: [first], reason: 'user' });
+    r.scan.send({ type: 'shutter' });
+    r.sweep(half, { spots: [second] });
+    assert.deepEqual(r.rec().observations.map((o) => o.band), bands, name);
+    r.sweep(half, { spots: [second] });
+    assert.equal(r.rec().observations.length, bands.length, `${name}: and only once`);
+  }
 });
 
 test('finds first: Discard takes them away again', async () => {

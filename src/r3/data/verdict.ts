@@ -131,6 +131,7 @@ export const fainterFinds = (rec: PlaceRecord, roomId: string): Find[] => splitF
 /**
  * How many "Not sure" glints of a sweep a room asks the person to look at. In a real, untidy bedroom three sweeps left more
  * than twenty (2026-12-27), and nobody can check that many. The strongest come first (docs/08: "show the strongest first").
+ * One that the detector wants a closer look at is never folded away, however many there are: that is where a real lens would be.
  */
 export const MAX_UNSURE = 5;
 
@@ -141,7 +142,9 @@ function splitFinds(rec: PlaceRecord, roomId: string): { main: Find[]; faint: Fi
   const seen = new Map<string, number>();
   const score = new Map<string, number>();
   const closeUp = new Set<string>();
+  const strong = new Set<string>();
   for (const o of rec.observations) {
+    if (o.band === 'look_closer') strong.add(o.findId);
     if (o.windows === null) closeUp.add(o.findId); // only a sweep counts windows
     seen.set(o.findId, Math.max(seen.get(o.findId) ?? -Infinity, o.at));
     score.set(o.findId, Math.max(score.get(o.findId) ?? 0, o.score));
@@ -151,9 +154,9 @@ function splitFinds(rec: PlaceRecord, roomId: string): { main: Find[]; faint: Fi
     const s = shownAs(f);
     return s === 'confirmed' || s === 'likely' || f.firstSeenScanId === base?.id || Math.max(f.at, seen.get(f.id) ?? 0) >= since;
   });
-  const all = sortFinds(now, (id) => score.get(id) ?? 0);
+  const all = sortFinds(now, (id) => (score.get(id) ?? 0) + (strong.has(id) ? 10 : 0)); // a score is never above 1
   let unsure = 0;
-  const faint = new Set(all.filter((f) => shownAs(f) === 'unsure' && !closeUp.has(f.id) && ++unsure > MAX_UNSURE));
+  const faint = new Set(all.filter((f) => shownAs(f) === 'unsure' && !closeUp.has(f.id) && ++unsure > MAX_UNSURE && !strong.has(f.id)));
   return { main: all.filter((f) => !faint.has(f)), faint: all.filter((f) => faint.has(f)) };
 }
 
@@ -182,7 +185,8 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   if (unfinished) return { ...s, tone: 'amber', words: unfinishedWords(newest) };
   if (!newest) return { ...s, tone: 'grey', words: STATUS.notScanned };
   if (s.torchWeak) return { ...s, tone: 'amber', words: STATUS.torchWeak };
-  if (half) return { ...s, tone: 'amber', words: STATUS.turned(degreesOf(half.coverage)) };
+  // Degrees only of the turn round the room: of a later place they would read as if no more of the room had been looked at
+  if (half) return { ...s, tone: 'amber', words: half === base?.spots[0] ? STATUS.turned(degreesOf(half.coverage)) : STATUS.goOn(s.spotsDone) };
   // Something that was marked once and then looked fine, or was decided about, was still found
   const marked = new Set(rec.observations.filter((o) => o.band !== 'none').map((o) => o.findId));
   return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };

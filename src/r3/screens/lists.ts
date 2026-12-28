@@ -5,7 +5,7 @@ import type { Find, PlaceRecord, PlaceType, Room, RoomKind, SpotKey } from '../d
 import type { PlaceSummary, Problem, RoomSummary, RoomView } from '../data/records';
 import type { RoomStatus, Tone } from '../data/verdict';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { LEAVE, NEW_PLACE, PLACES, RESULT, ROOM_NAMES, STATUS } from '../data/copy.ts';
+import { LEAVE, NEW_PLACE, PLACES, RESULT, ROOM, ROOM_NAMES, STATUS } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { dateRange, monthName, zoneAt } from '../data/dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -235,6 +235,20 @@ function resultWords(view: RoomView): Result {
   if (s.torchWeak) return { ...base, title: s.words, sub: RESULT.torchWeak, tone: 'amber', unfinished: true };
   if (s.partOpen) return { ...base, title: s.words, sub: RESULT.partOpen, tone: 'amber', unfinished: true };
   return { ...base, title: s.words, sub: RESULT.goodSign, tone: 'green' };
+}
+
+/** A room can have more than fifty (three rounds of up to 20 each). The strongest are first, and nobody checks that many. */
+export const FAINT_FIRST = 8;
+export type FaintView = 'none' | 'some' | 'all';
+
+/** The fainter glints of a room as listed: behind one row, then the strongest few, then all. `more`: what the next row opens. */
+export function faintRows<T>(faint: readonly T[], show: FaintView): { shown: readonly T[]; more: { to: FaintView; title: string; sub?: string } | null; less: boolean } {
+  const n = faint.length;
+  if (n === 0) return { shown: [], more: null, less: false };
+  if (show === 'none') return { shown: [], more: { to: 'some', title: ROOM.faint(n), sub: ROOM.faintWhy }, less: false };
+  // Two rows more are not worth a tap
+  if (show === 'all' || n <= FAINT_FIRST + 2) return { shown: faint, more: null, less: true };
+  return { shown: faint.slice(0, FAINT_FIRST), more: { to: 'all', title: ROOM.faintAll(n) }, less: true };
 }
 
 export const spotWords = (v: SpotLine): string => (v.weak ? STATUS.torchWeak : v.state === 'done' ? RESULT.checkedFrom : v.state === 'skipped' && !v.asked ? RESULT.skipped : v.begun ? RESULT.notFinished : RESULT.notStoodAt);

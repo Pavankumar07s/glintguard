@@ -684,6 +684,7 @@ export const ROOM = {
   scanAgain: 'Scan again',
   faint: (n: number) => count(n, 'fainter glint', 'fainter glints'),
   faintWhy: 'Shone back less, or not every time',
+  faintAll: (n: number) => `Show all ${n}`,
   faintLess: 'Show fewer',
 };
 

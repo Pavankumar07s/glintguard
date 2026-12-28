@@ -75,6 +75,12 @@ const ASKS_WHERE: ReadonlySet<ScanEvent['type']> = new Set(['start', 'scanOne', 
 
 /** Longer than this nobody waits for the last part of a scan that is already saved. */
 const LEAVE_MS = 100_000;
+/**
+ * They leave after a whole first turn whose distances are still worked out. Without those the next place is never asked for, so
+ * they get this long, then native is told to hurry (it takes 4 s more for the views, and then fits them), and then nobody waits.
+ * Not tried on a phone.
+ */
+export const LEAVE_PLAN = { hurry: 5_000, go: 13_000 } as const;
 
 export type RoomScan = ReturnType<typeof createRoomScan>;
 
@@ -99,9 +105,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let depth: DepthWhy | undefined;
   /**
    * What this sweep found and turned past is stored already (ProgressEvent.roomFinds), and only the picture and the distances are
-   * still to come. `finds`: the find of each of its spots, null = it was known before. `layout`: from roomPlan, if that came too
+   * still to come. `finds`: the find of each of its spots, null = it was known before. `planned`: roomPlan came too, and brought the
+   * layout, or there is none
    */
-  let kept: { views: number; swept: Swept; finds: Map<number, string | null> } | null = null;
+  let kept: { views: number; swept: Swept; finds: Map<number, string | null>; planned: boolean } | null = null;
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
   let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
   let hasPicture = false;
@@ -111,6 +118,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let photos: Promise<unknown>[] = [];
   let leaving: RoomScanState['leaving'] = null;
   let stopLeave: (() => void) | null = null;
+  let stopWait: (() => void) | null = null;
   let over = false;
   /** the first mark of a place is felt, the others are only seen */
   let felt = false;
@@ -244,7 +252,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     const drop = () => {
       if (r?.pictureId) deps.dropPicture(r.pictureId).catch(() => undefined);
     };
-    if (!driver.complete() || !machine.sweep || machine.outcome === 'discarded' || over) {
+    taking = true; // whoever is leaving gets all of it
+    const mine = driver.complete();
+    taking = false;
+    if (!mine || !machine.sweep || machine.outcome === 'discarded' || over) {
       drop();
       driver.next();
       return leaveIfReady();
@@ -267,8 +278,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       // Only of a turn that made a picture: the others never ask the depth model
       if (work.wantsPicture && t && scanId) {
         const measured = !!visitWith(machine, swept).layout;
-        if (!skip) db.setFlat(t.placeId, scanId, r.depthWhy === undefined ? flatWhy(measured, depth, deps.depth) : flatOf(measured, r.depthWhy));
-        else if (kept) db.setFlat(t.placeId, scanId, null);
+        // Also after "Skip the picture": that leaves out the picture, not what the distances are for
+        db.setFlat(t.placeId, scanId, r.depthWhy === undefined ? flatWhy(measured, depth, deps.depth) : flatOf(measured, r.depthWhy));
       }
     }
     if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
@@ -307,7 +318,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     const v = machine.visits[at];
     const id = scanId;
     const known = (db.getPlace(t.placeId).rec?.observations ?? [])
-      .flatMap((o) => (o.scanId === id && o.spotKey === v.key && o.direction ? [o.direction] : []));
+      .flatMap((o) => (o.scanId === id && o.spotKey === v.key && o.direction ? [{ ...o.direction, band: o.band }] : []));
     const all = glintsBySpot(r, at, heading);
     const glints = onlyNew(all.map((x) => x.glint), known);
     if (glints.length === 0) return finds;
@@ -335,7 +346,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     const t = target.get();
     if (kept || over || !machine.sweep || !t || !scanId || !Array.isArray(r.spots) || !isGood(r)) return;
     const swept: Swept = { bins: r.coverage, heading: deps.heading(r.startBearing, r.epoch), torchWeak: weak, layout: null };
-    kept = { views: r.views, swept, finds: keepSweep(r, machine.at, swept) };
+    kept = { views: r.views, swept, finds: keepSweep(r, machine.at, swept), planned: false };
     // True if the app ends now. The result says it better
     if (work.wantsPicture && depth === null && !visitWith(machine, swept).layout) db.setFlat(t.placeId, scanId, 'failed');
     storeKept();
@@ -434,7 +445,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
 
   /**
    * Not before the last sweep has given its result: it is stored, or its picture is deleted. When its finds are stored already,
-   * nobody waits for the picture: they want to go.
+   * nobody waits for the picture: they want to go. Only for the plan of a whole first turn, for a few seconds.
    */
   function leave(how: 'saved' | 'discarded') {
     if (leaving) return;
@@ -445,9 +456,29 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   }
   let ending = false;
   let early = false;
+  /** the result is here, and not stored yet */
+  let taking = false;
+  let waited: 'no' | 'waiting' | 'enough' = 'no';
+  /** Are the distances of a whole first turn still to come? */
+  const planComes = () => kept !== null && !kept.planned && work.wantsPicture && depth === null && driver.phase() === 'analysing'
+    && visitWith(machine, kept.swept).state === 'done';
+  function waitForPlan() {
+    if (waited !== 'no') return;
+    waited = 'waiting';
+    const stop = [
+      deps.after(LEAVE_PLAN.hurry, () => driver.skipPicture()),
+      deps.after(LEAVE_PLAN.go, () => {
+        waited = 'enough';
+        leaveIfReady();
+      }),
+    ];
+    stopWait = () => stop.forEach((s) => s());
+  }
   function leaveIfReady() {
-    if (!leaving || ending) return;
+    if (!leaving || ending || over || taking) return;
     if (leaving === 'saved' && kept && machine.sweep && !early) {
+      if (waited !== 'enough' && planComes()) return waitForPlan();
+      stopWait?.();
       early = true;
       driver.skipPicture();
       fromKept('user');
@@ -469,6 +500,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   function finish(how: 'saved' | 'discarded' | 'nothing') {
     if (over) return;
     stopLeave?.();
+    stopWait?.();
     over = true;
     deps.left(how);
   }
@@ -540,6 +572,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
           if (t && scanId) db.setFlat(t.placeId, scanId, null);
           storeKept();
         }
+        if (kept) kept.planned = true;
         send({ type: 'roomPlan', bins: coverage, heading: deps.heading(startBearing, epoch), views, layout });
       }
       // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.
@@ -568,6 +601,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       if (!over) link();
       over = true;
       stopLeave?.();
+      stopWait?.();
       driver.dispose();
       listeners.clear();
     },

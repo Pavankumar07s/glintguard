@@ -12,7 +12,7 @@ import { openFind } from '../panels/find';
 import { K } from '../tokens';
 import { PhotoThumb, TONE } from './common';
 import { dayWords } from './HistoryPanels';
-import { type Result, spotTurned, spotWords } from './lists';
+import { faintRows, type FaintView, type Result, spotTurned, spotWords } from './lists';
 import { ReplayBar, type ReplayControl } from './Replay';
 
 /** 016, 052 to 054: the room's name, how it stands, and what was found. No distances: we can't measure them. */
@@ -27,10 +27,11 @@ export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMe
   onScan?: () => void;
 }) {
   const { room, status, finds, faint, openScan, scans } = view;
-  const [all, setAll] = useState(false);
+  const [showFaint, setShowFaint] = useState<FaintView>('none');
+  const { shown, more, less } = faintRows(faint, showFaint);
   // What needs a look first, then what was not seen, then what looks fine (052)
   const open = finds.filter((f) => shownAs(f) !== 'fine');
-  const rows: (Find | Gap)[] = [...open, ...gaps, ...finds.filter((f) => shownAs(f) === 'fine'), ...(all ? faint : [])];
+  const rows: (Find | Gap)[] = [...open, ...gaps, ...finds.filter((f) => shownAs(f) === 'fine'), ...shown];
   const before = scans[1];
   return (
     <>
@@ -54,12 +55,10 @@ export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMe
           />
         );
       })}
-      {faint.length > 0 ? (
-        <Row
-          first={rows.length === 0} title={all ? ROOM.faintLess : ROOM.faint(faint.length)} sub={all ? undefined : ROOM.faintWhy}
-          thumb={<Thumb icon={all ? 'close' : 'eye-sensitivity'} />} onPress={() => setAll(!all)}
-        />
+      {more ? (
+        <Row first={rows.length === 0} title={more.title} sub={more.sub} thumb={<Thumb icon="eye-sensitivity" />} onPress={() => setShowFaint(more.to)} />
       ) : null}
+      {less ? <Row title={ROOM.faintLess} thumb={<Thumb icon="close" />} onPress={() => setShowFaint('none')} /> : null}
       {before ? (
         <Row
           first={rows.length === 0 && faint.length === 0} title={ROOM.earlier} sub={HISTORY.more(scans.length - 1, dayWords(historyWhen(before.startedAt, before.zone, now)))}
