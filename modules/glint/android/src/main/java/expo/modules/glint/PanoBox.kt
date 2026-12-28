@@ -131,6 +131,9 @@ internal class PanoBox(
   private var small = 0
   private var sharp = 0
   private var mask = 0
+  /** For the surface: how far what is seen is, and the plain tone behind things. */
+  private var truth = 0
+  private var beside = 0
   private var smallUp = false
   private val surface = RoomSurface()
   /** This phone can't draw a surface, or not this one: the box. */
@@ -175,9 +178,11 @@ internal class PanoBox(
   fun show(next: Ready?) {
     forgetSharp()
     if (program != null) {
-      GLES30.glDeleteTextures(2, intArrayOf(small, mask), 0)
+      GLES30.glDeleteTextures(4, intArrayOf(small, mask, truth, beside), 0) // 0 is left alone
       small = 0
       mask = 0
+      truth = 0
+      beside = 0
     }
     smallUp = false
     spare = null
@@ -197,7 +202,7 @@ internal class PanoBox(
   fun created() {
     program = null
     smallUp = false
-    small = 0; mask = 0; sharp = 0
+    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0
     forgetSharp()
     val p = GlProgram(PANO_VERT, PANO_FRAG)
     val a = IntArray(1)
@@ -233,7 +238,7 @@ internal class PanoBox(
     program = null
     surface.gone()
     smallUp = false
-    small = 0; mask = 0; sharp = 0
+    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0
     forgetSharp()
   }
 
@@ -262,7 +267,7 @@ internal class PanoBox(
     val s = shape
     if (s != null && !surface.ready) {
       try {
-        surface.send(s)
+        if (truth == 0) uploadShape(s) else surface.send(s)
         return true
       } catch (e: Throwable) { // incl. OutOfMemoryError
         flatten(e)
@@ -315,7 +320,7 @@ internal class PanoBox(
         whole = true
         return true
       }
-      if (!asked) ask(s, next)
+      if (!asked) ask(r, next)
       return false // the worker calls when it is there
     }
     val rows = min(SLICE, t.h - row)
@@ -348,7 +353,8 @@ internal class PanoBox(
     return false
   }
 
-  private fun ask(s: PanoSource, i: Int) {
+  private fun ask(r: Ready, i: Int) {
+    val s = r.source
     asked = true
     val mine = turn
     val by = shrink
@@ -357,7 +363,9 @@ internal class PanoBox(
     // The buffer can be the last tile's: the worker does one thing at a time, and we only read it between two questions
     val old = spare
     work {
-      val got = runCatching { decode(s.tiles[i], by, old) }
+      val got = runCatching {
+        decode(s.tiles[i], by, old).also { cover(it.pixels, it.w, it.h, i * TILE / by, s.width / by, r.seen, r.seenW, r.seenH) }
+      }
       onGl {
         if (mine != turn) return@onGl
         asked = false
@@ -384,6 +392,25 @@ internal class PanoBox(
     r.soft.position(0)
     GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, r.seenW, r.seenH, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, r.soft)
     GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+    val bad = GLES30.glGetError()
+    if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
+  }
+
+  /** What [MESH_FRAG] asks for each pixel. The first is compared, not read: that way it is smooth and exact on every chip. */
+  private fun uploadShape(s: RoomShape) {
+    clearErrors()
+    truth = texture(GLES30.GL_LINEAR)
+    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_MODE, GLES30.GL_COMPARE_REF_TO_TEXTURE)
+    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_COMPARE_FUNC, GLES30.GL_LEQUAL)
+    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 2)
+    s.truthMap.position(0)
+    GLES30.glTexImage2D(
+      GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT16, s.truthW, s.truthH, 0, GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_SHORT, s.truthMap,
+    )
+    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+    beside = texture(GLES30.GL_LINEAR)
+    s.beside.position(0)
+    GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, s.besideW, s.besideH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, s.beside)
     val bad = GLES30.glGetError()
     if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
   }
@@ -425,6 +452,10 @@ internal class PanoBox(
       try {
         surface.draw(w, h) { q ->
           look(q, r, m, c, reveal, layer, cover, opacity, coverage)
+          bind(4, truth, q, "Tr")
+          bind(5, beside, q, "Fl")
+          GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+          q.set("Tx", s.truthW.toDouble(), s.truthH.toDouble())
           // Close to where the person stood everything is drawn; on the way out, what faces away from us goes
           val out = sqrt((0..2).sumOf { (c.p[it] - m.eye[it]) * (c.p[it] - m.eye[it]) })
           val x = ((out - LEAVE_FROM) / (LEAVE_TO - LEAVE_FROM)).coerceIn(0.0, 1.0)
@@ -502,8 +533,12 @@ internal class PanoBox(
     private const val TAG = "GLINT_PANO"
     private const val TILE = 1024
     private const val SLICE = 256
+    /** Grey, for a column where nobody saw anything at all. */
+    private const val NOBODY = 0xFF666666.toInt()
     /** Degrees over which the picture fades into what nobody saw. */
-    private const val SOFT_EDGE = 5.0
+    private const val SOFT_EDGE = 6.0
+    /** Degrees to each side in which the edge of the pictures goes up and down: it is made level there before it fades. */
+    private const val LEVEL_EDGE = 20.0
     /** Metres from where the person stood: from here on, and from there on fully, what faces away from us is left out. The eye leans less than this. */
     private const val LEAVE_FROM = 0.45
     private const val LEAVE_TO = 1.0
@@ -520,6 +555,7 @@ internal class PanoBox(
         Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
         null
       }
+      cover(p.pixels, p.w, p.h, 0, p.w, seen, b.w, b.h)
       return Ready(s, p.w, p.h, p.pixels, soften(seen, b.w, b.h, s.heightDeg.toDouble()), seen, b.w, b.h, shape)
     }
 
@@ -545,21 +581,59 @@ internal class PanoBox(
       }
     }
 
+    /** Where a place and all those round it were seen: at its very edge the picture is mixed with the empty part. */
+    private fun well(seen: BooleanArray, w: Int, h: Int) = BooleanArray(w * h) { k ->
+      val y = k / w
+      y > 0 && y < h - 1 && (-1..1).all { v -> (-1..1).all { u -> seen[(y + v) * w + Math.floorMod(k % w + u, w)] } }
+    }
+
     /**
-     * Fades the picture out towards the edge of what was seen. It is 0 on the edge itself, so nothing of the empty part
-     * shows. Above and below the band counts as not seen; left and right go round.
+     * No black: where nobody saw anything, the colour nearest above or below goes on, so that no smaller step of the picture is mixed
+     * with the empty part. That never shows by itself: [soften] is 0 there. [pixels] are [w] x [h], from column [left] of [whole] on.
+     */
+    fun cover(pixels: ByteBuffer, w: Int, h: Int, left: Int, whole: Int, seen: BooleanArray, seenW: Int, seenH: Int) {
+      val ok = well(seen, seenW, seenH)
+      val all = pixels.duplicate().order(ByteOrder.nativeOrder())
+      all.position(0)
+      val p = all.asIntBuffer()
+      // for each column of what was seen: the row to copy for each of its rows, or -1
+      val from = IntArray(seenW * h) { -1 }
+      for (i in 0 until seenW) {
+        var last = -1
+        for (y in 0 until h) { if (ok[y * seenH / h * seenW + i]) last = y; from[y * seenW + i] = last }
+        last = -1
+        for (y in h - 1 downTo 0) {
+          if (ok[y * seenH / h * seenW + i]) last = y
+          val above = from[y * seenW + i]
+          if (last >= 0 && (above < 0 || last - y < y - above)) from[y * seenW + i] = last
+        }
+      }
+      for (y in 0 until h) for (x in 0 until w) {
+        val f = from[y * seenW + min((left + x).toLong() * seenW / whole, seenW - 1L).toInt()]
+        if (f < 0) p.put(y * w + x, NOBODY) else if (f != y) p.put(y * w + x, p.get(f * w + x))
+      }
+    }
+
+    /**
+     * Fades the picture out towards the edge of what was seen. The phone was tilted a little differently in each picture, so their
+     * upper and lower edge goes up and down: first it is made level, over [LEVEL_EDGE] degrees to each side. The fade is 0 on the edge
+     * itself, so nothing of the empty part shows. Above and below the band counts as not seen; left and right go round.
      */
     fun soften(seen: BooleanArray, w: Int, h: Int, heightDeg: Double): ByteBuffer {
       val rx = (SOFT_EDGE / (360.0 / w)).roundToInt().coerceIn(1, w / 4)
       val ry = (SOFT_EDGE / (heightDeg / h)).roundToInt().coerceIn(1, max(1, h / 4))
+      val ok = well(seen, w, h)
+      val first = level(IntArray(w) { x -> (0 until h).firstOrNull { ok[it * w + x] } ?: 0 })
+      val last = level(IntArray(w) { x -> -((h - 1 downTo 0).firstOrNull { ok[it * w + x] } ?: (h - 1)) })
+      for (y in 0 until h) for (x in 0 until w) if (y < first[x] || y > -last[x]) ok[y * w + x] = false
       val across = FloatArray(w * h)
       for (y in 0 until h) {
         var sum = 0
-        for (i in -rx..rx) if (seen[y * w + Math.floorMod(i, w)]) sum++
+        for (i in -rx..rx) if (ok[y * w + Math.floorMod(i, w)]) sum++
         for (x in 0 until w) {
           across[y * w + x] = sum.toFloat() / (2 * rx + 1)
-          if (seen[y * w + Math.floorMod(x - rx, w)]) sum--
-          if (seen[y * w + Math.floorMod(x + rx + 1, w)]) sum++
+          if (ok[y * w + Math.floorMod(x - rx, w)]) sum--
+          if (ok[y * w + Math.floorMod(x + rx + 1, w)]) sum++
         }
       }
       val out = ByteBuffer.allocateDirect(w * h).order(ByteOrder.nativeOrder())
@@ -567,9 +641,17 @@ internal class PanoBox(
         var sum = 0f
         for (j in max(0, y - ry)..min(h - 1, y + ry)) sum += across[j * w + x]
         val part = (2 * sum / (2 * ry + 1) - 1).coerceIn(0f, 1f)
-        out.put(y * w + x, (if (seen[y * w + x]) part * 255 else 0f).roundToInt().toByte())
+        out.put(y * w + x, (if (ok[y * w + x]) part * 255 else 0f).roundToInt().toByte())
       }
       return out
+    }
+
+    /** The largest within [LEVEL_EDGE] degrees to each side, and of that the mean over as many. All the way round. */
+    private fun level(v: IntArray): DoubleArray {
+      val n = v.size
+      val k = max(1, (LEVEL_EDGE / 360 * n).roundToInt())
+      val most = IntArray(n) { i -> (-k..k).maxOf { v[Math.floorMod(i + it, n)] } }
+      return DoubleArray(n) { i -> (-k..k).sumOf { most[Math.floorMod(i + it, n)] } / (2.0 * k + 1) }
     }
 
     /** The six sides of a box from 0 to 1: position and the way each side faces, inwards. x low, x high, y low, y high, z low, z high. */

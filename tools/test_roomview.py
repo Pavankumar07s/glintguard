@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from roommesh import HOME_YAW, BOX, MESH, MOTION, VIEW, C, M, S, V, Camera, Shape, blur, cell, clamp, places, raster, unit, ways
+from roommesh import HOME_YAW, BOX, MESH, MOTION, VIEW, C, M, S, V, Camera, Shape, blur, cell, clamp, cover, cross, fade, places, raster, unit, ways
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KT = os.path.join(ROOT, "modules/glint/android/src/main/java/expo/modules/glint")
@@ -394,22 +394,32 @@ same(
     "if (size[n / 2] < SEAM_LEAST || size[n * 9 / 10] - size[n / 10] > SEAM_EVEN) continue",
     "if (off[n / 2] < SEAM_PLAIN) found.add(i)",
     "val by = d[j] / 2 * (1 - k / wide.toFloat())",
-    "else if (gap < HANG && dz[k] / near[k] > HANG_LOW && last > 0 && last - j <= 4 && dz[k] / level * outline[i] < ceiling - 0.05) {",
-    "val by = steps.mapValues { (_, v) -> v.sortBy { abs(it) }; exp(v[v.size / 4]) }",
     "val far = max(0.1, d + ahead * cos(b) - z * sin(b))",
     "2 * max(-b[0], b[1]) * 880 / 393 <= if (k == 0) FILL else FILL_TURNED",
-    "if (level[j] / near[k] > outline[i] * 1.02f + 0.06f) near[k] = max(near[k], level[j] / most)",
     "while (size.sumOf { if (it >= least) it else 0 } > TEARS_MOST) least *= TEAR_MORE",
-    "val wallish = flat[k] >= 0 && closing[flat[k]] || gap < 0.25f || gap < TALL_NEAR && z > TALL",
-    "tone[3][k] = if (z < 0.09f) 1 - CONTACT * g[3] else LOW_LIGHT + (1 - LOW_LIGHT) * lift * (2 - lift)",
-    "val z = max(v[2] + ray[2] * part + other[2] * (1 - part), floor)",
+    "cost[n] = (if (change) other else cost[n]) + min(abs(reach - outline[i]) * scale, OFF_MOST) * 512 / gw",
+    "if (n < 3 || n < 0.9 * all || on < 0.5 * n) continue",
+    "val scale = 1 / (OFF_NEAR + OFF_FAR * outline[i])",
+    "if (abs(r1 - r2) < OFF_FITS || x * wx + y * wy > cos(Math.toRadians(OFF_CORNER)) * hypot(x, y)) { add(x, y, false); continue }",
+    "if (fits < OFF_PART * whole || line.any { it >= 1e2 }) return ring()",
+    "val close = ON_WALL + ON_WALL_FAR * out",
+    "val wall = gap < close || flat[k] >= 0 && closing[flat[k]] && gap < ON_PLANE",
+    "val low = z < ground + ON_FLOOR + ON_FLOOR_FAR * r",
+    "else if (last > 0 && last - j <= 4 && gap < HANG && z > HANG_LOW && !top) { hung[k] = true; last = j }",
+    "if (thing[k] && size[piece[k]] < ISLAND) thing[k] = false",
+    "runs.removeAt(back.minByOrNull { runs[it].long } ?: break)",
+    "val e = (o - v) / CALM",
+    "val w = 1 / (0.3f + y * y + x * x)",
+    "most[0][k] = abs(shell - seen) - SHELL_FIRST",
+    "out.putShort(((2 - q) / 5 * 65535).roundToInt().coerceIn(0, 65535).toShort())",
+    "val on = BooleanArray(w * h) { inside[it] && (high[it] > 0f || full[it] && !low[it]) }",
+    "if (light[k] <= DARK * wallLight) { ok[k] = false; continue }",
     "return part[k] > 0.92f && nx[k] * (from[0] - mark[0])",
     "column[gh - 3]",
     "near[k] = 1 / min(1 / near[k], min(wall[i] / level[j], end))",
     "if (step <= JUMP_PART * max(near[o], near[k])) return false",
     "if (abs(1 / near[o] - 1 / near[k]) <= JUMP + JUMP_FAR / max(near[o], near[k])) return false",
     "return step > JUMP_CALM * min(abs(near[k] - near[before]), abs(near[after] - near[o]))",
-    "val q = near[a] + if (abs(grows) < 0.06f * near[a]) (part * grows).toFloat() else 0f",
     "s += min(LEAN, LEAN_PART * round[Math.floorMod(b + k, LEANS)])",
     "t += max(0.03, -0.5 * gap)",
     "if (deep > HIDE_LEAST && was < 4 * HIDE_STEP && -gap < 4 * HIDE_STEP) return true",
@@ -431,7 +441,7 @@ check("four flat walls at right angles", max(found) < 0.12 and max(square) <= 1,
 bumps = np.concatenate([(shape.at() @ -n - f)[(shape.flat == i)] for i, (n, f) in enumerate(shape.planes)])
 check("and they don't wobble", np.quantile(np.abs(bumps), 0.9) < 0.03, f"9 of 10 cells within {100 * np.quantile(np.abs(bumps), 0.9):.1f} cm of their plane")
 check("floor and ceiling", abs(shape.ground + 1.5) < 0.12 and abs(shape.ceiling - 1.1) < 0.12, f"{shape.ground:.2f} and {shape.ceiling:.2f} m from the eye")
-check("the budget", len(shape.points) <= 72_000 and len(shape.tri) <= 120_000, f"{len(shape.points)} vertices, {len(shape.tri)} triangles, {len(shape.cuts)} cells cut")
+check("the budget", len(shape.points) <= 72_000 and len(shape.tri) <= 120_000, f"{len(shape.points)} vertices, {len(shape.tri)} triangles")
 
 # No skin over a jump: the long sides of triangles, against what the grid itself needs at that distance
 pic = shape.tri[(shape.kind[shape.tri] > 0.75).all(1)]
@@ -448,8 +458,10 @@ same(
     MESH,
     "float back=vK<.5?.006/(max(q.y,.05)+.06):0.;",
     "(1.-2.*Cy/Vw.y)*q.y+2.*Fo/Vw.y*s.y,q.y-.1+back,q.y);",
-    "if(vD.z>Ce+.001||(vK>.3&&vK<.4&&Cl>.02)||(vK<.3&&Cl<.5)||(vK>.7&&vK<.745&&Cl>.02)||(vK>.5&&vK<.7&&Cl<=.02)||(!thing&&to<mix(-1.01,.04,Cl)))discard;",
-    "normalize(vD)))<.16*Cl)discard;}",
+    "own=(log(length(d))+2.)/5.;bool thing=vK>.75,block=vK>.55&&vK<.65,pic=vK>.2;",
+    "if(vD.z>Ce+.001||(vK<.2&&Cl<.5)||(vK>.2&&vK<.3&&Cl>.5)||(thing&&Cl>.5)||(block&&Cl<=.5)||(!thing&&!block&&to<mix(-1.01,.04,Cl)))discard;",
+    "if(thing){if(s<.02||beyond(at,own-.007,1.)<.5||beyond(at,own+.007,1.)>.5)discard;",
+    "normalize(vD)))<.1*Cl)discard;",
 )
 same(BOX, 'q.set("Ce", s.cut + (1 - c.above) * (s.ceiling + 0.6 - s.cut))')
 same(BOX, "val x = ((out - LEAVE_FROM) / (LEAVE_TO - LEAVE_FROM)).coerceIn(0.0, 1.0)")
@@ -469,10 +481,13 @@ for yaw in (40, -35, 165):
     cam = Camera(shape, 0, yaw, -4, w=300, h=460)
     cam.p = np.zeros(3)
     front, mix = raster(shape, cam)
-    v = (TOP - np.degrees(np.arcsin(np.nan_to_num(places(shape, front, mix)[..., 2] / np.linalg.norm(places(shape, front, mix), axis=-1))))) / HIGH
+    p = places(shape, front, mix)
+    far = np.linalg.norm(p, axis=-1)
+    want = cast((p / far[..., None]).reshape(-1, 3))[1].reshape(far.shape)
+    v = (TOP - np.degrees(np.arcsin(p[..., 2] / far))) / HIGH
     band = (v > 0.02) & (v < 0.98)
-    shell = shape.kind[shape.tri[np.maximum(front, 0), 0]] < 0.75
-    check(f"no gap from the eye, facing {yaw}", (front >= 0).all() and (band & shell).sum() <= 0.0005 * band.sum(), f"{(band & shell).sum()} of {band.sum()} pixels")
+    bad = band & (np.abs(far / want - 1) > 0.15)
+    check(f"no gap from the eye, facing {yaw}", (front >= 0).all() and bad.sum() <= 0.06 * band.sum(), f"{bad.sum() / band.sum():.1%} is drawn more than 15 % off")
 
 # ---------------------------------------------------------------------------------------------- 8. the eye that leans, the finger, the flight
 
@@ -557,8 +572,8 @@ check("what is looked at stays in the middle, wherever the eye leans", abs(x[0] 
 
 # ---------------------------------------------------------------------------------------------- 10. what no picture shows
 
-side = shape.points[(shape.kind > 0.55) & (shape.kind < 0.72)]  # that none shows from the eye is part of "no gap" above
-check("things have quiet sides, and none under the floor", len(side) > 0 and side[:, 2].min() > shape.ground - 1e-3, f"{len(side)} corners")
+side = shape.points[(shape.kind > 0.55) & (shape.kind < 0.65)]
+check("things stand on the floor as blocks, seen from above", len(side) > 0 and abs(side[:, 2].min() - shape.ground) < 1e-3 and side[:, 2].max() < shape.cut, f"{len(side)} corners")
 check("walls are cut under the ceiling", S["CUT_LEAST"] <= shape.cut < shape.ceiling, f"{shape.cut - shape.ground:.2f} m above the floor")
 check("the middle of the room", abs(shape.middle[0] - 0.6) < 0.15 and abs(shape.middle[1] - 0.55) < 0.15, f"{shape.middle[0]:.2f}, {shape.middle[1]:.2f}")
 
@@ -689,10 +704,10 @@ def standing(boxes, img=None):
 
 
 r, c = standing([((-0.6, 1.3, -1.5), (0.6, 2, 1.1), (0.45, 0.35, 0.25))])
-s = room_of(r, c)
-check("the side of a wardrobe is an edge, not a seam", s.seams == [] and s.jump[0].sum() > 40, f"{int(s.jump[0].sum())} cells cut")
-s = room_of(r, plain)
-check("nor where it has the colour of the wall", s.seams == [] and s.jump[0].sum() > 40, f"{int(s.jump[0].sum())} cells cut, seams {s.seams}")
+for what, picture in (("the side of a wardrobe is an edge, not a seam", c), ("nor where it has the colour of the wall", plain)):
+    s = room_of(r, picture)
+    p = [math.hypot(*s.place(k, 0)[:2]) for k in (0, 40)]
+    check(what, s.seams == [] and abs(p[0] - 1.3) < 0.06 and abs(p[1] - 2 / math.cos(math.radians(40))) < 0.1, f"its front at {p[0]:.2f} m, the wall beside it at {p[1]:.2f}; seams {s.seams}")
 r, c = standing([((0.2, 1.7, -0.2), (0.8, 2, 0.5), (0.1, 0.1, 0.2))])
 s = room_of(r, c)
 p = s.at()
@@ -712,6 +727,80 @@ for name, s in (("square", clean), ("long", room_of(hole(-1.5, 1.5, -6, 4), plai
         wide.append(np.ptp(x) / 393)
         off.append(abs((y.min() + y.max()) / 2 - 0.42 * 852))
     check(f"a {name} room fills the width and is in the middle", 0.7 < wide[0] < 0.97 and max(wide) < 1.14 and max(off) < 3, f"{wide[0]:.0%} as it opens, at most {max(wide):.0%}; {max(off):.1f} dp off the middle")
+
+# ---------------------------------------------------------------------------------------------- 14. a square room, closed and of one height
+
+
+def walled(corners):
+    """An empty room with these corners, clockwise from above."""
+    a = np.array(corners, float)
+    out = D[:, :2] / np.maximum(np.linalg.norm(D[:, :2], axis=1, keepdims=True), 1e-9)
+    level = cross(a, out[:1024]) if len(out) == 1024 else np.tile(cross(a, out[:1024]), 194)
+    return 1 / np.maximum(np.sqrt(1 - D[:, 2] ** 2) / level, np.where(D[:, 2] < 0, D[:, 2] / -1.5, D[:, 2] / 1.1)).reshape(194, 1024)
+
+
+def corners_of(s):
+    """Degrees at each true corner."""
+    if s.corners is None:
+        return None
+    a = s.corners
+    one, two = a - np.roll(a, 1, 0), np.roll(a, -1, 0) - a
+    keep = np.linalg.norm(one, axis=1) > 0.02
+    return [abs(angle(*[math.degrees(math.atan2(*v)) for v in (x, y)])) for x, y, k in zip(one, two, keep) if k and np.linalg.norm(y) > 0.02]
+
+
+bent = [(-2.1, 1.9), (1.95, 2.15), (2.1, -1.95), (-1.9, -2.1)]  # up to 5 degrees off, as a map makes it
+s = Shape(as_measured(walled(bent)), 18.0, 68.0)
+c = corners_of(s)
+check("walls that are nearly square are made square", c is not None and len(c) == 4 and max(abs(x - 90) for x in c) < 0.1, f"corners of {', '.join(f'{x:.1f}' for x in c or [])} degrees")
+s = Shape(as_measured(walled([(-2, 2), (1, 2), (2.6, -0.4), (2.6, -2), (-2, -2)])), 18.0, 68.0)
+c = corners_of(s)
+check("a long slanted wall stays slanted", c is not None and sum(abs(x - 90) > 15 for x in c) == 2, f"corners of {', '.join(f'{x:.0f}' for x in c or [])} degrees")
+round_ = [(2.2 * math.sin(k * math.pi / 8), 2.2 * math.cos(k * math.pi / 8)) for k in range(16)]
+s = Shape(as_measured(walled(round_)), 18.0, 68.0)
+check("a round room is not made square", np.median(np.abs(s.outline / 2.17 - 1)) < 0.05 and s.outline.max() < 2.6, f"{s.outline.min():.2f} to {s.outline.max():.2f} m, really 2.2")
+s = Shape(as_measured(part(HOME, 0, 2, 2.2, 0.55)[0]), 18.0, 68.0)
+c = corners_of(s)
+check("an L has six right angles", c is not None and len(c) == 6 and max(abs(x - 90) for x in c) < 0.1, f"{len(c or [])} corners")
+for name, s in (("the L", s), ("the bedroom", shape), ("a square room", clean)):
+    m = (s.kind > 0.3) & (s.kind < 0.4)
+    p = np.round(s.points[m], 3)
+    top, foot = p[p[:, 2] >= p[:, 2].max() - 1e-3], p[p[:, 2] <= p[:, 2].min() + 1e-3]
+    twice = lambda q: (np.unique(q[:, :2], axis=0, return_counts=True)[1] % 2 == 0).all()  # each end of a piece of wall is the start of the next
+    turn = np.arctan2(*s.line[~s.hidden].T)
+    step = (np.roll(turn, -1) - turn + np.pi) % (2 * np.pi) - np.pi
+    check(f"the walls of {name} go round once and never back", step.min() > -0.011 and abs(step.sum() - 2 * np.pi) < 1e-6)
+    check(f"{name} is closed all round, up to one height", twice(top) and twice(foot) and len(top) == len(foot) and abs(top[0, 2] - s.ceiling) < 2e-3, f"{len(top) // 2} pieces up to {top[0, 2] - s.ground:.2f} m")
+
+# ---------------------------------------------------------------------------------------------- 15. no black, a level edge, and nothing that counts as seen without being it
+
+same(
+    BOX,
+    "if (last >= 0 && (above < 0 || last - y < y - above)) from[y * seenW + i] = last",
+    "if (f < 0) p.put(y * w + x, NOBODY) else if (f != y) p.put(y * w + x, p.get(f * w + x))",
+    "decode(s.tiles[i], by, old).also { cover(it.pixels, it.w, it.h, i * TILE / by, s.width / by, r.seen, r.seenW, r.seenH) }",
+    "cover(p.pixels, p.w, p.h, 0, p.w, seen, b.w, b.h)",
+    "if (y < first[x] || y > -last[x]) ok[y * w + x] = false",
+    "val part = (2 * sum / (2 * ry + 1) - 1).coerceIn(0f, 1f)",
+)
+x = np.arange(512)
+top, foot = 6 + 4 * (x // 25 % 2), 88 - 5 * (x // 30 % 2)  # pictures that were not held level
+seen = (np.arange(96)[:, None] >= top) & (np.arange(96)[:, None] < foot)
+wide = np.repeat(np.repeat(seen, 4, 0), 4, 1)
+img = np.where(wide[..., None], 0.6, 0.0)
+soft, level = fade(seen, 68.0), cover(img, seen)
+worst = 1.0
+while min(level.shape[:2]) > 1:
+    worst = min(worst, level.min())
+    level = (level[::2, ::2] + level[1::2, ::2] + level[::2, 1::2] + level[1::2, 1::2]) / 4
+check("the empty part gives no black, in no size of the picture", worst > 0.59, f"darkest {worst:.2f} of 0.60")
+check("nothing of the empty part shows", soft[~seen].max() == 0 and soft.max() == 1)
+half = (soft > 0.5).argmax(0)
+check("the edge of the pictures is level", np.ptp(half) <= 3 and np.abs(np.diff(half)).max() <= 1, f"it goes up and down by {np.ptp(half) * 68 / 96:.1f} degrees, the pictures by {np.ptp(top) * 68 / 96:.1f}")
+same(MESH, "s*=hid;", "c=mix(c,mix(mix(c,t,.35),t*(.16+L*1.25),Ab),Ly*s);")  # the layer of what was looked at: only where there is a picture
+for name, s in (("the bedroom", shape),):
+    m = s.kind < 0.5
+    check("what nobody saw has a plain tone, not black", s.extra[m & (s.kind > 0.2), :3].min() > 0.2, f"darkest {s.extra[m & (s.kind > 0.2), :3].min():.2f}")
 
 # How far up and down: the ends of the view stay near the pictures
 same(BOX, "val lo = topDeg - heightDeg - PAST_EDGE + half", "val hi = topDeg + PAST_EDGE - half", "return min(lo, middle).coerceIn(-end, end) to max(hi, middle).coerceIn(-end, end)")

@@ -233,7 +233,7 @@ def kept(folder):
     dark = cv2.connectedComponents(dark, connectivity=4)[1]
     seen = ~np.isin(dark, [dark[0, 0], dark[-1, 0]])[1:-1]
     band, size = said["band"], said.get("size") or {}
-    return dict(img=img, seen=seen, far=far, top=band["top"], high=360 * band["h"] / band["w"], floor=size["floor"] if size.get("by") == "floor" else None, inside=(80, 250), tall=H / DP)
+    return dict(img=img, seen=seen, far=far, top=band["top"], high=360 * band["h"] / band["w"], floor=size["floor"] if size.get("by") == "floor" else None, inside=((float(arg("--at", 168)), 0), (0, 14), (290, 0)), tall=H / DP)
 
 
 def mended(far, lines):
@@ -275,7 +275,7 @@ class Gl:
         frag = self.source("MESH_FRAG")
         for a, b in (("PANO_VERT", "PANO_FRAG"), ("LAST_VERT", "LAST_FRAG")):
             self.program(self.source(a), self.source(b))
-        self.kind = self.program(self.vert, frag[:frag.rindex("}")] + "O=vec4(vK,0.,0.,1.);}")
+        self.kind = self.program(self.vert, frag[:frag.rindex("}")] + "O=vec4(vK,s,0.,1.);}" if " s=" in frag else "O=vec4(vK,1.,0.,1.);}")
         self.g.glPixelStorei(0xCF5, 1)
         col = self.texture(3, None, W, H, 0x8058, 0x1908, False)
         self.g.glBindFramebuffer(0x8D40, self.new("glGenFramebuffers"))
@@ -319,16 +319,29 @@ class Gl:
 
     def room(self, room, shape):
         g, self.shape, self.high, self.topd = self.g, shape, room["high"], room["top"]
-        img = np.uint8(np.clip(room["img"], 0, 1) * 255)
+        img = np.uint8(np.clip(T.cover(room["img"], cv2.resize(room["seen"].astype(np.uint8), (512, 96), interpolation=cv2.INTER_NEAREST) > 0)
+                               if hasattr(T, "cover") else room["img"], 0, 1) * 255)
         h, w, _ = img.shape
         self.preview = h
         rgba = np.dstack([img, np.full((h, w), 255, np.uint8)])
         self.texture(0, rgba, w, h, 0x8058, 0x1908, True)
         self.texture(1, rgba, w, h, 0x8058, 0x1908, True)
         seen = cv2.resize(room["seen"].astype(np.uint8), (512, 96), interpolation=cv2.INTER_NEAREST)
-        wide = np.pad(np.hstack([seen[:, -30:], seen, seen[:, :30]]), ((1, 1), (0, 0)))
-        far = cv2.distanceTransform(wide, cv2.DIST_L2, 5)[1:-1, 30:-30]
-        self.texture(2, np.uint8(np.clip(far * room["high"] / 96 / T.C["SOFT_EDGE"], 0, 1) * 255), 512, 96, 0x8229, 0x1903, False)
+        if hasattr(T, "fade"):
+            soft = T.fade(seen > 0, room["high"])
+        else:
+            wide = np.pad(np.hstack([seen[:, -30:], seen, seen[:, :30]]), ((1, 1), (0, 0)))
+            soft = np.clip(cv2.distanceTransform(wide, cv2.DIST_L2, 5)[1:-1, 30:-30] * room["high"] / 96 / T.C["SOFT_EDGE"], 0, 1)
+        self.texture(2, np.uint8(soft * 255), 512, 96, 0x8229, 0x1903, False)
+        if hasattr(shape, "map"):
+            m = np.uint16(np.round(np.clip((shape.map + 2) / 5, 0, 1) * 65535))
+            self.texture(4, None, 1, 1, 0x8058, 0x1908, False)
+            g.glTexImage2D(0xDE1, 0, 0x81A5, m.shape[1], m.shape[0], 0, 0x1902, 0x1403, np.ascontiguousarray(m).tobytes())
+            for name, v in ((0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x2901), (0x2803, 0x812F), (0x884C, 0x884E), (0x884D, 0x203)):
+                g.glTexParameteri(0xDE1, name, v)
+            self.size = m.shape[1], m.shape[0]
+            b = np.uint8(np.clip(shape.beside, 0, 1) * 255)
+            self.texture(5, np.dstack([b, np.full(b.shape[:2], 255, np.uint8)]), b.shape[1], b.shape[0], 0x8058, 0x1908, False)
         g.glBindVertexArray(self.new("glGenVertexArrays"))
         extra = getattr(shape, "extra", None)
         rec = np.zeros(len(shape.points), dtype=[("p", "<f4", 3), ("n", "i1", 4)] + ([("x", "u1", 4)] if extra is not None else []))
@@ -357,8 +370,9 @@ class Gl:
         g.glDepthFunc(0x203)
         g.glClearColor(*f(0, 0, 0, 0))
         g.glClear(0x4100)
-        for n, u in (("Pv", 0), ("Sh", 1), ("Se", 2)):
+        for n, u in (("Pv", 0), ("Sh", 1), ("Se", 2), ("Tr", 4), ("Fl", 5)):
             g.glUniform1i(at(n), u)
+        g.glUniform2f(at("Tx"), *f(*getattr(self, "size", (1, 1))))
         g.glUniform3f(at("P0"), *f(*(cam.p + (0, 0, 1.5))))
         g.glUniform3f(at("Rc"), *f(0, 0, 1.5))
         g.glUniform2f(at("Yp"), *f(cam.yaw, cam.pitch))
@@ -400,7 +414,8 @@ def cameras(shape, room):
     elif bare:  # before that it was simply level
         room["start"] = 0
     for yaw in room.get("inside", (30, 250)):
-        k = T.Camera(shape, 0, yaw, room.get("start", max(-22.0, room["top"] - room["high"] / 2)), w=W, h=H, across=across)
+        yaw, tilt = yaw if isinstance(yaw, tuple) else (yaw, 0)
+        k = T.Camera(shape, 0, yaw, tilt + room.get("start", max(-22.0, room["top"] - room["high"] / 2)), w=W, h=H, across=across)
         k.cy = H / 2 if bare else middle + 20
         out.append(k)
     return out
@@ -445,7 +460,7 @@ def numbers(room, shape, best, cams, gl):
     for k in cams:
         o = gl.shot(k, True)
         there, kind = o[..., 3] > 0, o[..., 0] / 255
-        holes.append((there & (kind < 0.55)).sum() / max(1, there.sum()))
+        holes.append((there & ((kind < 0.3) | (o[..., 1] < 100))).sum() / max(1, there.sum()))
     filled = [(gl.shot(k)[..., 3] > 0) for k in cams[:2]]
     box = [np.ptp(np.nonzero(f.any(0))[0]) / W for f in filled]
     return dict(err=100 * np.median(off), p90=100 * np.quantile(off, 0.9), bump=100 * np.mean(bumps) if bumps else 0, turn=np.mean(turn) if turn else 0,
