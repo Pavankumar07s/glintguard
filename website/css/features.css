@@ -131,6 +131,7 @@ html:not(.js) #features .ft-maybe .act,#features.is-dead .ft-maybe .act{display:
 #features figcaption{margin-top:14px;width:max-content;max-width:11em;font:700 clamp(1rem,1.25vw,1.3rem)/1.25 var(--body)}
 #features .lens{--d:min(25svh,17vw);left:calc(45vw + min(22svh,17vw) + 4vw);width:var(--d)}
 #features .lens span{position:relative;display:block;width:var(--d);height:var(--d);border-radius:50%;background:#101211 url(../assets/photos/lens-close-up.webp) calc(var(--d)*-1.23) calc(var(--d)*-1.76)/calc(var(--d)*5.4) auto no-repeat;box-shadow:0 0 0 max(3px,.35vw) #38423d}
+.js #features:not(.is-ready,.is-dead) .lens span{background-image:none} /* the photo comes when the page gets near */
 #features .lens .gl{position:absolute;left:38.5%;top:50%;width:120%;height:120%;margin:-60%}
 #features .shiny{right:var(--side);width:min(25svh,15vw)}
 #features .shiny img{width:100%;height:auto}

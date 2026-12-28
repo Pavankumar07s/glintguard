@@ -89,5 +89,8 @@ export const night = {
   /** no WebGL: the still room, then the photo of the clock, then green */
   fallback(p) { host.classList.toggle('unlit', p > DARK && p < LIT); host.style.setProperty('--clock', range(p, 0.42, 0.5).toFixed(3)); host.style.setProperty('--in', range(p, 0.86, 0.98, ease.in).toFixed(4)); },
   iris0: () => Math.min(170, E.vw * 0.34),
-  show(on) { host.style.visibility = on ? '' : 'hidden'; if (!on) this.room?.ok && this.room.rest(); },
+  show(on) {
+    host.style.visibility = on ? '' : 'hidden'; const R = this.room; if (!R?.ok) return; if (!on) { R.free(); this.gone = !!this.all; return; }
+    if (this.gone) { this.gone = false; (async () => { await this.all; for (const i of [7, 6, 5, 4, 3, 2, 1]) await R.want(i); })().catch((e) => { if (R.ok) console.warn('walk pictures', e); }); } // back from below: the photo of the clock comes first, so there is time
+  },
 };

@@ -12,6 +12,8 @@
 #results .cant li p{margin-top:.55em;max-width:26em;font-size:clamp(1.125rem,1.75vw,1.9rem);line-height:1.35}
 #results .cant a{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
 #results .stop::before{background:var(--fg)}
+/* the photo comes when the page gets near, not with the first screen */
+.js #results:not(.is-ready,.is-dead) :is(.ln,.ph){background-image:none}
 
 /* five lenses: a photo of a real one, cut round, in a plain bezel like on the back of a phone. Not in a hole: that was not the test */
 #results .ln{--d:min(15.4vw,29svh);position:relative;display:block;width:var(--d);height:var(--d);border-radius:50%;background:#101211 url(../assets/photos/lens-close-up.webp) calc(var(--d)*-1.23) calc(var(--d)*-1.76)/calc(var(--d)*5.4) auto no-repeat;box-shadow:inset 0 0 0 calc(var(--d)*.035) #2b322f,0 0 0 calc(var(--d)*.04) #cfd6d2;will-change:transform}
