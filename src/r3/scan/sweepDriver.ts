@@ -16,6 +16,8 @@ export type SweepCamera = {
   cancel: () => Promise<unknown>;
   /** While the result is worked out: without the room picture (`all`), or only without the sharp part of it, which takes longest. */
   skipPicture?: (all: boolean) => Promise<unknown>;
+  /** While the result is worked out: the scan is thrown away, so neither picture nor distances. */
+  dropPicture?: () => Promise<unknown>;
 };
 
 export type DriverEvents = {
@@ -104,6 +106,12 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
     },
     /** Nobody wants the picture of the sweep that is being analysed: its result comes at once then. */
     skipPicture: () => hurry(true),
+    /** The scan is thrown away. Unlike skipPicture nobody waits for the distances either. */
+    drop() {
+      if (phase !== 'analysing') return;
+      if (camera?.dropPicture) void camera.dropPicture().catch(() => undefined);
+      else hurry(true);
+    },
     /** They carry on before the result is in: leave out what takes longest. */
     hurry() {
       waits = true;

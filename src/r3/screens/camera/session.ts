@@ -71,6 +71,7 @@ export function createSession(start: Start) {
       finish: async () => (await view()).finishScan(),
       cancel: async () => (await view()).cancelScan(),
       skipPicture: async (all) => (await view()).skipPicture(all),
+      dropPicture: async () => (await view()).dropPicture(),
     }),
     facing: () => hooks.direction?.now ?? null,
     sees: (m) => hooks.direction?.now != null && pointOf(m) !== null,

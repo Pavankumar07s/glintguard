@@ -355,7 +355,7 @@ class RoomPano(private val lowMemory: Boolean) {
         check()
         val f = if (said == null) null else runCatching { distances(said, views, poses, solved.points) to said }.getOrElse {
           Log.w(TAG, "depth not used: ${(it as? Stop)?.why ?: it.javaClass.simpleName}")
-          if (it is Unfit) job.fitted(false)
+          if (it is Unfit && said.size >= JUDGE_VIEWS) job.fitted(false)
           null
         }
         if (f != null) job.fitted(true)
@@ -522,19 +522,22 @@ class RoomPano(private val lowMemory: Boolean) {
       val from = floor((FAR_TOP - (top - (r + 0.5) * high / h)) / FAR_HIGH * FAR_ROWS).toInt()
       if (from in 0 until FAR_ROWS) System.arraycopy(mm, from * w, out, r * w, w)
     }
-    val slices = DepthMath.slices(f.cells, w, FAR_ROWS, FAR_TOP, FAR_HIGH, f.size.unit, eye)
+    val slices = slices(f)
     return RoomDepth(
       w, h, out, -eye.toFloat(), f.size.ceil?.let { (it * f.size.unit).toFloat() }, eye.toFloat(), f.size.by,
       slices.indices.filter { slices[it].open }.toIntArray(),
     )
   }
 
+  private fun slices(f: Far) =
+    DepthMath.slices(f.cells, DepthMath.MAP_W, FAR_ROWS, FAR_TOP, FAR_HIGH, f.size.unit, eye, f.size.ceil?.let { it * f.size.unit })
+
   /**
    * RoomLayout for JS: 72 slices clockwise from the start of this sweep. `sure` = the floor was found, so the size is known; else it
    * comes from how far people usually hold a phone, which can be off by half: nothing in metres is then worth saying.
    */
   private fun layout(f: Far, said: List<DepthModel.Seen>, views: List<Kept>, poses: List<Pose>): Map<String, Any?> {
-    val slices = DepthMath.slices(f.cells, DepthMath.MAP_W, FAR_ROWS, FAR_TOP, FAR_HIGH, f.size.unit, eye)
+    val slices = slices(f)
     val shares = shares(f, said, views, poses, slices.size)
     fun known(v: Double) = if (v.isNaN()) null else Math.round(v * 100) / 100.0
     return mapOf(
@@ -1013,6 +1016,8 @@ class RoomPano(private val lowMemory: Boolean) {
     private const val MIN_TURN_DEG = 90.0
     /** So many are enough for the distances alone: two neighbours and one more, a corner of a room. */
     private const val DEPTH_VIEWS = 3
+    /** With fewer views than this one bad pair is already too many: that says nothing about the depth model. */
+    private const val JUDGE_VIEWS = 6
     /** How finely the seen part of a slice is counted: rows of the map, and columns in a slice. */
     private const val SHARE_STEP = 6
     private const val SHARE_COLUMNS = 3

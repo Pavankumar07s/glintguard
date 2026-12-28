@@ -1015,8 +1015,10 @@ class GlintCamera(
           if (good) listener.camProgress(mapOf("roomFinds" to (result + own + mapOf("pictureSharp" to false))))
           raw?.finish(JSONObject().put("skewNs", skewNs).put("reason", reason).put("room", RoomRecorder.plain(result)).put("spots", rp.everySpot()))
           // The depth model starts only now: a graphics driver that crashes takes the whole app with it.
-          val whyNot = if (!good || sharp == null) "failed" else runCatching { DepthModel.whyNot(context) }.getOrDefault("failed")
-          if (whyNot == null) sharp?.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNot")
+          // Distances are only for the sharp picture: when that is off or not asked for, there is no reason to give.
+          val wanted = pic != null && sharpOn()
+          val whyNot = if (!good) "failed" else runCatching { DepthModel.whyNot(context) }.getOrDefault("failed")
+          if (whyNot == null && sharp != null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNot")
           // Where to go next, as soon as it is known: before the picture, which takes a few seconds more. Once, and the result says the same.
           var told = !good
           var layout: Map<String, Any?>? = null
@@ -1034,7 +1036,7 @@ class GlintCamera(
           val whole = withPicture(result, pic, sharp, ::tell)
           tell(null) // no band, so nothing was told yet
           listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
-            "layout" to layout, "depthWhy" to if (layout != null) null else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
+            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
         }
       }.onFailure {
@@ -1084,6 +1086,12 @@ class GlintCamera(
   fun skipPicture(all: Boolean) {
     joining?.skipBand()
     if (all) making?.cancel()
+  }
+
+  /** The last sweep itself is thrown away: nothing more is made of it, and no plan either. Any thread. */
+  fun dropPicture() {
+    joining?.cancel()
+    making?.cancel()
   }
 
   /** Adds the room picture and each spot's place in it. The finds are the same with or without it. Export thread. */

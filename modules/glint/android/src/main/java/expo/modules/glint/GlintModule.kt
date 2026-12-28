@@ -534,6 +534,7 @@ class GlintModule : Module() {
       AsyncFunction("cancelScan") { view: GlintView -> view.cancelScan() }
       AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
       AsyncFunction("skipPicture") { view: GlintView, all: Boolean -> view.skipPicture(all) }
+      AsyncFunction("dropPicture") { view: GlintView -> view.dropPicture() }
 
       // review 3: these add a view to the decor view / set window attributes, which must happen on the main thread
       AsyncFunction("darkStart") { view: GlintView, o: DarkOptionsRecord -> view.darkStart(o.toOptions()) }.runOnQueue(Queues.MAIN)

@@ -223,7 +223,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         return stored(scanId !== null);
       }
       case 'discardScan':
-        driver.skipPicture(); // leaving waits for the last result
+        driver.drop(); // leaving waits for the last result
         if (t && missed) db.takeBackSpots(t.placeId, missed.was, added);
         else if (t && scanId) db.discardScan(t.placeId, scanId);
         return;

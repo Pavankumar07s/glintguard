@@ -11,7 +11,7 @@ import { TopBar, useBack, useInFront } from '../../shell';
 import { useReducedMotion } from '../../springs';
 import { K, S } from '../../tokens';
 import { links } from '../links';
-import { askedSweep, readRebuild, type Rebuilt, sweepsAsk, sweepsWord } from './sweeps';
+import { askedSweep, readRebuild, type Rebuilt, sweepsAsk, sweepsWord, type Tried, triedOf } from './sweeps';
 
 function kept(): string[] {
   try {
@@ -24,7 +24,7 @@ const drop = (r: Rebuilt | null) => { if (r?.pictureId) Glint.vaultDelete(r.pict
 
 /** /r3/sweeps, from Settings, Developer: the raw sweeps on this phone, and their picture and distances made again. For tests only. */
 export function SweepsScreen() {
-  const { build } = useLocalSearchParams<{ build?: string }>();
+  const { build, views, limit } = useLocalSearchParams<{ build?: string; views?: string; limit?: string }>();
   const insets = useSafeAreaInsets();
   const still = useReducedMotion();
   const inFront = useInFront();
@@ -48,14 +48,14 @@ export function SweepsScreen() {
     };
   }, []);
 
-  const again = useCallback(async (id: string) => {
+  const again = useCallback(async (id: string, tried: Tried = {}) => {
     if (running.current) return;
     running.current = true;
     setBusy(id);
     setOpen(false);
     let r: Rebuilt;
     try {
-      r = readRebuild(await Glint.roomRebuild(id, { store: true, debug: true }));
+      r = readRebuild(await Glint.roomRebuild(id, { store: true, debug: true, ...tried }));
     } catch (e) {
       r = { pictureId: null, lines: [`Failed: ${String(e).slice(0, 120)}`] };
     }
@@ -93,11 +93,11 @@ export function SweepsScreen() {
       const now = kept();
       setIds(now);
       const id = askedSweep(build, settings.get().saveScans, now);
-      router.setParams({ build: undefined });
-      if (id) void again(id);
+      router.setParams({ build: undefined, views: undefined, limit: undefined });
+      if (id) void again(id, triedOf(views, limit));
     }, 0);
     return () => clearTimeout(t);
-  }, [again, build, inFront]);
+  }, [again, build, inFront, limit, views]);
 
   useBack('panel', open || asking, () => (open ? setOpen(false) : setAsking(false)));
   const leave = () => (router.canGoBack() ? router.back() : router.replace(links.home));

@@ -5,6 +5,13 @@
 export const askedSweep = (build: string | undefined, on: boolean, list: readonly string[]): string | null =>
   !on || !build ? null : build === 'newest' ? (list[0] ?? null) : list.includes(build) ? build : null;
 
+/** What a link may try: how many views the distances are made from, and how long it may take. */
+export type Tried = { views?: number; limitMs?: number };
+export function triedOf(views: string | undefined, limit: string | undefined): Tried {
+  const [v, l] = [Number(views), Number(limit)];
+  return { ...(Number.isInteger(v) && v >= 4 && v <= 24 ? { views: v } : {}), ...(l >= 1000 && l <= 120000 ? { limitMs: Math.round(l) } : {}) };
+}
+
 export const sweepsWord = (n: number): string => `${n} ${n === 1 ? 'sweep' : 'sweeps'}`;
 
 /** Asked when "Save scans on this phone" goes off, and by "Delete all". Null = nothing is kept, so there is nothing to ask. */

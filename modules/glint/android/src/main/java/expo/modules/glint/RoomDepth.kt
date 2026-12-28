@@ -469,7 +469,7 @@ internal object DepthMath {
    * the way along the floor grows evenly; where it jumps, the part between is hidden by what is just below.
    * One sees the top of a bed or a table, but not of what is as high as the eye: there part of the jump is the thing itself.
    */
-  fun slices(far: FloatArray, w: Int, h: Int, top: Double, high: Double, unit: Double, eye: Double): List<Slice> {
+  fun slices(far: FloatArray, w: Int, h: Int, top: Double, high: Double, unit: Double, eye: Double, ceil: Double?): List<Slice> {
     var walls = DoubleArray(w) { Double.NaN }
     val open = BooleanArray(w)
     val gaps = DoubleArray(w)
@@ -486,7 +486,7 @@ internal object DepthMath {
       }
       if (upright.size >= h / 12) walls[c] = PanoMath.share(upright.toDoubleArray(), WALL_SHARE)
     }
-    walls = closed(walls, far, h, top, high, unit, eye, open)
+    walls = closed(walls, far, h, top, high, unit, ceil, open)
     for (c in 0 until w) {
       val wall = walls[c]
       if (wall.isNaN()) continue
@@ -524,16 +524,28 @@ internal object DepthMath {
 
   /**
    * The walls with their openings closed: behind a window or an open door, or in a mirror, it goes on, but the room does not. An
-   * opening is much further than both its sides, and above or below it the wall itself shows. Where nothing of the wall shows, as
-   * in an alcove or a room with a corner, it stays. [open] = in which columns there is one.
+   * opening is much further than both its sides, and ABOVE it the wall itself shows. What shows only below it can be a desk, a
+   * counter or a bed between two tall things, with a part of the room behind; and the ceiling is no wall. Where nothing of the wall
+   * shows, as in an alcove or a room with a corner, it stays. [ceil] = metres above the eye, null = not known: then only what is
+   * upright counts. [open] = in which columns there is one.
    */
   private fun closed(
-    walls: DoubleArray, far: FloatArray, h: Int, top: Double, high: Double, unit: Double, eye: Double, open: BooleanArray,
+    walls: DoubleArray, far: FloatArray, h: Int, top: Double, high: Double, unit: Double, ceil: Double?, open: BooleanArray,
   ): DoubleArray {
     val w = walls.size
     val t = 2 * PI / w
     val out = walls.copyOf()
     val plane = DoubleArray(OPEN_WIDE)
+    // in each column, how far away what may be the wall is, in the rows above the one where it goes furthest
+    val above = Array(w) { c ->
+      val flat = DoubleArray(h) { far[it * w + c] * unit * cos((top - (it + 0.5) * high / h) * RAD) }
+      val end = flat.indices.maxByOrNull { flat[it] } ?: 0
+      (0 until end).filter { r ->
+        if (flat[r] <= 0) false
+        else if (ceil != null) far[r * w + c] * unit * sin((top - (r + 0.5) * high / h) * RAD) < ceil - OPEN_UNDER
+        else r + 2 < h && abs(flat[r + 2] / flat[r] - 1) < OPEN_UPRIGHT
+      }.map { flat[it] }.toDoubleArray()
+    }
     for (a in 0 until w) { // the last column of the wall before an opening
       if (!(walls[(a + OPEN_STEP) % w] > OPEN_JUMP * walls[a])) continue // also when one is not known
       for (wide in OPEN_STEP + 1 until OPEN_WIDE) {
@@ -543,13 +555,7 @@ internal object DepthMath {
         for (k in 1 until wide) {
           val c = (a + k) % w
           plane[k] = sin(wide * t) / (sin((wide - k) * t) / walls[a] + sin(k * t) / walls[b]) // the straight wall between the two
-          var rows = 0
-          for (r in 0 until h) {
-            val e = (top - (r + 0.5) * high / h) * RAD
-            val d = far[r * w + c] * unit
-            if (abs(d * cos(e) / plane[k] - 1) < OPEN_NEAR && d * sin(e) > -eye + 0.15) rows++
-          }
-          if (rows >= OPEN_ROWS) shows++
+          if (above[c].count { abs(it / plane[k] - 1) < OPEN_NEAR } >= OPEN_ROWS) shows++
         }
         if (shows < OPEN_SHARE * (wide - 1)) continue
         for (k in 1 until wide) {
@@ -653,5 +659,9 @@ internal object DepthMath {
   private const val OPEN_WIDE = 256
   private const val OPEN_ROWS = 3
   private const val OPEN_NEAR = 0.12
+  /** Metres under the ceiling that still count as ceiling. Without one: the way to a wall stays the same over two rows, to a ceiling
+   * 1 m above the eye it changes by 2.5% or more up to 35 degrees. */
+  private const val OPEN_UNDER = 0.15
+  private const val OPEN_UPRIGHT = 0.012
   private const val OPEN_SHARE = 0.5
 }

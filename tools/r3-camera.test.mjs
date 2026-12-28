@@ -104,6 +104,24 @@ test('driver: every way a sweep can die ends in one "lost"', async () => {
   assert.deepEqual(lost(x.log), ['lost failed']);
 });
 
+test('driver: a scan that is thrown away waits for nothing, and an older native part still gets the old call', () => {
+  const { d, log, cam } = driver();
+  d.drop(); // nothing there
+  d.start({ ...cam(1), dropPicture: async () => { log.push('dropped'); } });
+  d.state('scanning');
+  d.drop();
+  assert.equal(log.includes('dropped'), false, 'only while the result is worked out');
+  d.state('analysing');
+  d.drop();
+  assert.equal(log.at(-1), 'dropped');
+  const old = driver();
+  old.d.start(old.cam(1));
+  old.d.state('scanning');
+  old.d.state('analysing');
+  old.d.drop();
+  assert.equal(old.log.at(-1), 'no picture');
+});
+
 test('driver: a picture that nobody waits for doesn’t hold up the result', () => {
   const { d, log, cam } = driver();
   d.skipPicture(); // nothing there

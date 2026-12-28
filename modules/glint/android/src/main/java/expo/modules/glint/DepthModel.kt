@@ -1,7 +1,9 @@
 package expo.modules.glint
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
@@ -69,8 +71,19 @@ internal object DepthModel {
   /** Too slow stays true this long; on a warm phone it says little. */
   private const val SLOW_MS = 7 * 24 * 3600_000L
   private const val SLOW_WARM_MS = 3600_000L
-  /** What is left of its time when the picture isn't wanted any more: enough for a few more views, short for a person who waits. */
+  /**
+   * What is left of its time when the picture isn't wanted any more: enough for a few more views, short for a person who waits.
+   * It runs from the end of the load; the load itself gets [HURRY_LOAD_MS], for without it all of the work is lost.
+   */
   private const val HURRY_MS = 4_000L
+  private const val HURRY_LOAD_MS = 8_000L
+  /** A run says something about the speed of the phone only if it had this part of the whole limit. */
+  private const val FULL = 0.9
+  /** The next way is tried in the same sweep only with this part of the limit left. Else the next sweep begins with it. */
+  private const val AGAIN = 0.5
+  /** So long a job waits for the one before to let go of the chip; and after so long that one counts as hanging. */
+  private const val GATE_MS = 3_000L
+  private const val HANGS_MS = LIMIT_MS + 10_000L
   /** A run that was stopped still helps with so many views in a row. The others are a direction that is not known. */
   private const val PART_VIEWS = 4
   /** Neighbours this part of a view apart, or less, see enough of the same. */
@@ -105,13 +118,16 @@ internal object DepthModel {
     var way = 0
     /** Tries of this way that have not ended well (yet). */
     var tried = 0
+    /** Wall clock: when a try began that has not ended. 0 = none. */
+    var began = 0L
     /** This way has ended well before. */
     var well = false
     var doubts = 0
     /** Wall clock: until then it counts as too slow. */
     var slowUntil = 0L
 
-    fun worse() { way++; tried = 0; well = false; doubts = 0 }
+    fun worse() { way++; tried = 0; began = 0; well = false; doubts = 0 }
+    fun spent() = tried >= (if (well) TRIES else 1)
   }
 
   private fun known(ctx: Context): Known {
@@ -125,14 +141,33 @@ internal object DepthModel {
     k.well = j.optBoolean("well")
     k.doubts = j.optInt("doubts")
     k.slowUntil = j.optLong("slowUntil")
-    // It was never crossed out: the app ended with it. While one is at work it isn't crossed out yet.
-    if ((!gate.isLocked || gate.isHeldByCurrentThread) && k.tried >= (if (k.well) TRIES else 1)) k.worse()
+    k.began = j.optLong("began")
+    if (k.began > 0 && (!gate.isLocked || gate.isHeldByCurrentThread)) { // nothing is at work, so the app ended with it
+      if (innocent(ctx, k.began)) k.tried = max(0, k.tried - 1) else if (k.spent()) k.worse()
+      k.began = 0
+      keep(ctx, k)
+    }
     return k
+  }
+
+  /** The app ended after [since] because somebody closed it or the memory was needed, not through a crash. Not known = false. */
+  private fun innocent(ctx: Context, since: Long): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    val ends = runCatching {
+      (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getHistoricalProcessExitReasons(null, 0, 10)
+    }.getOrNull() ?: return false
+    val first = ends.filter { it.timestamp >= since }.minByOrNull { it.timestamp } ?: return false
+    return when (first.reason) {
+      ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_LOW_MEMORY -> true
+      ApplicationExitInfo.REASON_SIGNALED -> first.status == 9 // SIGKILL: how some phones make room
+      else -> false
+    }
   }
 
   /** On the disk before it goes on: a crash in a graphics driver takes the app with it. */
   private fun keep(ctx: Context, k: Known) {
     val j = JSONObject().put("key", k.key).put("way", k.way).put("tried", k.tried).put("well", k.well).put("doubts", k.doubts).put("slowUntil", k.slowUntil)
+      .put("began", k.began)
     prefs(ctx).edit().putString(KNOWN, j.toString()).commit()
   }
 
@@ -154,6 +189,7 @@ internal object DepthModel {
       !LlmEngine.supported || (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice -> "unsupported"
       !ModelStore.isInstalled(ctx, ModelCatalog.depth) -> "absent"
       !ignoreHeat && k.way >= WAYS -> "failed"
+      taken.let { it > 0 && SystemClock.elapsedRealtime() - it > HANGS_MS } -> "failed" // it hangs, until the app is started again
       !ignoreHeat && slow in 1..SLOW_MS -> "slow" // more than that: the clock was changed
       !ignoreHeat && heat(ctx) >= PowerManager.THERMAL_STATUS_SEVERE -> "hot"
       m.lowMemory || m.availMem < NEEDS_BYTES -> "memory"
@@ -179,6 +215,8 @@ internal object DepthModel {
 
   /** One at a time: a run that was given up may still be letting go of the chip. */
   private val gate = ReentrantLock()
+  /** When the run that has it began. 0 = nobody has it. */
+  @Volatile private var taken = 0L
 
   /** One room. Its time runs from the moment it is made. */
   class Job(ctx: Context, private val o: Options = Options()) {
@@ -187,6 +225,9 @@ internal object DepthModel {
     private val over = CountDownLatch(1)
     @Volatile private var cancelled = false
     @Volatile private var hurried = false
+    @Volatile private var loaded = false
+    /** This run has nearly the whole limit: only then does running out of it mean that the phone is slow. */
+    @Volatile private var full = false
     @Volatile private var limit = o.limitMs
     @Volatile private var out: List<Seen>? = null
     @Volatile private var plan = 0
@@ -218,16 +259,29 @@ internal object DepthModel {
     fun hurry() {
       if (hurried) return
       hurried = true
-      limit = min(limit, SystemClock.elapsedRealtime() - born + HURRY_MS)
+      sooner()
     }
+
+    private fun sooner() {
+      limit = min(o.limitMs, SystemClock.elapsedRealtime() - born + if (loaded) HURRY_MS else HURRY_LOAD_MS)
+    }
+
+    /** The time is up and nothing came of it. */
+    private fun late() = if (!hurried && full) "slow" else "time"
 
     fun start(shots: List<Shot>) {
       if (cancelled) return
       Thread({
         Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         try {
-          if (!gate.tryLock(leftMs(), TimeUnit.MILLISECONDS)) throw Stop("time", "the one before is not over")
-          try { work(shots) } finally { gate.unlock() }
+          if (!gate.tryLock(min(leftMs(), GATE_MS), TimeUnit.MILLISECONDS)) throw Stop("failed", "the one before is not over")
+          try {
+            taken = SystemClock.elapsedRealtime()
+            work(shots)
+          } finally {
+            taken = 0
+            gate.unlock()
+          }
         } catch (e: Throwable) { // incl. OutOfMemoryError and a missing library
           failed(e)
         } finally {
@@ -247,8 +301,9 @@ internal object DepthModel {
     fun await(onTick: () -> Unit): List<Seen>? {
       while (!over.await(250, TimeUnit.MILLISECONDS)) {
         if (leftMs() == 0L) { // a view that has begun can't be stopped: it ends by itself, unused
-          if (why == null) why = "time"
-          out = part()
+          val some = part()
+          if (why == null) why = if (some == null) late() else "time"
+          out = some
           over.countDown()
           break
         }
@@ -267,7 +322,8 @@ internal object DepthModel {
           val doubts = if (yes) 0 else k.doubts + 1
           if (doubts != k.doubts) {
             k.doubts = doubts
-            if (doubts >= DOUBTS) k.worse()
+            // When the last way is doubted too it is the room, not the chip.
+            if (doubts >= DOUBTS) { if (k.way + 1 < WAYS) k.worse() else k.doubts = 0 }
             keep(ctx, k)
           }
         } catch (e: Exception) {
@@ -312,8 +368,7 @@ internal object DepthModel {
         try {
           return one(shots, k, way)
         } catch (e: Stop) {
-          // It ran and gave nonsense: the other way may still work, now, if there is time.
-          if (e.kind != "failed" || byHand || k.way >= WAYS) throw e
+          // It ran and gave nonsense: the other way may still work, now ([one] has seen to it that there is time).
           Log.w(TAG, "way $way: ${e.message}")
           done.clear()
           plan = 0
@@ -325,7 +380,14 @@ internal object DepthModel {
     /** One run in one [way]. The result is handed over before anything is let go of: that can take long, or crash. */
     private fun one(shots: List<Shot>, k: Known, way: Int) {
       val before = k.tried
-      if (!byHand) { k.tried = before + 1; keep(ctx, k) }
+      val had = leftMs()
+      full = had >= FULL * LIMIT_MS
+      if (!byHand) {
+        k.tried = before + 1
+        k.began = System.currentTimeMillis()
+        keep(ctx, k)
+      }
+      var again = false // the next way at once, so nobody is told yet
       var bad: Throwable? = null
       var model: CompiledModel? = null
       var inputs: List<TensorBuffer> = emptyList()
@@ -340,17 +402,19 @@ internal object DepthModel {
         inputs = m.createInputBuffers()
         outputs = m.createOutputBuffers()
         synchronized(log) { log.put("way", if (o.cpu) "cpu" else if (way > 0) "fp32" else "gpu").put("loadMs", SystemClock.elapsedRealtime() - began) }
+        loaded = true
+        if (hurried) sooner()
         views(shots, m, inputs, outputs)
         out = done.toList()
       } catch (e: Throwable) {
         bad = e
         // hot, no memory or out of time: what there is may do. A chip that gives nonsense, or an error, gives nothing.
         if (e is Stop && e.kind != "failed" && !cancelled) out = part()
-        // The next way is tried at once, so nobody is told yet.
-        if (e is Stop && e.kind == "failed" && !byHand && way + 1 < WAYS) throw e
+        again = e is Stop && e.kind == "failed" && !byHand && !hurried && way + 1 < WAYS && leftMs() > AGAIN * LIMIT_MS
+        if (again) throw e
+        if (e is Stop && e.kind == "time" && out == null && why == null) why = late()
         failed(e)
       } finally {
-        val again = bad.let { it is Stop && it.kind == "failed" && !byHand && way + 1 < WAYS }
         if (!again) over.countDown()
         val used = SystemClock.elapsedRealtime() - began
         for (b in inputs + outputs) runCatching { b.close() }
@@ -363,20 +427,19 @@ internal object DepthModel {
 
     /** What this run says about the next one. */
     private fun settle(k: Known, bad: Throwable?, before: Int) {
+      k.began = 0
       val kind = (bad as? Stop)?.kind
       when {
         bad == null -> { k.tried = 0; k.well = true; k.slowUntil = 0 }
         kind == "failed" -> k.worse() // nonsense: no need to see it twice
         kind != null || bad is OutOfMemoryError -> { // not the chip's fault; and a view that ran says that it can
-          k.tried = if (done.isEmpty()) before else 0
-          val whole = !hurried && o.limitMs >= LIMIT_MS
-          if (kind == "slow" || kind == "time" && whole && out == null) {
-            why = "slow"
+          if (done.isEmpty()) k.tried = before else { k.tried = 0; k.well = true }
+          if (!hurried && full && (kind == "slow" || kind == "time" && out == null)) {
             val warm = heat(ctx) >= PowerManager.THERMAL_STATUS_MODERATE
             k.slowUntil = System.currentTimeMillis() + if (warm) SLOW_WARM_MS else SLOW_MS
           }
         }
-        else -> if (k.tried >= (if (k.well) TRIES else 1)) k.worse() // an error of the runtime
+        else -> if (k.spent()) k.worse() // an error of the runtime
       }
       keep(ctx, k)
     }
@@ -400,6 +463,7 @@ internal object DepthModel {
         }
       }
       val order = round(shots)
+      if (hurried) return row(order, ::view)
       plan = 14
       view(order[0], false)
       // The second one tells how fast it is: in the first there is work that comes only once. It is one that every plan below has.
@@ -412,11 +476,22 @@ internal object DepthModel {
       var whole = false
       val picks = STEPS_MIDDLE.map { more(choose(order, it)) }.firstOrNull { it.size + done.size <= fits }
         ?: more(choose(order, STEP_WHOLE)).also { whole = true }.takeIf { it.size + done.size <= fits }
-        ?: throw Stop(if (hurried) "time" else "slow", "too slow, $each ms a view")
+      if (picks == null) {
+        if (hurried) return row(order, ::view)
+        throw Stop(late(), "too slow, $each ms a view")
+      }
       plan = done.size + picks.size
       synchronized(log) { log.put("whole", whole) }
       // One after the other round the room: should it have to stop, the views it has still hang together.
       for (s in picks) view(s, whole)
+    }
+
+    /** No time for all of the room: one view after the other from where it began, until the time is up. [part] takes what is there. */
+    private fun row(order: List<Shot>, view: (Shot, Boolean) -> Unit) {
+      val had = done.map { it.view }.toSet()
+      val picks = choose(order, STEP_WHOLE).map { order[it] }.filter { it.view !in had }
+      plan = done.size + picks.size
+      for (s in picks) view(s, true)
     }
 
     /** Red, green, blue, one after the other, as the model wants them; and the part of the frame it sees. */

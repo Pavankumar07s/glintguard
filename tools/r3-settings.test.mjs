@@ -480,3 +480,9 @@ test('"How well it works" says what docs/RESULTS.md and docs/ROUND3.md say', () 
   assert.match(results, /Small sample: 10 scans, 10 lens instances, one room, two lens types/);
   assert.ok(round3.includes(`right ${flags} times`) && round3.includes(`right ${likely}`));
 });
+
+test('kept sweeps: a link may try other numbers, but only sensible ones', async () => {
+  const { triedOf } = await import('../src/r3/screens/dev/sweeps.ts');
+  assert.deepEqual(triedOf('14', '40000'), { views: 14, limitMs: 40000 });
+  for (const [v, l] of [[undefined, undefined], ['', ''], ['3', '0'], ['99', '999999'], ['x', 'NaN'], ['6.5', '-1']]) assert.deepEqual(triedOf(v, l), {}, `${v} ${l}`);
+});

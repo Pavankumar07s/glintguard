@@ -1,4 +1,6 @@
-"""How far everything is, on made-up rooms:  python3 -I tools/test_roomdepth.py
+"""How far everything is, on made-up rooms:  python3 -I tools/test_roomdepth.py [part ...]
+
+Parts, each under a minute, that can run side by side: layout, openings, views, bedroom, screen. Without a name: all of them.
 
 The sums of RoomDepth.kt (DepthMath): one scale and shift for each view's depth, one map of distances, metres, and the layout that
 says what is hidden behind what (docs/ROOM3D.md, 4.1 and 4.2). All constants are READ from that file. The rooms are known, so the
@@ -231,7 +233,7 @@ def metres(far, arm, eye, top=TOP, high=HIGH):
     return out
 
 
-def closed(walls, far, one, e, eye):
+def closed(walls, far, one, e, ceil):
     """The walls with their openings closed: where it goes on behind a window, a door or in a mirror, the room does not."""
     w, step = len(walls), D["OPEN_STEP"]
     out, open_ = walls.copy(), np.zeros(w, bool)
@@ -247,7 +249,13 @@ def closed(walls, far, one, e, eye):
             plane = math.sin(wide * t) / (np.sin((wide - k) * t) / walls[a] + np.sin(k * t) / walls[b])    # the straight wall between the two
             c = (a + k) % w
             flat, up = far[:, c] * one * np.cos(e)[:, None], far[:, c] * one * np.sin(e)[:, None]
-            shows = ((np.abs(flat / plane - 1) < D["OPEN_NEAR"]) & (up > -eye + .15)).sum(0) >= D["OPEN_ROWS"]
+            over = np.arange(len(e))[:, None] < flat.argmax(0)          # above where it goes furthest
+            if ceil is None:                                            # what is upright, and not the ceiling
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    wall = np.vstack([np.abs(flat[2:] / flat[:-2] - 1) < D["OPEN_UPRIGHT"], np.zeros((2, wide - 1), bool)])
+            else:
+                wall = up < ceil - D["OPEN_UNDER"]
+            shows = (over & wall & (np.abs(flat / plane - 1) < D["OPEN_NEAR"])).sum(0) >= D["OPEN_ROWS"]
             if shows.mean() >= D["OPEN_SHARE"]:
                 open_[c] |= np.isnan(walls[c]) | (plane * D["OPEN_JUMP"] < walls[c])
                 out[c] = np.fmin(out[c], plane)
@@ -255,7 +263,7 @@ def closed(walls, far, one, e, eye):
     return out, open_
 
 
-def slices(far, one, eye, top=TOP, high=HIGH):
+def slices(far, one, eye, ceil=None, top=TOP, high=HIGH):
     """-> 72 of (wall, hidden, behind, has an opening), metres; nan = not known."""
     h, w = far.shape
     e = (top - (np.arange(h) + .5) * high / h) * RAD
@@ -266,7 +274,7 @@ def slices(far, one, eye, top=TOP, high=HIGH):
         if len(tall) < h // 12:
             continue
         walls[c] = np.percentile(tall, 100 * D["WALL_SHARE"])
-    walls, open_ = closed(walls, far, one, e, eye)
+    walls, open_ = closed(walls, far, one, e, ceil)
     for c in range(w):
         out, up, wall = far[:, c] * one * np.cos(e), far[:, c] * one * np.sin(e), walls[c]
         if math.isnan(wall):
@@ -358,6 +366,10 @@ def which_views():
     check("stopped after 3 views: nothing to go by", part(tried[:4]) is None or len(part(tried[:4])) == 4, "")
     half = part(tried[:7])
     check("stopped after 7 views: those in a row are kept, the lone one opposite is not", half is not None and len(half) == 6 and tried[1] not in half, f"{len(half or [])} views")
+    for name, b in (("a full turn", whole), ("a corner of 60 degrees", corner)):
+        row = [b[k] for k in choose(b, 45)][:5]
+        got = part(row, 56.) if len(row) > 3 else row
+        check(f"in a hurry, {name}: wide views one after the other hang together", got is not None and len(got) == len(row), f"{len(got or [])} of {len(row)} views")
     check("a row over north is one row", len(part([330, 350, 10, 30, 180]) or []) == 4, "")
 
 
@@ -460,20 +472,23 @@ def shapes():
     check("a wardrobe against the wall hides nothing", s[0, 1] < .1, f"hidden {s[0, 1]:.2f}, wall {s[0, 0]:.2f} m")
 
 
-def rooms():
+def high_screen():
     rel, el = np.meshgrid((np.arange(MAP_W) + .5) * 360 / MAP_W, TOP - (np.arange(ROWS) + .5) * HIGH / ROWS)
     s = slices(T.Furnished((-3, -3, 0), (3, 3, 2.6), 1, [((-2, 1, 0), (2, 1.1, 1.7), True)]).hit(np.array([0, 0, T.EYE]), T.unit(rel, el))[0], 1, T.EYE)
     # One that reaches so high that nothing shows above it IS the wall from there: nobody can tell, and the layout doesn't.
     check("a high screen with a part of the room behind it does", s[0, 1] > .35, f"hidden {s[0, 1]:.2f}")
+
+
+def rooms(which):
     screen = T.Furnished((-2.6, -2.4, 0), (2.4, 3.2, 2.6), 11, [((-1.2, 1.3, 0), (1.0, 1.4, 1.25), False), ((1.2, -1.2, 0), (2.4, .8, .55), False)])
     print("  room, errors of the depth: middle and 90% difference of the distances; metres of an arm said / true")
-    for name, room in (("bedroom", T.bedroom()), ("with a screen", screen)):
+    for name, room in ((which, T.bedroom() if which == "bedroom" else screen),):
         for bad, seeds in ((0, (3,)), (1, (3, 4, 5)), (2, (3,))):
             for seed in seeds:
                 views, points, overlap, far, (one, ceil, by), truth, known = scan(room, seed, bad)
                 off = np.abs(far * one / truth - 1)[known]
                 right = np.median((truth / np.maximum(far, 1e-9))[known])
-                got, real = slices(far, one, T.EYE), slices(truth, 1, T.EYE)
+                got, real = slices(far, one, T.EYE, ceil and ceil * one), slices(truth, 1, T.EYE, 2.6 - T.EYE)
                 wall = np.abs(got[:, 0] / real[:, 0] - 1)
                 info = (f"{name}, seed {seed}, errors x{bad}: {np.median(off):.3f} {np.percentile(off, 90):.3f}; {one:.2f} / {right:.2f} by {by}; views agree {overlap:.3f}; "
                         f"walls {np.nanmedian(wall):.2f} {np.nanpercentile(wall, 90):.2f}")
@@ -493,7 +508,7 @@ def not_all():
     """A run that had to stop, and a sweep over one corner only: what was seen is right, the rest is "not known"."""
     for name, more in (("stopped after 6 of 14 views", dict(stop=6)), ("a sweep over 60 degrees", dict(arc=60., views=4))):
         views, points, overlap, far, (one, ceil, by), truth, known = scan(T.bedroom(), 4, 1, **more)
-        seen, got, real = shares(far, views), slices(far, one, T.EYE), slices(truth, 1, T.EYE)
+        seen, got, real = shares(far, views), slices(far, one, T.EYE, ceil and ceil * one), slices(truth, 1, T.EYE, 2.6 - T.EYE)
         there = seen > .5
         off = np.abs(got[there, 0] / real[there, 0] - 1)
         reach = there.sum() * 5
@@ -526,7 +541,7 @@ def openings():
         for beyond, top, low in ((4, 20, -42), (6, 35, -35), (10, 20, -42), (15, 35, -35)):
             far = seen_from((-2, -2, 0), (2, 2, 2.6), (), o, beyond, top, low)
             one, ceil, by = metres(far / .45, 1., T.EYE)
-            s = slices(far, 1, T.EYE)
+            s = slices(far, 1, T.EYE, ceil and ceil * .45)
             ok = abs(one / .45 - 1) < .05 and by == "floor" and (ceil is None or abs(ceil * one - 1.1) < .15)
             wide = math.degrees(math.atan(o[1] / 2)) / 5                # slices to each side of straight ahead
             there = np.flatnonzero(s[:, 3])
@@ -535,8 +550,24 @@ def openings():
                 check(f"{name}, {beyond} m behind it, view from {top} to {low}", ok and right,
                       f"size {one / .45:.2f} by {by}, ceiling {(ceil or math.nan) * one:.2f} (1.10); farthest wall {np.nanmax(s[:, 0]):.1f} (2.8), hidden {s[:, 1].max():.2f}, {len(there)} slices open ({2 * wide:.1f})")
     # but a part of the room that really goes on, up to the ceiling, does count
-    s = slices(seen_from((-2, -2, 0), (2, 2, 2.6), (), (-1, 1, -1, 3), 4), 1, T.EYE)
-    check("a part of the room that goes on is not taken for a window", s[0, 0] > 5 and not s[:, 3].any(), f"wall {s[0, 0]:.1f} m (6.0)")
+    tall = [((-1.6, 1.5, 0), (-.7, 2.1, 2), True), ((.7, 1.5, 0), (1.6, 2.1, 2), True)]
+    wings = [((-2.5, 2, 0), (-1, 2.1, 2.6), True), ((1, 2, 0), (2.5, 2.1, 2.6), True)]
+    small, large = ((-2, -2, 0), (2, 3.6, 2.6)), ((-2.5, -2, 0), (2.5, 5, 2.6))
+    for name, room, things, hole, far_wall, hides in (
+        ("a part of the room that goes on", ((-2, -2, 0), (2, 2, 2.6)), [], ((-1, 1, -1, 3), 4), 6, 0),
+        ("a desk between two wardrobes", small, tall + [((-.7, 1.5, 0), (.7, 2, .75), True)], (None, 0), 3.6, .4),
+        ("a counter between two pieces of wall", large, wings + [((-1, 2, 0), (1, 2.3, 1.05), True)], (None, 0), 5, .45),
+        ("a bed between two wardrobes", small, tall + [((-.7, 1.5, 0), (.7, 3.5, .55), True)], (None, 0), 3.6, 0),
+        ("two wardrobes with nothing between them", small, tall, (None, 0), 3.6, 0),
+        ("two pieces of wall with an open room behind", large, wings, (None, 0), 5, 0),
+    ):
+        bad = []
+        for a, b in ((20, -42), (35, -35)):
+            for ceil in (1.1, None):
+                s = slices(seen_from(*room, things, *hole, a, b), 1, T.EYE, ceil)
+                if s[:, 3].any() or abs(s[0, 0] / far_wall - 1) > .08 or s[0, 1] < hides:
+                    bad.append(f"up to {a}, ceiling {ceil}: wall {s[0, 0]:.2f}, hidden {s[0, 1]:.2f}, {int(s[:, 3].sum())} slices open")
+        check(f"{name} is not taken for an opening", not bad, "; ".join(bad) or f"wall {s[0, 0]:.2f} ({far_wall}), hidden {s[0, 1]:.2f}")
 
 
 def bare():
@@ -569,20 +600,28 @@ def one_turn_only():
     check("views that share nothing are refused", not overlap < B["MAX_OVERLAP"], f"{overlap}")
 
 
-def main():
-    t0 = time.time()
+PARTS = {
+    "layout": (shapes, high_screen, which_views, one_turn_only),
+    "openings": (openings,),
+    "views": (bare, not_all),
+    "bedroom": (lambda: rooms("bedroom"),),
+    "screen": (lambda: rooms("with a screen"),),
+}
+
+
+def main(names):
+    if any(n not in PARTS for n in names):
+        print("parts:", ", ".join(PARTS))
+        return 2
     cv2.setNumThreads(4)
-    shapes()
-    which_views()
-    openings()
-    bare()
-    not_all()
-    rooms()
-    one_turn_only()
-    check("under 120 seconds", time.time() - t0 < 120, f"{time.time() - t0:.0f} s")
+    for name in names or PARTS:
+        t0 = time.monotonic()                               # stands still while the computer sleeps
+        for f in PARTS[name]:
+            f()
+        check(f"{name}: under 60 seconds", time.monotonic() - t0 < 60, f"{time.monotonic() - t0:.0f} s")
     print("ALL OK" if not T.fails else f"{T.fails} FAILED")
     return 1 if T.fails else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

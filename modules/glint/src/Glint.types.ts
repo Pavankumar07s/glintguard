@@ -316,6 +316,8 @@ export type GlintCameraViewRef = {
   finishScan: () => Promise<void>;
   /** after a room scan, while its picture is made: all = no picture, else only not the sharp one. The result comes at once then */
   skipPicture: (all: boolean) => Promise<void>;
+  /** the scan is thrown away: neither picture nor distances, its result comes at once */
+  dropPicture: () => Promise<void>;
   /** Lights-off test: fixed exposure, per-frame IR samples, light sensor; 'ready' arrives as an event */
   darkStart: (o: DarkOptions) => Promise<void>;
   /** torch mode only: the exact switch time arrives as { kind: 'torch' } */
