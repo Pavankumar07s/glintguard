@@ -5,6 +5,14 @@
 export const askedSweep = (build: string | undefined, on: boolean, list: readonly string[]): string | null =>
   !on || !build ? null : build === 'newest' ? (list[0] ?? null) : list.includes(build) ? build : null;
 
+export const sweepsWord = (n: number): string => `${n} ${n === 1 ? 'sweep' : 'sweeps'}`;
+
+/** Asked when "Save scans on this phone" goes off, and by "Delete all". Null = nothing is kept, so there is nothing to ask. */
+export const sweepsAsk = (n: number): { title: string; body: string } | null => (n === 0 ? null : {
+  title: `Delete ${sweepsWord(n)}?`,
+  body: 'They hold photos of the room, not encrypted, about 220 MB each. This can’t be undone.',
+});
+
 export type Rebuilt = { /** a picture in the vault that no room has */ pictureId: string | null; lines: string[] };
 
 type Json = Record<string, unknown>;
@@ -40,7 +48,7 @@ export function readRebuild(json: string): Rebuilt {
   if (slices.length > 0) {
     const walls = slices.flatMap((s) => num(s.wall) ?? []);
     const hidden = slices.filter((s) => (num(s.hidden) ?? 0) > 0).length;
-    lines.push(`Layout, estimated: floor ${metres(layout.floor)}, ceiling ${metres(layout.ceiling)}, walls in ${walls.length} of ${slices.length} directions${
+    lines.push(`Layout, ${layout.sure === false ? 'the size is only a guess' : 'estimated'}: floor ${metres(layout.floor)}, ceiling ${metres(layout.ceiling)}, walls in ${walls.length} of ${slices.length} directions${
       walls.length > 0 ? `, ${Math.min(...walls).toFixed(1)} to ${Math.max(...walls).toFixed(1)} m` : ''}, something in the way in ${hidden}`);
   } else lines.push('Layout: none');
   const spots = list(r.spots).map(obj);

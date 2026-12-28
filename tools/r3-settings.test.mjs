@@ -12,7 +12,7 @@ import { exportEntries, safeName } from '../src/r3/data/exportFiles.ts';
 import { picturesOf } from '../src/r3/data/records.ts';
 import { planRestore } from '../src/r3/data/restore.ts';
 import * as S from '../src/r3/panels/settings/states.ts';
-import { askedSweep, readRebuild } from '../src/r3/screens/dev/sweeps.ts';
+import { askedSweep, readRebuild, sweepsAsk } from '../src/r3/screens/dev/sweeps.ts';
 import * as L from '../src/r3/screens/photos/list.ts';
 import * as Z from '../src/r3/screens/photos/zoom.ts';
 import * as P from '../src/r3/shell/panelStack.ts';
@@ -323,6 +323,9 @@ test('3D room: the same steps as the AI model, with the size the phone gives', (
   const broke = deep({ status: depth({ ...here, whyNot: 'failed' }) });
   assert.deepEqual([broke.line, broke.bad, broke.short, broke.action], [Copy.ROOM_3D.broke, true, 'Off', 'remove']);
   assert.equal(deep({ status: depth(here), error: 'No' }).line, 'No', 'removing it failed');
+  const slow = deep({ status: depth({ ...here, whyNot: 'slow' }) });
+  assert.deepEqual([slow.bad, slow.action], [true, 'remove']);
+  assert.match(slow.line, /too slow on this phone/);
 });
 
 test('3D room: depthStatus has every field the app reads, and deleting all data leaves both models alike', () => {
@@ -338,6 +341,16 @@ test('kept sweeps: a link builds only what is there, and only with the switch on
   const ids = ['r2', 'r1'];
   assert.deepEqual([askedSweep('newest', true, ids), askedSweep('r1', true, ids)], ['r2', 'r1']);
   for (const x of [askedSweep('newest', false, ids), askedSweep('r1', false, ids), askedSweep('../r1', true, ids), askedSweep('newest', true, []), askedSweep(undefined, true, ids)]) assert.equal(x, null);
+});
+
+test('kept sweeps: asked about once when the switch goes off, and only when there are any', () => {
+  assert.equal(sweepsAsk(0), null);
+  assert.equal(sweepsAsk(1).title, 'Delete 1 sweep?');
+  assert.match(`${sweepsAsk(3).title} ${sweepsAsk(3).body}`, /3 sweeps.*not encrypted.*can’t be undone/);
+  const page = readFileSync(join(root, 'src/app/settings.tsx'), 'utf8');
+  assert.match(page, /on \? null : sweepsAsk\(keptSweeps\(\)\)/);
+  assert.match(page, /no: 'Keep'.*roomRawDelete\(\)/);
+  assert.match(readFileSync(join(root, 'src/r3/screens/dev/SweepsScreen.tsx'), 'utf8'), /label="Delete all"/);
 });
 
 test('kept sweeps: what the phone answers in a few lines, also when half of it is missing', () => {
@@ -357,6 +370,7 @@ test('kept sweeps: what the phone answers in a few lines, also when half of it i
   const none = readRebuild(JSON.stringify({ id: 'r1', depth: 'memory', planMs: -1, layout: null, error: 'no band', pictureId: null }));
   assert.deepEqual([none.pictureId, none.lines], [null, ['Error: no band', 'Depth: not used, memory', 'Layout: none', 'Picture: none']]);
   assert.match(readRebuild(JSON.stringify({ depth: 'used', band: { depth: { why: 'too slow, 900 ms a view' } } })).lines[0], /gave up, too slow/);
+  assert.match(readRebuild(JSON.stringify({ layout: { slices: [slice(2, 0)], floor: -1.4, ceiling: null, sure: false } })).lines.join(), /the size is only a guess/);
   assert.equal(readRebuild('').pictureId, null);
   assert.equal(readRebuild('null').pictureId, null);
 });

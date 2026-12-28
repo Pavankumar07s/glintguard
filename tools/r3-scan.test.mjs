@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 
 import * as Copy from '../src/r3/data/copy.ts';
 import * as M from '../src/r3/data/scanMachine.ts';
+import { endingScan } from '../src/r3/scan/live.ts';
 import * as P from '../src/r3/scan/plan.ts';
 
 const { ROUND, SCAN, SPOTS } = Copy;
@@ -246,6 +247,146 @@ test('a first turn that begins again has another 0, so what was asked for from t
   assert.equal(new Run(M.newScan('bedroom', [half, asked])).start().m.phase, 'building', 'given up once: not again by itself');
 });
 
+const TWO = [BED, { from: 230, to: 290, hidden: 0.6, behind: 1.6 }];
+/** Out of the store again, as a new camera page gets it. */
+const stored = (m) => JSON.parse(JSON.stringify(m.visits));
+
+test('what the first turn could not see is stored with it, so carrying on later still goes there or names it', () => {
+  const gone = {
+    'left on the way': () => round({ layout: layout(...TWO) }).do('back', 'saveForLater'),
+    'left while it was analysed': () => new Run().start().began().views(FULL).do('back', 'saveForLater').result(FULL, { layout: layout(...TWO) }),
+    'the app was closed': () => round({ layout: layout(...TWO) }),
+  };
+  for (const [name, leave] of Object.entries(gone)) {
+    const first = leave();
+    assert.equal(first.log.filter((e) => e.type === 'saveSpot' && e.index === 0).at(-1).visit.layout.slices.length, 72, name);
+    const r = new Run(M.newScan('bedroom', stored(first.m))).start();
+    r.do('shutter').sweep(ARC, M.wayToPlace(r.m) ?? undefined);
+    assert.deepEqual([r.m.phase, r.m.at, r.m.visits.length], ['moving', 2, 3], name);
+    r.do('finishNow');
+    assert.deepEqual([r.m.visits.map((v) => v.state), r.said.includes(SCAN.spotDone)], [['done', 'done', 'skipped'], false], name);
+    const s = new Run(M.newScan('bedroom', stored(first.m))).start().do('skip');
+    assert.deepEqual([s.m.phase, s.m.at], ['moving', 2], `${name}: also when the first one is skipped`);
+  }
+  // "Scan it now" of the skipped one knows it too
+  const done = round({ layout: layout(...TWO) }).do('skip', 'skip');
+  assert.equal(M.newScan('bedroom', stored(done.m), { spot: 'place2', keep: false }).layout.slices.length, 72);
+});
+
+test('stored distances go when the first turn begins again, and a scan without them is not praised', () => {
+  const half = new Run().start().began().views(FULL.slice(0, 18)).do('shutter').result(FULL.slice(0, 18), { layout: layout(BED) });
+  assert.ok(half.m.visits[0].layout);
+  const over = M.newScan('bedroom', stored(half.m));
+  assert.deepEqual([over.layout, 'layout' in over.visits[0]], [null, false]);
+  const other = half.do('shutter').sweep(FULL, at(30, 's:2'));
+  assert.equal('layout' in other.m.visits[0], false, 'another 0: the old directions mean nothing');
+  // Stored by the version before this one
+  const old_ = stored(round({ layout: layout(BED) }).m).map(({ layout: _, ...v }) => v);
+  const r = new Run(M.newScan('bedroom', old_)).start().do('shutter').sweep(ARC, at(190));
+  assert.deepEqual([r.m.phase, r.said], ['building', []], 'other parts may have been hidden');
+});
+
+test('the app was closed after the first turn was stored, before the next place was: it still goes there', () => {
+  const [first] = stored(round({ layout: layout(BED) }).m);
+  const r = new Run(M.newScan('bedroom', [first])).start();
+  assert.deepEqual([r.m.phase, r.m.at, r.said, r.m.visits.length], ['moving', 1, ['Behind something. Turn to the arrow and take about 2 steps.'], 2]);
+  const { layout: _, ...flat } = first;
+  assert.equal(new Run(M.newScan('bedroom', [flat])).start().m.phase, 'building', 'done, without a picture and distances');
+});
+
+test('"Scan it now" of one place leaves the others as they were', () => {
+  const r = new Run().start().began().views(FULL.slice(0, 24)).do('shutter').result(FULL.slice(0, 24)).do('addPlace', 'finishNow');
+  assert.deepEqual(r.m.visits.map((v) => [v.state, M.degreesOf(v.coverage)]), [['todo', 260], ['skipped', 0]]);
+  const n = new Run(M.newScan('bedroom', stored(r.m), { spot: 'place2', keep: false })).start().do('shutter').sweep(FULL);
+  assert.deepEqual([n.m.phase, n.m.visits.map((v) => [v.state, M.degreesOf(v.coverage)])], ['building', [['todo', 260], ['done', 360]]]);
+  assert.ok(!n.log.some((e) => e.type === 'saveSpot' && e.index === 0), 'nothing is written over it');
+});
+
+test('sent on, and the turn failed after a pause: it says to go back, and waits for a tap', () => {
+  const lost = { type: 'sweepLost', why: 'failed' };
+  for (const [name, go] of Object.entries({
+    'hidden, then lost': (r) => r.do({ type: 'interrupt', why: 'hidden' }, lost, 'shutter'),
+    'asked, then no result': (r) => r.do('shutter', 'back').result(FULL, { ok: false }).do('keepGoing'),
+    'back, then lost': (r) => r.do('back', lost, 'keepGoing'),
+  })) {
+    const r = go(early());
+    assert.deepEqual([r.said, r.m.phase, r.m.paused.why, r.kinds.includes('startSweep')], [[ROUND.failed], 'paused', 'failed', false], name);
+    r.do('shutter');
+    assert.deepEqual([r.said, r.kinds.at(-1), r.m.at], [[SCAN.again], 'startSweep', 0], `${name}: they are back`);
+  }
+  // Never sent anywhere: carry on as always
+  const here = new Run().start().began().views(FULL).do({ type: 'interrupt', why: 'hidden' }, lost, 'shutter');
+  assert.deepEqual([here.said, here.kinds.at(-1)], [[SCAN.again], 'startSweep']);
+});
+
+test('the turn is over: nothing holds them, loses them or slows them down any more', () => {
+  // The last pictures come while they hold still
+  const h = new Run().start().began().motion(5, 20).views(FULL.slice(0, 33)).do({ type: 'candidate', t: 30 });
+  assert.equal(h.m.phase, 'holdStill');
+  h.views(FULL.slice(33));
+  assert.deepEqual([h.m.phase, h.m.hold], ['scanning', null]);
+  h.do(news(layout(BED)));
+  assert.deepEqual(h.said, [GO]);
+  // The native side ends it by itself during a hold, or while they are lost
+  for (const go of [(r) => r.do({ type: 'candidate', t: 30 }), (r) => r.motion(250, 200)]) {
+    const r = go(new Run().start().began().motion(5, 20).views(FULL.slice(0, 30)));
+    assert.ok(['holdStill', 'lost'].includes(r.m.phase));
+    r.do(news(layout(BED)));
+    assert.deepEqual([r.m.phase, r.said, M.viewOf(r.m).phase], ['scanning', [GO], 'moving']);
+  }
+  // The phone is lowered
+  const r = new Run().start().began().views(FULL).motion(250, 300);
+  assert.deepEqual([r.m.phase, r.said, endingScan(r.m)], ['scanning', [], true]);
+  r.motion(150, 300).do({ type: 'steady', steady: false, t: 5000 }, { type: 'steady', steady: false, t: 9000 }, { type: 'candidate', t: 9000 });
+  assert.deepEqual([r.m.phase, r.m.tooFast, r.m.slow, r.last], ['scanning', false, false, []]);
+  // It was too fast at the end
+  const f = new Run().start().began().views(FULL.slice(0, 33)).motion(150, 60);
+  assert.equal(f.m.tooFast, true);
+  assert.equal(f.views(FULL.slice(33)).m.tooFast, false);
+});
+
+test('carried on before the last part is read: "Turn slowly" comes with the sweep that records it', () => {
+  const r = new Run().start().began().views(FULL.slice(0, 20)).do('shutter', 'shutter');
+  assert.deepEqual([r.m.phase, r.said, r.m.owesAgain], ['scanning', [SCAN.reading], true]);
+  r.do(news(null, { bins: bins(FULL.slice(0, 20)), views: 20 }));
+  assert.deepEqual(r.said, []);
+  r.result(FULL.slice(0, 20));
+  assert.deepEqual([r.kinds, r.said, r.m.owesAgain], [['saveSpot', 'say', 'startSweep'], [SCAN.again], false]);
+  // Paused again meanwhile
+  const p = new Run().start().began().views(FULL.slice(0, 20)).do('shutter', 'shutter', 'shutter').result(FULL.slice(0, 20));
+  assert.deepEqual([p.m.phase, p.kinds, p.m.owesAgain], ['paused', ['saveSpot'], false]);
+  // Also when they had lost their place before the pause: that sweep is over
+  const l = new Run().start().began().motion(5, 20).views(FULL.slice(0, 20)).motion(250, 200);
+  assert.equal(l.m.phase, 'lost');
+  assert.deepEqual([l.do('shutter', 'shutter').m.phase, l.said], ['scanning', [SCAN.reading]]);
+  // All of it was turned past: nothing to turn for
+  const all = new Run().start().began().views(FULL).do('shutter', 'shutter');
+  assert.deepEqual([all.said, all.m.owesAgain], [[], false]);
+});
+
+test('"Another place" after "Finish now" in a half turn: that turn ends, and the added place comes next', () => {
+  const half = FULL.slice(0, 20);
+  for (const go of [
+    (r) => r.do('finishNow', 'addPlace').result(half, { layout: layout(BED) }),
+    (r) => r.do('shutter', 'finishNow', 'addPlace').result(half),
+    (r) => r.do('finishNow', 'addPlace', 'shutter').result(half).do('shutter'),
+    (r) => r.do('finishNow', 'addPlace', { type: 'sweepLost', why: 'failed' }, 'shutter'),
+  ]) {
+    const r = go(new Run().start().began().views(half));
+    assert.deepEqual([r.m.phase, r.m.at, r.m.visits[1].asked.why, r.said.at(-1), r.log.filter((e) => e.type === 'startSweep').length], ['moving', 1, 'own', ROUND.goOwn, 1]);
+  }
+  const r = new Run().start().began().views(half).do('finishNow', 'addPlace').result(half).do('shutter').sweep(FULL);
+  assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state)], ['building', ['todo', 'done']]);
+  const later = M.newScan('bedroom', stored(r.m));
+  assert.equal(M.degreesOf(later.visits[0].coverage), 220, 'given up: not again by itself');
+});
+
+test('the next place to do is the same for the scan and for the note', () => {
+  const v = (state, n, asked) => ({ ...visit({ coverage: new Array(72).fill(1).fill(0, n) }), key: asked ? 'place2' : 'middle', state, heading: null, ...(asked ? { asked } : {}) });
+  const hidden = { why: 'hidden', rel: 90, metres: 1 };
+  assert.deepEqual([M.nextOpen([v('todo', 62), v('todo', 0, hidden)]), M.nextOpen([v('todo', 62)]), M.nextOpen([v('todo', 62), v('done', 72, hidden)])], [1, 0, -1]);
+});
+
 // ---- what comes next, before the result is in ----
 
 const news = (l, o = {}) => ({ type: 'roomPlan', views: 36, bins: all36, heading: at(100), layout: l, ...o });
@@ -399,7 +540,7 @@ test('plan: neighbours are one part, small ones and unsure ones are none', () =>
   assert.equal(planned(null), null);
   assert.equal(planned({ slices: [], floor: -1, ceiling: null }), null);
   assert.equal(planned(layout({ ...BED, to: 75 })), null, 'a lamp');
-  assert.equal(planned(layout({ ...BED, hidden: 0.2 })), null, 'the foot of the wall');
+  assert.equal(planned(layout({ ...BED, hidden: 0.1 })), null, 'the foot of the wall');
   assert.equal(planned(layout({ ...BED, seen: 0.1 })), null, 'hardly in a view');
   assert.equal(planned(layout({ from: 0, to: 360, wall: 2.83 })), null, 'the corners of an ordinary room are not far');
   const split = planned(layout({ ...BED, to: 85 }, { ...BED, from: 95 }));
@@ -430,6 +571,26 @@ test('plan: never the same part twice, and only so many', () => {
   assert.deepEqual(planned(l, { here }), { why: 'missed', rel: 70, width: 40, metres: 0 }, 'first what is missing here');
   assert.equal(planned(l, { here: { ...here, again: [75] } }).why, 'hidden');
   assert.equal(planned(null, { here: { ...here, coverage: new Array(72).fill(1).fill(0, 10, 12) } }), null, '10 degrees were in the pictures beside it');
+});
+
+test('plan: a bed asks for another place, whatever is behind it, and an empty room does not', () => {
+  // What RoomDepth's slices give for a bed 2 m wide and 0.5 m high, 0.8 to 2.0 m away, by the free floor behind it (work/review-v9.json)
+  for (const [strip, hidden] of [[0.4, 0.2], [0.6, 0.26], [0.8, 0.31], [1, 0.36], [1.2, 0.34]]) {
+    const gap = planned(layout({ from: 50, to: 130, wall: 2 + strip, hidden, behind: 2 }));
+    assert.deepEqual([gap?.why, gap?.rel], ['hidden', 90], `${strip} m behind it`);
+  }
+  assert.equal(planned(layout({ from: 85, to: 100, wall: 2.6, hidden: 0.26, behind: 2 })), null, 'a chair');
+  assert.equal(planned(layout({ from: 0, to: 360, hidden: 0.05 })), null, 'flicker');
+});
+
+test('plan: when the size is only a guess, nobody is sent far and no steps are said', () => {
+  const guess = { ...layout(BED, FAR), sure: false };
+  assert.deepEqual(P.gapsLeft(guess, []).map((g) => [g.why, g.rel, g.metres]), [['hidden', 90, null]]);
+  assert.deepEqual(round({ layout: guess }).said, ['Behind something. Turn to the arrow and go that way.']);
+  assert.equal(P.gapsLeft({ ...guess, sure: true }, []).length, 2);
+  assert.equal(P.addLayout(layout(), guess, 0).sure, false);
+  assert.equal(P.addLayout(guess, layout(), 0).sure, false);
+  assert.equal('sure' in P.addLayout(layout(), layout(), 0), false);
 });
 
 test('plan: steps are rough, at least one, and nobody is sent far', () => {
@@ -510,7 +671,7 @@ test('carrying on before the last sweep is analysed waits for it: never two swee
   assert.ok(r.kinds.includes('startSweep'));
   // so few views that there is nothing to judge: no failure, just go on
   const q = new Run().start().began().views([0]).do('shutter', 'shutter').result([0]);
-  assert.deepEqual([q.m.phase, q.kinds], ['scanning', ['startSweep']]);
+  assert.deepEqual([q.m.phase, q.kinds], ['scanning', ['say', 'startSweep']]);
   assert.equal(M.degreesOf(q.m.visits[0].coverage), 0);
 });
 
@@ -596,7 +757,7 @@ test('a result that comes while holding still or lost waits, then the spot goes 
     [(r) => r.do({ type: 'candidate', t: r.t }), (r) => r.do('candidateGone')],
     [(r) => r.motion(250, 200), (r) => r.motion(5, 1600)],
   ]) {
-    const r = old().start().began().motion(5, 20).views(FULL);
+    const r = old().start().began().motion(5, 20).views(FULL.slice(0, 30)); // the native side ends it by itself
     enter(r);
     const phase = r.m.phase;
     r.result(FULL, { reason: 'done' });
@@ -660,7 +821,6 @@ test('save for later, then carry on at the next spot', () => {
 test('a spot whose result comes after the scan was left is done, and carrying on goes to the next one', () => {
   const leave = {
     paused: (r) => r.do('shutter'), leaving: (r) => r.do('back'), saved: (r) => r.do('back', 'saveForLater'), hidden: (r) => r.do({ type: 'interrupt', why: 'hidden' }),
-    lost: (r) => r.motion(300, 200),
   };
   for (const [name, go] of Object.entries(leave)) {
     const r = go(old().start().began().views(FULL)).result(FULL, { reason: 'done' });
@@ -790,8 +950,8 @@ test('back in every state never loses anything', () => {
     assert.ok(!r.kinds.includes('discardScan') && !r.kinds.includes('cancelSweep') || name === 'starting', name);
     if (r.m.phase !== 'leaving') continue;
     assert.deepEqual([r.last[0].type, r.last[0].state], ['saveScan', 'paused'], `${name}: saved while the question is open`);
-    r.do('keepGoing');
-    const to = { starting: 'scanning', scanning: 'scanning', finishing: 'scanning', holdStill: 'scanning', lost: 'lost', moving: 'moving', paused: 'paused', pausedMoving: 'paused' }[name];
+    r.do('keepGoing'); // lost: that sweep has ended, and the next one has its own start
+    const to = { starting: 'scanning', scanning: 'scanning', finishing: 'scanning', holdStill: 'scanning', lost: 'scanning', moving: 'moving', paused: 'paused', pausedMoving: 'paused' }[name];
     assert.equal(r.m.phase, to, name);
   }
 });
@@ -892,7 +1052,9 @@ test('60,000 random events: the rules always hold', () => {
       seen.add(m.phase);
       if (m.soon) early_.add(M.viewOf(m).phase);
       if (e.type === 'roomPlan') assert.ok(r.last.every((x) => x.type === 'fx' || x.type === 'say'), 'nothing is stored or started from it');
-      if (e.type === 'roomPlan') assert.deepEqual([m.visits, m.at, m.phase], [before.visits, before.at, before.phase]);
+      const turnedPhase = m.soon !== before.soon && ['holdStill', 'lost'].includes(before.phase) ? 'scanning' : before.phase;
+      if (e.type === 'roomPlan') assert.deepEqual([m.visits, m.at, m.phase], [before.visits, before.at, turnedPhase]);
+      if (m.sweep?.state === 'finishing' && before.sweep?.state !== 'finishing') assert.ok(!['holdStill', 'lost'].includes(m.phase), `seed ${seed} ${JSON.stringify(e)}: the turn is over`);
       assert.ok(!m.soon || (m.sweep !== null && m.soon.machine.soon === null), 'only while a sweep is analysed');
       const where = `seed ${seed}, event ${i} ${JSON.stringify(e)}: ${before.phase} to ${m.phase}`;
       assert.equal(m.sweep !== null, sweeping, where);
@@ -910,6 +1072,8 @@ test('60,000 random events: the rules always hold', () => {
         if (before.visits[k]?.state === 'done') assert.equal(v.state, 'done', where);
       });
       if (m.phase === 'scanning') assert.ok(m.sweep !== null, `${where}: scanning without a sweep`);
+      if (r.last.some((x) => x.type === 'say' && x.text === SCAN.again)) assert.ok(r.last.some((x) => x.type === 'startSweep'), `${where}: "Turn slowly" with nothing recording`);
+      assert.equal(m.layout ?? null, m.visits[0].layout ?? null, `${where}: what the first turn saw is stored with it`);
       if (['moving', 'building', 'ready', 'lowBattery'].includes(m.phase)) assert.equal(m.sweep, null, where);
       if (before.phase === 'building' || before.phase === 'done') assert.ok(['building', 'done'].includes(m.phase), where);
       M.pillOf(m);

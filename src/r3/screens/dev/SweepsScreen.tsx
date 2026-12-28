@@ -11,7 +11,7 @@ import { TopBar, useBack, useInFront } from '../../shell';
 import { useReducedMotion } from '../../springs';
 import { K, S } from '../../tokens';
 import { links } from '../links';
-import { askedSweep, readRebuild, type Rebuilt } from './sweeps';
+import { askedSweep, readRebuild, type Rebuilt, sweepsAsk, sweepsWord } from './sweeps';
 
 function kept(): string[] {
   try {
@@ -33,6 +33,8 @@ export function SweepsScreen() {
   const [made, setMade] = useState<{ id: string; r: Rebuilt } | null>(null);
   const [open, setOpen] = useState(false);
   const [above, setAbove] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const running = useRef(false);
   const gone = useRef(false);
   /** no room has this picture, so nothing else would delete it before the next start */
@@ -67,6 +69,23 @@ export function SweepsScreen() {
     setOpen(r.pictureId !== null);
   }, []);
 
+  const deleteAll = async () => {
+    if (running.current) return;
+    running.current = true; // none of them is built meanwhile
+    setAsking(false);
+    let said: string;
+    try {
+      said = `${sweepsWord(await Glint.roomRawDelete())} deleted`;
+    } catch (e) {
+      said = `Failed: ${String(e).slice(0, 120)}`;
+    }
+    running.current = false;
+    if (gone.current) return;
+    setNote(said);
+    setIds(kept());
+  };
+  const question = sweepsAsk(ids.length);
+
   // From a link: once, then it is taken out of the address, so the same link works again
   useEffect(() => {
     if (!build || !inFront) return undefined;
@@ -80,7 +99,7 @@ export function SweepsScreen() {
     return () => clearTimeout(t);
   }, [again, build, inFront]);
 
-  useBack('panel', open, () => setOpen(false));
+  useBack('panel', open || asking, () => (open ? setOpen(false) : setAsking(false)));
   const leave = () => (router.canGoBack() ? router.back() : router.replace(links.home));
 
   return (
@@ -97,6 +116,17 @@ export function SweepsScreen() {
             </View>
           </Group>
         ))}
+        {note ? <Txt t="detail" color={K.text2}>{note}</Txt> : null}
+        {question && asking ? (
+          <Group>
+            <View style={styles.sweep} accessibilityLiveRegion="polite">
+              <Txt t="rowTitle">{question.title}</Txt>
+              <Txt t="detail" color={K.text2}>{question.body}</Txt>
+              <MainButton label="Keep" tone="tile" onPress={() => setAsking(false)} />
+              <MainButton label="Delete" tone="tile" onPress={() => void deleteAll()} />
+            </View>
+          </Group>
+        ) : question ? <MainButton label="Delete all" tone="tile" disabled={busy !== null} onPress={() => setAsking(true)} /> : null}
       </ScrollView>
       <View pointerEvents="box-none" style={[styles.top, { top: insets.top + 12 }]}>
         <TopBar title="Kept room sweeps" sub={ids.length > 0 ? `${ids.length} on this phone` : undefined} onBack={leave} backTo="Developer" />

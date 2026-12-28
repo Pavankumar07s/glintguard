@@ -249,6 +249,8 @@ export const ROOM_3D = {
   note: 'Downloaded once from Hugging Face. After that it needs no internet, and no picture leaves this phone.',
   /** it is here, and the app has stopped using it after it broke twice */
   broke: 'It’s on this phone, but it stopped working here. Remove it and download it again to give it another try.',
+  /** it is here and it works, but the time it took was over the limit */
+  slow: 'It’s too slow on this phone, so rooms stay flat pictures. You can remove it.',
   removeAsk: { title: 'Remove the 3D room?', text: 'New scans are then a flat picture. You can download it again later.', yes: 'Remove', no: 'Keep it' },
   /** the card before a scan, once */
   offer: {
@@ -292,6 +294,7 @@ export const REWORDED_SETTINGS: Record<string, string> = {
   'On-device AI': 'new: ROUND3 decision 8',
   'Developer': 'new: the old pages stay reachable',
   '3D room': 'new: docs/ROOM3D.md',
+  'It’s too slow on this phone, so rooms stay flat pictures. You can remove it.': 'new: the same',
   'It estimates how far away things are, so a room gets its shape. It never decides what gets marked.': 'new: the same',
   'Without it, a room is shown as a flat picture without distances, and a scan doesn’t send you to more places.': 'new: the same',
   'Downloaded once from Hugging Face. After that it needs no internet, and no picture leaves this phone.': 'new: the same',

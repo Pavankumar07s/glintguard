@@ -356,6 +356,9 @@ test('the note: which spot is next, how much of it is done, and no name of a pla
   assert.deepEqual([part.spot, part.total, part.part], [1, 1, 0.5]);
   const more = noticeOf(p.placeId, scan({ spots: [visit('middle', 'done', 72), { ...visit('place2'), asked: { why: 'hidden', rel: 90, metres: 1 } }] }));
   assert.deepEqual([more.spot, more.total, more.part, more.nextSpot], [1, 1, 0, 'look from one more place']);
+  // A part of the first turn that was given up: the scan goes on at the next place, and so does the note
+  const left = noticeOf(p.placeId, scan({ spots: [visit('middle', 'todo', 62), { ...visit('place2'), asked: { why: 'hidden', rel: 90, metres: 1 } }], pausedWhy: 'hidden' }));
+  assert.deepEqual([left.nextSpot, left.part], ['look from one more place', 0]);
 });
 
 test('the note: there while the scan is paused, gone when it runs, is finished, or was deleted', async () => {

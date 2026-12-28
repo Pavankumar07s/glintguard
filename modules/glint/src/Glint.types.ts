@@ -104,6 +104,11 @@ export type ProgressEvent = {
    * before the picture. Only for showing what comes next; what is stored comes with the result, which has the same layout.
    */
   roomPlan?: RoomPlan;
+  /**
+   * room scan: the final roomResult without `layout` and without its picture, once, when the detector is done and before the
+   * depth model loads. The order is: analysing, roomFinds, roomPlan, onScanComplete. Missing = an older native part.
+   */
+  roomFinds?: RoomResult;
   /** sent with frameW and frameH when a room scan starts: pass all three to GlintLiquidView */
   focalPx?: number;
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
@@ -187,10 +192,14 @@ export type RoomLayout = {
   /** metres, both from the eye: the floor is negative */
   floor: number;
   ceiling: number | null;
+  /** false = the size is a guess: directions and shares hold, metres don't. Missing = an older native part, which never said */
+  sure?: boolean;
 };
 export type RoomResult = {
   /** null or missing = there is no depth model, or it did not work this time */
   layout?: RoomLayout | null;
+  /** why there is no layout: hot, memory, failed, slow, absent, unsupported. null = there is one, or none was wanted. Missing = an older native part */
+  depthWhy?: string | null;
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
   pictureId?: string;
   /** small JPEG of it (data URI), not stored */

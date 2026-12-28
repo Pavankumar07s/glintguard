@@ -221,7 +221,7 @@ export const STATUS = {
   started: 'Only just started',
   spots: (done: number, total: number) => (done === total ? count(done, 'spot', 'spots') : `${done} of ${total} spots`),
   /** a scan that waits to be carried on at another place */
-  goOn: (done: number) => `${count(done, 'spot', 'spots')} done, one more to go`,
+  goOn: (done: number) => `${count(done, 'spot', 'spots')} done, not finished`,
   /** the first turn was left before it was all round */
   turned: (degrees: number) => `${degrees}° turned past`,
   pausedByCall: 'Paused by a call',
@@ -649,7 +649,12 @@ export const RESULT = {
     hot: 'Your phone was too warm to measure the room.',
     memory: 'Your phone was short of memory, so the room wasn’t measured.',
     failed: 'I couldn’t measure the room this time.',
+    slow: 'Your phone was too slow to measure the room.',
   },
+  /** some directions were turned past without a distance, so nobody was sent to what may be hidden there */
+  unmeasured: (degrees: number) => `I couldn’t measure ${degrees}° of this room, so something may be hidden there.`,
+  /** instead of "A good sign": the first turn, or a later place, was left halfway */
+  partOpen: 'One part was never turned past, so I can’t say anything about it.',
   stoodAt: 'Stood at',
   notStoodAt: 'Not stood at',
   /** they left before all of it was turned past */
@@ -1276,5 +1281,7 @@ export const REWORDED: Record<string, string> = {
   'Your phone was too warm to measure the room.': 'new: docs/ROOM3D.md, a room without distances',
   'Your phone was short of memory, so the room wasn’t measured.': 'new: the same',
   'I couldn’t measure the room this time.': 'new: the same',
+  'Your phone was too slow to measure the room.': 'new: the same',
+  'One part was never turned past, so I can’t say anything about it.': 'new: a scan may end with a turn that was left halfway',
   'Nothing shone back from close up, but it did glow in the dark. A remote, a charger or a motion sensor does that too.': 'new: a find of the dark sweep',
 };

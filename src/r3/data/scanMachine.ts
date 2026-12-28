@@ -93,6 +93,12 @@ export type Machine = {
   onlyOne: boolean;
   /** "Finish now": the running sweep is still analysed, and then it ends */
   ending: boolean;
+  /** the same for this place only, because another one was added after "Finish now": the added one comes next */
+  endHere: boolean;
+  /** they were sent to the next place while this turn was still analysed. If it fails, nobody knows where they stand now */
+  sent: boolean;
+  /** "Carrying on. Turn slowly from here" is to be said with the next sweep: until then nothing is recorded */
+  owesAgain: boolean;
   /** rounds that the scan asked for. Not those added by hand */
   rounds: number;
   /** middles of the parts that were asked for again from where they stand, degrees from its 0 */
@@ -196,10 +202,11 @@ const newVisit = (key: SpotKey, asked?: Asked, heading: Heading | null = null): 
 const isBegun = (visit: SpotVisit) => visit.coverage.some((c) => c > 0);
 /** A round that the scan asked for, not one that was added by hand. */
 const isRound = (v: SpotVisit) => !!v.asked && v.asked.why !== 'own';
-/** A part of the first turn stayed open though it was asked for again, and the scan went on from there: not once more. */
-const isLeftOpen = (visits: readonly SpotVisit[]) => visits[0].state === 'todo' && isBegun(visits[0]) && visits.some(isRound);
+/** A part of the first turn stayed open and the scan went on from there, by itself or by hand: not once more. */
+const isLeftOpen = (visits: readonly SpotVisit[]) => visits[0].state === 'todo' && isBegun(visits[0])
+  && visits.some((v) => isRound(v) || (v.asked !== undefined && v.state !== 'skipped' && isBegun(v)));
 /** The first place there is still something to do at, after `at`. -1 = none. */
-const nextOpen = (visits: readonly SpotVisit[], at = -1) => visits.findIndex((v, i) => i > at && v.state === 'todo' && !(i === 0 && isLeftOpen(visits)));
+export const nextOpen = (visits: readonly SpotVisit[], at = -1) => visits.findIndex((v, i) => i > at && v.state === 'todo' && !(i === 0 && isLeftOpen(visits)));
 
 /** Which way a place was asked for, as a heading: its 0 is there, so the part to turn past lies evenly round it. */
 const towards = (first: SpotVisit | undefined, asked: Asked | undefined): Heading | null =>
@@ -211,12 +218,13 @@ const towards = (first: SpotVisit | undefined, asked: Asked | undefined): Headin
  * which way its 0 pointed. With no place left to do, starting goes straight to building.
  *
  * `finish` = "Scan it now" of a place that was not seen yet: start at that one, also when it was skipped. `keep`: the phone
- * still knows which way its 0 points, so only the part that is open is left to turn past.
+ * still knows which way its 0 points, so only the part that is open is left to turn past. The others stay as they were left.
  */
 export function newScan(kind: RoomKind, saved?: readonly SpotVisit[], finish?: { spot: SpotKey; keep: boolean }): Machine {
   const started = saved?.length ? saved.map((old, i) => {
     const over = newVisit(old.key, old.asked, towards(saved[0], old.asked));
     if (finish?.spot === old.key && old.state !== 'done') return finish.keep && old.state === 'todo' ? old : over;
+    if (finish && isBegun(old)) return old;
     return old.state !== 'todo' || (i === 0 && isLeftOpen(saved)) ? old : over;
   }) : [newVisit('middle')];
   // A first turn that begins again has another 0, so the directions that were asked for from the old one mean nothing now
@@ -226,8 +234,8 @@ export function newScan(kind: RoomKind, saved?: readonly SpotVisit[], finish?: {
   const asked = visits.findIndex((v) => v.key === finish?.spot && v.state === 'todo');
   const first = asked >= 0 ? asked : nextOpen(visits);
   return {
-    phase: 'ready', outcome: null, kind, visits, at: first >= 0 ? first : isLeftOpen(visits) ? visits.length - 1 : 0, onlyOne: false, ending: false, rounds: visits.filter(isRound).length,
-    again: [], layout: null, soon: null, session: null, issues: [], paused: null,
+    phase: 'ready', outcome: null, kind, visits, at: first >= 0 ? first : isLeftOpen(visits) ? visits.length - 1 : 0, onlyOne: false, ending: false, endHere: false, sent: false, owesAgain: false, rounds: visits.filter(isRound).length,
+    again: [], layout: visits[0].layout ?? null, soon: null, session: null, issues: [], paused: null,
     leavingFrom: null, sweep: null, tooFast: false, unsteadySince: null, slow: false, fastSince: null, lostAt: null, hold: null,
     marks: 0, light: 'ok', hot: false, saidNearly: false, buildProgress: null, picture: null,
   };
@@ -273,10 +281,6 @@ function withBins({ torchWeak, ...visit }: SpotVisit, bins: readonly boolean[], 
 
 /** Done: no part of what is needed is open. A part too small to count was in the pictures beside it (PLAN.missed). */
 const isDone = (visit: SpotVisit, index: number) => missedPart(visit.coverage, neededSlices(index, visit)) === null;
-
-/** Will a sweep with these directions finish the place? */
-export const finishesSpot = (m: Machine, index: number, bins: readonly boolean[], heading: Heading | null): boolean =>
-  isDone(withBins(m.visits[index], bins, heading), index);
 
 /** What the coverage is worked out from: it stays the same object while nothing in it changes. */
 export type Covered = Pick<Machine, 'visits' | 'at' | 'sweep'>;
@@ -451,7 +455,8 @@ function begin(m: Machine, onlyOne: boolean): Step {
   // Its direction was taken away because the first turn begins again (newScan)
   run.visits.forEach((v, i) => { if (isRound(v) && v.asked?.rel === null) effects.push(saveSpot(run, i)); });
   // Saved while the last place was being analysed: only the end was missing.
-  if (nothingToDo(run)) return then({ machine: run, effects }, finish);
+  // Or the app was gone before the next place could be asked for: what the first turn could not see is stored with it.
+  if (nothingToDo(run)) return then(then({ machine: run, effects }, plan), nextPlace);
   // Carrying on: the person has to go to the next place first, unless it is the first one, where they are now.
   if (run.at > 0) return then({ machine: run, effects }, toMoving);
   return then({ machine: { ...run, phase: 'scanning' }, effects: [...effects, say(isBegun(run.visits[0]) ? SCAN.again : SCAN.turn)] }, goOn);
@@ -462,14 +467,15 @@ function goOn(m: Machine): Step {
   if (m.phase !== 'scanning') return same(m);
   if (m.sweep) return tell(m);
   if (m.ending) return m.visits.some(isBegun) ? finish(m) : pause(m, 'failed');
+  if (m.endHere) return nextPlace(m);
   if (m.visits[m.at].state === 'done') return then({ machine: calm(m), effects: [fx('done')] }, nextPlace);
   return sweepAgain(m);
 }
 
 function sweepAgain(m: Machine): Step {
   return {
-    machine: { ...m, sweep: { state: 'starting', heading: null, bins: new Array<boolean>(36).fill(false) } },
-    effects: [{ type: 'startSweep', spot: m.visits[m.at].key }],
+    machine: { ...m, sent: false, owesAgain: false, sweep: { state: 'starting', heading: null, bins: new Array<boolean>(36).fill(false) } },
+    effects: [...(m.owesAgain ? [say(SCAN.again)] : []), { type: 'startSweep', spot: m.visits[m.at].key }],
   };
 }
 
@@ -527,25 +533,29 @@ function finish(m: Machine): Step {
   }
   const last = end.machine;
   // Praise only when nothing is left open; the result says how many places it was.
-  const all = last.visits.every((v) => v.state === 'done');
+  // Not after a scan whose distances are gone though they had sent somebody on: other parts may have been hidden too
+  const all = last.visits.every((v) => v.state === 'done') && (last.layout !== null || !last.visits.some(isRound));
   const done = last.visits.length === 1 ? SCAN.roundDone : SCAN.spotDone;
   // Saved as done before the picture is started: a crash while building loses only the picture.
   return {
-    machine: { ...calm(last), phase: 'building', ending: false, again: [], paused: null, leavingFrom: null, lostAt: null, saidNearly: false, buildProgress: null },
+    machine: { ...calm(last), phase: 'building', ending: false, endHere: false, sent: false, owesAgain: false, again: [], paused: null, leavingFrom: null, lostAt: null, saidNearly: false, buildProgress: null },
     effects: [...end.effects, { type: 'saveScan', state: 'done', why: null }, ...(all ? [say(done)] : []), fx('build'), { type: 'buildPicture' }],
   };
 }
 
 function toMoving(m: Machine): Step {
-  const r: Machine = { ...calm(m), phase: 'moving', saidNearly: false, again: [] };
+  const r: Machine = { ...calm(m), phase: 'moving', endHere: false, sent: false, owesAgain: false, saidNearly: false, again: [] };
   return { machine: r, effects: [say(wordsFor(r, r.at).go)] };
 }
+
+/** The turn is over: nothing is turned past any more, so there is nothing to hold still for, and no place to find again. */
+const turned = (m: Machine): Machine => ({ ...calm(m), lostAt: null, phase: m.phase === 'holdStill' || m.phase === 'lost' ? 'scanning' : m.phase });
 
 /** Ask the running sweep to end. One that has not begun has nothing to give. */
 function endSweep(m: Machine): Step {
   if (!m.sweep || m.sweep.state === 'finishing') return same(m);
   if (m.sweep.state === 'starting') return { machine: { ...m, sweep: null }, effects: [{ type: 'cancelSweep' }] };
-  return { machine: { ...m, sweep: { ...m.sweep, state: 'finishing' } }, effects: [{ type: 'finishSweep' }] };
+  return { machine: { ...turned(m), sweep: { ...m.sweep, state: 'finishing' } }, effects: [{ type: 'finishSweep' }] };
 }
 
 const activeOf = (p: Phase): Active | null => (p === 'holdStill' ? 'scanning' : p === 'scanning' || p === 'lost' || p === 'moving' ? p : null);
@@ -553,17 +563,28 @@ const activeOf = (p: Phase): Active | null => (p === 'holdStill' ? 'scanning' : 
 function pause(m: Machine, why: PauseWhy): Step {
   const from = activeOf(m.phase);
   if (!from) return same(m);
-  const p: Machine = { ...calm(m), phase: 'paused', ending: false, paused: { from, why }, soon: untold(m.soon) };
+  const p: Machine = { ...calm(m), phase: 'paused', ending: false, owesAgain: false, paused: { from, why }, soon: untold(m.soon) };
   return then({ machine: p, effects: [{ type: 'saveScan', state: 'paused', why }] }, endSweep);
 }
 
-function goBackTo(m: Machine, from: Active): Step {
+/** Is there still something to turn past here, as far as is known before the result? */
+const carriesOn = (m: Machine): boolean => !m.endHere && (m.soon ? staysHere(m) : progressOf(m) < LIMITS.doneAt);
+
+function goBackTo(m: Machine, was: Active): Step {
+  // The sweep that lost its place has ended: the next one has its own start, so there is nothing to point back at
+  const from = was === 'lost' && m.sweep ? 'scanning' : was;
   const r: Machine = { ...calm(m), phase: from, paused: null, leavingFrom: null, lostAt: null };
   const effects: Effect[] = [{ type: 'saveScan', state: 'running', why: null }];
   if (from === 'moving') return { machine: r, effects: [...effects, say(wordsFor(m, m.at).go)] };
   if (from === 'lost') return { machine: r, effects };
-  // Every direction was turned past, and the result is still to come: nothing to turn for
-  return then({ machine: r, effects: r.soon && !staysHere(r) ? effects : [...effects, say(SCAN.again)] }, goOn);
+  // They had left for the next place, and this turn gave nothing: the next one must not begin where they are now
+  if (r.sent && !r.sweep && r.visits[r.at].state !== 'done' && !r.endHere) {
+    return { machine: { ...r, phase: 'paused', paused: { from, why: 'failed' }, sent: false }, effects: [{ type: 'saveScan', state: 'paused', why: 'failed' }, say(ROUND.failed)] };
+  }
+  // The last sweep is still read. Until it is, nothing is recorded, so "Turn slowly" comes with the next one. When every
+  // direction was turned past there is nothing to turn for: what comes next is said with the result
+  if (r.sweep) return then(carriesOn(r) ? { machine: { ...r, owesAgain: true }, effects: [...effects, say(SCAN.reading)] } : { machine: r, effects }, goOn);
+  return then({ machine: r, effects: r.endHere || r.visits[r.at].state === 'done' ? effects : [...effects, say(SCAN.again)] }, goOn);
 }
 
 // ---- what comes next, before the result is in ----
@@ -601,14 +622,14 @@ function roomPlan(m: Machine, plan_: PlanNews): Step {
   const machine = foresee(m, { plan: plan_, choices: [] });
   // The native side ended it by itself. Why comes with the result; without a finished place it may be a pause
   if (m.sweep.state === 'running' && machine.visits[m.at].state !== 'done') return same(m);
-  return goOn({ ...m, soon: { plan: plan_, machine, told: false, choices: [], there: false } });
+  return goOn({ ...turned(m), soon: { plan: plan_, machine, told: false, choices: [], there: false } });
 }
 
 /** Says where to go, once. */
 function tell(m: Machine): Step {
   if (!m.soon || m.soon.told) return same(m);
   const to = placeSoon(m);
-  return { machine: { ...calm(m), soon: { ...m.soon, told: true } }, effects: to ? [fx('done'), say(wordsFor(to, to.at).go)] : [] };
+  return { machine: { ...calm(m), sent: m.sent || to !== null, soon: { ...m.soon, told: true } }, effects: to ? [fx('done'), say(wordsFor(to, to.at).go)] : [] };
 }
 
 /** The result, after something was shown already. The same: nothing is said twice. Something else: that counts, and it is said. */
@@ -616,7 +637,7 @@ function settle(m: Machine, soon: Soon, result: Step): Step {
   const s = choose(result, soon.choices);
   const shown = soon.told && soon.machine.phase === 'moving' ? soon.machine.visits[soon.machine.at] : null;
   const now = s.machine;
-  if (now.phase === 'paused' && m.phase === 'scanning') return shown ? { machine: now, effects: [...s.effects, say(ROUND.failed)] } : s;
+  if (now.phase === 'paused' && m.phase === 'scanning') return shown ? { machine: { ...now, sent: false }, effects: [...s.effects, say(ROUND.failed)] } : s;
   if (now.phase !== 'moving' || m.phase !== 'scanning' || !soon.told) return s;
   const place = now.visits[now.at];
   // What was said on the way to a place that was skipped since is not worth a word
@@ -634,7 +655,7 @@ function sweepDone(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): St
   let r: Step = same({ ...m, sweep: null });
   if (good) r = keep(r.machine, e);
   if (activeOf(m.phase) === null) return r; // paused, leaving or ended: carrying on looks at the coverage again
-  if (m.ending) return then(r, goOn);
+  if (m.ending || m.endHere) return then(r, goOn);
   // Asked for by us because every direction was seen, or ended by itself.
   // Too few views is no failure when we ended it (paused and carried on at once): the next sweep goes on.
   if (!good && !(asked && e.ok)) return then(r, (x) => pause(x, 'failed'));
@@ -644,14 +665,29 @@ function sweepDone(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): St
   return then(r, goOn); // in holdStill and lost this waits until they are over
 }
 
-/** Adds what a sweep turned past and what it could see. The place may be done with it, and then the next one is planned. */
-function keep(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): Step {
-  const before = m.visits[m.at];
+/** What a sweep gives, as far as a place needs it. */
+export type Swept = Pick<Extract<ScanEvent, { type: 'sweepDone' }>, 'bins' | 'heading' | 'torchWeak' | 'layout'>;
+
+/** Centimetres and hundredths are more than an estimate is worth, and it is stored with every scan. */
+function short(l: RoomLayout): RoomLayout {
+  const r = <T extends number | null>(x: T) => (x === null ? x : Math.round(x * 100) / 100) as T;
+  return { ...l, slices: l.slices.map((s) => ({ wall: r(s.wall), hidden: r(s.hidden), behind: r(s.behind), seen: r(s.seen) })) };
+}
+
+/** The place they stand at, with what a sweep turned past and could see. The first one keeps its distances, to carry on later. */
+export function visitWith(m: Pick<Machine, 'visits' | 'at'>, e: Swept): SpotVisit {
+  const { layout: had = null, ...before } = m.visits[m.at];
   const offset = offsetOf(before, e.heading);
   const visit = withBins(before, e.bins, e.heading, e.torchWeak);
-  const layout = m.at !== 0 ? m.layout : addLayout(offset === null ? null : m.layout, e.layout ?? null, offset ?? 0);
-  const done = isDone(visit, m.at);
-  const kept: Machine = { ...m, layout, visits: m.visits.map((v, i) => (i === m.at ? { ...visit, state: done ? 'done' : visit.state } : v)) };
+  const layout = m.at !== 0 ? null : addLayout(offset === null ? null : had, e.layout ?? null, offset ?? 0);
+  return { ...visit, ...(layout ? { layout: short(layout) } : {}), state: isDone(visit, m.at) ? 'done' : visit.state };
+}
+
+/** Adds what a sweep turned past and what it could see. The place may be done with it, and then the next one is planned. */
+function keep(m: Machine, e: Swept): Step {
+  const visit = visitWith(m, e);
+  const done = visit.state === 'done';
+  const kept: Machine = { ...m, layout: m.at === 0 ? (visit.layout ?? null) : m.layout, visits: m.visits.map((v, i) => (i === m.at ? visit : v)) };
   const r: Step = { machine: kept, effects: [saveSpot(kept)] };
   return done ? then(r, plan) : r;
 }
@@ -662,7 +698,7 @@ function askAgain(m: Machine): Step {
   const need = neededSlices(m.at, v);
   const gap = planNext({ visits: m.visits, layout: null, rounds: m.rounds, here: { coverage: v.coverage, need, again: m.again } });
   if (gap?.why !== 'missed') return then(then(same(m), plan), nextPlace);
-  return then({ machine: { ...m, rounds: m.rounds + 1, again: [...m.again, gap.rel], saidNearly: true }, effects: [say(SCAN.missed)] }, sweepAgain);
+  return then({ machine: { ...m, rounds: m.rounds + 1, again: [...m.again, gap.rel], saidNearly: true, owesAgain: false }, effects: [say(SCAN.missed)] }, sweepAgain);
 }
 
 /** back to scanning from holdStill or lost */
@@ -677,7 +713,7 @@ function onMotion(m: Machine, dps: number, t: number): Step {
     return same(m);
   }
   if (m.phase !== 'scanning' && m.phase !== 'holdStill') return same(m);
-  if (m.soon || m.ending) return same(m); // the turn is over, and they may walk: nothing is turned past now
+  if (m.soon || m.ending || m.sweep?.state === 'finishing') return same(m); // the turn is over, and they may walk or lower the phone
   const fastSince = dps > LIMITS.lostOver ? (m.fastSince ?? t) : null;
   if (fastSince !== null && t - fastSince >= LIMITS.lostAfterMs) {
     return { machine: { ...calm(m), phase: 'lost', lostAt: t }, effects: [fx('slow'), say(SCAN.lost)] };
@@ -759,7 +795,8 @@ function step(m: Machine, e: ScanEvent): Step {
         const x = foreseen({ ...m, soon: { ...m.soon, choices: [...m.soon.choices, { type: 'add' }] } });
         return { machine: x, effects: [say(ROUND.added)] };
       }
-      const a = withPlace({ ...m, ending: false }, OWN);
+      // "Finish now" was for the whole scan. This place still ends: they had decided that
+      const a = withPlace({ ...m, ending: false, endHere: m.endHere || m.ending }, OWN);
       if (m.phase === 'scanning' && m.soon) return then({ ...a, machine: foreseen({ ...a.machine, soon: untold(m.soon) }) }, tell);
       if (m.phase !== 'ready' && m.phase !== 'lowBattery') return { machine: a.machine, effects: [...a.effects, say(ROUND.added)] };
       // Nothing is stored before the start. Added to a finished scan: every other place has been dealt with, so go straight there.
@@ -768,7 +805,7 @@ function step(m: Machine, e: ScanEvent): Step {
     case 'finishNow': {
       if (!canFinishNow(m)) return same(m);
       const stopped = m.phase === 'paused' || m.phase === 'leaving';
-      const e: Machine = { ...calm(m), phase: 'scanning', ending: true, soon: null, paused: null, leavingFrom: null, lostAt: null };
+      const e: Machine = { ...calm(m), phase: 'scanning', ending: true, endHere: false, owesAgain: false, soon: null, paused: null, leavingFrom: null, lostAt: null };
       const r: Step = { machine: e, effects: stopped ? [{ type: 'saveScan', state: 'running', why: null }] : [] };
       return then(then(r, endSweep), goOn);
     }
@@ -785,7 +822,7 @@ function step(m: Machine, e: ScanEvent): Step {
       if (m.phase === 'leaving') return next(m, { type: 'keepGoing' });
       const from = m.phase === 'paused' ? 'paused' : activeOf(m.phase);
       const why: PauseWhy = m.paused?.why ?? 'user';
-      const l: Machine = { ...calm(m), phase: 'leaving', ending: false, leavingFrom: from, soon: untold(m.soon) };
+      const l: Machine = { ...calm(m), phase: 'leaving', ending: false, owesAgain: false, leavingFrom: from, soon: untold(m.soon) };
       return then({ machine: l, effects: [{ type: 'saveScan', state: 'paused', why }] }, endSweep);
     }
     case 'keepGoing':
@@ -827,19 +864,19 @@ function step(m: Machine, e: ScanEvent): Step {
       const g: Machine = { ...m, sweep: null };
       const went = m.soon?.told && placeSoon(m) !== null;
       const lost = activeOf(m.phase) ? pause(g, e.why) : same(g);
-      return went ? { ...lost, effects: [...lost.effects, say(ROUND.failed)] } : lost;
+      return went ? { machine: { ...lost.machine, sent: false }, effects: [...lost.effects, say(ROUND.failed)] } : lost;
     }
 
     case 'motion':
       return onMotion(m, e.dps, e.t);
     case 'steady': {
-      if (m.phase !== 'scanning' || e.steady) return m.unsteadySince === null ? same(m) : same({ ...m, unsteadySince: null, slow: false });
+      if (m.phase !== 'scanning' || e.steady || m.sweep?.state === 'finishing') return m.unsteadySince === null ? same(m) : same({ ...m, unsteadySince: null, slow: false });
       const since = m.unsteadySince ?? e.t;
       const slow = e.t - since >= LIMITS.unsteadyMs;
       return m.unsteadySince !== null && slow === m.slow ? same(m) : same({ ...m, unsteadySince: since, slow }); // four times a second
     }
     case 'candidate':
-      if (m.phase !== 'scanning' || m.soon || m.ending) return same(m); // one at a time; the others are in the sweep's result anyway
+      if (m.phase !== 'scanning' || m.soon || m.ending || m.sweep?.state === 'finishing') return same(m); // one at a time; the others are in the sweep's result anyway
       return { machine: { ...m, phase: 'holdStill', hold: { since: e.t, last: e.t, turned: 0 } }, effects: [fx('near', 'find')] };
     case 'candidateGone':
       return m.phase === 'holdStill' ? resumeScanning(m, []) : same(m);

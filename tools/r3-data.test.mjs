@@ -119,6 +119,18 @@ test('room status: words and colours in the order of docs/08', async () => {
   assert.equal(V.roomStatus(recOf(db, p.placeId), empty).words, 'Not scanned yet');
 });
 
+test('a place that something was turned past at is never overwritten by "nobody stood there"', async () => {
+  const { db } = await opened();
+  const p = scanned(db, { spots: ['todo', 'todo', 'skipped'] });
+  const half = { ...visit('middle', 'todo'), coverage: new Array(72).fill(1).fill(0, 52) };
+  db.saveSpot(p.placeId, p.scanId, half);
+  const blank = (key) => ({ ...visit(key, 'skipped'), coverage: new Array(72).fill(0) });
+  db.saveSpot(p.placeId, p.scanId, blank('middle'));
+  db.saveSpot(p.placeId, p.scanId, blank('bed'));
+  const { spots } = recOf(db, p.placeId).scans[0];
+  assert.deepEqual([spots[0].state, spots[0].coverage, spots[1].state], ['todo', half.coverage, 'skipped']);
+});
+
 test('"Nothing found" is not said where something was marked once, or where the torch barely showed', async () => {
   const { db } = await opened();
   const p = scanned(db, { finds: [glint('unsure')] });
@@ -134,8 +146,9 @@ test('"Nothing found" is not said where something was marked once, or where the 
   assert.deepEqual(Rec.summarise(recOf(db, q.placeId)).status, { tone: 'amber', words: 'The torch barely showed' });
   const report = reportOfPlace(recOf(db, q.placeId));
   assert.deepEqual([report.checks[0][1], report.footnote], ['The torch barely showed, from 3 spots', '']);
-  db.saveSpot(q.placeId, q.scanId, { ...visit('bed', 'skipped'), torchWeak: true });
-  assert.equal(statusOf(db, q).words, 'Nothing found', 'a skipped spot is not counted anyway');
+  const dim = recOf(db, q.placeId);
+  const skipped = { ...dim, scans: dim.scans.map((s) => ({ ...s, spots: s.spots.map((v) => (v.key === 'bed' ? { ...visit('bed', 'skipped'), torchWeak: true } : v)) })) };
+  assert.equal(V.roomStatus(skipped, q.roomId).words, 'Nothing found', 'a skipped spot is not counted anyway');
 });
 
 test('a new scan hides old "not sure" finds but never a confirmed or likely one', async () => {

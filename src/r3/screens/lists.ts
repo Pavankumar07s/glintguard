@@ -14,6 +14,8 @@ import { cleanName, placeTime, sameName, searchPlaces, sortRooms, splitPlaces } 
 import { degreesOf, nameOfPlace } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { roomStatus, scansOf, shownAs } from '../data/verdict.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { unmeasured } from '../scan/plan.ts';
 
 export type ListedPlace = PlaceSummary & { problem: Problem | null };
 
@@ -194,12 +196,14 @@ export type Result = {
 
 const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RESULT.degrees(degrees));
 
-/** What may be said after a scan. "Nothing found" only when at least one spot was finished and none is still to do. */
+/** What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
 export function resultOf(view: RoomView): Result {
   const r = resultWords(view);
-  const flat = view.scans[0]?.flat;
-  // On a line of its own: it is about the picture, not about what was found
-  return flat ? { ...r, sub: [r.sub, RESULT.flat[flat]].filter(Boolean).join('\n') } : r;
+  const scan = view.scans[0];
+  const blind = scan?.state === 'done' ? unmeasured(scan.spots[0]) : 0;
+  const more = scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
+  // On a line of its own: it is about the distances, not about what was found
+  return more ? { ...r, sub: [r.sub, more].filter(Boolean).join('\n') } : r;
 }
 
 function resultWords(view: RoomView): Result {
@@ -229,6 +233,7 @@ function resultWords(view: RoomView): Result {
   if (openScan || done === 0) return { ...base, title: s.words, sub: LEAVE.text(done, spots.filter((v) => v.state === 'todo').length), tone: 'amber' };
   // Not a result: offer to scan again
   if (s.torchWeak) return { ...base, title: s.words, sub: RESULT.torchWeak, tone: 'amber', unfinished: true };
+  if (s.partOpen) return { ...base, title: s.words, sub: RESULT.partOpen, tone: 'amber', unfinished: true };
   return { ...base, title: s.words, sub: RESULT.goodSign, tone: 'green' };
 }
 

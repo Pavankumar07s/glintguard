@@ -9,6 +9,7 @@ import { aiActions, aiAvailable, DEV_SIDELOAD_PORT, errorText, formatMB, useAiSt
 import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { db } from '@/r3/data';
+import { sweepsAsk } from '@/r3/screens/dev/sweeps';
 import { CACHE, SHARP } from '@/r3/shell/roomLook';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, Row, SectionHead, Switch, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -23,7 +24,7 @@ function openApp(round3: boolean) {
   router.replace('/');
 }
 
-type Ask = { title: string; body: string; action: string; tone: 'danger' | 'focus'; run: () => void };
+type Ask = { title: string; body: string; action: string; /** left out = Cancel */ no?: string; tone: 'danger' | 'focus'; run: () => void };
 
 const codeOf = (e: unknown): string | null => {
   const c = (e as { code?: unknown } | null)?.code;
@@ -52,6 +53,11 @@ function prefOf(key: string): string | null {
 function setPref(key: string, value: string): string | null {
   try { Glint.setPref(key, value); } catch { /* it shows what is kept */ }
   return prefOf(key);
+}
+
+/** The raw room sweeps on this phone. An older native part keeps none. */
+function keptSweeps(): number {
+  try { return Glint.roomRawList().length; } catch { return 0; }
 }
 
 /** 12 Settings: only switches that change something real. */
@@ -184,6 +190,13 @@ export default function SettingsScreen() {
   }
   const usable = !!status && !!m && status.supported && status.state !== 'unsupported';
 
+  /** Off keeps nothing new. What is kept already are photos of rooms, so it asks once whether they go too. */
+  const saveScans = (on: boolean) => {
+    settings.set({ saveScans: on });
+    const words = on ? null : sweepsAsk(keptSweeps());
+    if (words) setAsk({ ...words, action: 'Delete', no: 'Keep', tone: 'danger', run: () => void Glint.roomRawDelete().catch(() => undefined) });
+  };
+
   const runSelfTest = async () => {
     if (testing.current) return;
     testing.current = true;
@@ -216,7 +229,7 @@ export default function SettingsScreen() {
 
         <SectionHead title="General" />
         <Divider />
-        <Row icon="privacy" title="Save scans on this phone" subtitle="Raw scans for testing. Nothing is uploaded." trailing={<Switch label="Save scans on this phone" value={st.saveScans} onChange={(v) => settings.set({ saveScans: v })} />} />
+        <Row icon="privacy" title="Save scans on this phone" subtitle="Raw scans for testing. Not encrypted, up to about 1.1 GB. Nothing is uploaded." trailing={<Switch label="Save scans on this phone" value={st.saveScans} onChange={saveScans} />} />
         <Divider />
         <Row icon="vibrate" title="Vibrate on capture" trailing={<Switch label="Vibrate on capture" value={st.vibration} onChange={(v) => settings.set({ vibration: v })} />} />
         <Divider />
@@ -386,7 +399,7 @@ export default function SettingsScreen() {
             <Txt v="heading">{ask.title}</Txt>
             <Txt v="body" style={{ color: C.muted, marginTop: 8 }}>{ask.body}</Txt>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16 }}>
-              <TextButton label="Cancel" tone="muted" onPress={() => setAsk(null)} />
+              <TextButton label={ask.no ?? 'Cancel'} tone="muted" onPress={() => setAsk(null)} />
               <TextButton
                 label={ask.action}
                 tone={ask.tone}

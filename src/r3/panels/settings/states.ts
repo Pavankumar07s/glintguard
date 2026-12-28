@@ -138,7 +138,7 @@ export function aiView(o: {
 
 /** Glint.depthStatus() */
 export type DepthStatus = {
-  supported: boolean; installed: boolean; whyNot: null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory';
+  supported: boolean; installed: boolean; whyNot: null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory' | 'slow';
   name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
   downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
 };
@@ -168,7 +168,8 @@ export function depthView(o: {
   if (v.action !== 'remove') return v;
   // Removing it can fail, and that must be said while it is still there
   if (o.error !== null) return { ...v, line: o.error, bad: true };
-  return s?.whyNot === 'failed' ? { ...v, line: ROOM_3D.broke, bad: true, short: AI_SETTINGS.short.off } : v;
+  const why = s?.whyNot === 'failed' ? ROOM_3D.broke : s?.whyNot === 'slow' ? ROOM_3D.slow : null;
+  return why ? { ...v, line: why, bad: true, short: AI_SETTINGS.short.off } : v;
 }
 
 export const actionWords = (v: AiView): string => {

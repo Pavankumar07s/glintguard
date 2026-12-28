@@ -5,6 +5,10 @@ import type { SpotBand } from '@glint';
 
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { DECIDED_WORDS, FIND_WORDS, STATUS } from './copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { degreesOf, neededSlices } from './scanMachine.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { missedPart } from '../scan/plan.ts';
 import type { Find, PlaceRecord, Scan, UserVerdict, Verdict } from './types';
 
 export const LIKELY_MIN_SCORE = 0.85;
@@ -101,6 +105,11 @@ export type RoomStatus = {
   lastAt: number | null;
   /** at a finished spot the torch hardly showed: finding nothing there means nothing */
   torchWeak: boolean;
+  /**
+   * the scan has ended, and a place in it was left halfway: finding nothing there means nothing either. Not `unfinished`: there
+   * is nothing to carry on. Missing = a list stored by an older version
+   */
+  partOpen?: boolean;
 };
 
 const doneSpots = (s: Scan) => s.spots.filter((v) => v.state === 'done').length;
@@ -157,8 +166,9 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   const [confirmed, look, unsure] = [n('confirmed'), n('likely'), n('unsure')];
   // A "done" scan without one finished spot checked nothing: never call that "Nothing found".
   const unfinished = !!newest && (newest.state !== 'done' || doneSpots(newest) === 0);
+  const half = base?.spots.find((v, i) => v.state === 'todo' && v.coverage.some((c) => c > 0) && missedPart(v.coverage, neededSlices(i, v)) !== null);
   const s = {
-    confirmed, look, unsure, unfinished,
+    confirmed, look, unsure, unfinished, partOpen: half !== undefined,
     spotsDone: base ? doneSpots(base) : 0,
     spotsTotal: base ? base.spots.length : 0,
     scannedAt: newest ? (newest.endedAt ?? newest.startedAt) : null,
@@ -172,6 +182,7 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   if (unfinished) return { ...s, tone: 'amber', words: unfinishedWords(newest) };
   if (!newest) return { ...s, tone: 'grey', words: STATUS.notScanned };
   if (s.torchWeak) return { ...s, tone: 'amber', words: STATUS.torchWeak };
+  if (half) return { ...s, tone: 'amber', words: STATUS.turned(degreesOf(half.coverage)) };
   // Something that was marked once and then looked fine, or was decided about, was still found
   const marked = new Set(rec.observations.filter((o) => o.band !== 'none').map((o) => o.findId));
   return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };
@@ -218,6 +229,8 @@ export function placeStatus(rooms: readonly RoomStatus[]): PlaceStatus {
   if (scanned.length === 0) return { tone: 'grey', words: STATUS.notScanned };
   if (left > 0) return { tone: 'amber', words: STATUS.roomsLeft(left) };
   if (rooms.some((r) => r.torchWeak)) return { tone: 'amber', words: STATUS.torchWeak };
+  const half = rooms.find((r) => r.partOpen);
+  if (half) return { tone: 'amber', words: half.words };
   return { tone: 'green', words: rooms.some((r) => r.words === STATUS.nothingLeft) ? STATUS.nothingLeft : STATUS.nothing };
 }
 

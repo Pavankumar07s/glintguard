@@ -7,6 +7,8 @@ import { createDb } from '../src/r3/data/db.ts';
 import { roomView } from '../src/r3/data/records.ts';
 import * as Copy from '../src/r3/data/copy.ts';
 import { createOpeners } from '../src/r3/panels/find/openers.ts';
+import { gapsOf } from '../src/r3/data/gaps.ts';
+import { summaryOfPlace } from '../src/r3/report/summary.ts';
 import * as L from '../src/r3/screens/lists.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
@@ -166,7 +168,7 @@ test('result: a scan without a list never says "of 3", and names what nobody wen
   assert.deepEqual([r.title, r.facts[0].value, r.spots.map(L.spotWords)], ['Nothing found', '1 spot', ['Checked from here']]);
   add(other, [visit('middle', 'done', 72), visit('place2', 'todo', 0, hidden)], 'paused');
   r = result(db, p.placeId, other);
-  assert.deepEqual([r.title, r.sub], ['1 spot done, one more to go', 'You’ve looked from 1 spot, and 1 more is open.']);
+  assert.deepEqual([r.title, r.sub], ['1 spot done, not finished', 'You’ve looked from 1 spot, and 1 more is open.']);
   add(other, [visit('middle', 'done', 72), visit('place2', 'skipped', 0, hidden)]);
   r = result(db, p.placeId, other);
   assert.deepEqual(r.spots.map((s) => [s.name, L.spotWords(s)]), [['Middle of the room', 'Checked from here'], ['Behind something', 'Not stood at']]);
@@ -174,6 +176,50 @@ test('result: a scan without a list never says "of 3", and names what nobody wen
   r = result(db, p.placeId, other);
   assert.deepEqual([r.title, r.tone, r.unfinished, r.facts[0].value, L.spotWords(r.spots[0])], ['200° turned past', 'amber', true, '1 spot', 'Not finished']);
   assert.doesNotMatch(JSON.stringify([r, result(db, p.placeId, room)]), /\d of \d/);
+});
+
+test('result: no "Nothing found" while a part of a finished scan is open, in the room, the place and the report', async () => {
+  const { db, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: [{ kind: 'bedroom' }] });
+  const [room] = p.roomIds;
+  const visit = (key, state, n, asked) => ({ key, ...(asked ? { asked } : {}), state, startedAt: null, endedAt: null, coverage: new Array(72).fill(1).fill(0, n), heading: null });
+  const hidden = { why: 'hidden', rel: 90, metres: 1.6 };
+  const add = (spots) => {
+    time.pass(1000);
+    const id = db.startScan(p.placeId, room, { spots, appVersion: '1', phoneModel: 't' });
+    db.setScanState(p.placeId, id, 'done', null);
+    const rec = db.getPlace(p.placeId).rec;
+    return { r: result(db, p.placeId, room), place: db.getPlaces().places[0].status, said: summaryOfPlace(rec).text, gaps: gapsOf(rec, room), openScan: roomView(rec, room).openScan };
+  };
+  // A part of the first turn could not be read twice, and the scan went on to what was hidden
+  let x = add([visit('middle', 'todo', 56), visit('place2', 'done', 72, hidden)]);
+  assert.deepEqual([x.r.title, x.r.tone, x.r.sub, x.r.unfinished], ['280° turned past', 'amber', Copy.RESULT.partOpen, true]);
+  assert.deepEqual(x.place, { tone: 'amber', words: '280° turned past' });
+  assert.equal(x.openScan, null, 'nothing to carry on: "Scan again"');
+  assert.deepEqual(x.gaps.map((g) => [g.kind, g.degrees]), [['part', 80]]);
+  assert.doesNotMatch(x.said, /Nothing is left open/);
+  assert.match(x.said, /was not finished/);
+  // "Finish now" halfway through the second place
+  x = add([visit('middle', 'done', 72), visit('place2', 'todo', 4, hidden)]);
+  assert.deepEqual([x.r.tone, x.place.tone], ['amber', 'amber']);
+  // 10 degrees were in the pictures beside them
+  x = add([visit('middle', 'todo', 70), visit('place2', 'done', 72, hidden)]);
+  assert.deepEqual([x.r.title, x.r.tone], ['Nothing found', 'green']);
+});
+
+test('result: what was turned past without a distance is said', async () => {
+  const { db, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: [{ kind: 'bedroom' }] });
+  const add = (from, to, o = {}) => {
+    time.pass(1000);
+    const slices = Array.from({ length: 72 }, (_, i) => ({ wall: 3, hidden: 0, behind: null, seen: i * 5 >= from && i * 5 < to ? 0 : 1 }));
+    const spots = [{ key: 'middle', state: 'done', startedAt: null, endedAt: null, coverage: new Array(72).fill(1), heading: null, layout: { slices, floor: -1.4, ceiling: null }, ...o }];
+    db.setScanState(p.placeId, db.startScan(p.placeId, p.roomIds[0], { spots, appVersion: '1', phoneModel: 't' }), 'done', null);
+    return result(db, p.placeId, p.roomIds[0]).sub.split('\n');
+  };
+  assert.deepEqual(add(300, 330), [Copy.RESULT.goodSign, 'I couldn’t measure 30° of this room, so something may be hidden there.']);
+  assert.deepEqual([add(300, 310).length, add(0, 0).length, add(0, 360, { layout: undefined }).length], [1, 1, 1]);
+  assert.equal(add(300, 330, { coverage: new Array(72).fill(1).fill(0, 60, 66), state: 'todo' }).length, 1, 'that part is called open already');
 });
 
 test('result: skipped spots are said, finds come first, and only a likely one is "to look at"', async () => {

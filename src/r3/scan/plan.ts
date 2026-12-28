@@ -23,8 +23,12 @@ export const PLAN = {
   width: 20,
   /** parts with less than this between them are one part: the distances flicker from one slice to the next */
   bridge: 10,
-  /** the share of a direction that is behind something. The foot of a wall behind a chair is less, behind a bed it is more */
-  hidden: 0.35,
+  /**
+   * the share of a direction that is behind something. Seen from 1.5 m up, a thing 0.5 m high can't hide more than a third of
+   * the way to the wall: a bed 2 m wide gives 0.20 with 0.4 m of floor behind it, and 0.26 to 0.36 with 0.6 to 1.2 m
+   * (worked out from RoomDepth's slices, not measured). So this only keeps flicker out, and `area` keeps small things out
+   */
+  hidden: 0.15,
   /**
    * metres. The light that comes back falls with the distance, and where it ends was never measured. The corners of an
    * ordinary room (4 x 4 m) are 2.8 m from its middle: such a room must not ask for more
@@ -88,7 +92,8 @@ export function gapsLeft(layout: RoomLayout | null, asked: readonly number[]): R
   const done = [...asked];
   // Going there means looking PLAN.half to each side, so what is beside a gap comes with it
   const open = (i: number) => !done.some((rel) => Math.abs(turnTo(rel, middle(i))) < PLAN.half);
-  const parts = layout.slices.map(unseenIn);
+  const sure = isSure(layout);
+  const parts = layout.slices.map((s) => unseenIn(s, sure));
   for (;;) {
     const on = parts.map((p, i) => p.area > 0 && open(i));
     for (const hole of runsOf(on.map((x) => !x))) {
@@ -103,22 +108,25 @@ export function gapsLeft(layout: RoomLayout | null, asked: readonly number[]): R
     const far = mine.filter((p) => p.why === 'far');
     const why = sum(hidden) >= sum(far) ? 'hidden' as const : 'far' as const;
     const rel = signed((best.from + best.len / 2) * DEG);
-    out.push({ why, rel, width: best.len * DEG, metres: median((why === 'hidden' ? hidden : far).flatMap((p) => p.go ?? [])) });
+    out.push({ why, rel, width: best.len * DEG, metres: sure ? median((why === 'hidden' ? hidden : far).flatMap((p) => p.go ?? [])) : null });
     done.push(rel);
   }
 }
+
+/** Is the size of the room more than a guess? If not, nobody is sent to a "far" part, and no steps are said. */
+export const isSure = (layout: Pick<RoomLayout, 'sure'>): boolean => layout.sure !== false;
 
 type Part = { /** square metres not seen */ area: number; why: 'hidden' | 'far' | null; /** metres to go */ go: number | null };
 const NOTHING: Part = { area: 0, why: null, go: null };
 const sum = (list: readonly Part[]) => list.reduce((n, p) => n + p.area, 0);
 const median = (list: readonly number[]) => (list.length > 0 ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] : null);
 
-function unseenIn(s: RoomLayout['slices'][number]): Part {
+function unseenIn(s: RoomLayout['slices'][number], sure: boolean): Part {
   if (!(s.seen >= PLAN.seen)) return NOTHING;
   const isHidden = s.hidden >= PLAN.hidden;
   // Where the wall is behind it is often not known: then count the metre after it
   const wall = Math.min(PLAN.longest, s.wall ?? (isHidden && s.behind !== null ? s.behind + 1 : 0));
-  const isFar = wall > PLAN.far;
+  const isFar = sure && wall > PLAN.far;
   if (!(wall > 0) || (!isHidden && !isFar)) return NOTHING;
   // From here on outwards nothing was seen. `hidden` is measured from the wall inwards
   const from = (x: number) => ((wall * wall - x * x) * DEG * Math.PI) / 360;
@@ -180,5 +188,18 @@ export function addLayout(had: RoomLayout | null, now: RoomLayout | null, offset
   const by = Math.round(offset / DEG);
   const turned = now.slices.map((_, i) => now.slices[(((i - by) % SLICES) + SLICES) % SLICES]);
   if (!had) return { ...now, slices: turned };
-  return { floor: had.floor, ceiling: had.ceiling ?? now.ceiling, slices: had.slices.map((s, i) => (turned[i].seen > s.seen ? turned[i] : s)) };
+  // One guess in it, and no metre of it can be said
+  const sure = isSure(had) && isSure(now) ? {} : { sure: false };
+  return { floor: had.floor, ceiling: had.ceiling ?? now.ceiling, ...sure, slices: had.slices.map((s, i) => (turned[i].seen > s.seen ? turned[i] : s)) };
+}
+
+/**
+ * Degrees that were turned past without a distance: a turn in two parts can leave some, because the short part gives none. Nobody
+ * can say whether something is hidden there. 0 = none worth a word, or there are no distances at all (Scan.flat says that).
+ */
+export function unmeasured({ coverage, layout }: Pick<SpotVisit, 'coverage' | 'layout'>): number {
+  if (layout?.slices.length !== SLICES) return 0;
+  const { slices } = layout;
+  const parts = runsOf(coverage.map((c, i) => c > 0 && !(slices[i].seen >= PLAN.seen))).filter((r) => r.len * DEG >= PLAN.width);
+  return parts.reduce((n, r) => n + r.len * DEG, 0);
 }

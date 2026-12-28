@@ -2,8 +2,8 @@
 // (docs/ROOM3D.md). Pure: Node runs it directly (tools/r3-scan.test.mjs, tools/r3-camera.test.mjs).
 import type { FlatWhy } from '../data/types';
 
-/** depthStatus().whyNot, and 'off' = this app or this setting has no depth model at all. null = the next room gets distances */
-export type DepthWhy = null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory' | 'off';
+/** depthStatus().whyNot and RoomResult.depthWhy, and 'off' = this app or this setting has no depth model at all. null = the next room gets distances */
+export type DepthWhy = null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory' | 'slow' | 'off';
 
 /**
  * Why a room has no distances. `before` = asked when the turn ended, which is when native decides. Null = it has them, or nobody
@@ -14,6 +14,13 @@ export function flatWhy(measured: boolean, before: DepthWhy | undefined, now?: (
   if (before !== null) return before;
   // It began and gave up. Heat lasts, so that can still be seen; memory comes and goes, so nobody would know
   return now?.() === 'hot' ? 'hot' : 'failed';
+}
+
+const FLAT: readonly string[] = ['hot', 'memory', 'failed', 'slow'] satisfies FlatWhy[];
+/** The same from what native says itself (RoomResult.depthWhy). An unknown reason is still one. */
+export function flatOf(measured: boolean, why: string | null): FlatWhy | null {
+  if (measured || why === null || why === 'absent' || why === 'unsupported' || why === 'off') return null;
+  return FLAT.includes(why) ? (why as FlatWhy) : 'failed';
 }
 
 /** The card before a scan. Once: `asked` is set by either button, and by starting a scan without an answer. */

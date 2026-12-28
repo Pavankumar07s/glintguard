@@ -8,7 +8,7 @@ import type { PauseWhy, Scan } from '../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { NOTICE_SPOT } from '../data/copyDevice.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { progressOf } from '../data/scanMachine.ts';
+import { nextOpen, progressOf } from '../data/scanMachine.ts';
 
 /** Stopped by something else than the person or the scan: they were away, or came back from another question of Android's. */
 const AWAY: readonly (PauseWhy | null)[] = ['hidden', 'call', 'screenOff', 'closed'];
@@ -24,7 +24,7 @@ export function refOf(id: string | null): ScanRef | null {
 
 /** What the note says. No name of a place or a room is in it, because it can be read on the lock screen. */
 export function noticeOf(placeId: string, scan: Pick<Scan, 'id' | 'roomId' | 'spots' | 'pausedWhy'>): ScanPausedNotice {
-  const todo = scan.spots.findIndex((v) => v.state === 'todo');
+  const todo = nextOpen(scan.spots); // the same rule as the scan's own
   const at = todo < 0 ? scan.spots.length - 1 : todo;
   // "Saved for later" starts that spot over, so nothing of it counts
   const half = scan.pausedWhy === 'saved' || todo < 0 ? 0 : progressOf({ visits: scan.spots, at, sweep: null } as unknown as Machine);

@@ -667,10 +667,14 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       return why ? { ...rest, flat: why } : rest;
     });
 
+  const isTurned = (v: SpotVisit) => v.coverage.some((c) => c > 0);
+
   /** The machine's saveSpot effect. A spot added during the scan is added here too. */
   function saveSpot(placeId: string, scanId: string, visit: SpotVisit): boolean {
     return patchScan(placeId, scanId, (s) => {
       const old = s.spots.find((v) => v.key === visit.key);
+      // "Nobody stood there" is not true of a place that something was turned past at
+      if (visit.state === 'skipped' && old && isTurned(old) && !isTurned(visit)) return s;
       const v: SpotVisit = {
         ...visit, startedAt: old?.startedAt ?? visit.startedAt,
         // One that was skipped and is stood at after all ended now, not when it was skipped
@@ -891,6 +895,12 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     return { findIds: made.map((m) => m.find.id), photos: Promise.all(photos).then((ids) => ids.every((x) => x !== null)) };
   }
 
+  /** Where finds of a scan are on its picture. They are stored before the picture is made (ProgressEvent.roomFinds). */
+  const placeFinds = (placeId: string, scanId: string, on: ReadonlyMap<string, NonNullable<Observation['onPicture']>>): boolean =>
+    on.size === 0 || change(placeId, (rec) => ({
+      ...rec, observations: rec.observations.map((o) => (o.scanId === scanId && on.has(o.findId) ? { ...o, onPicture: on.get(o.findId)! } : o)),
+    }));
+
   /** A find looked at again from close up. The user's own verdict is never touched. */
   function addCloseUp(placeId: string, findId: string, g: NewGlint): { photos: Promise<boolean> } | null {
     const at = now();
@@ -1088,7 +1098,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
     addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
     startScan, setScanState, setFlat, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
-    addFinds, addCloseUp, renameFind, decide, flagAgain,
+    addFinds, placeFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
     setStep, setPoliceRef, closeCase, addReport, addCheck, removeCheck,
   };

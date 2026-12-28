@@ -70,7 +70,7 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   depthStatus(): {
     supported: boolean; installed: boolean;
     /** null = the next room scan uses it */
-    whyNot: null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory';
+    whyNot: null | 'absent' | 'unsupported' | 'failed' | 'slow' | 'hot' | 'memory';
     name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
     downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
   };

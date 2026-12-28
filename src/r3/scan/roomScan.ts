@@ -1,13 +1,15 @@
 // Runs a room scan: feeds the scan machine with what the phone reports and carries its effects out, on the camera and in the
 // store. No React and no React Native, so the whole path is tested in Node (tools/r3-camera.test.mjs).
 //
-// What is known is stored at once: a spot when its sweep is analysed, its finds in the same moment, their photos behind them.
+// What is known is stored at once: a spot when its sweep is analysed, its finds in the same moment, their photos behind them. The
+// picture and the distances take much longer, and may take the app with them: they are added when they come.
 // Only the running sweep can be lost, because nobody has looked at it yet.
 import type { ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } from '@glint';
 
 import type { Db } from '../data/db';
-import type { DeviceCheck, Effect, Machine, ScanEvent } from '../data/scanMachine';
-import type { Heading, RoomKind, Scan, SpotKey, SweepTrail } from '../data/types';
+import type { DeviceCheck, Effect, Machine, ScanEvent, Swept } from '../data/scanMachine';
+import type { Heading, Observation, RoomKind, Scan, SpotKey, SweepTrail } from '../data/types';
+import type { NewGlint } from '../data/glints';
 import type { FxName } from '../tokens';
 import type { DepthWhy } from './depth';
 import type { SweepCamera, SweepDriver, SweepPhase } from './sweepDriver';
@@ -19,9 +21,9 @@ import { glintsOfSweep } from '../data/glints.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { addTrail, createTrail } from '../data/replay.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { degreesOf, finishesSpot, LIMITS, newScan, next } from '../data/scanMachine.ts';
+import { degreesOf, LIMITS, newScan, next, visitWith } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { flatWhy } from './depth.ts';
+import { flatOf, flatWhy } from './depth.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type PointMark, type Work, workDone } from './live.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -95,6 +97,11 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let weak = false;
   /** the depth model, when this turn ended: native starts it then, or doesn't */
   let depth: DepthWhy | undefined;
+  /**
+   * What this sweep found and turned past is stored already (ProgressEvent.roomFinds), and only the picture and the distances are
+   * still to come. `finds`: the find of each of its spots, null = it was known before. `layout`: from roomPlan, if that came too
+   */
+  let kept: { views: number; swept: Swept; finds: Map<number, string | null> } | null = null;
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
   let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
   let hasPicture = false;
@@ -127,7 +134,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       if (machine.phase === 'scanning') toSay.forEach((e) => deps.say(e.text, e.about, e.quiet));
       toSay = [];
     },
-    lost: (why) => send({ type: 'sweepLost', why }),
+    // Its finds are in: only the picture is lost, and why it ended doesn't matter any more
+    lost: (why) => (kept && machine.sweep ? fromKept('timeout') : send({ type: 'sweepLost', why })),
     changed: () => {
       changed();
       leaveIfReady();
@@ -156,6 +164,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         // While holding still only the clock of the hold moves, many times a second: nothing to draw for that
         const onlyHold = before.phase === 'holdStill' && machine.phase === 'holdStill' && before.tooFast === machine.tooFast && x.type === 'motion';
         if (machine !== before && !onlyHold) changed();
+        if (machine.owesAgain && !before.owesAgain) driver.hurry(); // somebody stands there with the phone up
         const starts = step.effects.some((y) => y.type === 'startSweep');
         if (starts) toSay = step.effects.flatMap((y) => (y.type === 'say' ? [y] : []));
         for (const y of step.effects) if (!starts || y.type !== 'say') carryOut(y);
@@ -185,6 +194,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         skip = false;
         weak = false;
         depth = undefined;
+        kept = null;
         // From the first place only: that one turns all the way round. The others would make a picture of a part, and so would
         // one more look at a part that was missed. Without a picture its result comes sooner.
         const wantsPicture = machine.at === 0 && !(machine.again.length > 0 && bestDegrees !== null);
@@ -241,38 +251,72 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     }
     const at = machine.at;
     const t = target.get();
-    const ok = r !== null && !r.error;
-    const heading = r ? deps.heading(r.startBearing, r.epoch) : null;
-    const good = ok && r !== null && r.views >= LIMITS.minViews;
-    // Stored before the machine goes on: "done" must never be written before what was found.
-    if (good && heading && t && scanId && finishesSpot(machine, at, r.coverage, heading)) {
-      // What an unfinished part found before the app was restarted is among the finds of this one
-      db.dropOldLook(t.placeId, scanId, machine.visits[at].key, heading.session);
+    const good = isGood(r);
+    // Finds that are stored stay, whatever happened to the picture
+    if (!good && kept) {
+      drop();
+      fromKept(e.reason);
+      return driver.next();
     }
+    const heading = kept ? kept.swept.heading : r ? deps.heading(r.startBearing, r.epoch) : null;
+    const swept: Swept = { bins: r?.coverage ?? [], heading, torchWeak: weak, layout: r?.layout ?? null };
     if (good) {
-      const v = machine.visits[at];
-      trails.set(v.key, addTrail(withTrail(v), heading, trail.take(r.coverage)));
-      keepFinds(r, at, heading);
+      // Stored before the machine goes on: "done" must never be written before what was found.
+      if (kept) addPicturePlaces(r, at, heading, kept.finds);
+      else keepSweep(r, at, swept);
       // Only of a turn that made a picture: the others never ask the depth model
-      if (work.wantsPicture && !skip && t && scanId) db.setFlat(t.placeId, scanId, flatWhy(!!r.layout, depth, deps.depth));
+      if (work.wantsPicture && t && scanId) {
+        const measured = !!visitWith(machine, swept).layout;
+        if (!skip) db.setFlat(t.placeId, scanId, r.depthWhy === undefined ? flatWhy(measured, depth, deps.depth) : flatOf(measured, r.depthWhy));
+        else if (kept) db.setFlat(t.placeId, scanId, null);
+      }
     }
     if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
     else drop();
-    send({ type: 'sweepDone', ok, views: r?.views ?? 0, bins: r?.coverage ?? [], heading, reason: e.reason, torchWeak: weak, layout: r?.layout ?? null });
+    send({ type: 'sweepDone', ok: r !== null && !r.error, views: r?.views ?? 0, reason: e.reason, ...swept });
     driver.next();
   }
 
-  function keepFinds(r: RoomResult, at: number, heading: Heading | null) {
+  const isGood = (r: RoomResult | null): r is RoomResult => r !== null && !r.error && r.views >= LIMITS.minViews;
+
+  /** What a sweep found, and when each direction was turned past. */
+  function keepSweep(r: RoomResult, at: number, swept: Swept): Map<number, string | null> {
     const t = target.get();
-    if (!t || !scanId) return deps.notSaved();
+    const v = machine.visits[at];
+    if (swept.heading && t && scanId && visitWith(machine, swept).state === 'done') {
+      // What an unfinished part found before the app was restarted is among the finds of this one
+      db.dropOldLook(t.placeId, scanId, v.key, swept.heading.session);
+    }
+    trails.set(v.key, addTrail(withTrail(v), swept.heading, trail.take(r.coverage)));
+    return keepFinds(r, at, swept.heading);
+  }
+
+  /** The glint of each spot of a result. No metres when the size of the room is only a guess. */
+  function glintsBySpot(r: RoomResult, at: number, heading: Heading | null): { id: number; glint: NewGlint }[] {
+    const zero = machine.visits[at].heading ?? heading;
+    return r.spots.flatMap((s) => glintsOfSweep({ ...r, spots: [r.layout?.sure === false ? { ...s, metres: undefined } : s] }, heading, zero).map((glint) => ({ id: s.id, glint })));
+  }
+
+  function keepFinds(r: RoomResult, at: number, heading: Heading | null): Map<number, string | null> {
+    const finds = new Map<number, string | null>(r.spots.map((s) => [s.id, null]));
+    const t = target.get();
+    if (!t || !scanId) {
+      deps.notSaved();
+      return finds;
+    }
     const v = machine.visits[at];
     const id = scanId;
     const known = (db.getPlace(t.placeId).rec?.observations ?? [])
       .flatMap((o) => (o.scanId === id && o.spotKey === v.key && o.direction ? [o.direction] : []));
-    const glints = onlyNew(glintsOfSweep(r, heading, v.heading ?? heading), known);
-    if (glints.length === 0) return;
+    const all = glintsBySpot(r, at, heading);
+    const glints = onlyNew(all.map((x) => x.glint), known);
+    if (glints.length === 0) return finds;
     const saving = db.addFinds(t.placeId, t.roomId, { scanId: id, spotKey: v.key }, glints);
-    if (!saving) return deps.notSaved();
+    if (!saving) {
+      deps.notSaved();
+      return finds;
+    }
+    all.forEach((x) => { if (glints.includes(x.glint)) finds.set(x.id, saving.findIds[glints.indexOf(x.glint)] ?? null); });
     added.push(...saving.findIds);
     const total = glints.reduce((n, g) => n + g.photos.length, 0);
     const had = work.photos ?? [0, 0];
@@ -281,6 +325,44 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       work = { ...work, photos: [(work.photos?.[0] ?? 0) + total, work.photos?.[1] ?? total] };
       progress();
     }));
+    return finds;
+  }
+
+  // ---- the finds before the picture ----
+
+  /** Stores the place and its finds. The machine waits for the picture as always; it gets all of it then. */
+  function findsCame(r: RoomResult) {
+    const t = target.get();
+    if (kept || over || !machine.sweep || !t || !scanId || !Array.isArray(r.spots) || !isGood(r)) return;
+    const swept: Swept = { bins: r.coverage, heading: deps.heading(r.startBearing, r.epoch), torchWeak: weak, layout: null };
+    kept = { views: r.views, swept, finds: keepSweep(r, machine.at, swept) };
+    // True if the app ends now. The result says it better
+    if (work.wantsPicture && depth === null && !visitWith(machine, swept).layout) db.setFlat(t.placeId, scanId, 'failed');
+    storeKept();
+    leaveIfReady();
+  }
+  function storeKept() {
+    const t = target.get();
+    if (!kept || !t || !scanId) return;
+    if (!db.saveSpot(t.placeId, scanId, withTrail(visitWith(machine, kept.swept)))) return deps.notSaved();
+    void db.flush(); // the depth model runs next, and a graphics driver that breaks ends the app
+  }
+
+  /** The result came, or none will: go on with what is stored. */
+  const fromKept = (reason: ScanCompleteEvent['reason']) => kept && send({ type: 'sweepDone', ok: true, views: kept.views, reason, ...kept.swept });
+
+  /** The final result has the same spots, now with their places on the picture. One that is new after all is stored too. */
+  function addPicturePlaces(r: RoomResult, at: number, heading: Heading | null, finds: ReadonlyMap<number, string | null>) {
+    const t = target.get();
+    if (!t || !scanId) return;
+    const on = new Map<string, NonNullable<Observation['onPicture']>>();
+    for (const { id, glint } of glintsBySpot(r, at, heading)) {
+      const findId = finds.get(id);
+      if (findId && glint.onPicture) on.set(findId, glint.onPicture);
+    }
+    db.placeFinds(t.placeId, scanId, on);
+    const more = r.spots.filter((s) => !finds.has(s.id));
+    if (more.length > 0) keepFinds({ ...r, spots: more }, at, heading);
   }
 
   // ---- the picture of the room ----
@@ -350,7 +432,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
 
   // ---- leaving ----
 
-  /** Not before the last sweep has given its result: it is stored, or its picture is deleted. */
+  /**
+   * Not before the last sweep has given its result: it is stored, or its picture is deleted. When its finds are stored already,
+   * nobody waits for the picture: they want to go.
+   */
   function leave(how: 'saved' | 'discarded') {
     if (leaving) return;
     leaving = how;
@@ -359,8 +444,15 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     leaveIfReady();
   }
   let ending = false;
+  let early = false;
   function leaveIfReady() {
-    if (!leaving || ending || machine.sweep || driver.phase() !== 'idle') return;
+    if (!leaving || ending) return;
+    if (leaving === 'saved' && kept && machine.sweep && !early) {
+      early = true;
+      driver.skipPicture();
+      fromKept('user');
+    }
+    if (machine.sweep || (driver.phase() !== 'idle' && !early)) return;
     ending = true;
     const how = leaving;
     void (async () => {
@@ -438,9 +530,16 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         work = { ...work, windows: p.roomWindows ?? work.windows, picture: p.roomBuild ?? work.picture };
         if (s !== 'running') progress();
       }
+      if (p.roomFinds && s === 'analysing') findsCame(p.roomFinds);
       // The picture is still being made, but what comes next is known: they can go there meanwhile
       if (p.roomPlan && s === 'analysing') {
         const { coverage, startBearing, epoch, views, layout } = p.roomPlan;
+        if (kept && layout && machine.sweep) {
+          kept = { ...kept, swept: { ...kept.swept, layout } };
+          const t = target.get();
+          if (t && scanId) db.setFlat(t.placeId, scanId, null);
+          storeKept();
+        }
         send({ type: 'roomPlan', bins: coverage, heading: deps.heading(startBearing, epoch), views, layout });
       }
       // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.

@@ -1,7 +1,7 @@
 // What Round 3 keeps on the phone (handoff docs/09-data.md, changed where docs/ROUND3.md says so):
 // a direction instead of a position, no distance, no size, pictures by vault id, coverage as 72 numbers per spot.
 // Types only, so Node can load every file that uses them (tools/r3-data.test.mjs).
-import type { Spot } from '@glint';
+import type { RoomLayout, Spot } from '@glint';
 
 export type PlaceType = 'hotel' | 'house' | 'shop' | 'other';
 export type RoomKind = 'bedroom' | 'bathroom' | 'changing' | 'living' | 'kitchen' | 'other';
@@ -89,6 +89,11 @@ export type SpotVisit = {
   heading: Heading | null;
   /** the torch hardly changed the picture in what was turned past, so a glint could not show. Missing = it did */
   torchWeak?: true;
+  /**
+   * What could be seen from here, in the directions of `coverage`. Only the first place has it: carrying on later, and naming
+   * what was not seen, need it. Missing = not known (older scans, no depth model). Never in a report.
+   */
+  layout?: RoomLayout;
   /** in the order they ran: when each direction was turned past. Missing = not known (scans from before this was kept) */
   trail?: SweepTrail[];
 };
@@ -103,7 +108,7 @@ export type SweepTrail = {
   views: [ms: number, bin: number][];
 };
 
-export type FlatWhy = 'hot' | 'memory' | 'failed';
+export type FlatWhy = 'hot' | 'memory' | 'failed' | 'slow';
 
 export type Scan = {
   id: string;

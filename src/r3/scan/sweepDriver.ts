@@ -48,6 +48,8 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
   let camera: SweepCamera | null = null;
   let queued: SweepCamera | null = null;
   let stopTimer: (() => void) | null = null;
+  /** somebody waits for the result, though no sweep is queued yet */
+  let waits = false;
   /** it is lost, but why is not told yet */
   let untold: LostWhy | null = null;
 
@@ -84,6 +86,7 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
   }
   function begin(c: SweepCamera) {
     camera = c;
+    waits = false;
     untold = null;
     go('opening', WAIT.open, stopLate);
     c.start().catch(() => {
@@ -101,6 +104,11 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
     },
     /** Nobody wants the picture of the sweep that is being analysed: its result comes at once then. */
     skipPicture: () => hurry(true),
+    /** They carry on before the result is in: leave out what takes longest. */
+    hurry() {
+      waits = true;
+      hurry(false);
+    },
     /** End it now, with a result. */
     finish() {
       if (untold) return tell();
@@ -127,7 +135,7 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
       }
       if (s === 'analysing' && phase !== 'idle' && phase !== 'opening') {
         go('analysing', WAIT.analyse, () => lose('failed'));
-        if (queued) hurry(false);
+        if (queued || waits) hurry(false);
       }
       if (s === 'cancelled') {
         if (phase === 'cancelling') idle();
