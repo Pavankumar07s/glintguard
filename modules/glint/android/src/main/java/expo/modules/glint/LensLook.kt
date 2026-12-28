@@ -2,23 +2,29 @@ package expo.modules.glint
 
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * A second look at one glint of a room sweep, in the full-size colour picture: how much is it like a lens? The Kotlin twin of
  * look_at() in tools/room.py (keep the two in step).
  *
- * [like] = [pin] * (1 + [colour]). pin: a small, round, bright point with dark all around it. colour: it has a colour that its
- * surroundings don't have; coatings give many lenses one, not all, so colour can only lift a point, never remove it.
+ * [like] = [pin] * (1 + [colour] or [disc]). pin: a small, round, bright point with dark all around it. colour: it has a colour
+ * that its surroundings don't have; coatings give many lenses one, not all, so colour can only lift a point, never remove it.
+ * disc: it lies in a dark round disc with something lighter all around, the black barrel of a lens in its housing. A lens in a
+ * black thing shows none, so this too can only lift.
  */
 internal class LensLook(
   val like: Double, val pin: Double, val colour: Double, val area: Int, val aspect: Double, val dark: Double,
   /** px of the upright view */
   val x: Double, val y: Double,
+  val disc: Double = 0.0,
 ) {
   companion object {
     /** full px around it that are looked at */
@@ -32,6 +38,21 @@ internal class LensLook(
     private const val SMALL_END = 320.0
     /** length / width; motion makes a point a little longer */
     private const val ROUND = 1.8
+    /** full px: a lens and its black barrel have at most this radius: 16 mm across at 0.45 m and more */
+    private const val DISC_R = 16
+    /** directions in which the edge of the disc is looked for */
+    private const val DISC_WAYS = 16
+    /** in so many of them it may be missing: something in front of it, a housing as dark as the lens */
+    private const val DISC_MISS = 4
+    /** the disc is this much darker than what is around it: nothing yet; half as bright: surely a disc */
+    private const val DISC_LOW = 0.2
+    private const val DISC_FULL = 0.5
+    /** levels: a smaller step can be noise */
+    private const val DISC_STEP = 10.0
+    /** full px: the point in a disc is at most this far from where the detector saw it (it works at half size) */
+    private const val DISC_PEAK = 6
+    /** full px that such a point has when it is too weak to measure */
+    private const val WEAK_AREA = 4
     private const val N = 2 * R + 1
     private const val MAX_CORE = 600
 
@@ -89,8 +110,65 @@ internal class LensLook(
           if (best == null || p.like > best.like) best = p
         }
       }
-      val b = best ?: return LensLook(0.0, 0.0, 0.0, 0, 1.0, 0.0, xi.toDouble(), yi.toDouble())
-      return LensLook(b.like, b.pin, b.colour, b.area, b.aspect, b.dark, b.x + xi - R, b.y + yi - R)
+      val found = best
+      // nothing stands out of the wider surroundings? In a dark disc the light housing hides a weak point
+      val b = (if (found == null) weakPoint(top) else inDisc(found, top, found.area))
+        ?: return LensLook(0.0, 0.0, 0.0, 0, 1.0, 0.0, xi.toDouble(), yi.toDouble())
+      return LensLook(b.like, b.pin, b.colour, b.area, b.aspect, b.dark, b.x + xi - R, b.y + yi - R, b.disc)
+    }
+
+    /** Of the peaks that are at most [DISC_PEAK] from the middle, the one that is most like a lens in its dark disc. */
+    private fun weakPoint(top: FloatArray): LensLook? {
+      var best: LensLook? = null
+      for (y in R - DISC_PEAK..R + DISC_PEAK) for (x in R - DISC_PEAK..R + DISC_PEAK) {
+        if ((x - R) * (x - R) + (y - R) * (y - R) > DISC_PEAK * DISC_PEAK || !isPeak(top, x, y)) continue
+        val k = inDisc(LensLook(0.0, 0.0, 0.0, 0, 1.0, 0.0, x.toDouble(), y.toDouble()), top, WEAK_AREA)
+        if (k.disc > 0 && (best == null || k.like > best.like)) best = k
+      }
+      return best
+    }
+
+    /**
+     * Does the point [k] lie in a dark round disc? Then its darkness is that of the disc: the ring that [dark] looks at can
+     * already lie on the housing. Looks for one radius at which it gets lighter in nearly all directions. -> [k] with the disc
+     */
+    private fun inDisc(k: LensLook, top: FloatArray, area: Int): LensLook {
+      val radii = DISC_R + 4
+      // sums along each ray, so that a mean is one subtraction: sum[way][i] = the first i values
+      val sum = Array(DISC_WAYS) { DoubleArray(radii + 1) }
+      var bright = 0.0
+      for (way in 0 until DISC_WAYS) {
+        val dx = cos(way * (2 * PI / DISC_WAYS)); val dy = sin(way * (2 * PI / DISC_WAYS))
+        for (i in 0 until radii) {
+          val px = Math.rint(k.x + dx * i).toInt(); val py = Math.rint(k.y + dy * i).toInt()
+          val v = if (px in 0 until N && py in 0 until N) top[py * N + px].toDouble() else 0.0 // outside is never a housing
+          sum[way][i + 1] = sum[way][i] + v
+          if (i < 2) bright = max(bright, v)
+        }
+      }
+      val first = ceil(sqrt(area / PI) + 1.5).toInt() // where the point itself has ended
+      val inner = DoubleArray(DISC_WAYS); val steps = DoubleArray(DISC_WAYS); val shares = DoubleArray(DISC_WAYS)
+      var best = 0.0; var inside = 0.0
+      for (edge in first + 1..DISC_R) {
+        val last = max(first, edge - 2)
+        for (way in 0 until DISC_WAYS) {
+          val s = sum[way]
+          val house = (s[edge + 4] - s[edge + 1]) / 3
+          // dark as a whole and dark right up to the edge: in a dark stripe the edge is nowhere at one distance
+          inner[way] = max((s[edge] - s[first]) / (edge - first), (s[edge] - s[last]) / (edge - last))
+          steps[way] = house - inner[way]
+          shares[way] = steps[way] / max(house, 1.0)
+        }
+        steps.sort()
+        if (steps[DISC_MISS] <= 0) continue
+        shares.sort()
+        val darker = shares[DISC_MISS] * min(1.0, steps[DISC_MISS] / DISC_STEP)
+        if (darker > best) { best = darker; inner.sort(); inside = inner[DISC_WAYS - 1 - DISC_MISS] }
+      }
+      val disc = ((best - DISC_LOW) / (DISC_FULL - DISC_LOW)).coerceIn(0.0, 1.0)
+      if (disc <= 0) return k
+      val pin = max(k.pin, disc * max(0.0, 1 - inside / max(1.0, bright)))
+      return LensLook(pin * (1 + 1 - (1 - k.colour) * (1 - disc)), pin, k.colour, k.area, k.aspect, k.dark, k.x, k.y, disc)
     }
 
     private fun isPeak(m: FloatArray, cx: Int, cy: Int): Boolean {

@@ -230,7 +230,7 @@ def explain(r: Recording, view: int | None, x: float, y: float, to, old: bool) -
         print(f"  {line(q, sweep)}\n      {step}")
         for k, one in sorted(q.looks.items()):
             print(f"        second look, view {k:2d}: " + ("too near the edge" if one is None else
-                  f"like {one.like:.2f} = pin {one.pin:.2f} and colour {one.colour:.2f}; {one.area} px, aspect {one.aspect:.1f}, dark around {one.dark:.2f}, at ({one.x:.0f},{one.y:.0f})"))
+                  f"like {one.like:.2f} = pin {one.pin:.2f} colour {one.colour:.2f}, disc {one.disc:.2f}; {one.area} px, aspect {one.aspect:.1f}, dark around {one.dark:.2f}, at ({one.x:.0f},{one.y:.0f})"))
         end = step if end == "?" else end
     return end
 

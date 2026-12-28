@@ -65,6 +65,25 @@ for name, c in COLOURS.items():
     check(f"a small {name} point is like a lens, also without a dark disc", k.like >= least and np.hypot(k.x - 60, k.y - 60) < 2, f"{k.like:.2f}")
     check(f"... and more so in a dark disc ({name})", (d := look_at(*patch(c, disc=12), 63, 57).like) > k.like, f"{d:.2f}")
 check("without any colour information it still is", look_at(patch((1, 1, 1))[0], None, 60, 60).like >= 0.5)
+# A lens in its housing: a dark round disc with something lighter all around
+yy, xx = np.mgrid[0:120, 0:120].astype(float)
+point = 170 * np.exp(-((xx - 60) ** 2 + (yy - 60) ** 2) / (2 * 1.5 ** 2))
+GROUNDS = {"on plain dark cloth": 20 + 0 * xx, "beside a light thing": np.where(xx > 67, 90, 20), "in a dark stripe": np.where(np.abs(xx - 60) > 7, 90, 20),
+           "in a dark corner": np.where((xx > 67) | (yy > 67), 90, 20), "in the middle of a long dark box": np.where((np.abs(xx - 60) > 7) | (np.abs(yy - 60) > 30), 90, 20)}
+noisy = np.random.default_rng(1).normal(0, 3, xx.shape)
+seen = lambda light, x=60, y=60: look_at(np.clip(light + noisy, 0, 255).astype(np.uint8), None, x, y)  # noqa: E731
+for r in (5, 7, 10, 14):
+    k = seen(np.where(np.hypot(xx - 60, yy - 60) > r, 90, 20) + point)
+    check(f"a lens in a dark disc of {r} px is seen as one", k.disc > 0.5 and k.like > 0.9, f"{k.disc:.2f}, like {k.like:.2f}")
+k = seen(np.where(np.hypot(xx - 60, yy - 60) > 7, 90, 20) + 0.4 * point, 63, 58)
+check("also when the housing is as bright as the lens's light, and where it is", k.disc > 0.5 and k.like >= LOOK_LIKE and np.hypot(k.x - 60, k.y - 60) < 1.5, f"like {k.like:.2f}")
+k = seen(np.where((np.hypot(xx - 60, yy - 60) > 7) & ((xx > 60) | (np.abs(yy - 60) > 3)), 90, 20) + point)
+check("also when a part of the housing is dark", k.disc > 0.5, f"{k.disc:.2f}")
+for name, ground in GROUNDS.items():
+    k = seen(ground + point)
+    check(f"a point {name} is not in a disc", k.disc == 0, f"{k.disc:.2f}")
+empty = [look_at(np.clip(np.random.default_rng(i).normal(60, 8, xx.shape), 0, 255).astype(np.uint8), None, 60, 60).disc for i in range(40)]
+check("noise alone makes no disc", max(empty) == 0, f"{max(empty):.2f}")
 check("a bright line is not", look_at(*patch((1, 1, 1), line=True), 60, 60).like < 0.2)
 check("at the edge nothing is said", look_at(*patch((1, 1, 1)), 30, 60) is None)
 

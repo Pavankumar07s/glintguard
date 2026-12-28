@@ -202,6 +202,8 @@ class RoomProcessor(
 
     val like: Double get() = middle { it.like } ?: UNKNOWN
     val colour: Double get() = middle { it.colour } ?: 0.0
+    /** it lies in a dark round disc, as a lens does in its housing */
+    val disc: Double get() = middle { it.disc } ?: 0.0
     val clearViews: Int get() = looks.values.count { it != null }
     /** The score of the result, 0..1. The detector's own [score] is above 0.9 for half of everything in a room. */
     val rank: Double get() = 0.35 * score + 0.65 * minOf(1.0, like)
@@ -461,7 +463,7 @@ class RoomProcessor(
         .put("like", s.like).put("colour", s.colour).put("rank", s.rank).put("clearViews", s.clearViews)
         .put("looks", JSONObject().also { o ->
           s.looks.toSortedMap().forEach { (k, one) ->
-            o.put(k.toString(), if (one == null) JSONObject.NULL else JSONArray().put(round1(one.x)).put(round1(one.y)).put(round3(one.like)).put(round3(one.pin)).put(round3(one.colour)))
+            o.put(k.toString(), if (one == null) JSONObject.NULL else JSONArray().put(round1(one.x)).put(round1(one.y)).put(round3(one.like)).put(round3(one.pin)).put(round3(one.colour)).put(round3(one.disc)))
           }
         })
         .put("features", RoomRecorder.plain(s.features)).put("reasons", RoomRecorder.plain(s.reasons)))
@@ -490,7 +492,7 @@ class RoomProcessor(
         "band" to if (s in strong) "look_closer" else "uncertain",
         "windows" to s.windows,
         "lookWindows" to s.lookWindows,
-        "features" to s.features + mapOf("lens" to round3(s.like), "colour" to round3(s.colour), "clearViews" to s.clearViews, "detector" to round3(s.score)),
+        "features" to s.features + mapOf("lens" to round3(s.like), "colour" to round3(s.colour), "disc" to round3(s.disc), "clearViews" to s.clearViews, "detector" to round3(s.score)),
         "reasons" to s.reasons + listOfNotNull(if (s.windows > 1) "Found again in ${s.windows} overlapping parts of the sweep" else null),
         "cropLit" to s.cropLit,
         "cropUnlit" to s.cropUnlit,

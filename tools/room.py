@@ -78,6 +78,14 @@ MAX_REACH = 24       # and further in a long blob: a lens and the shine beside i
 SMALL = 80           # full px at half height that a point may have; our 11 labelled lenses have 8 to 40, the webcam in a room 40
 SMALL_END = 320
 ROUND = 1.8          # length / width; motion makes a point a little longer
+DISC_R = 16          # full px: a lens and its black barrel have at most this radius: 16 mm across at 0.45 m and more
+DISC_WAYS = 16       # directions in which the edge of the disc is looked for
+DISC_MISS = 4        # in so many of them it may be missing: something in front of it, a housing as dark as the lens
+DISC_LOW = 0.2       # the disc is this much darker than what is around it: nothing yet
+DISC_FULL = 0.5      # half as bright: surely a disc
+DISC_STEP = 10.0     # levels: a smaller step can be noise
+WEAK_AREA = 4        # full px that such a point has when it is too weak to measure
+DISC_PEAK = 6.0      # full px: the point in a disc is at most this far from where the detector saw it (it works at half size)
 _YY, _XX = np.mgrid[0:2 * LOOK_R + 1, 0:2 * LOOK_R + 1].astype(np.float32)
 
 
@@ -89,7 +97,7 @@ def _kernel(sigma: float) -> np.ndarray:
 @dataclass
 class Look:
     """What the colour picture says about one glint in one view."""
-    like: float      # 0..: how much like a lens; pin * (1 + colour)
+    like: float      # 0..2: how much like a lens; pin * (1 + colour or disc)
     pin: float       # 0..1: a small, round, bright point with dark all around it
     colour: float    # 0..1: it has a colour that its surroundings don't have. Coatings give many lenses one, not all
     area: int
@@ -97,6 +105,8 @@ class Look:
     dark: float      # 1 = black around it, 0 = as bright as the point itself
     x: float         # full px of the view
     y: float
+    disc: float = 0.0  # 0..1: it lies in a dark round disc with something lighter all around: the black barrel of a lens in its
+                       # housing. A lens in a black thing shows none, so like colour it can only lift a point
 
 
 def _around(m: np.ndarray, cx: float, cy: float, r: float) -> float:
@@ -135,11 +145,54 @@ def look_at(luma: np.ndarray, vu: np.ndarray | None, x: float, y: float, reach: 
             one = _one(m, top, cr, cb, int(cx), int(cy))
             if one and (best is None or one.like > best.like):
                 best = one
-    if best is None:
-        return Look(0, 0, 0, 0, 1, 0, x, y)
+    if best is None:  # nothing stands out of the wider surroundings; in a dark disc the light housing hides a weak point
+        best = _weak_point(top, r)
+        if best is None:
+            return Look(0, 0, 0, 0, 1, 0, x, y)
+    else:
+        _in_disc(best, top, best.area)
     best.x += x - r
     best.y += y - r
     return best
+
+
+def _weak_point(top: np.ndarray, r: int) -> Look | None:
+    """Of the peaks that are at most DISC_PEAK from the middle, the one that is most like a lens in its dark disc."""
+    best = None
+    for cy, cx in zip(*np.nonzero((top == cv2.dilate(top, np.ones((5, 5), np.uint8))) & (np.hypot(_XX - r, _YY - r) <= DISC_PEAK))):
+        k = Look(0, 0, 0, 0, 1, 0, int(cx), int(cy))
+        if _in_disc(k, top, WEAK_AREA) and (best is None or k.like > best.like):
+            best = k
+    return best
+
+
+def _in_disc(k: Look, top: np.ndarray, area: int) -> bool:
+    """Does the point k lie in a dark round disc? Then its darkness is that of the disc: the ring that `dark` looks at can
+    already lie on the housing. Looks for one radius at which it gets lighter in nearly all directions."""
+    n = 2 * LOOK_R
+    radii = np.arange(DISC_R + 4)
+    ways = np.arange(DISC_WAYS) * (2 * math.pi / DISC_WAYS)
+    xs = np.rint(k.x + np.outer(np.cos(ways), radii)).astype(int)
+    ys = np.rint(k.y + np.outer(np.sin(ways), radii)).astype(int)
+    ok = (xs >= 0) & (ys >= 0) & (xs <= n) & (ys <= n)
+    ray = np.where(ok, top[np.clip(ys, 0, n), np.clip(xs, 0, n)], 0).astype(np.float64)  # outside is never a housing
+    first = math.ceil(math.sqrt(area / math.pi) + 1.5)  # where the point itself has ended
+    best, inside = 0.0, 0.0
+    for edge in range(first + 1, DISC_R + 1):
+        # dark as a whole and dark right up to the edge: in a dark stripe the edge is nowhere at one distance
+        disc = np.maximum(ray[:, first:edge].mean(1), ray[:, max(first, edge - 2):edge].mean(1))
+        house = ray[:, edge + 1:edge + 4].mean(1)
+        step = float(np.sort(house - disc)[DISC_MISS])
+        if step <= 0:
+            continue
+        darker = float(np.sort((house - disc) / np.maximum(house, 1))[DISC_MISS]) * min(1.0, step / DISC_STEP)
+        if darker > best:
+            best, inside = darker, float(np.sort(disc)[DISC_WAYS - 1 - DISC_MISS])
+    k.disc = min(1.0, max(0.0, (best - DISC_LOW) / (DISC_FULL - DISC_LOW)))
+    if k.disc > 0:
+        k.pin = max(k.pin, k.disc * max(0.0, 1 - inside / max(1.0, float(ray[:, :2].max()))))
+        k.like = k.pin * (1 + 1 - (1 - k.colour) * (1 - k.disc))
+    return k.disc > 0
 
 
 def _one(m, top, cr, cb, cx: int, cy: int) -> Look | None:
