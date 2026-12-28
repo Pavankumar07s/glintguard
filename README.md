@@ -1,186 +1,75 @@
-<p align="center"><a href="https://pavankumar07s.github.io/glintguard/"><img src="docs/banner/banner.png" alt="GlintGuard: find hidden camera lenses with just your phone. 4 of 5 lenses found, 74% fewer false alarms than a plain torch, analysis under 0.8 s, 0 bytes uploaded." width="100%"></a></p>
+<p align="center"><a href="https://pavankumar07s.github.io/glintguard/"><img src="docs/banner/banner.png" alt="GlintGuard: find hidden camera lenses with just your phone. Three screens of the app: turning in the practice room, a glint marked on a clock, and the list for checking by hand." width="100%"></a></p>
 
 <p align="center">
   <a href="https://pavankumar07s.github.io/glintguard/"><b>Website</b></a> ·
-  <a href="https://github.com/Pavankumar07s/glintguard/releases/latest"><b>Download the APK</b></a> ·
-  <a href="#the-app">See the app</a> ·
+  <a href="https://github.com/Pavankumar07s/glintguard/releases/latest"><b>Download</b></a> ·
+  <a href="#the-app">The app</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="#run-it-yourself">Run it yourself</a> ·
-  <a href="docs/RESULTS.md">Measured results</a> ·
-  <a href="docs/HANDOFF.md">Handoff / status</a>
+  <a href="#how-good-is-it">Results</a> ·
+  <a href="#run-it-yourself">Run it yourself</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Pavankumar07s/glintguard/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Pavankumar07s/glintguard?style=flat-square&color=191A1D&labelColor=08090A&label=release"></a>
-  <img alt="Android 10+ arm64" src="https://img.shields.io/badge/android-10%2B%20%C2%B7%20arm64-191A1D?style=flat-square&labelColor=08090A">
-  <img alt="Runs on the phone, 0 bytes uploaded" src="https://img.shields.io/badge/uploads-0%20bytes-191A1D?style=flat-square&labelColor=08090A">
-  <img alt="Lenses found: 4 of 5 on held-out scans" src="https://img.shields.io/badge/held--out%20lenses-4%2F5-ADC6FF?style=flat-square&labelColor=08090A">
-  <img alt="False alarms: 74% fewer than a plain torch" src="https://img.shields.io/badge/false%20alarms-%E2%88%9274%25-ADC6FF?style=flat-square&labelColor=08090A">
-  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-191A1D?style=flat-square&labelColor=08090A"></a>
-</p>
+# GlintGuard
 
-# GlintGuard: find hidden camera lenses with just your phone
+**Find hidden camera lenses with just your phone.** Turn the lights off, turn around slowly, and GlintGuard marks what
+shines back like a lens. Scans stay on your phone, and you don't need an account.
 
-**In one sentence:** point your phone at an object and take a few small steps. GlintGuard pulses the torch, watches
-every glint and flags the one that behaves like a camera lens, all on the phone, with nothing uploaded.
-
-Team Xor7 · iQOO Builders Cup 2026 · Smart Living track
+Made by Team Xor7 for the iQOO Builders Cup 2026, Smart Living track.
 
 ## Try it
 
-**Download:** [`GlintGuard-round2.apk`](https://github.com/Pavankumar07s/glintguard/releases/latest) from the
-latest release. It needs an Android 10+ phone with an arm64 processor (almost every phone since 2019).
-
-1. Open the APK on the phone and allow "Install unknown apps" for your browser or file manager when asked.
-2. Open GlintGuard, allow the camera, and try <kbd>Object</kbd> scan on a phone's rear camera in a dim room.
-3. Optional: <kbd>Settings</kbd> → <kbd>On-device AI</kbd> → <kbd>Download</kbd>. It's a one-time 404 MB download over Wi-Fi.
+1. Download the APK from the [latest release](https://github.com/Pavankumar07s/glintguard/releases/latest). It needs
+   Android 10 or newer and an arm64 processor, which most phones since 2019 have.
+2. Open the file. If Android asks, allow your browser to install apps.
+3. Make the room dim, open GlintGuard, allow the camera and scan another phone's rear camera as a test.
 
 > [!NOTE]
-> The website's download button serves the latest checked build. Newer builds that are not yet tested on a phone
-> (such as [v1.3](https://github.com/Pavankumar07s/glintguard/releases/tag/v1.3), the Find it ring fix) are listed
-> on the [releases page](https://github.com/Pavankumar07s/glintguard/releases) and say so in their notes.
-
-## The website
-
-**Live:** <https://pavankumar07s.github.io/glintguard/>: one page, no login. It's built in the app's own design system.
-
-| | |
-|---|---|
-| [![Website hero: move the torch over a dark bedroom to find the hidden lens](docs/screenshots/website_hero.png)](https://pavankumar07s.github.io/glintguard/) **Torch demo.** Your cursor is a torch; when it reaches the clock, the hidden lens glints and gets flagged. | [![Website toolkit: eight checks as live mini-demos](docs/screenshots/website_toolkit.png)](https://pavankumar07s.github.io/glintguard/#features) **The toolkit.** All eight checks as live mini-demos. You can click the light switch. |
-
-Also on the site:
-- **"Lens or just shiny?":** step sideways and watch reflections slide while the lens glint stays pinned.
-- **Results**, measured against a plain torch.
-- **Lights-off and Two-light test animations.**
-- **The on-device AI card**, a **screens carousel** and **one-tap APK download**.
-
-Source: [`website/`](website/), a single static `index.html` deployed to GitHub Pages from the `gh-pages` branch.
+> The pictures below show the **new version**, which we are testing for the Final. The download is still the earlier
+> version: it looks different.
 
 ## The app
 
-Dark, quiet, one hand. Each check is a tab on the camera screen. Every result comes with plain-language next steps.
-
 | | | |
-|---|---|---|
-| ![Welcome](docs/screenshots/01_welcome.png) **Welcome:** permission, and nothing leaves the phone | ![Intro](docs/screenshots/02_intro.png) **Intro:** how a scan works, in 20 seconds | ![Object scan](docs/screenshots/03_object_scan.png) **Object scan:** torch pulses while you step |
-| ![Room scan](docs/screenshots/04_room_scan.png) **Room scan:** turn a full circle and get a 360° map | ![Infrared](docs/screenshots/05_infrared.png) **Infrared:** live rings on night-vision LEDs | ![Wi-Fi](docs/screenshots/06_wifi.png) **Wi-Fi:** cameras on the same network |
-| ![Room report](docs/screenshots/07_room_report.png) **Room report:** what was checked and what to check next | ![Lights-off test](docs/screenshots/09_lights_off_test.png) **Lights-off test:** makes a night-vision camera react | ![Two-light test](docs/screenshots/10_two_light_test.png) **Two-light test:** lens or just shiny? |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/app/3-new-place.webp" width="240" alt="New place: hotel, house, shop or gym, other"> | <img src="docs/screenshots/app/1-turn.webp" width="240" alt="Scanning the practice room while turning"> | <img src="docs/screenshots/app/2-glint.webp" width="240" alt="A glint marked on the alarm clock in the practice room"> |
+| **1. Choose the place**<br>A hotel, a house, a changing room | **2. Turn slowly**<br>The bar shows what you've covered | **3. See what shines back**<br>Each spot gets a mark |
+| <img src="docs/screenshots/app/4-check-by-hand.webp" width="240" alt="Check by hand: smoke alarm, clock, chargers, air vent, pictures, shelf items"> | <img src="docs/screenshots/app/5-dark.webp" width="240" alt="Dark: a quick test with a TV remote before looking for infrared"> | <img src="docs/screenshots/app/6-message.webp" width="240" alt="A message to show at reception: I've found a hidden camera in my room. Please call the police."> |
+| **Check by hand**<br>The usual hiding places, one by one | **Look for infrared**<br>The light of night-vision cameras | **Get help**<br>A message to show, in several languages |
 
-More in [`docs/screenshots/`](docs/screenshots/), including the guide ("If a spot still looks suspicious") and settings.
-Screens were captured on a Samsung Galaxy A52s; camera previews are dark because the phone was lying in a dark room.
+Screens from a Samsung Galaxy A52s. Pictures 2 and 3 show the app's built-in practice room, not a real scan.
 
-## Which check should I use?
+## The website
 
-Each check answers a different question; none of them can say a room is "safe". Open a check below the chart to see
-how it works.
+**[pavankumar07s.github.io/glintguard](https://pavankumar07s.github.io/glintguard/)**
 
-```mermaid
-flowchart TD
-    Q{What are you checking?}
-    Q -->|"One object: a clock, charger, smoke alarm"| OBJ[Object scan]
-    Q -->|"A whole room"| ROOM[Room scan]
-    Q -->|"It might be a night-vision camera"| DARK{Can you switch the lights off?}
-    Q -->|"Cameras on the Wi-Fi you joined"| WIFI[Wi-Fi check]
-    ROOM -->|"a spot is flagged"| FIND["Find it: walk back to the spot"]
-    FIND --> OBJ
-    OBJ -->|"still not sure"| TWO["Two-light test: lens or just shiny?"]
-    DARK -->|"yes"| LOFF[Lights-off test]
-    DARK -->|"no, the room is already dark"| IR[Infrared]
-    OBJ & ROOM & IR & LOFF & WIFI & TWO --> REP["Room report: every spot to check, in one list"]
-```
+| | |
+|:---:|:---:|
+| <img src="docs/screenshots/website/1-light-on.webp" alt="Light on. It looks back. An alarm clock with a lens shining in it."><br>**Find the lens in the clock** | <img src="docs/screenshots/website/2-shine.webp" alt="Look for the shine that stays put: a lens, a screw and glass from five sides."><br>**See why a lens is different** |
+| <img src="docs/screenshots/website/3-by-hand.webp" alt="By hand: smoke alarm, clock, charger, picture frame, air vent, tissue box."><br>**Try every check** | <img src="docs/screenshots/website/4-results.webp" alt="Does it work? We counted. 4 of 5 lenses found."><br>**Read the results, misses included** |
 
-<details>
-<summary><b>Object scan</b>: is there a lens in this one thing?</summary>
-
-Point the rear camera at the object and take small steps sideways while the torch pulses.
-A lens reflects the torch straight back (the "cat's-eye" effect), so its glint appears only with the torch on and stays
-pinned to one point on the object as you move. Screws, glass and glossy plastic slide or change; LEDs glow with the torch
-off. The result ranks spots as *Look closer*, *Uncertain* or *Probably ordinary*, each with its reasons.
-
-</details>
-
-<details>
-<summary><b>Room scan + Find it</b>: where in this room should I look?</summary>
-
-Stand in the middle and turn a slow full circle. Every lens-like glint goes on a 360° map with its direction. Tap a spot
-and *Find it* turns you back towards it by gyro heading; when the camera sees the saved picture of the spot it shows a
-blue **LOCKED ON** ring on the object. Then walk up and run an Object scan on it.
-
-</details>
-
-<details>
-<summary><b>Infrared</b> and <b>Lights-off test</b>: is a night-vision camera watching?</summary>
-
-Night-vision cameras light the room with infrared LEDs that the eye can't see but a phone camera shows as purple dots.
-*Infrared* draws live rings on them. The *Lights-off test* goes further: it switches the phone's own light on and off on
-a timed schedule and checks whether the infrared follows that schedule, which a remote or charger LED doesn't.
-
-</details>
-
-<details>
-<summary><b>Wi-Fi check</b>: is a camera on this network?</summary>
-
-Looks for devices on the same network that answer camera discovery (ONVIF, SSDP) or expose video ports (RTSP, HTTP).
-It only sees the network you joined; a camera on its own network or recording to a card won't show up.
-
-</details>
-
-<details>
-<summary><b>Two-light test</b>: lens, or just shiny?</summary>
-
-The front camera watches the object while the screen lights it from beside the camera, then from the bottom. A lens sends
-light back only towards where it came from, so it lights up only for the band beside the camera. A shiny surface lights up
-for both.
-
-</details>
-
-## The problem
-
-Hidden cameras turn up in hotel rooms, rentals, PG rooms and changing rooms. The phone apps that claim to find them
-mostly don't work:
-
-- **EFF, Dec 2026:** tested 20 hidden-camera apps and recommended none. "EMF" detection failed in all of them, and
-  keyboard keys were flagged as lenses.
-- **UCL, SOUPS 2026:** 34 people with 19 detectors still missed 58.8% of devices. Clear results and next steps
-  mattered more than the sensor.
-
-So GlintGuard has to tell a **real lens from a shiny surface**, say **what to do next**, and do it with **only a
-phone**, without an account or an upload.
-
-## What we built
-
-| Feature | What it does | Status on the Samsung A52s |
-|---|---|---|
-| **Object scan** | Torch pulses on and off while you take small steps. A glint that appears only with the torch and stays pinned to the object is flagged; screws, glass, glossy plastic and LEDs are not | Working · [results](#how-good-is-it) |
-| **Room scan + Find it** | Turn a full circle; every lens-like glint goes on a 360° map. *Find it* turns you back to a spot by gyro heading, then visually locks on ("LOCKED ON") | Working. v1.3 keeps the lock ring on the object while you move: built, device test pending |
-| **Infrared** | Live rings on the infrared LEDs of night-vision cameras, steady (no blinking) | Working |
-| **Wi-Fi check** | Finds cameras on the same network (ONVIF, SSDP, RTSP, HTTP) | Working |
-| **Room report** | One list of every spot to check, the places not yet checked, and what to do next | Working |
-| **On-device AI** | A small LLM on the phone explains each result in plain words. It never decides what is flagged | Working (CPU): ~4 s to the first word, 7–11 s per explanation |
-| **Lights-off test** *(new)* | Lights off: a night-vision camera turns its infrared on. Our light on: it turns it off. The app checks that the glow follows **our** light schedule, twice, with a steady delay | Built and unit-tested; device test pending |
-| **Two-light test** *(new)* | The screen lights the object from beside the front camera, then from the bottom. A lens reflects only the light beside the camera; a shiny surface reflects both | Built and unit-tested; device go/no-go pending |
-
-## How good is it?
-
-We tested it on held-out scans: the pipeline was frozen **before** these scans were taken. The baseline is what a
-plain torch check shows: the 10 brightest small spots in one torch-on frame.
-
-| Method | Lenses found | False alarms per scan |
-|---|---|---|
-| Plain torch (10 brightest spots) | 3 / 5 | 9.5 |
-| **GlintGuard on the phone (A52s)** | **4 / 5** | **2.5 (−74%)** |
-| GlintGuard Python reference (same rules) | 5 / 5 | 2.0 (−79%) |
-
-- Analysis takes **0.14–0.75 s** per scan on the phone. **0 bytes** are uploaded.
-- The sample is small: 10 scans, one room at night, two lens types. Misses are reported, not hidden; see
-  [`docs/RESULTS.md`](docs/RESULTS.md).
-- GlintGuard never says a room is "safe". A lens facing away, or behind dark glass, may not reflect.
+These pictures show the **new website**. It replaces the one at this address soon.
 
 ## How it works
 
-<p align="center"><img src="docs/architecture/architecture.png" alt="GlintGuard architecture: React Native app over a Kotlin Expo module (Camera2 capture, OpenCV lens pipeline, room map and Find it, infrared and lights-off, two-light test, Wi-Fi check, on-device AI) on the phone; Python tuning tools on the laptop; one-time model download from Hugging Face." width="100%"></p>
+1. **The torch goes on and off.** A lens sends light straight back, so it shines only while the torch is on.
+2. **You move a little.** A lens keeps shining from the same point. Reflections on screws, glass and plastic slide or
+   change.
+3. **The app compares the pictures** and marks the spots that behave like a lens. You take the last look.
 
-**Object scan, step by step**
+| Check | What it looks for |
+|---|---|
+| **Room** | Every lens-like glint around you, and the way back to each one |
+| **Object** | A lens in one thing, such as a clock or a charger |
+| **Dark** | Infrared light from night-vision cameras |
+| **Wi-Fi** | Cameras on the network you joined |
+
+A small AI on the phone puts the measurements into plain words. **It never decides what gets marked.** It's an optional
+download, once, and then works offline.
+
+<details>
+<summary><b>The technical part</b></summary>
+
+<p align="center"><img src="docs/architecture/architecture.png" alt="Architecture: a React Native app over a Kotlin module with Camera2, OpenCV and on-device AI; Python tools on the laptop." width="100%"></p>
 
 ```mermaid
 flowchart LR
@@ -202,83 +91,43 @@ flowchart LR
 | Decision | Torch gain · drift · persistence · shape · isolation · strength → a score → *Look closer / Uncertain / Probably ordinary*, with reasons | same |
 | Explain | Code turns measurements into facts. The on-device LLM rewrites them in plain words, and a validator rejects anything ungrounded (template fallback) | `LlmEngine.kt`, `src/lib/explain/` |
 
-**The two new tests, in plain words**
-
-- **Lights-off test:**
-  - Most hidden night-vision cameras switch on infrared LEDs when the room goes dark and off when bright light hits
-    them. The phone sees those LEDs as purple dots.
-  - With the phone resting, you switch the room lights off. The app flashes its own light on a timed schedule (torch
-    with the rear camera, or a white screen with the front camera).
-  - It reports "reacted" only if the infrared turns off after our light and back on after it, twice, with the same
-    delay. A remote, charger LED or lamp doesn't follow the schedule. Spec: [`docs/DARK_TRIGGER.md`](docs/DARK_TRIGGER.md).
-- **Two-light test:**
-  - A lens is a retroreflector: it sends light back toward where it came from. The front camera watches the object
-    while the screen shows a white band next to the camera, then a band at the bottom, then black.
-  - Bright under the top band only means a lens. Bright under both means shiny. Bright even when black means
-    something glowing. Spec: [`docs/TWO_LIGHT.md`](docs/TWO_LIGHT.md).
-
-## What makes it different
-
-1. **Lens or shiny, with no add-on.** The phone's own motion varies the viewing angle. SweepLED (MobiSys 2026) needs
-   an LED case and LAPD needs a ToF sensor; GlintGuard does it with the torch and the gyro.
-2. **A 360° room map with a way back to each spot.** *Find it* guides you back by heading, then locks onto the spot
-   visually.
-3. **It makes the camera give itself away.** The Lights-off test turns a night-vision camera's own light sensor
-   against it.
-4. **On-device AI that explains but never decides.** The model sees measured facts, never the score; a validator
-   blocks overclaims such as "the room is safe". It runs offline on the phone (LiteRT-LM + LFM2.5-350M).
-5. **Honest numbers.** Held-out results against a plain-torch baseline, with the misses listed.
-
-## Questions people ask
-
-<details>
-<summary><b>Will it tell me my room is safe?</b></summary>
-
-No, never. It ranks spots worth checking. A lens that faces away, sits behind dark glass or is covered may not reflect
-the torch, so "nothing flagged" only means nothing lens-like showed up where you pointed the phone.
+Two more tests are experimental and not yet proven on a phone: [Lights-off](docs/DARK_TRIGGER.md) checks whether infrared
+reacts to our light, and [Two-light](docs/TWO_LIGHT.md) lights a spot from two sides to tell a lens from a shiny surface.
 
 </details>
 
-<details>
-<summary><b>Does anything leave my phone?</b></summary>
+## How good is it?
 
-No. Capture, analysis and the AI explanations all run on the phone, and there is no account. The only network use is the
-optional one-time AI model download from Hugging Face (sha256-checked) and the Wi-Fi check, which talks only to your
-local network.
+We froze the detection first and then took new test scans, up close:
 
-</details>
+| | Lenses found | False alarms per scan |
+|---|:---:|:---:|
+| Just a torch (the 10 brightest spots) | 3 of 5 | 9.5 |
+| **GlintGuard on the phone** | **4 of 5** | **2.5** |
 
-<details>
-<summary><b>Which phones does it work on?</b></summary>
+This is a **small test**: one room at night, one phone and two kinds of lens. We haven't measured tiny hidden cameras or
+whole rooms this way yet. Details and misses are in [`docs/RESULTS.md`](docs/RESULTS.md).
 
-Android 10 or newer with an arm64 processor and a rear torch. All tuning so far was done on a Samsung Galaxy A52s 5G;
-other phones may need re-tuning, so treat results there as less certain. The Final runs on an iQOO 16.
+## What it can't do
 
-</details>
+- **It can't tell you that a room has no cameras.** It shows you where to look.
+- It can miss a lens that faces away from you, is covered or sits behind dark glass.
+- The Wi-Fi check sees only the network you joined. A camera that records to a card won't be there.
+- It doesn't find microphones.
 
-<details>
-<summary><b>Why does it ask me to turn the lights off?</b></summary>
+## Privacy
 
-The torch's reflection off a lens is small. In a dark room it stands out; in a bright room it gets lost among ordinary
-reflections. The app warns you when the room is lit, but it doesn't stop the scan.
-
-</details>
-
-<details>
-<summary><b>What does the AI actually do?</b></summary>
-
-It rewrites measured facts (how many views saw the glint, how strongly it followed the torch) into plain words. It never
-sees the score and never decides what is flagged. A validator checks every sentence against the measurements and falls
-back to a template if the model claims something the numbers don't support. See [`docs/AI.md`](docs/AI.md).
-
-</details>
+Photos, scans and AI answers stay on the phone. The app goes online only to download the AI, if you ask for it. The Wi-Fi
+check talks only to devices on your own network.
 
 ## First on the iQOO 16: check these before anything else
 
 At the Final we get 30 hours with the iQOO 16. Everything so far was measured on a Samsung A52s, so run this list **in
 order, before building or changing anything**. Write each result down. If step 4 or 5 fails, stop and fix that first:
-the rest depends on it. What the phone has, what could fail on it and how we use its zoom lens, screen and chip is in
-[`docs/IQOO16.md`](docs/IQOO16.md).
+the rest depends on it. What the phone has and how we use it is in [`docs/IQOO16.md`](docs/IQOO16.md).
+
+<details>
+<summary><b>The 12 checks, in order</b></summary>
 
 | # | Check | How | Good | If not |
 |---|---|---|---|---|
@@ -297,20 +146,12 @@ the rest depends on it. What the phone has, what could fail on it and how we use
 
 Bring: a second phone, a box or clock with a 2–3 mm hole, screws, a spoon, a charger, a TV remote, a dark cloth, USB
 cables, a power bank, both model files and the last three APKs.
-
-## Where things stand
-
-- [x] Object scan on the phone: held-out test 4/5 lenses, 2.5 false alarms per scan ([results](docs/RESULTS.md))
-- [x] Room scan, Find it, Infrared, Wi-Fi check, Room report and on-device AI working on the A52s
-- [x] Lights-on warning and recorded voice prompts (v1.2), tested on an emulator
-- [ ] Find it lock ring that stays on the object while you move (v1.3): built, device test pending
-- [ ] Lights-off test: built and unit-tested on simulated cameras, device test pending
-- [ ] Two-light test: built and unit-tested, device go/no-go pending
-- [ ] Checks and re-tuning on the iQOO 16 for the Final (Jan 2–3, 2027): [the list](#first-on-the-iqoo-16-check-these-before-anything-else)
-
-Full status and next steps: [`docs/HANDOFF.md`](docs/HANDOFF.md).
+</details>
 
 ## Run it yourself
+
+<details>
+<summary><b>Build it from the source</b></summary>
 
 Requirements: Node 22+ (24 recommended), JDK 17, the Android SDK and NDK, and an arm64 Android phone with USB
 debugging on.
@@ -330,7 +171,7 @@ and then offline.
 <summary>More: dev build, checks, laptop tools, low-RAM build</summary>
 
 - **Dev build with live reload:** `npx expo run:android`, then `npx expo start --dev-client`.
-- **Checks:** `npx tsc --noEmit && npm test` (138 tests) · `python3 -I tools/test_pipeline.py` ·
+- **Checks:** `npx tsc --noEmit && npm test` · `python3 -I tools/test_pipeline.py` ·
   `python3 -I tools/test_twolight.py`.
 - **Tuning on real scans:** `./tools/pull_scans.sh && python3 -I tools/eval.py --debug`. It compares GlintGuard with
   the plain-torch baseline on labelled scans.
@@ -341,7 +182,10 @@ and then offline.
 
 </details>
 
-## What's in the repository
+</details>
+
+<details>
+<summary><b>What's in the repository</b></summary>
 
 ```
 src/app/          screens (Expo Router): scan, result, spot, room, find, infrared, dark-trigger, twolight, wifi, report…
@@ -353,18 +197,17 @@ website/          project website (GitHub Pages): https://pavankumar07s.github.i
 docs/             plan + status log, results, test plan, specs, pitch, design boards, banner, architecture, screenshots
 ```
 
-## Learn more
+</details>
 
-| If you want to… | Read |
+| To… | Read |
 |---|---|
-| Continue the work (status, next steps) | [`docs/HANDOFF.md`](docs/HANDOFF.md) |
-| See the measured results and limits | [`docs/RESULTS.md`](docs/RESULTS.md) |
-| Understand the on-device AI | [`docs/AI.md`](docs/AI.md) |
-| Read the new-test specs | [`docs/DARK_TRIGGER.md`](docs/DARK_TRIGGER.md), [`docs/TWO_LIGHT.md`](docs/TWO_LIGHT.md) |
-| See what is new against prior art | [`docs/INNOVATION.md`](docs/INNOVATION.md), [`docs/RESEARCH.md`](docs/RESEARCH.md) |
-| Run the remaining phone tests | [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) |
-| Read the pitch and demo script | [`docs/PITCH.md`](docs/PITCH.md), [`docs/GlintGuard_iQOO_Hack.pdf`](docs/GlintGuard_iQOO_Hack.pdf) |
+| Continue the work | [`docs/HANDOFF.md`](docs/HANDOFF.md) |
+| See every result and its limits | [`docs/RESULTS.md`](docs/RESULTS.md) |
+| Prepare for the iQOO 16 | [`docs/IQOO16.md`](docs/IQOO16.md) |
+| Understand the AI | [`docs/AI.md`](docs/AI.md) |
+| Compare with other research | [`docs/INNOVATION.md`](docs/INNOVATION.md), [`docs/RESEARCH.md`](docs/RESEARCH.md) |
+| See the pitch | [`docs/PITCH.md`](docs/PITCH.md), [the deck](docs/GlintGuard_iQOO_Hack.pdf) |
 
 ## Licence
 
-[MIT](LICENSE). The bundled Geist and IBM Plex Mono fonts keep their own licences (SIL OFL).
+[MIT](LICENSE). The fonts keep their own licences (SIL OFL).
