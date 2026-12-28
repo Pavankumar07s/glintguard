@@ -566,7 +566,10 @@ def openings():
             if not ok or not right or (beyond, top) == (10, 20):
                 check(f"{name}, {beyond} m behind it, view from {top} to {low}", ok and right,
                       f"size {one / .45:.2f} by {by}, ceiling {(ceil or math.nan) * one:.2f} (1.10); farthest wall {np.nanmax(s[:, 0]):.1f} (2.8), hidden {s[:, 1].max():.2f}, {len(there)} slices open ({2 * wide:.1f})")
-    # but a part of the room that really goes on, up to the ceiling, does count
+
+
+def going_on():
+    """But a part of the room that really goes on, up to the ceiling, does count."""
     tall = [((-1.6, 1.5, 0), (-.7, 2.1, 2), True), ((.7, 1.5, 0), (1.6, 2.1, 2), True)]
     wings = [((-2.5, 2, 0), (-1, 2.1, 2.6), True), ((1, 2, 0), (2.5, 2.1, 2.6), True)]
     small, large = ((-2, -2, 0), (2, 3.6, 2.6)), ((-2.5, -2, 0), (2.5, 5, 2.6))
@@ -620,6 +623,7 @@ def one_turn_only():
 PARTS = {
     "layout": (shapes, high_screen, which_views, one_turn_only),
     "openings": (openings,),
+    "going-on": (going_on,),
     "views": (bare, not_all),
     "bedroom": (lambda: rooms("bedroom"),),
     "screen": (lambda: rooms("with a screen"),),
