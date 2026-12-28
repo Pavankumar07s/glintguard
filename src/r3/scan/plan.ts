@@ -34,8 +34,11 @@ export const PLAN = {
    * ordinary room (4 x 4 m) are 2.8 m from its middle: such a room must not ask for more
    */
   far: 3.5,
-  /** square metres of floor that were not seen. Less is not worth sending somebody across the room */
-  area: 1,
+  /**
+   * square metres of floor that were not seen. Less is not worth sending somebody across the room. 0.4 m of floor behind a bed
+   * 2 m wide is 1.45. In made-up rooms 1.5 kept a monitor near the wall and a low table from costing a round, and 1 did not
+   */
+  area: 1.4,
   /** a slice whose band up and down was hardly in a view says nothing about distances */
   seen: 0.3,
   /** half of the part to turn past from the new place: near a thing, what it hid is wider than it looked from afar */

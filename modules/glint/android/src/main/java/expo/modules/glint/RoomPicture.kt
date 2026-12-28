@@ -195,7 +195,8 @@ object RoomFiles {
     val mm = ShortArray(w * h)
     ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(mm)
     val ceil = if (o.isNull("ceil")) null else o.getDouble("ceil").toFloat()
-    return RoomDepth(w, h, mm, o.getDouble("floor").toFloat(), ceil, o.getDouble("eye").toFloat(), o.optString("by", "floor"))
+    return RoomDepth(w, h, mm, o.getDouble("floor").toFloat(), ceil, o.getDouble("eye").toFloat(), o.optString("by", "floor"),
+      o.optJSONArray("open")?.let { a -> IntArray(a.length()) { a.getInt(it) } } ?: IntArray(0))
   }
 
   private fun packed(d: RoomDepth): ByteArray {
@@ -303,7 +304,8 @@ object RoomFiles {
       (if (far == null) emptyList() else listOf("depth" to far))
     if (depth != null && far != null) {
       head.put("depth", JSONObject().put("w", depth.w).put("h", depth.h).put("bytes", far.size).put("floor", depth.floor.toDouble())
-        .put("ceil", depth.ceil?.toDouble() ?: JSONObject.NULL).put("eye", depth.eye.toDouble()).put("by", depth.by))
+        .put("ceil", depth.ceil?.toDouble() ?: JSONObject.NULL).put("eye", depth.eye.toDouble()).put("by", depth.by)
+        .put("open", JSONArray().also { a -> depth.open.forEach { a.put(it) } }))
     }
     head.put("pano", JSONObject()
       .put("width", s.width).put("height", s.height).put("topDeg", s.topDeg.toDouble()).put("heightDeg", s.heightDeg.toDouble())

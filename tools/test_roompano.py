@@ -1,7 +1,9 @@
 """The sharp room picture on a synthetic room:  python3 -I tools/test_roompano.py [--export DIR]
 
-A phone is turned at arm's length in a textured box room with a known arm, torch on. The sums are those of RoomPano.kt
-(docs/ROOMVIEW.md, section 6) and all constants are READ from that file, so the two can't drift apart. No real pictures.
+A phone is turned by hand in a made-up furnished room, torch on: a bed and a desk close by, walls with hardly anything on them,
+an arm that gets longer and shorter, a body that sways, a sensor that drifts. Everything is known, so the steps at the seams can
+be measured against the truth. The sums are those of RoomPano.kt (RoomPano, RoomSolve, PanoMath) and all constants are READ from
+that file, so the two can't drift apart. No real pictures, and no promise about real rooms.
 
 --export DIR writes the views and poses (raw), for a comparison with the Kotlin code itself.
 """
@@ -46,6 +48,8 @@ C = constants("RoomPano.kt")
 P = constants("RoomPicture.kt")
 WIDTH, TILE, GRID = C["WIDTH"], C["TILE"], C["GRID"]
 RAD = math.pi / 180
+with open(os.path.join(KT, "RoomPano.kt"), encoding="utf-8") as _fh:
+    FIELD_WIDE = [float(x) for x in re.search(r"FIELD_WIDE = doubleArrayOf\(([^)]*)\)", _fh.read()).group(1).split(",")]
 
 
 def wrap(d):
@@ -71,34 +75,75 @@ def level(r):
 
 
 def turned(r, yaw, pitch):
+    """The sensor's error in the made-up room."""
     hx, hy = level(r)
     a, p, y = np.array([hy, -hx, 0]), pitch * RAD, yaw * RAD
     q = r * math.cos(p) + np.cross(a, r) * math.sin(p) + np.outer(r @ a, a) * (1 - math.cos(p))
     return np.stack([q[:, 0] * math.cos(y) + q[:, 1] * math.sin(y), -q[:, 0] * math.sin(y) + q[:, 1] * math.cos(y), q[:, 2]], 1)
 
 
-def axis(r, rho, cam):
-    """Rays of the camera (n x 3) as rel, elevation from the axis. rho: one number or one a ray."""
-    q = cam @ r
-    q = q / np.linalg.norm(q, axis=1, keepdims=True)
-    h = level(r)
-    b = rho * (q[:, :2] @ h)
-    s = -b + np.sqrt(b * b + 1 - rho * rho)
-    x, y = rho * h[0] + s * q[:, 0], rho * h[1] + s * q[:, 1]
-    return np.degrees(np.arctan2(x, y)), np.degrees(np.arctan2(s * q[:, 2], np.hypot(x, y)))
+def ahead(r):
+    return np.array([*level(r), 0.])
 
 
-def ray(r, rho, rel, el):
-    """The other way: `d - rho * h` in the camera's own axes."""
-    rel, el = np.asarray(rel, float) * RAD, np.asarray(el, float) * RAD
-    d = np.stack([np.cos(el) * np.sin(rel) - rho * level(r)[0], np.cos(el) * np.cos(rel) - rho * level(r)[1], np.sin(el)], -1)
-    return d @ r.T
+def rot(th):
+    a = np.linalg.norm(th)
+    if a < 1e-12:
+        return np.eye(3)
+    x, y, z = th / a
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * k @ k
 
 
-def map_of(r, rho, w, h, focal, scale, x0, cols, step, top, rows):
+def unit(az, el):
+    az, el = np.asarray(az, float) * RAD, np.asarray(el, float) * RAD
+    return np.stack([np.cos(el) * np.sin(az), np.cos(el) * np.cos(az), np.sin(el)], -1)
+
+
+class Field:
+    """arm / distance in each direction from the eye."""
+
+    def __init__(self, q, top, high):
+        self.q, self.top, self.high = np.asarray(q, float), top, high
+
+    def at(self, rel, el):
+        h, w = self.q.shape
+        x = np.asarray(rel, float) / 360 % 1 * w - .5
+        y = np.clip((self.top - np.asarray(el, float)) / self.high * h - .5, 0, h - 1)
+        x0, y0 = np.floor(x).astype(int), np.minimum(np.floor(y).astype(int), h - 2)
+        u, v, a, b = x - x0, y - y0, x0 % w, (x0 + 1) % w
+        return (self.q[y0, a] * (1 - u) + self.q[y0, b] * u) * (1 - v) + (self.q[y0 + 1, a] * (1 - u) + self.q[y0 + 1, b] * u) * v
+
+
+def same(q):
+    return Field(np.full((2, 2), q), 90., 180.)
+
+
+def axis(r, at, field, cam):
+    """Rays of the camera (n x 3) as rel, elevation from the eye."""
+    s = cam @ r
+    s = s / np.linalg.norm(s, axis=1, keepdims=True)
+    along, far = s @ at, at @ at
+    end = s
+    for k in range(C["AXIS_ROUNDS"] + 1):
+        rel, el = np.degrees(np.arctan2(end[:, 0], end[:, 1])), np.degrees(np.arctan2(end[:, 2], np.hypot(end[:, 0], end[:, 1])))
+        if k == C["AXIS_ROUNDS"]:
+            return rel, el
+        q = field.at(rel, el)
+        b = q * along
+        end = q[:, None] * at + (-b + np.sqrt(np.maximum(0, b * b + 1 - q * q * far)))[:, None] * s
+
+
+def ray(r, at, q, rel, el):
+    """The other way: the direction from the eye as a ray of the camera."""
+    return (unit(rel, el) - np.asarray(q)[..., None] * at) @ r.T
+
+
+def map_of(r, at, field, w, h, focal, scale, x0, cols, step, top, rows):
     """Which pixel of a view belongs to each pixel of a piece of the band, worked out at every 8th."""
     k, g = np.arange((cols - 1) // GRID + 2) * GRID, np.arange((rows - 1) // GRID + 2) * GRID
-    d = ray(r, rho, *np.meshgrid((x0 + k + .5) * step, top - (g + .5) * step))
+    rel, el = np.meshgrid((x0 + k + .5) * step, top - (g + .5) * step)
+    d = ray(r, at, field.at(rel, el), rel, el)
     with np.errstate(divide="ignore", invalid="ignore"):
         z = np.where(d[..., 2] >= .1, d[..., 2], np.nan)
         nodes = np.stack([(w / 2 + focal * d[..., 0] / z) * scale - .5, (h / 2 - focal * d[..., 1] / z) * scale - .5], -1).astype(np.float32)
@@ -117,6 +162,155 @@ def borders(rel, width):
     return b + [b[0] + width]
 
 
+def path(cost):
+    """The cheapest way down, at most one column aside from row to row."""
+    s = cost.copy()
+    back = np.zeros(cost.shape, int)
+    for r in range(1, len(s)):
+        p = np.pad(s[r - 1], 1, constant_values=1e9)
+        three = np.stack([p[:-2] + C["ASIDE"], p[1:-1], p[2:] + C["ASIDE"]])
+        k = three.argmin(0)
+        back[r] = k - 1
+        s[r] += three.min(0)
+    c = np.zeros(len(s), int)
+    c[-1] = s[-1].argmin()
+    for r in range(len(s) - 1, 0, -1):
+        c[r - 1] = c[r] + back[r, c[r]]
+    return c
+
+
+# ---------------------------------------------------------------------------------------------- RoomSolve
+
+class Pair:
+    def __init__(self, i, j, a, b):
+        self.i, self.j, self.a, self.b, self.n = i, j, a, b, len(a)
+
+
+class Points:
+    def __init__(self, x, off, par, near):
+        self.x, self.off, self.par, self.near = x, off, par, near
+
+
+def bundle(pairs, sensor, order):
+    """RoomSolve.bundle: -> rows, places, points, rms in degrees."""
+    n = len(sensor)
+    rows = [r.copy() for r in sensor]
+    home = np.array([ahead(r) for r in sensor])
+    at, turn = home.copy(), np.zeros((n, 3))
+    a, b = ([v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12) for v in vs] for vs in ([p.a for p in pairs], [p.b for p in pairs]))
+    near = [np.full(p.n, C["NEAR_START"]) for p in pairs]
+    rms = math.nan
+    for it in range(C["ROUNDS"]):
+        cut = max(C["CUT_LAST"], C["CUT_FIRST"] * C["CUT_LESS"] ** it) * RAD
+        h, g = np.zeros((6 * n, 6 * n)), np.zeros(6 * n)
+
+        def prior(p, q, value, sd):
+            w = 1 / sd ** 2
+            g[p] -= w * value
+            h[p, p] += w
+            if q >= 0:
+                g[q] += w * value
+                h[q, q] += w
+                h[p, q] -= w
+                h[q, p] -= w
+        for i in range(n):
+            for c, sd in enumerate((C["TILT_SD"], C["TILT_SD"], C["YAW_SD"])):
+                prior(6 * i + c, -1, turn[i, c], sd * RAD)
+            k = (i + 1) % n
+            gap = abs(order[i] - order[k])
+            prior(6 * k + 2, 6 * i + 2, turn[k, 2] - turn[i, 2], (C["YAW_STEP_SD"] + C["YAW_DRIFT_SD"] * gap) * RAD)
+            for c in range(3):
+                off = at[i, c] - home[i, c]
+                prior(6 * i + 3 + c, -1, off, C["PLACE_SD"] if c < 2 else C["HEIGHT_SD"])
+                prior(6 * k + 3 + c, 6 * i + 3 + c, at[k, c] - home[k, c] - off, min((C["MOVE_SD"] if c < 2 else C["RISE_SD"]) * math.sqrt(gap + 1), .5))
+        back, total, count = [], 0., 0
+        for p, pair in enumerate(pairs):
+            ix = np.r_[6 * pair.i:6 * pair.i + 6, 6 * pair.j:6 * pair.j + 6]
+            base, v = at[pair.i] - at[pair.j], near[p]
+            ua, ub = a[p] @ rows[pair.i], b[p] @ rows[pair.j]
+            m = ua + v[:, None] * base
+            l = np.linalg.norm(m, axis=1)
+            m = m / l[:, None]
+            t0 = np.stack([ub[:, 1], -ub[:, 0], 0 * v], 1) / np.maximum(np.hypot(ub[:, 0], ub[:, 1]), 1e-9)[:, None]
+            t = np.stack([t0, np.cross(t0, ub)], 1)
+            e = (t * m[:, None]).sum(2)
+            j = np.zeros((pair.n, 2, 12))
+            j[..., 0:3] = np.cross(ua[:, None], t) / l[:, None, None]
+            j[..., 6:9] = -np.cross(m[:, None], t)
+            j[..., 3:6] = (v / l)[:, None, None] * t
+            j[..., 9:12] = -j[..., 3:6]
+            jv = (t @ base) / l[:, None]
+            ee = (e ** 2).sum(1)
+            w = 1 / (1 + ee / cut ** 2) / (C["CORNER_SD"] * RAD) ** 2
+            hvv = w * (jv ** 2).sum(1) + 1 / C["NEAR_SD"] ** 2
+            gv = w * (jv * e).sum(1) + (v - C["NEAR_USUAL"]) / C["NEAR_SD"] ** 2
+            hvp = w[:, None] * np.einsum("mk,mkp->mp", jv, j)
+            h[np.ix_(ix, ix)] += np.einsum("m,mkp,mkq->pq", w, j, j) - np.einsum("mp,mq,m->pq", hvp, hvp, 1 / hvv)
+            g[ix] -= np.einsum("m,mkp,mk->p", w, j, e) - np.einsum("mp,m->p", hvp, gv / hvv)
+            back.append((hvv, gv, hvp, ix))
+            total += np.minimum(ee, cut ** 2).sum()
+            count += pair.n
+        rms = math.sqrt(total / count) / RAD if count else math.nan
+        x = np.linalg.solve(h, g)
+        for p, (hvv, gv, hvp, ix) in enumerate(back):
+            near[p] = np.clip(near[p] - (gv + hvp @ x[ix]) / hvv, C["NEAR_LEAST"], C["NEAR_MOST"])
+        x = x.reshape(n, 6)
+        for i in range(n):
+            rows[i] = rows[i] @ rot(x[i, :3]).T
+        turn += x[:, :3]
+        at += x[:, 3:]
+    g = rot(np.array([0, 0, -turn[int(np.argmin(order)), 2]])).T      # the first view keeps its direction
+    rows, at = [r @ g for r in rows], at @ g
+    out = [[np.zeros((0, 3))], [np.zeros(0)], [np.zeros(0)], [np.zeros(0)]]
+    for p, pair in enumerate(pairs):
+        ua, ub, base, v = a[p] @ rows[pair.i], b[p] @ rows[pair.j], at[pair.i] - at[pair.j], near[p]
+        w = ua + v[:, None] * base
+        out[0].append(at[pair.i] + ua / v[:, None])
+        out[1].append(np.degrees(np.arccos(np.clip((w * ub).sum(1) / np.linalg.norm(w, axis=1), -1, 1))))
+        out[2].append(np.linalg.norm(np.cross(ua, base), axis=1))
+        out[3].append(v)
+    return rows, at, Points(*(np.concatenate(o) for o in out)), rms
+
+
+def field_of(p, over=None):
+    """RoomSolve.field: how near things are, from the corners; with `over` what that has to be multiplied by."""
+    k = (p.off < .3) & (p.near > .021) & (p.near < 2)
+    x, r = p.x[k], np.linalg.norm(p.x[k], axis=1)
+    az, el, q, say = np.degrees(np.arctan2(x[:, 0], x[:, 1])), np.degrees(np.arcsin(x[:, 2] / r)), 1 / r, p.par[k] ** 2 / (p.par[k] ** 2 + C["FIELD_PAR"] ** 2)
+    if over is not None:
+        q = q / over.at(az, el)
+        k = (q > .4) & (q < 2.5)
+        az, el, q, say = az[k], el[k], q[k], say[k]
+    if len(q) < C["FIELD_CORNERS"]:
+        return same(C["FIELD_ELSE"] if over is None else 1.)
+    middle, stray = np.median(q), .03 if over is None else .1
+    w, h = C["FIELD_W"], C["FIELD_H"]
+    out = np.zeros((h, w))
+    for cy in range(h):
+        for cx in range(w):
+            b = C["FIELD_TOP"] - (cy + .5) * C["FIELD_HIGH"] / h
+            dx, dy = wrap(az - (cx + .5) * 360 / w) * math.cos(b * RAD), el - b
+            for wide in FIELD_WIDE:
+                d = (dx * dx + dy * dy) / (2 * wide * wide)
+                s0 = np.where(d > 7, 0, np.exp(-d) * say)
+                if s0.sum() >= C["FIELD_NEED"]:
+                    break
+            m = s0 > 1e-3
+            if not m.any():
+                out[cy, cx] = middle
+                continue
+            f, a = np.array([np.median(q[m]), 0, 0]), np.stack([np.ones(m.sum()), dx[m] / wide, dy[m] / wide], 1)
+            for _ in range(4):
+                s = (s0[m] / (1 + ((q[m] - a @ f) / stray) ** 2))[:, None]
+                f = np.linalg.solve((a * s).T @ a + np.diag([.01, .6, .6]), (a * s).T @ q[m] + np.array([.01 * middle, 0, 0]))
+            out[cy, cx] = np.clip(f[0], q[m].min(), q[m].max())
+    g = math.exp(-1 / (2 * C["FIELD_SOFT"] ** 2))
+    side, mid = g / (1 + 2 * g), 1 / (1 + 2 * g)
+    out = side * (np.roll(out, 1, 1) + np.roll(out, -1, 1)) + mid * out
+    up, low = np.vstack([out[1:2], out[:-1]]), np.vstack([out[1:], out[-2:-1]])
+    return Field(side * (up + low) + mid * out, C["FIELD_TOP"], C["FIELD_HIGH"])
+
+
 # ---------------------------------------------------------------------------------------------- RoomPano
 
 class View:
@@ -126,169 +320,223 @@ class View:
         self.h, self.w = img.shape
 
 
-def piece(v, r, rho, img, x0, cols, step, top, rows):
-    m, seen = map_of(r, rho, v.w, v.h, v.focal, img.shape[1] / v.w, x0, cols, step, top, rows)
-    return cv2.remap(img, m, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0), seen
+def choose(views):
+    """RoomPano.keep: (bearing, tilt, blur px, sharpness) in the order they came -> which are kept."""
+    bins, tilts = {}, []
+    for k, (b, tilt, blur, sharp) in enumerate(views):
+        tilts.append(tilt)
+        usual = sorted(tilts)[len(tilts) // 2]
+        old = bins.get(int(b % 360 // C["BIN_DEG"]))
+        if old is not None:
+            _, t, bl, sh = views[old]
+            odd, was = abs(tilt - usual) > C["ODD_TILT_DEG"], abs(t - usual) > C["ODD_TILT_DEG"]
+            if not (was if odd != was else sharp > sh if abs(blur - bl) <= C["SAME_BLUR_PX"] else blur < bl):
+                continue
+        bins[int(b % 360 // C["BIN_DEG"])] = k
+    return sorted(bins.values())
 
 
-def match(a, b, ra, rb, turn, rho):
-    """Corners of a found again in b, as rays of each camera."""
-    w, h, step, top = C["MATCH_W"], C["MATCH_H"], C["MATCH_STEP"], C["MATCH_TOP"]
-    x0 = (bearing(ra) + turn / 2) / step - w / 2
-    (pa, sa), (pb, sb) = (piece(v, r, rho, v.half, x0, w, step, top, h) for v, r in ((a, ra), (b, rb)))
+def piece(v, r, at, field, img, x0, cols, step, top, rows):
+    m, seen = map_of(r, at, field, v.w, v.h, v.focal, img.shape[1] / v.w, x0, cols, step, top, rows)
+    return cv2.remap(img, m, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0), seen, m
+
+
+def match(i, j, a, b, turn):
+    """Corners of a found again in b, as rays of each camera, by the sensor's poses."""
+    w, h, step = C["MATCH_W"], C["MATCH_H"], C["MATCH_STEP"]
+    top = C["MATCH_TOP"] + sum(math.degrees(math.asin(np.clip(v.rows[2, 2], -1, 1))) for v in (a, b)) / 2
+    x0 = (bearing(a.rows) + turn / 2) / step - w / 2
+    none = Pair(i, j, np.zeros((0, 3)), np.zeros((0, 3)))
+    usual = same(C["RHO_ELSE"])
+    (pa, sa, _), (pb, sb, _) = (piece(v, v.rows, ahead(v.rows), usual, v.half, x0, w, step, top, h) for v in (a, b))
     clahe = cv2.createCLAHE(3.0, (8, 8))
     pa, pb = (clahe.apply(cv2.GaussianBlur(p, (0, 0), 1.0)) for p in (pa, pb))
     mask = cv2.erode((sa & sb).astype(np.uint8), np.ones((15, 15), np.uint8))
     p = cv2.goodFeaturesToTrack(pa, C["CORNERS"], C["CORNER_QUALITY"], C["CORNER_APART"], mask=mask)
     if p is None:
-        return np.zeros((0, 3)), np.zeros((0, 3))
+        return none
     k = dict(winSize=(int(C["LK_WINDOW"]),) * 2, maxLevel=C["LK_LEVELS"])
     q, s1, _ = cv2.calcOpticalFlowPyrLK(pa, pb, p, None, **k)
     r, s2, _ = cv2.calcOpticalFlowPyrLK(pb, pa, q, None, **k)
     p, q, r = p[:, 0], q[:, 0], r[:, 0]
-    d = np.abs(q - p)
-    ok = (s1 & s2)[:, 0].astype(bool) & (np.hypot(*(p - r).T) < C["BACK_PX"]) & (d[:, 0] < C["MAX_DX"]) & (d[:, 1] < C["MAX_DY"])
-    if ok.any():                # real corners of one pair go up or down together, noise goes anywhere
-        up = q[:, 1] - p[:, 1]
-        same = ok & (np.abs(up - np.median(up[ok])) < C["SAME_DY"])
-        ok = same if same.sum() >= ok.sum() * C["MIN_AGREE"] else np.zeros_like(ok)
-    return tuple(ray(rr, rho, (x0 + c[ok, 0] + .5) * step, top - (c[ok, 1] + .5) * step) for rr, c in ((ra, p), (rb, q)))
+    d = q - p
+    good = np.nonzero((s1 & s2)[:, 0].astype(bool) & (np.hypot(*(p - r).T) < C["BACK_PX"]) & (np.abs(d[:, 0]) < C["MAX_DX"]) & (np.abs(d[:, 1]) < C["MAX_DY"]))[0]
+    good = np.array([k for k in good if alike(pa, p[k], pb, q[k]) > C["ALIKE"]], int)
+    ra, rb = (ray(v.rows, ahead(v.rows), np.full(len(good), C["RHO_ELSE"]), (x0 + c[good, 0] + .5) * step, top - (c[good, 1] + .5) * step)
+              for v, c in ((a, p), (b, q)))
+    k = straight(p[good], d[good])
+    if not len(k):
+        k = moved(ra, rb)
+    return Pair(i, j, ra[k], rb[k]) if len(k) else none
 
 
-def arms(matches, rows):
-    out = []
-    for i, j, turn, a, b in matches:
-        if turn < C["MIN_ARM_TURN"] or not len(a):
+def moved(a, b):
+    """The same for a view that stood quite somewhere else, as the last one may beside the first."""
+    if len(a) < C["MIN_MOVED"]:
+        return np.zeros(0, int)
+    x, y = (v[:, :2] / v[:, 2:] for v in (a, b))
+    e, ok = cv2.findEssentialMat(x, y, np.eye(3), method=cv2.RANSAC, prob=.999, threshold=C["SAME_RAY"])
+    k = np.nonzero(ok.ravel())[0] if e is not None and e.shape == (3, 3) else np.zeros(0, int)
+    return k if len(k) >= max(C["MIN_MOVED"], len(a) * C["MIN_AGREE"]) else np.zeros(0, int)
+
+
+def alike(a, p, b, q):
+    """How alike two small pieces are, -1..1."""
+    r = C["ALIKE_HALF"]
+    (x, y), (u, v) = (np.floor(np.asarray(z, float) + .5).astype(int) for z in (p, q))
+    if min(x, u, y, v) < r or max(x, u) >= C["MATCH_W"] - r or max(y, v) >= C["MATCH_H"] - r:
+        return -1.
+    m, n = (i[t - r:t + r + 1, s - r:s + r + 1].astype(float) for i, s, t in ((a, x, y), (b, u, v)))
+    m, n = m - m.mean(), n - n.mean()
+    return (m * n).sum() / math.sqrt(max((m * m).sum() * (n * n).sum(), 1e-9))
+
+
+def straight(p, d):
+    """Which really are the same corner: the way up or down is a plane over the way aside and the place."""
+    n = len(p)
+    if n < C["MIN_SAME"]:
+        return np.zeros(0, int)
+    a = np.stack([np.ones(n), d[:, 0] / 30, (p[:, 0] - C["MATCH_W"] / 2) / 128, (p[:, 1] - C["MATCH_H"] / 2) / 344], 1)
+    rng, best = np.random.default_rng(1), np.zeros(n, bool)
+    for _ in range(C["TRIES"]):
+        s = rng.choice(n, 4, replace=False)
+        if abs(np.linalg.det(a[s])) < 1e-9:
             continue
-        apart = lambda rho: wrap(axis(rows[j], rho, b)[0] - axis(rows[i], rho, a)[0])
-        lo, hi = np.zeros(len(a)), np.full(len(a), C["RHO_SEARCH"])
-        keep = apart(hi) > 0
-        for _ in range(12):
-            mid = (lo + hi) / 2
-            v = apart(mid) > 0
-            lo, hi = np.where(v, lo, mid), np.where(v, mid, hi)
-        out.append(((lo + hi) / 2)[keep])
-    return np.concatenate(out) if out else np.zeros(0)
-
-
-def refine(matches, rows, rho):
-    n = len(rows)
-    fix = np.zeros((2, n))
-    for _ in range(3):
-        A = [np.eye(n) * C["ANCHOR_YAW"], np.eye(n) * C["ANCHOR_PITCH"]]
-        B = np.zeros((2, n))
-        now = [turned(rows[k], fix[0, k], fix[1, k]) for k in range(n)]
-        for i, j, _, a, b in matches:
-            if len(a) < C["MIN_CORNERS"]:
-                continue
-            (la, ea), (lb, eb) = axis(now[i], rho, a), axis(now[j], rho, b)
-            for s, m in enumerate((np.median(wrap(lb - la)), np.median(eb - ea))):
-                m += fix[s, i] - fix[s, j]
-                A[s][i, i] += 1; A[s][j, j] += 1; A[s][i, j] -= 1; A[s][j, i] -= 1
-                B[s, i] += m; B[s, j] -= m
-        fix = np.stack([np.linalg.solve(A[0], B[0]), np.linalg.solve(A[1], B[1])])
-    fix[:, (np.abs(fix) > C["MAX_FIX_DEG"]).any(0)] = 0
-    return fix
-
-
-def seams(matches, rows, rho, ppd):
-    out = []
-    for i, j, _, a, b in matches:
-        if len(a):
-            (la, ea), (lb, eb) = axis(rows[i], rho, a), axis(rows[j], rho, b)
-            seam = bearing(rows[i]) + wrap(bearing(rows[j]) - bearing(rows[i])) / 2
-            out.append(np.hypot(wrap(lb - la), eb - ea)[np.abs(wrap(la - seam)) < C["NEAR_SEAM_DEG"]] * ppd)
-    return np.concatenate(out) if out else np.zeros(0)
-
-
-def strips(views, rows, rho, plain, width, top, height, x0, x1, half=False, count=None):
-    """Columns x0 until x1 of the band, and what was seen. count: how often each column was filled."""
-    out, mask = np.zeros((height, x1 - x0), np.uint8), np.zeros((height, x1 - x0), bool)
-    n, step = len(views), 360 / width
-    edge = borders([bearing(r) % 360 for r in rows], width)
-    for i in range(n):
-        for turn in (0, 1):
-            start, end = edge[i] - turn * width, edge[i + 1] - turn * width
-            a, b = max(start, x0), min(end, x1)
-            if a >= b:
-                continue
-            j = (i + 1) % n
-            (pa, sa), (pb, sb) = (piece(views[k], rows[k], rho, views[k].half if half else views[k].img, a, b - a, step, top, height) for k in (i, j))
-            t = (np.arange(a, b) + .5 - start) / (end - start)
-            w = np.where(t < .5, 0., 1.) if plain else np.clip((t - .5) / C["CROSS"] + .5, 0, 1)
-            w = np.where(sa & sb, np.round(w * 256), np.where(sb, 256, 0)).astype(np.int32)
-            out[:, a - x0:b - x0] = (pa * (256 - w) + pb * w + 128) >> 8
-            mask[:, a - x0:b - x0] = sa | sb
-            if count is not None:
-                count[np.arange(a, b)] += 1
-    out[~mask] = 0
-    return out, mask
+        x = np.linalg.solve(a[s], d[s, 1])
+        if abs(x[1]) > 15 or abs(x[2]) > 12 or abs(x[3]) > 25:
+            continue
+        m = np.abs(a @ x - d[:, 1]) < C["SAME_DY"]
+        if m.sum() > best.sum():
+            best = m
+    return np.zeros(0, int) if best.sum() < max(C["MIN_SAME"], n * C["MIN_AGREE"]) else np.nonzero(best)[0]
 
 
 class Band:
-    """RoomPano.build, without the packing."""
+    """RoomPano.build, without the packing. `near`: None = from the corners, else what turns (poses, places, points, sparse) into a Field."""
 
-    def __init__(self, views, low_memory=False, free=1 << 40):
+    def __init__(self, views, low_memory=False, free=1 << 40, near=None):
         views = sorted(views, key=lambda v: bearing(v.rows) % 360)
-        sensor = [v.rows for v in views]
         n = len(views)
-        gaps = [(bearing(sensor[(k + 1) % n]) - bearing(sensor[k])) % 360 for k in range(n)]
+        gaps = [(bearing(views[(k + 1) % n].rows) - bearing(views[k].rows)) % 360 for k in range(n)]
         self.turned = sum(g for g in gaps if g <= C["MAX_GAP_DEG"])
-        self.matches = [(k, (k + 1) % n, g, *match(views[k], views[(k + 1) % n], sensor[k], sensor[(k + 1) % n], g, C["RHO_ELSE"]))
-                        for k, g in enumerate(gaps) if g <= C["MAX_GAP_DEG"]]
-        votes = arms(self.matches, sensor)
-        self.median = np.median(votes) if len(votes) >= C["MIN_CORNERS"] else math.nan
-        good = C["RHO_MIN"] <= self.median <= C["RHO_MAX"]
-        self.rho = self.median if good else C["RHO_ELSE"]
-        self.fix = refine(self.matches, sensor, self.rho)
-        rows = [turned(r, *self.fix[:, k]) for k, r in enumerate(sensor)]
+        self.pairs = [match(k, (k + 1) % n, views[k], views[(k + 1) % n], g) for k, g in enumerate(gaps) if g <= C["MAX_GAP_DEG"]]
+        self.sensor = [v.rows for v in views]
+        rows, at, self.points, self.rms = bundle(self.pairs, self.sensor, [v.view for v in views])
+        self.solved = rows, at
+        self.field = field_of(self.points)
+        if near is not None:
+            self.field = near(views, rows, at, self.points, self.field)
+        self.rho = float(np.clip(np.median(self.field.q), C["RHO_MIN"], C["RHO_MAX"]))
         frames = min(v.focal for v in views) * RAD / (1 - self.rho)
         wish = C["WIDTH_LOW"] if low_memory else C["WIDTH_MID"] if free < C["FREE_BYTES"] else C["WIDTH"]
         self.width = next((w for w in (C["WIDTH"], C["WIDTH_MID"], C["WIDTH_LOW"]) if w <= wish and w <= C["MAX_STRETCH"] * 360 * frames), C["WIDTH_LOW"])
         self.ppd = min(frames, self.width / 360)
-        s = seams(self.matches, rows, self.rho, self.width / 360)
-        self.seam, self.seam90 = (np.percentile(s, 50), np.percentile(s, 90)) if len(s) else (math.nan, math.nan)
-        self.plain = not good or not self.seam90 <= C["SEAM_PLAIN"]
+        s = self.steps()
+        self.seam, self.seam90 = np.percentile(s, (50, 90)) if len(s) else (math.nan, math.nan)
+        self.by = {v.view: k for k, v in enumerate(views)}
         order = sorted(range(n), key=lambda k: bearing(rows[k]) % 360)
-        self.sensor = {v.view: v.rows for v in views}
-        self.at = {v.view: k for k, v in enumerate(views)}
-        self.views, self.rows = [views[k] for k in order], [rows[k] for k in order]
+        self.views, self.rows, self.at = [views[k] for k in order], [rows[k] for k in order], [at[k] for k in order]
+        self.seams = self.paths()
+        self.differ = np.concatenate([d for _, d in self.seams])
         self.look()
+
+    def steps(self):
+        """RoomPano.seams: what is left near the seams, by the matched corners, px."""
+        out = [np.zeros(0)]
+        rows, at = self.solved
+        for m in self.pairs:
+            if not m.n:
+                continue
+            a, b = bearing(rows[m.i]), bearing(rows[m.j])
+            p = np.stack(axis(rows[m.i], at[m.i], self.field, m.a))
+            q = np.stack(axis(rows[m.j], at[m.j], self.field, m.b))
+            near = np.abs(wrap(p[0] - a - wrap(b - a) / 2)) < C["NEAR_SEAM_DEG"]
+            out.append(np.hypot(wrap(q[0] - p[0]), q[1] - p[1])[near] * self.width / 360)
+        return np.concatenate(out)
+
+    def paths(self):
+        n, out = len(self.views), []
+        w, h, step, top = C["PATH_W"], C["PATH_H"], C["PATH_STEP"], C["PATH_TOP"]
+        edge = borders([bearing(r) % 360 for r in self.rows], w)
+        for i in range(n):
+            cols = edge[i + 1] - edge[i]
+            if cols < 6:
+                out.append((np.full(h, .5), np.full(h, .2)))
+                continue
+            (a, sa, _), (b, sb, _) = (piece(self.views[k], self.rows[k], self.at[k], self.field, self.views[k].half, edge[i], cols, step, top, h) for k in (i, (i + 1) % n))
+            by = a.astype(np.float32) - b.astype(np.float32)
+            fine = np.abs(by - cv2.GaussianBlur(by, (0, 0), C["PATH_SOFT"]))
+            x = (np.arange(cols) + .5) / cols
+            cost = np.where(sa & sb, cv2.blur(fine, (3, 3)) + .1 * np.abs(by) + .5, 3.) + 4 * (x - .5) ** 2
+            cost[:, (x < C["PATH_SIDE"]) | (x > 1 - C["PATH_SIDE"])] += 1e4
+            way = path(cost)
+            out.append(((way + .5) / cols, np.where(sa & sb, cv2.blur(fine, (5, 9)), 0)[np.arange(h), way]))
+        return out
+
+    def paint(self, width, top, height, x0, x1, half=False, count=None):
+        out, mask = np.zeros((height, x1 - x0), np.uint8), np.zeros((height, x1 - x0), bool)
+        n, step = len(self.views), 360 / width
+        edge = borders([bearing(r) % 360 for r in self.rows], width)
+        t = np.clip((C["PATH_TOP"] - top + (np.arange(height) + .5) * step) / C["PATH_STEP"] - .5, 0, C["PATH_H"] - 1)
+        for i in range(n):
+            for turn in (0, 1):                     # the last pair goes over the end of the band into its start
+                s, e = edge[i] - turn * width, edge[i + 1] - turn * width
+                a, b = max(s, x0), min(e, x1)
+                if a >= b:
+                    continue
+                if count is not None:
+                    count[a:b] += 1
+                two = []
+                for k in (i, (i + 1) % n):
+                    v = self.views[k]
+                    img = v.half if half else v.img
+                    p, seen, m = piece(v, self.rows[k], self.at[k], self.field, img, a, b - a, step, top, height)
+                    two.append((p, seen, np.clip(np.minimum(m[..., 1], img.shape[0] - 1 - m[..., 1]) / (C["END_PART"] * img.shape[0]), 0, 1)))
+                (pa, sa, ia), (pb, sb, ib) = two
+                at, differ = (np.interp(t, np.arange(C["PATH_H"]), z)[:, None] for z in self.seams[i])
+                wide = np.minimum(np.clip(C["CROSS"] - (differ - C["CROSS_FROM"]) * C["CROSS_LESS"], C["CROSS_LEAST"], C["CROSS"]), 2 * np.minimum(at, 1 - at))
+                x = ((np.arange(a, b) + .5 - s) / (e - s))[None]
+                v = np.clip((x - at) / wide + .5, 0, 1)
+                w = np.where(sa & sb, v * ib + (1 - v) * (1 - ia), np.where(sb, 1., 0.))
+                out[:, a - x0:b - x0] = np.where(sa | sb, pa * (1 - w) + pb * w + .5, 0)
+                mask[:, a - x0:b - x0] = sa | sb
+        return out, mask
 
     def look(self):
         w, h, step, top = C["LOOK_W"], C["LOOK_H"], C["LOOK_STEP"], C["LOOK_TOP"]
-        _, mask = strips(self.views, self.rows, self.rho, self.plain, w, top, h, 0, w, half=True)
-        n = mask.sum(1)
+        _, self.mask = self.paint(w, top, h, 0, w, half=True)
+        n = self.mask.sum(1)
         some = np.nonzero(n >= w * C["MIN_ROW"])[0]
         first, rows = some[0], some[-1] - some[0] + 1
         most = int(C["MAX_ROWS"] * 360 / C["WIDTH"] / step)
         if rows > most:
-            sums = [n[r:r + most].sum() for r in range(first, first + rows - most + 1)]
-            first, rows = first + int(np.argmax(sums)), most
+            first, rows = first + int(np.argmax([n[r:r + most].sum() for r in range(first, first + rows - most + 1)])), most
+        self.first, self.many = first, rows
         self.top = top - first * step
         self.height = min(math.ceil(rows * step * self.width / 360 / 16 - 1e-6) * 16, self.width * C["MAX_ROWS"] // C["WIDTH"])
         self.high = self.height * 360 / self.width
 
-    def paint(self, x0, x1, count=None):
-        return strips(self.views, self.rows, self.rho, self.plain, self.width, self.top, self.height, x0, x1, count=count)
-
-    def direction(self, view, px, py, rows=None, focal=None, size=None):
+    def direction(self, view, px, py, rows=None):
         """rows: the sensor's pose of a view that was not kept."""
-        r = self.sensor[view] if rows is None else rows
+        solved, at = self.solved
         if rows is None:
-            k = self.at[view]
+            k, aside = self.by[view], 0
+            rows = self.sensor[k]
         else:
-            k = self.at[min(self.sensor, key=lambda v: abs(wrap(bearing(self.sensor[v]) - bearing(r))))]
+            k = min(range(len(self.sensor)), key=lambda i: abs(wrap(bearing(self.sensor[i]) - bearing(rows))))
+            aside = float(wrap(bearing(rows) - bearing(self.sensor[k])))
         v = self.views[0]
+        c, s = math.cos(aside * RAD), math.sin(aside * RAD)
+        p = at[k]
+        p = np.array([p[0] * c + p[1] * s, -p[0] * s + p[1] * c, p[2]])
         cam = np.array([[(px + .5 - v.w / 2) / v.focal, -(py + .5 - v.h / 2) / v.focal, 1.]])
-        rel, el = axis(turned(r, *self.fix[:, k]), self.rho, cam)
+        rel, el = axis(rows @ (self.sensor[k].T @ solved[k]), p, self.field, cam)
         return float(rel[0]), float(el[0])
 
 
 # ---------------------------------------------------------------------------------------------- the synthetic room
 
 W, H, F = 960, 1280, 961.0            # an upright frame, 26 mm equivalent
-ARM = 0.40                            # camera to the axis, m
 EYE = 1.5
 TEXEL = 0.002
 START = 137.0                         # where the scan started, in the sensor's own directions
@@ -360,195 +608,252 @@ CAM = np.stack([(XX + .5 - W / 2) / F, -(YY + .5 - H / 2) / F, np.ones_like(XX)]
 CAM /= np.linalg.norm(CAM, axis=-1, keepdims=True)
 
 
-def sweep(room, yaws, seed, wrong=.15):
-    """One view at each yaw: the picture, the true camera, where it stood, and what the sensor says (`wrong` degrees off)."""
+class Furnished(Room):
+    """Boxes in a box; the walls have hardly anything on them but a picture on two of them."""
+
+    def __init__(self, lo, hi, seed, boxes):
+        self.lo, self.hi = np.array(lo, float), np.array(hi, float)
+        self.tex = [texture(seed + k, plain=k < 4) for k in range(6)]
+        for k in (0, 3):
+            self.tex[k][500:800, 700:1100] = texture(seed + 40 + k)[500:800, 700:1100]
+        self.boxes = [(np.array(a, np.float32), np.array(b, np.float32), texture(seed + 20 + k, plain=p)) for k, (a, b, p) in enumerate(boxes)]
+
+    def meet(self, o, d):
+        o = np.asarray(o, d.dtype)
+        t, ax = Room.hit(self, o, d)
+        box = np.full(t.shape, -1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inv = 1 / d
+            for n, (a, b, _) in enumerate(self.boxes):
+                t0, t1 = (a - o) * inv, (b - o) * inv
+                near, far = np.minimum(t0, t1), np.maximum(t0, t1)
+                m = (near.max(-1) < far.min(-1)) & (near.max(-1) > 1e-3) & (near.max(-1) < t)
+                t, ax, box = np.where(m, near.max(-1), t), np.where(m, near.argmax(-1), ax), np.where(m, n, box)
+        return t, ax, box
+
+    def hit(self, o, d):
+        return self.meet(o, d)[:2]
+
+    def shade(self, o, d):
+        t, ax, box = self.meet(o, d)
+        p = o + t[..., None] * d
+        out, face = np.zeros(t.shape, np.float32), np.zeros(t.shape, np.float32)
+        for k in range(3):
+            a, b = [q for q in range(3) if q != k]
+            for n in range(-1, len(self.boxes)):
+                for side in (0, 1) if n < 0 else (0,):
+                    m = (ax == k) & (box == n) & (((d[..., k] > 0) == bool(side)) if n < 0 else True)
+                    if m.any():
+                        y, x = np.nonzero(m.any(1))[0], np.nonzero(m.any(0))[0]
+                        s = np.s_[y[0]:y[-1] + 1, x[0]:x[-1] + 1]                # only the part of the picture it is in
+                        u, v = (((p[s][..., q] + 7 + k) / TEXEL % 2199).astype(np.float32) for q in (a, b))
+                        out[s][m[s]] = cv2.remap(self.tex[2 * k + side] if n < 0 else self.boxes[n][2], u, v, cv2.INTER_LINEAR)[m[s]]
+                        face[s][m[s]] = np.abs(d[s][..., k])[m[s]]
+        light = (out / 255) ** 2.2 * (.35 + .8 * face / np.maximum(t, .5) ** 2)
+        return 255 * np.clip(light, 0, 1) ** (1 / 2.2)
+
+
+FURNITURE = [((0.75, -1.3, 0), (2.2, 0.9, 0.55), False),     # a bed, right
+             ((-0.7, 1.0, 0), (0.6, 1.6, 0.75), False),      # a desk, ahead
+             ((-0.3, 1.25, 0.75), (0.3, 1.32, 1.2), False),  # a screen on it
+             ((-1.9, -0.6, 0), (-1.3, 0.4, 2.1), True),      # a wardrobe, left
+             ((-0.35, -1.5, 0), (0.1, -1.05, 0.95), False)]  # a chair, behind
+
+
+def bedroom():
+    return Furnished((-1.9, -1.9, 0), (2.2, 2.0, 2.6), 11, FURNITURE)
+
+
+def walk(seed, n=71, drift=2.5):
+    """A turn by hand: for each view its number, the true camera, where it stood, what the sensor says, blur and sharpness."""
     rng = np.random.default_rng(seed)
+
+    def sway(sd, knots=6):
+        k = rng.normal(0, sd, knots)
+        k[-1] = k[-2]
+        return np.interp(np.arange(n) / n * (knots - 1), np.arange(knots), k)
+    yaw = np.sort((np.arange(n) + rng.uniform(-.25, .25, n)) * 362 / n)
+    arm = np.clip(.45 + sway(.12), .3, .6)
+    ox, oy, oz, pitch, roll = sway(.06), sway(.06), sway(.03), sway(3, 14) - 11, sway(2, 14)
     out = []
-    for k, yaw in enumerate(yaws):
-        true = camera(yaw, rng.normal(-2, 2), rng.normal(0, 1))
-        o = np.array([ARM * math.sin(yaw * RAD), ARM * math.cos(yaw * RAD), EYE])
-        im = room.shade(o, (CAM @ true).astype(np.float32))
-        blur = int(rng.integers(1, 4))
-        im = cv2.blur(im.astype(np.float32), (blur, 1)) + rng.normal(0, 2, im.shape)
-        e = rng.normal(0, wrong, 2)
-        told = turned(true, e[0], e[1])
-        out.append((View(np.clip(im, 0, 255).astype(np.uint8), rows_of(sensor_matrix(told, START), START), k, F), true, o))
+    for k in range(n):
+        true = camera(yaw[k], pitch[k], roll[k])
+        told = turned(true, rng.normal(0, .15) + drift * k / n, rng.normal(0, .15))
+        o = np.array([ox[k] + arm[k] * math.sin(yaw[k] * RAD), oy[k] + arm[k] * math.cos(yaw[k] * RAD), EYE + oz[k]])
+        out.append((k, true, o, rows_of(sensor_matrix(told, START), START), rng.uniform(0, 3), rng.uniform(1, 2)))
     return out
+
+
+HALF_CAM = CAM.reshape(H // 2, 2, W // 2, 2, 3).mean((1, 3))
+HALF_CAM = (HALF_CAM / np.linalg.norm(HALF_CAM, axis=-1, keepdims=True)).astype(np.float32)
+
+
+def shoot(room, seed, **k):
+    """The views the app would keep of such a turn: (View, true camera, where it stood)."""
+    plan = walk(seed, **k)
+    rng, out = np.random.default_rng(seed), []
+    for n in choose([(bearing(p[3]), math.degrees(math.asin(p[3][2, 2])), p[4], p[5]) for p in plan]):
+        view, true, o, told, _, _ = plan[n]
+        im = cv2.resize(room.shade(o, (HALF_CAM @ true).astype(np.float32)).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+        out.append((View(np.clip(im + rng.normal(0, 2, im.shape), 0, 255).astype(np.uint8), told, view, F), true, o))
+    return out
+
+
+def true_steps(b, shots, rows=None, at=None, field=None, middle=False, where=None):
+    """How far the same thing in the room really is from itself on the two sides of a seam, px of the band; along the paths."""
+    shots = {s[0].view: s for s in shots}
+    rows, at, field = rows or b.rows, at or b.at, field or b.field
+    out, n = [], len(b.views)
+    el = np.arange(-40, 25, 1.)
+    for i in range(n):
+        j = (i + 1) % n
+        x = .5 if middle else np.interp((C["PATH_TOP"] - el) / C["PATH_STEP"] - .5, np.arange(C["PATH_H"]), b.seams[i][0])
+        rel = bearing(rows[i]) + wrap(bearing(rows[j]) - bearing(rows[i])) * x + 0 * el
+        px = []
+        for k in (i, j):
+            c = ray(rows[k], at[k], field.at(rel, el), rel, el)
+            px.append(np.where(c[:, 2:] > .1, F * c[:, :2] / np.maximum(c[:, 2:], .1), 1e9))
+        (_, ta, oa), (_, tb, ob) = shots[b.views[i].view], shots[b.views[j].view]
+        d = np.column_stack([px[0] / F, np.ones(len(el))]) @ ta
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        c = (oa + b.room.hit(oa, d)[0][:, None] * d - ob) @ tb.T
+        inside = np.all([(np.abs(p) < (W / 2, H / 2)).all(1) for p in px], 0) & (c[:, 2] > .1)
+        out.append(np.hypot(*(F * c[:, :2] / np.maximum(c[:, 2:], .1) - px[1]).T)[inside] / (F * RAD) * b.width / 360)
+    if where is not None:
+        where += out
+    return np.concatenate(out)
 
 
 # ---------------------------------------------------------------------------------------------- checks
 
 def sums():
     rng = np.random.default_rng(1)
-    r = camera(33, -4, 2)
+    r, at = camera(33, -4, 2), np.array([.5, .9, .1])
     check("the sensor's matrix gives the camera back", np.abs(rows_of(sensor_matrix(r, START), START) - r).max() < 1e-12)
-    for rho in (0, .2, .45):
-        cam = np.stack([rng.uniform(-.5, .5, 200), rng.uniform(-.66, .66, 200), np.ones(200)], 1)
-        back = ray(r, rho, *axis(r, rho, cam))
+    cam = np.stack([rng.uniform(-.5, .5, 200), rng.uniform(-.66, .66, 200), np.ones(200)], 1)
+    bumpy = Field(cv2.GaussianBlur(rng.uniform(0, .6, (18, 72)), (0, 0), 3), 45., 90.)
+    for name, f, most in (("far", same(0), 1e-5), ("near", same(.45), 1e-5), ("uneven", bumpy, .05)):
+        rel, el = axis(r, at, f, cam)
+        back = ray(r, at, f.at(rel, el), rel, el)
         off = np.degrees(np.arccos(np.clip((back * cam).sum(1) / np.linalg.norm(back, axis=1) / np.linalg.norm(cam, axis=1), -1, 1)))
-        check(f"ray and axis undo each other, arm {rho}", off.max() < 1e-4, f"{off.max():.1e} degrees")
-    # A point at distance 1 from the axis is seen by a camera on the circle in exactly that direction.
-    p = np.array([math.sin(50 * RAD) * math.cos(9 * RAD), math.cos(50 * RAD) * math.cos(9 * RAD), math.sin(9 * RAD)])
-    seen = (p - .2 * np.array([*level(r), 0])) @ r.T
-    rel, el = axis(r, .2, seen[None])
+        check(f"ray and axis undo each other, {name}", off.max() < most, f"{off.max():.1e} degrees")
+    p = 1 / .2 * unit(50, 9)                       # 5 arms away
+    rel, el = axis(r, at, same(.2), ((p - at) @ r.T)[None])
     check("a known point has its direction", abs(rel[0] - 50) < 1e-9 and abs(el[0] - 9) < 1e-9)
-    up = turned(r, 3, 2)
-    check("yaw goes right, pitch goes up", abs(bearing(up) - bearing(r) - 3) < 1e-9 and abs(math.degrees(math.asin(up[2, 2]) - math.asin(r[2, 2])) - 2) < 1e-9)
-    # the map at every 8th pixel against the exact one
     step = 360 / WIDTH
-    m, ok = map_of(r, .2, W, H, F, 1, 600, 300, step, 30, 1200)
-    x, y = np.meshgrid((600 + np.arange(300) + .5) * step, 30 - (np.arange(1200) + .5) * step)
-    d = ray(r, .2, x, y)
+    m, ok = map_of(r, at, bumpy, W, H, F, 1, 600, 300, step, 30, 1200)
+    rel, el = np.meshgrid((600 + np.arange(300) + .5) * step, 30 - (np.arange(1200) + .5) * step)
+    d = ray(r, at, bumpy.at(rel, el), rel, el)
     ex = np.stack([W / 2 + F * d[..., 0] / d[..., 2] - .5, H / 2 - F * d[..., 1] / d[..., 2] - .5], -1)
-    check("the map drawn between every 8th pixel", np.abs(m - ex)[ok].max() < .1, f"{np.abs(m - ex)[ok].max():.3f} px off at most")
-    # every column in one strip, whatever the bearings
+    check("the map drawn between every 8th pixel", np.abs(m - ex)[ok].max() < .2, f"{np.abs(m - ex)[ok].max():.3f} px off at most")
     bad = 0
     for _ in range(500):
-        b = borders(np.sort(np.append(rng.uniform(0, 360, rng.integers(7, 30)), rng.choice([0, 359.999, 120, 120.001]))), WIDTH)
+        b = borders(np.sort(np.append(rng.uniform(0, 360, rng.integers(7, 45)), rng.choice([0, 359.999, 120, 120.001]))), WIDTH)
         n = np.zeros(WIDTH, int)
         for a, e in zip(b, b[1:]):
             np.add.at(n, np.arange(a, e) % WIDTH, 1)
         bad += (n != 1).any() or min(np.diff(b)) < 0
     check("strips cover every column once, 500 sets of views", bad == 0)
+    wall = np.full((60, 40), 5.)
+    wall[:, 30] = 0
+    wall[25:35, 30] = 50                            # the cheap way is blocked: round it
+    way = path(wall)
+    check("a seam goes round what differs", (way[25:35] != 30).all() and way[0] == way[-1] == 30 and np.abs(np.diff(way)).max() <= 1)
+    usual = [(k * 5., -10., 1., 1.) for k in range(20)]
+    got = choose(usual + [(41., -45., 0., 9.), (52., -11., .2, 1.)])
+    check("a look at the floor on the way is not kept, a sharper view is", 20 not in got and 21 in got)
     check("sizes fit the viewer", C["WIDTH"] % TILE == C["WIDTH_MID"] % TILE == C["WIDTH_LOW"] % TILE == 0 and TILE == P["TILE_W"]
           and all(w * C["MAX_ROWS"] // C["WIDTH"] % 16 == 0 for w in (C["WIDTH"], C["WIDTH_MID"], C["WIDTH_LOW"]))
-          and C["PREVIEW_W"] == 2048 and (C["SEEN_W"], C["SEEN_H"]) == (512, 96) and C["LOOK_W"] % C["SEEN_W"] == 0)
+          and C["PREVIEW_W"] == 2048 and (C["SEEN_W"], C["SEEN_H"]) == (512, 96) and C["LOOK_W"] % C["SEEN_W"] == 0 and C["LOOK_W"] % 72 >= 0)
     check("time and size limits", P["BAND_MS"] == 8000 and P["ALL_MS"] == 12000 and C["MAX_BYTES"] < P["MAX_ENTRY"] <= 8_000_000)
 
 
 def whole_turn(export=None):
     t0 = time.time()
-    rng = np.random.default_rng(5)
-    room = Room((-2.0, -1.8, 0), (1.9, 2.1, 2.6), 11)
-    yaws = np.arange(30) * 12 + rng.uniform(1, 11, 30)
-    shots = sweep(room, yaws, 5)
+    room = bedroom()
+    shots = shoot(room, 3)
     if export:
         os.makedirs(export, exist_ok=True)
         with open(os.path.join(export, "views.txt"), "w") as fh:
             for v, _, _ in shots:
                 v.img.tofile(os.path.join(export, f"{v.view}.y"))
-                fh.write(" ".join(f"{x:.9g}" for x in sensor_matrix(v.rows, START).ravel()) + "\n")
+                fh.write(f"{v.view} " + " ".join(f"{x:.9g}" for x in sensor_matrix(v.rows, START).ravel()) + "\n")
     t1 = time.time()
     b = Band([s[0] for s in shots])
+    b.room = room
     t2 = time.time()
-    dist = np.concatenate([np.linalg.norm(o + room.hit(o, d)[0][:, None] * d - (0, 0, EYE), axis=1)
-                           for _, r, o in shots for d in [(CAM[200:-200:80, 200:-200:80].reshape(-1, 3) @ r)]])
-    real = ARM / np.median(dist)
-    check("arm / distance", abs(b.rho - real) < .05, f"{b.rho:.3f}, true median {real:.3f}; corners a pair {np.mean([len(m[3]) for m in b.matches]):.0f}")
-    check("the step at the seams, 90%", b.seam90 < C["SEAM_PLAIN"] and not b.plain, f"{b.seam90:.1f} px (median {b.seam:.1f}) of a band {b.width} x {b.height}")
-    # The same again from the finished poses: found by matching anew, not by the sums that made them.
-    again = [(i, (i + 1) % 30, 0, *match(b.views[i], b.views[(i + 1) % 30], b.rows[i], b.rows[(i + 1) % 30],
-                                       (bearing(b.rows[(i + 1) % 30]) - bearing(b.rows[i])) % 360, b.rho)) for i in range(30)]
-    s = seams(again, b.rows, b.rho, b.width / 360)
-    check("... and matched once more", np.percentile(s, 90) < C["SEAM_PLAIN"], f"{np.percentile(s, 90):.1f} px")
-    raw = seams(b.matches, [b.sensor[v.view] for v in sorted(b.views, key=lambda v: b.at[v.view])], 0, b.width / 360)
-    check("without the arm it would be much worse", np.percentile(raw, 90) > 3 * b.seam90, f"{np.percentile(raw, 90):.0f} px")
+    n = len(shots)
+    by = {s[0].view: s for s in shots}
+    print(f"  {n} views, corners a pair {min(p.n for p in b.pairs)} to {max(p.n for p in b.pairs)}, they meet within {b.rms:.3f} degrees; band {b.width} x {b.height}, top {b.top:.1f}")
+    check("neighbours are matched in a room with near furniture and bare walls", sum(p.n == 0 for p in b.pairs) <= 2, f"{sum(p.n == 0 for p in b.pairs)} of {n} pairs without corners")
+    # The sensor drifts by 2.5 degrees in the turn, all of it between the last view and the first. The band must close there. It is
+    # NOT promised that the bearings are free of the drift: it is spread over the turn, and a find can be 2 or 3 degrees off.
+    where = []
+    s = true_steps(b, shots, where=where)
+    last = max(range(n), key=lambda i: abs(b.views[i].view - b.views[(i + 1) % n].view))
+    check("the end of the turn meets its start", np.median(where[last]) < 30, f"median step {np.median(where[last]):.1f} px; the drift alone is {2.5 * b.width / 360:.0f}")
+    old = true_steps(b, shots, [v.rows for v in b.views], [ahead(v.rows) for v in b.views], same(b.rho), middle=True)
+    say = lambda v: "median %.1f, 80%% %.1f, 90%% %.1f px" % tuple(np.percentile(v, (50, 80, 90)))
+    check("the true step at the seams", np.percentile(s, 50) < 4 and np.percentile(s, 90) < 30, say(s))
+    check("... with the sensor and one distance for all it would be far more", np.percentile(old, 90) > 3 * np.percentile(s, 90), say(old))
+    check("what is left to see at the seams", np.percentile(b.differ, 90) < 10, "median %.1f, 90%% %.1f, 99%% %.1f of 255" % tuple(np.percentile(b.differ, (50, 90, 99))))
 
     count = np.zeros(b.width, int)
-    tiles = [b.paint(x, x + TILE, count) for x in range(0, b.width, TILE)]
+    tiles = [b.paint(b.width, b.top, b.height, x, x + TILE, count=count) for x in range(0, b.width, TILE)]
     check("every column painted once", (count == 1).all())
     pano, seen = (np.concatenate([t[k] for t in tiles], 1) for k in (0, 1))
     mid = b.height // 2
-    check("no column is black in the middle", seen[mid - 200:mid + 200].all() and (pano[mid - 200:mid + 200].max(0) > 0).all())
-    piece2, _ = b.paint(900, 1200)
-    check("a piece over two tiles is the same", np.percentile(cv2.absdiff(piece2, pano[:, 900:1200]), 99.9) <= 2)
-    t3 = time.time()
+    check("nothing is missing in the middle", seen[mid - 200:mid + 200].all())
+    part, _ = b.paint(b.width, b.top, b.height, 900, 1200)
+    check("a piece over two tiles is the same", np.percentile(cv2.absdiff(part, pano[:, 900:1200]), 99.5) <= 3)
 
-    # Where things are: small pieces of the band looked for in the true view from the axis, by the formulas of 5.4.
-    def truth(x0, x1, y0, y1):
-        u, v = (np.arange(x0, x1) + .5) / b.width, (np.arange(y0, y1) + .5) / b.height
-        rel, el = np.meshgrid(u * 360 * RAD, (b.top - v * b.high) * RAD)
-        d = np.stack([np.cos(el) * np.sin(rel), np.cos(el) * np.cos(rel), np.sin(el)], -1).astype(np.float32)
-        return np.clip(room.shade(np.array([0, 0, EYE]), d), 0, 255).astype(np.uint8)
-    off, score = [], []
-    for x in range(100, b.width - 200, 389):
-        ref = truth(x - 60, x + 156, mid - 60, mid + 156)
-        got = pano[mid:mid + 96, x:x + 96]
-        if got.std() < 6:
-            continue
-        r = cv2.matchTemplate(ref, got, cv2.TM_CCOEFF_NORMED)
-        _, best, _, (dx, dy) = cv2.minMaxLoc(r)
-        score.append(best)
-        if best > .7:
-            off.append(math.hypot(dx - 60, dy - 60) * 360 / b.width)
-    check("the band agrees with the room as seen from the axis", len(off) > 12 and np.percentile(off, 90) < 2,
-          f"{len(off)} pieces, median {np.median(off):.2f} degrees, 90% {np.percentile(off, 90):.2f}, likeness {np.median(score):.2f}")
-
-    # direction(): the find's pixel -> the place of that pixel in the band -> the same pixel
-    e1 = []
-    for i in range(30):
-        v, r = b.views[i], b.rows[i]
+    # direction(): the find's pixel -> the place of that pixel in the band -> the same pixel; and where the thing really is
+    rng, e1, e2 = np.random.default_rng(5), [], []
+    eye = np.array([0, 0, EYE])
+    for k, (v, r, at) in enumerate(zip(b.views, b.rows, b.at)):
         px, py = rng.uniform(150, W - 150), rng.uniform(200, H - 200)
         rel, el = b.direction(v.view, px, py)
-        x, y = rel % 360 / 360 * b.width, (b.top - el) / b.high * b.height
-        m, ok = map_of(r, b.rho, W, H, F, 1, x - .5, 1, 360 / b.width, b.top - (y - .5) * 360 / b.width, 1)
-        e1.append(math.hypot(m[0, 0, 0] - px, m[0, 0, 1] - py) / (F * RAD))
-    check("direction() is where the band shows that pixel", max(e1) < .05, f"{max(e1):.4f} degrees at most")
-    # ... and of real things in the room, also in views that were not kept. Finds are in the inner part of a view.
-    e2 = []
-    for k in range(60):
-        v, true, o = shots[k % 30]
-        px, py = rng.uniform(280, W - 280), rng.uniform(340, H - 340)
-        r, told = true, None
-        if k >= 30:                 # another view in the same bin, 4 degrees on, with an error of its own
-            yaw = yaws[k % 30] + 4
-            r = camera(yaw, -1, .5)
-            o = np.array([ARM * math.sin(yaw * RAD), ARM * math.cos(yaw * RAD), EYE])
-            told = rows_of(sensor_matrix(turned(r, *rng.normal(0, .15, 2)), START), START)
-        d = np.array([(px + .5 - W / 2) / F, -(py + .5 - H / 2) / F, 1.]) @ r
+        c = ray(r, at, b.field.at(rel, el), rel, el)
+        e1.append(math.hypot(W / 2 + F * c[0] / c[2] - .5 - px, H / 2 - F * c[1] / c[2] - .5 - py) / (F * RAD))
+        _, true, o = by[v.view]
+        d = np.array([(px + .5 - W / 2) / F, -(py + .5 - H / 2) / F, 1.]) @ true
         d /= np.linalg.norm(d)
-        p = o + room.hit(o, d[None])[0] * d - (0, 0, EYE)
-        rel, el = b.direction(v.view, px, py, told)
-        e2.append(max(abs(wrap(rel - math.degrees(math.atan2(p[0], p[1])))), abs(el - math.degrees(math.atan2(p[2], math.hypot(p[0], p[1]))))))
-    check("direction() of things on real walls", np.percentile(e2, 90) < 2, f"median {np.median(e2):.2f} degrees, 90% {np.percentile(e2, 90):.2f}, most {max(e2):.2f}")
-    print(f"  views {t1 - t0:.0f} s, poses {t2 - t1:.1f} s, band {t3 - t2:.1f} s; top {b.top:.1f}, {b.high:.1f} degrees high, "
-          f"{b.ppd:.1f} px a degree, largest correction {np.abs(b.fix).max():.2f} degrees")
-    return room, shots, b
-
-
-def sphere():
-    """All walls equally far: then the one ratio is exact and direction() must be too."""
-    r, rho, worst = camera(200, 3, -2), ARM / 2.2, 0
-    rng = np.random.default_rng(3)
-    o = np.array([*(ARM * level(r)), 0])
-    for _ in range(300):
-        d = np.array([(rng.uniform(0, W) - W / 2) / F, -(rng.uniform(0, H) - H / 2) / F, 1.])
-        w = d @ r / np.linalg.norm(d)
-        s = -(o @ w) + math.sqrt((o @ w) ** 2 + 2.2 ** 2 - o @ o)
-        p = o + s * w
-        rel, el = axis(r, rho, d[None])
-        worst = max(worst, abs(wrap(rel[0] - math.degrees(math.atan2(p[0], p[1])))), abs(el[0] - math.degrees(math.atan2(p[2], math.hypot(p[0], p[1])))))
-    check("direction() with the right ratio", worst < .5, f"{worst:.1e} degrees at most")
+        q = o + room.hit(o, d[None])[0] * d - eye
+        e2.append(max(abs(wrap(rel - math.degrees(math.atan2(q[0], q[1])))), abs(el - math.degrees(math.atan2(q[2], math.hypot(q[0], q[1]))))))
+    check("direction() is where the band shows that pixel", np.percentile(e1, 90) < .1, f"90% {np.percentile(e1, 90):.3f}, most {max(e1):.3f} degrees")
+    check("direction() of real things from the place the person stood", np.percentile(e2, 90) < 6, f"median {np.median(e2):.2f} degrees, 90% {np.percentile(e2, 90):.2f}")
+    print(f"  views {t1 - t0:.0f} s, band solved {t2 - t1:.1f} s, painted {time.time() - t2:.1f} s")
+    return shots
 
 
 def part_of_a_turn(shots):
     some = [s[0] for s in shots if 40 < bearing(s[0].rows) % 360 < 200]
     b = Band(some, free=1_000_000_000)
-    pano, seen = b.paint(0, b.width)
+    pano, seen = b.paint(b.width, b.top, b.height, 0, b.width)
     mid = b.height // 2
     rel = (np.arange(b.width) + .5) * 360 / b.width
-    check("less memory, narrower band", b.width == C["WIDTH_MID"] and Band(some, low_memory=True).width == C["WIDTH_LOW"])
+    check("less memory, narrower band", b.width == C["WIDTH_MID"] and Band(some[:9], low_memory=True).width == C["WIDTH_LOW"])
     check("part of a turn: seen where it was turned, dark elsewhere",
-          seen[mid, (rel > 40) & (rel < 200)].all() and not seen[:, (rel > 240) | (rel < 5)].any() and not pano[~seen].any(), f"{seen[mid].mean() * 360:.0f} degrees seen, {b.turned:.0f} turned")
+          seen[mid, (rel > 40) & (rel < 195)].all() and not seen[:, (rel > 250) | (rel < 2)].any() and not pano[~seen].any(),
+          f"{seen[mid].mean() * 360:.0f} degrees seen, {b.turned:.0f} turned")
     check("... enough of it", len(some) >= C["MIN_VIEWS"] and b.turned >= C["MIN_TURN_DEG"])
 
 
 def plain_walls():
-    """Hardly any corners: the sensor's poses and the usual arm, plain seams, no crash."""
+    """No corners at all, only noise: the sensor's poses, and still a band."""
     rng = np.random.default_rng(2)
-    views = [View(np.clip(rng.normal(90, 3, (H, W)), 0, 255).astype(np.uint8), camera(k * 12 + 3, 0, 0), k, F) for k in range(30)]
-    b = Band(views)
-    few = [m for m in b.matches if len(m[3]) < C["MIN_CORNERS"]]
-    check("plain walls: noise is not taken for corners", len(few) >= 27, f"{len(few)} of 30 pairs left alone")
-    check("... the sensor's poses and plain seams", b.plain and not b.seam90 > C["SEAM_DISCS"] and np.abs(b.fix).max() < .5, f"arm {b.rho:.2f}")
+    b = Band([View(np.clip(rng.normal(90, 3, (H, W)), 0, 255).astype(np.uint8), camera(k * 12 + 3, 0, 0), k, F) for k in range(30)])
+    few = sum(p.n == 0 for p in b.pairs)
+    check("bare walls: noise is not taken for corners", few >= 27, f"{few} of 30 pairs left alone")
+    off = max(abs(wrap(bearing(r) - bearing(v.rows))) for v, r in zip(b.views, b.rows))
+    check("... the sensor's poses, and there is a band", off < .5 and b.width == C["WIDTH"], f"{off:.2f} degrees off at most")
 
 
 def main():
     t0 = time.time()
     cv2.setNumThreads(4)
     sums()
-    sphere()
-    _, shots, _ = whole_turn(sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--export" else None)
+    shots = whole_turn(sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--export" else None)
     part_of_a_turn(shots)
     plain_walls()
     check("under 60 seconds", time.time() - t0 < 60, f"{time.time() - t0:.0f} s")

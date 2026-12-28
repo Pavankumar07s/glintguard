@@ -82,14 +82,17 @@ object GlintPipeline {
     val maxAspect: Double = 0.0,
     /** only glints that were seen in the same view are a crowd */
     val crowdSameView: Boolean = false,
+    /** false: one of a crowd is "uncertain" with the reason, not dropped */
+    val crowdDrops: Boolean = true,
   ) {
     /**
      * For a room sweep. On white cloth or a lit wall everything around a lens is above half the threshold, so the lens
      * counted as part of a larger shiny area and was dropped without a word. Here its region is measured at its own strength.
      * The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
      * [trackRadius]: it became one track per view, and those counted each other as a crowd. A real crowd is in the same view.
+     * And a doubt about its neighbours must not take a lens away without a word: it goes down in the list, with the reason.
      */
-    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true)
+    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true, crowdDrops = false)
   }
 
   class Blob(
@@ -567,6 +570,12 @@ object GlintPipeline {
       t.features = t.features + ("crowd" to crowd)
       if (crowd > p.maxCrowd && t.band != "ordinary") {
         // keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+        if (!p.crowdDrops) {
+          t.band = "uncertain"
+          t.score *= 0.9
+          t.reasons = t.reasons + "One of ${crowd + 1} similar reflections close together"
+          continue
+        }
         t.band = "ordinary"
         t.dropped = "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
       }

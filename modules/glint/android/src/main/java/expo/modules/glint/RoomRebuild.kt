@@ -73,6 +73,7 @@ internal object RoomRebuild {
       val from = SystemClock.elapsedRealtime()
       val band = pano.finish(BAND_MS, {}, { layout = it; planMs = SystemClock.elapsedRealtime() - from })
       lap("band")
+      out.put("depthWhy", whyNot ?: pano.depthWhy ?: JSONObject.NULL)
       out.put("planMs", planMs) // what a person would wait for, from the end of the turn
       out.put("layout", RoomRecorder.plain(layout))
       if (band == null) out.put("error", "no band; the reason is in the log under GlintPano") else {

@@ -17,9 +17,13 @@ import org.opencv.core.Rect
 import org.opencv.core.Size
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -51,14 +55,39 @@ internal object DepthModel {
   private const val STEP_WHOLE = 45.0
   /** The part of a full turn that may be missing between two views before it counts as not turned. */
   private const val OPEN_DEG = 36.0
-  /** After so many tries that ended badly, or never ended, it isn't tried again on this phone until it is downloaded anew. */
+  /**
+   * After so many tries that ended badly, or never ended, one way of running it isn't used again (the next one is, then none). Only
+   * one where it has never yet ended well: a crash in a graphics driver takes the whole app with it.
+   */
   private const val TRIES = 2
-  private const val TRIED = "depth.tried"
+  /** So often in a row its views may not fit each other before the way of running it gets the blame, not the room. */
+  private const val DOUBTS = 2
+  /** The ways of running it, the best first: the chip's own (half) precision, then the full one. */
+  private const val WAYS = 2
+  /** The part of the time left that is planned with: views get slower as the phone gets warm. */
+  private const val RESERVE = 0.8
+  /** Too slow stays true this long; on a warm phone it says little. */
+  private const val SLOW_MS = 7 * 24 * 3600_000L
+  private const val SLOW_WARM_MS = 3600_000L
+  /** What is left of its time when the picture isn't wanted any more: enough for a few more views, short for a person who waits. */
+  private const val HURRY_MS = 4_000L
+  /** A run that was stopped still helps with so many views in a row. The others are a direction that is not known. */
+  private const val PART_VIEWS = 4
+  /** Neighbours this part of a view apart, or less, see enough of the same. */
+  private const val LINKED = 0.95
+  /** So many views that are the same everywhere, and more than half of them: not flat walls but a chip that can't do it. */
+  private const val FLAT_VIEWS = 3
+  /** Before a way that has never yet ended well: JS needs a moment to store the finds, and a crash would take the app with it. */
+  private const val STORE_MS = 700L
+  private const val KNOWN = "depth.known"
 
   class Shot(val view: Int, val bearing: Double, val jpeg: ByteArray, val w: Int, val h: Int, val focalPx: Double)
 
   /** [z] = depth, [w] x [h], and the focal lengths in its cells. */
-  class Seen(val view: Int, val z: FloatArray, val w: Int, val h: Int, val fx: Double, val fy: Double)
+  class Seen(val view: Int, val bearing: Double, val z: FloatArray, val w: Int, val h: Int, val fx: Double, val fy: Double) {
+    /** Degrees it is wide. */
+    val wide get() = 2 * atan(w / 2.0 / fx) * 180 / PI
+  }
 
   /** For [Job]; anything but the defaults is for tuning (roomRebuild). */
   class Options(
@@ -69,12 +98,46 @@ internal object DepthModel {
   // ---------------------------------------------------------------- may it run
 
   private fun prefs(ctx: Context) = ctx.getSharedPreferences("glintguard", Context.MODE_PRIVATE)
-  private fun tried(ctx: Context) = prefs(ctx).getString(TRIED, null)?.toIntOrNull() ?: 0
+
+  /** What earlier runs of this very app and model file showed. A new version of either starts afresh. */
+  private class Known(val key: String) {
+    /** Which of [WAYS] is used; [WAYS] = none works. */
+    var way = 0
+    /** Tries of this way that have not ended well (yet). */
+    var tried = 0
+    /** This way has ended well before. */
+    var well = false
+    var doubts = 0
+    /** Wall clock: until then it counts as too slow. */
+    var slowUntil = 0L
+
+    fun worse() { way++; tried = 0; well = false; doubts = 0 }
+  }
+
+  private fun known(ctx: Context): Known {
+    // the install time and not the version number: two builds of one version can differ
+    val key = "${ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime} ${ModelCatalog.depth.id}"
+    val k = Known(key)
+    val j = runCatching { JSONObject(prefs(ctx).getString(KNOWN, null) ?: "") }.getOrNull() ?: return k
+    if (j.optString("key") != key) return k
+    k.way = j.optInt("way")
+    k.tried = j.optInt("tried")
+    k.well = j.optBoolean("well")
+    k.doubts = j.optInt("doubts")
+    k.slowUntil = j.optLong("slowUntil")
+    // It was never crossed out: the app ended with it. While one is at work it isn't crossed out yet.
+    if ((!gate.isLocked || gate.isHeldByCurrentThread) && k.tried >= (if (k.well) TRIES else 1)) k.worse()
+    return k
+  }
+
   /** On the disk before it goes on: a crash in a graphics driver takes the app with it. */
-  private fun tried(ctx: Context, n: Int) { prefs(ctx).edit().putString(TRIED, n.toString()).commit() }
+  private fun keep(ctx: Context, k: Known) {
+    val j = JSONObject().put("key", k.key).put("way", k.way).put("tried", k.tried).put("well", k.well).put("doubts", k.doubts).put("slowUntil", k.slowUntil)
+    prefs(ctx).edit().putString(KNOWN, j.toString()).commit()
+  }
 
   /** The file is new: it may be tried again. */
-  fun forgive(ctx: Context) = tried(ctx, 0)
+  fun forgive(ctx: Context) { prefs(ctx).edit().remove(KNOWN).commit() }
 
   private fun heat(ctx: Context) = DeviceState.thermal(ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
 
@@ -82,13 +145,16 @@ internal object DepthModel {
     (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
   }
 
-  /** Null = it can run now. Else why not: absent, unsupported, failed, hot, memory. */
+  /** Null = it can run now. Else why not: absent, unsupported, failed, slow, hot, memory. */
   fun whyNot(ctx: Context, ignoreHeat: Boolean = false): String? {
     val m = memory(ctx)
+    val k = known(ctx)
+    val slow = k.slowUntil - System.currentTimeMillis()
     return when {
       !LlmEngine.supported || (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice -> "unsupported"
       !ModelStore.isInstalled(ctx, ModelCatalog.depth) -> "absent"
-      !ignoreHeat && tried(ctx) >= TRIES -> "failed"
+      !ignoreHeat && k.way >= WAYS -> "failed"
+      !ignoreHeat && slow in 1..SLOW_MS -> "slow" // more than that: the clock was changed
       !ignoreHeat && heat(ctx) >= PowerManager.THERMAL_STATUS_SEVERE -> "hot"
       m.lowMemory || m.availMem < NEEDS_BYTES -> "memory"
       else -> null
@@ -111,128 +177,246 @@ internal object DepthModel {
 
   // ---------------------------------------------------------------- the work
 
+  /** One at a time: a run that was given up may still be letting go of the chip. */
+  private val gate = ReentrantLock()
+
   /** One room. Its time runs from the moment it is made. */
   class Job(ctx: Context, private val o: Options = Options()) {
     private val ctx = ctx.applicationContext
     private val born = SystemClock.elapsedRealtime()
     private val over = CountDownLatch(1)
     @Volatile private var cancelled = false
+    @Volatile private var hurried = false
+    @Volatile private var limit = o.limitMs
     @Volatile private var out: List<Seen>? = null
-    @Volatile private var ran = 0
     @Volatile private var plan = 0
+    /** A way asked for by hand says nothing about the usual one. */
+    private val byHand = o.cpu || o.fp32
+    private val done = CopyOnWriteArrayList<Seen>()
     private val log = JSONObject()
+
+    /** Why there is no depth, or not of every direction: hot, memory, failed, slow, time, cancelled. Null = nothing went wrong. */
+    @Volatile var why: String? = null
+      private set
+
     /** For the log line of the band. A copy: a run that was given up may still be ending on its own thread. */
     fun told() = synchronized(log) { JSONObject(log.toString()) }
 
-    fun leftMs() = max(0L, born + o.limitMs - SystemClock.elapsedRealtime())
+    fun leftMs() = if (over.count == 0L) 0L else max(0L, born + limit - SystemClock.elapsedRealtime())
 
     /** 0..1 */
-    fun share() = if (over.count == 0L) 1.0 else if (plan == 0) 0.0 else ran.toDouble() / plan
+    fun share() = if (over.count == 0L) 1.0 else if (plan == 0) 0.0 else min(1.0, done.size.toDouble() / plan)
 
-    fun cancel() { cancelled = true; over.countDown() }
+    /** Nobody wants it any more. */
+    fun cancel() {
+      cancelled = true
+      if (why == null) why = "cancelled"
+      over.countDown()
+    }
+
+    /** Someone waits: what it can still do in a moment, and then what it has. */
+    fun hurry() {
+      if (hurried) return
+      hurried = true
+      limit = min(limit, SystemClock.elapsedRealtime() - born + HURRY_MS)
+    }
 
     fun start(shots: List<Shot>) {
       if (cancelled) return
       Thread({
         Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
         try {
-          val s = work(shots)
-          synchronized(log) { log.put("views", s.size) }
-          out = s
+          if (!gate.tryLock(leftMs(), TimeUnit.MILLISECONDS)) throw Stop("time", "the one before is not over")
+          try { work(shots) } finally { gate.unlock() }
         } catch (e: Throwable) { // incl. OutOfMemoryError and a missing library
-          val why = (e as? Stop)?.message ?: "${e.javaClass.simpleName} ${e.message?.take(120)}"
-          synchronized(log) { log.put("why", why) }
-          Log.w(TAG, "no depth: $why")
+          failed(e)
         } finally {
           over.countDown()
         }
       }, "glint-depth").start()
     }
 
+    private fun failed(e: Throwable) {
+      val what = if (e is Stop) e.message else "${e.javaClass.simpleName} ${e.message?.take(120)}"
+      if (why == null) why = (e as? Stop)?.kind ?: if (e is OutOfMemoryError) "memory" else "failed"
+      synchronized(log) { log.put("why", what) }
+      Log.w(TAG, "stopped: $what")
+    }
+
     /** Waits until it is over, cancelled or its time is up. Null = no depth this time. [onTick] now and then, for the progress. */
     fun await(onTick: () -> Unit): List<Seen>? {
       while (!over.await(250, TimeUnit.MILLISECONDS)) {
-        if (leftMs() == 0L) {
-          synchronized(log) { log.put("why", "out of time") }
-          cancel()
-          return null
+        if (leftMs() == 0L) { // a view that has begun can't be stopped: it ends by itself, unused
+          if (why == null) why = "time"
+          out = part()
+          over.countDown()
+          break
         }
         onTick()
       }
       return if (cancelled) null else out
     }
 
-    private inner class Stop(why: String) : Exception(why)
+    /** The views fitted each other, or they did not: some chips give pictures that look like something and are wrong. */
+    fun fitted(yes: Boolean) {
+      if (byHand) return
+      Thread({ // the run may still be letting go of the chip, and nobody waits for this
+        gate.lock()
+        try {
+          val k = known(ctx)
+          val doubts = if (yes) 0 else k.doubts + 1
+          if (doubts != k.doubts) {
+            k.doubts = doubts
+            if (doubts >= DOUBTS) k.worse()
+            keep(ctx, k)
+          }
+        } catch (e: Exception) {
+          Log.w(TAG, "not kept: ${e.javaClass.simpleName}")
+        } finally {
+          gate.unlock()
+        }
+      }, "glint-depth-note").start()
+    }
+
+    private inner class Stop(val kind: String, message: String = kind) : Exception(message)
 
     private fun check() {
       if (cancelled) throw Stop("cancelled")
-      if (leftMs() == 0L) throw Stop("out of time")
+      if (leftMs() == 0L) throw Stop("time")
       if (!o.ignoreHeat && heat(ctx) >= PowerManager.THERMAL_STATUS_SEVERE) throw Stop("hot")
       if (memory(ctx).lowMemory) throw Stop("memory")
     }
 
-    private fun work(shots: List<Shot>): List<Seen> {
-      if (shots.isEmpty()) throw Stop("no views")
+    /** The longest row of views that each see a part of the next, if it is worth something. */
+    private fun part(): List<Seen>? {
+      val s = done.sortedBy { turn(it.bearing) }
+      if (s.size < PART_VIEWS) return null
+      fun linked(k: Int) = turn(s[(k + 1) % s.size].bearing - s[k].bearing) <= LINKED * (s[k].wide + s[(k + 1) % s.size].wide) / 2
+      val breaks = s.indices.filter { !linked(it) }
+      if (breaks.isEmpty()) return s
+      val best = breaks.indices.map { b ->
+        val from = breaks[b] + 1
+        val n = (breaks[(b + 1) % breaks.size] - breaks[b] + s.size - 1) % s.size + 1
+        List(n) { s[(from + it) % s.size] }
+      }.maxByOrNull { it.size }
+      return best?.takeIf { it.size >= PART_VIEWS }
+    }
+
+    private fun work(shots: List<Shot>) {
+      if (shots.isEmpty()) throw Stop("cancelled", "no views")
       check()
       GlintPipeline.ensureOpenCv()
-      val before = tried(ctx)
-      tried(ctx, before + 1)
-      var fine = false // it ended in a way that isn't the model's fault
+      while (true) {
+        val k = known(ctx)
+        val way = if (o.fp32) 1 else min(k.way, WAYS - 1)
+        try {
+          return one(shots, k, way)
+        } catch (e: Stop) {
+          // It ran and gave nonsense: the other way may still work, now, if there is time.
+          if (e.kind != "failed" || byHand || k.way >= WAYS) throw e
+          Log.w(TAG, "way $way: ${e.message}")
+          done.clear()
+          plan = 0
+          check()
+        }
+      }
+    }
+
+    /** One run in one [way]. The result is handed over before anything is let go of: that can take long, or crash. */
+    private fun one(shots: List<Shot>, k: Known, way: Int) {
+      val before = k.tried
+      if (!byHand) { k.tried = before + 1; keep(ctx, k) }
+      var bad: Throwable? = null
       var model: CompiledModel? = null
       var inputs: List<TensorBuffer> = emptyList()
       var outputs: List<TensorBuffer> = emptyList()
+      if (!byHand && !k.well) Thread.sleep(STORE_MS)
+      val began = SystemClock.elapsedRealtime()
       try {
-        val t0 = SystemClock.elapsedRealtime()
         val options = CompiledModel.Options(if (o.cpu) Accelerator.CPU else Accelerator.GPU)
-        if (!o.cpu && o.fp32) options.gpuOptions = CompiledModel.GpuOptions(precision = CompiledModel.GpuOptions.Precision.FP32)
+        if (!o.cpu && way > 0) options.gpuOptions = CompiledModel.GpuOptions(precision = CompiledModel.GpuOptions.Precision.FP32)
         val m = CompiledModel.create(ModelStore.file(ctx, ModelCatalog.depth).path, options)
         model = m
         inputs = m.createInputBuffers()
         outputs = m.createOutputBuffers()
-        synchronized(log) { log.put("loadMs", SystemClock.elapsedRealtime() - t0) }
-
-        val times = JSONArray()
-        val done = ArrayList<Seen>()
-        fun one(s: Shot, whole: Boolean) {
-          val t = SystemClock.elapsedRealtime()
-          val (chw, crop) = picture(s, whole)
-          inputs[0].writeFloat(chw)
-          m.run(inputs, outputs)
-          done.add(seen(s, crop, outputs[0].readFloat()))
-          ran = done.size
-          times.put(SystemClock.elapsedRealtime() - t)
-        }
-        val order = round(shots)
-        plan = 14
-        one(order[0], false)
-        // The second one tells how fast it is: in the first there is work that comes only once.
-        val first = choose(order, STEPS_MIDDLE[0])
-        val t = SystemClock.elapsedRealtime()
-        if (first.size > 1) { check(); one(order[first[1]], false) }
-        val each = max(1L, SystemClock.elapsedRealtime() - t)
-        val fits = if (o.views > 0) o.views else done.size + (leftMs() / each).toInt()
-        val had = done.map { it.view }.toSet()
-        var whole = false
-        val steps = STEPS_MIDDLE.map { choose(order, it) }
-        val picks = steps.firstOrNull { p -> p.count { order[it].view !in had } + done.size <= fits }
-          ?: choose(order, STEP_WHOLE).also { whole = true }.takeIf { p -> p.count { order[it].view !in had } + done.size <= fits }
-        if (picks == null) { fine = true; throw Stop("too slow, $each ms a view") }
-        val rest = picks.map { order[it] }.filter { it.view !in had }
-        plan = done.size + rest.size
-        for (s in rest) { fine = true; check(); fine = false; one(s, whole) }
-        fine = true
-        synchronized(log) { log.put("ms", times).put("whole", whole) }
-        return done
-      } catch (e: Stop) {
-        fine = fine || (e.message ?: "") in INNOCENT || e.message?.startsWith("too slow") == true
-        throw e
+        synchronized(log) { log.put("way", if (o.cpu) "cpu" else if (way > 0) "fp32" else "gpu").put("loadMs", SystemClock.elapsedRealtime() - began) }
+        views(shots, m, inputs, outputs)
+        out = done.toList()
+      } catch (e: Throwable) {
+        bad = e
+        // hot, no memory or out of time: what there is may do. A chip that gives nonsense, or an error, gives nothing.
+        if (e is Stop && e.kind != "failed" && !cancelled) out = part()
+        // The next way is tried at once, so nobody is told yet.
+        if (e is Stop && e.kind == "failed" && !byHand && way + 1 < WAYS) throw e
+        failed(e)
       } finally {
-        if (fine) tried(ctx, if (out == null && before > 0 && ran == 0) before else 0)
+        val again = bad.let { it is Stop && it.kind == "failed" && !byHand && way + 1 < WAYS }
+        if (!again) over.countDown()
+        val used = SystemClock.elapsedRealtime() - began
         for (b in inputs + outputs) runCatching { b.close() }
         runCatching { model?.close() }
-        val used = SystemClock.elapsedRealtime() - born
-        Log.i(TAG, "ran=$ran of $plan, over after $used ms, heat ${heat(ctx)}")
+        // Only now is it over without a crash.
+        if (!byHand) settle(k, bad, before)
+        Log.i(TAG, "ran=${done.size} of $plan, over after $used ms, heat ${heat(ctx)}")
       }
+    }
+
+    /** What this run says about the next one. */
+    private fun settle(k: Known, bad: Throwable?, before: Int) {
+      val kind = (bad as? Stop)?.kind
+      when {
+        bad == null -> { k.tried = 0; k.well = true; k.slowUntil = 0 }
+        kind == "failed" -> k.worse() // nonsense: no need to see it twice
+        kind != null || bad is OutOfMemoryError -> { // not the chip's fault; and a view that ran says that it can
+          k.tried = if (done.isEmpty()) before else 0
+          val whole = !hurried && o.limitMs >= LIMIT_MS
+          if (kind == "slow" || kind == "time" && whole && out == null) {
+            why = "slow"
+            val warm = heat(ctx) >= PowerManager.THERMAL_STATUS_MODERATE
+            k.slowUntil = System.currentTimeMillis() + if (warm) SLOW_WARM_MS else SLOW_MS
+          }
+        }
+        else -> if (k.tried >= (if (k.well) TRIES else 1)) k.worse() // an error of the runtime
+      }
+      keep(ctx, k)
+    }
+
+    private fun views(shots: List<Shot>, m: CompiledModel, inputs: List<TensorBuffer>, outputs: List<TensorBuffer>) {
+      val times = JSONArray()
+      var flat = 0
+      fun view(s: Shot, whole: Boolean) {
+        check()
+        val t = SystemClock.elapsedRealtime()
+        val (chw, crop) = picture(s, whole)
+        inputs[0].writeFloat(chw)
+        m.run(inputs, outputs)
+        val got = seen(s, crop, outputs[0].readFloat())
+        if (even(got.z)) flat++ // one plain wall from straight ahead is that too
+        if (flat >= FLAT_VIEWS && flat * 2 > done.size + 1) throw Stop("failed", "nonsense: the same everywhere")
+        done.add(got)
+        synchronized(log) { // [told] reads the times too
+          times.put(SystemClock.elapsedRealtime() - t)
+          log.put("ms", times).put("views", done.size)
+        }
+      }
+      val order = round(shots)
+      plan = 14
+      view(order[0], false)
+      // The second one tells how fast it is: in the first there is work that comes only once. It is one that every plan below has.
+      val t = SystemClock.elapsedRealtime()
+      if (order.size > 1) view(order[opposite(order)], false)
+      val each = max(1L, SystemClock.elapsedRealtime() - t)
+      val fits = if (o.views > 0) o.views else done.size + (RESERVE * leftMs() / each).toInt()
+      val had = done.map { it.view }.toSet()
+      fun more(p: List<Int>) = p.map { order[it] }.filter { it.view !in had }
+      var whole = false
+      val picks = STEPS_MIDDLE.map { more(choose(order, it)) }.firstOrNull { it.size + done.size <= fits }
+        ?: more(choose(order, STEP_WHOLE)).also { whole = true }.takeIf { it.size + done.size <= fits }
+        ?: throw Stop(if (hurried) "time" else "slow", "too slow, $each ms a view")
+      plan = done.size + picks.size
+      synchronized(log) { log.put("whole", whole) }
+      // One after the other round the room: should it have to stop, the views it has still hang together.
+      for (s in picks) view(s, whole)
     }
 
     /** Red, green, blue, one after the other, as the model wants them; and the part of the frame it sees. */
@@ -245,7 +429,7 @@ internal object DepthModel {
         val full = Imgcodecs.imdecode(raw, Imgcodecs.IMREAD_COLOR)
         full.copyTo(all)
         full.release()
-        if (all.empty()) throw Stop("a view can't be read")
+        if (all.empty()) throw Stop("cancelled", "a view can't be read")
         val wide = if (whole) all.cols() else min(all.cols(), all.rows() * IN_W / IN_H)
         val crop = Rect((all.cols() - wide) / 2, 0, wide, all.rows())
         val part = all.submat(crop)
@@ -275,7 +459,7 @@ internal object DepthModel {
     }
 
     private fun seen(s: Shot, crop: Rect, z: FloatArray): Seen {
-      if (z.size != IN_W * IN_H) throw Stop("the model gave ${z.size} numbers")
+      if (z.size != IN_W * IN_H) throw Stop("failed", "the model gave ${z.size} numbers")
       val w = IN_W / LESS
       val h = IN_H / LESS
       val small = FloatArray(w * h) { k ->
@@ -283,14 +467,17 @@ internal object DepthModel {
         for (j in 0 until LESS) for (i in 0 until LESS) sum += z[(k / w * LESS + j) * IN_W + k % w * LESS + i]
         sum / (LESS * LESS)
       }
-      // Some graphics chips run a model and give nonsense: nothing in it, or the same everywhere.
-      val middle = DepthMath.medianOf(small)
-      if (small.any { !it.isFinite() || it < 0 } || middle <= 0 || small.count { abs(it / middle - 1) > 0.02 } < small.size / 20) throw Stop("nonsense")
-      return Seen(s.view, small, w, h, s.focalPx * w / crop.width, s.focalPx * h / crop.height)
+      // Some graphics chips run a model and give nonsense.
+      if (small.any { !it.isFinite() || it < 0 } || DepthMath.medianOf(small) <= 0) throw Stop("failed", "nonsense: not a depth")
+      return Seen(s.view, s.bearing, small, w, h, s.focalPx * w / crop.width, s.focalPx * h / crop.height)
+    }
+
+    /** The same nearly everywhere. */
+    private fun even(z: FloatArray): Boolean {
+      val middle = DepthMath.medianOf(z)
+      return z.count { abs(it / middle - 1) > 0.02 } < z.size / 20
     }
   }
-
-  private val INNOCENT = setOf("cancelled", "out of time", "hot", "memory", "no views", "a view can't be read")
 
   /** The views round the circle, beginning after the widest gap. */
   private fun round(shots: List<Shot>): List<Shot> {
@@ -300,6 +487,12 @@ internal object DepthModel {
   }
 
   private fun turn(d: Double) = (d % 360 + 360) % 360
+
+  /** The one of [s] (from [round]) that every step of [choose] takes, besides the first: the last one, or half way round. */
+  private fun opposite(s: List<Shot>): Int {
+    val at = s.map { turn(it.bearing - s[0].bearing) }
+    return if (360 - at.last() <= OPEN_DEG) at.indices.minByOrNull { abs(at[it] - 180) } ?: 0 else at.lastIndex
+  }
 
   /** Which of [s] (from [round]) to take so that they are about [step] degrees apart and reach from end to end. */
   private fun choose(s: List<Shot>, step: Double): List<Int> {

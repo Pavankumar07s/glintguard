@@ -5,7 +5,9 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import org.opencv.calib3d.Calib3d
 import org.opencv.core.Core
+import org.opencv.core.CvException
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.core.MatOfByte
@@ -30,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
@@ -73,8 +76,8 @@ class RoomPano(private val lowMemory: Boolean) {
 
   class Result(val source: PanoSource, val views: Int, val rhoMedian: Double, val log: JSONObject)
 
-  /** Free memory of the phone, for the size of the band. Set it just before [finish]. */
-  @Volatile var freeBytes = Long.MAX_VALUE
+  /** Free memory of the phone, for the size of the band. Asked only once the depth model has let go of its own. */
+  @Volatile var freeBytes: () -> Long = { Long.MAX_VALUE }
   /** The eye above the floor, assumed: what makes metres of it. */
   @Volatile var eye = RoomPicture.EYE
   /** Dev: a folder for what the depth model said and where the views stood. */
@@ -91,7 +94,9 @@ class RoomPano(private val lowMemory: Boolean) {
 
   private class Kept(val view: Int, val pose: Pose, val jpeg: ByteArray, val blurPx: Double, val sharpness: Double)
 
-  private class Stop(val why: String) : Exception(why)
+  private open class Stop(val why: String) : Exception(why)
+  /** What the depth model said of one view doesn't fit the others. */
+  private class Unfit(why: String) : Stop(why)
 
   private val exec = Executors.newSingleThreadExecutor { r ->
     Thread({
@@ -101,7 +106,12 @@ class RoomPano(private val lowMemory: Boolean) {
   }
   private val queued = AtomicInteger(0)
   @Volatile private var cancelled = false
+  /** The band isn't wanted, but the distances are: see [skipBand]. */
+  @Volatile private var noBand = false
   @Volatile private var depth: DepthModel.Job? = null
+  /** Why there are no distances: as [DepthModel.Job.why], or "views" = they did not fit each other. Null = there are. */
+  @Volatile var depthWhy: String? = null
+    private set
 
   /** The sensor's pose of every view, also of those not kept: a find can be in any of them. */
   private val poses = ConcurrentHashMap<Int, Pose>()
@@ -153,11 +163,12 @@ class RoomPano(private val lowMemory: Boolean) {
   }
 
   /**
-   * The turn is over: the depth model gets the views that were kept and starts at once, while the detector still finishes its
-   * last windows. [finish] then waits for it. It never holds up a band for longer than the job's own limit.
+   * The turn is over and the finds are handed over: the depth model gets the views that were kept. [finish] then waits for it. It
+   * never holds up a band for longer than the job's own limit.
    */
   internal fun startDepth(job: DepthModel.Job) {
     depth = job
+    if (noBand) job.hurry()
     try {
       exec.execute {
         if (cancelled || broken) job.cancel() else {
@@ -170,6 +181,16 @@ class RoomPano(private val lowMemory: Boolean) {
     }
   }
 
+  /**
+   * Nobody waits for the picture any more. The band is left out; where to go next still comes, from the views the depth model
+   * has or gets in a moment.
+   */
+  fun skipBand() {
+    noBand = true
+    depth?.hurry()
+  }
+
+  /** Nothing of it is wanted. */
   fun cancel() {
     cancelled = true
     depth?.cancel()
@@ -185,10 +206,11 @@ class RoomPano(private val lowMemory: Boolean) {
   /**
    * Joins the band. Blocks until it is done: at most [bandMs], after the depth model has finished or its time is up. Call it off
    * the camera and main threads, after the detector has finished. [onStep] gets the steps done, up to [steps]. [onPlan] gets the
-   * layout (docs/ROOM3D.md 4.2) once, before the band is joined; null = there is none. Null = discs only.
+   * layout (docs/ROOM3D.md 4.2) once, as soon as the distances are there, also when no band comes of it; null = there is none.
+   * Null = discs only.
    */
   fun finish(bandMs: Long, onStep: (Int) -> Unit, onPlan: (Map<String, Any?>?) -> Unit): Result? {
-    val most = bandMs + (depth?.leftMs() ?: 0L)
+    deadline = SystemClock.elapsedRealtime() + bandMs + (depth?.leftMs() ?: 0L)
     val f = try {
       exec.submit(Callable { build(bandMs, onStep, onPlan) })
     } catch (e: Exception) {
@@ -196,7 +218,17 @@ class RoomPano(private val lowMemory: Boolean) {
     }
     exec.shutdown()
     return try {
-      f.get(max(1L, most), TimeUnit.MILLISECONDS)
+      var r: Result? = null
+      while (true) { // the worker moves the end once the depth model is done, sooner or later than its limit
+        val left = deadline - SystemClock.elapsedRealtime()
+        try {
+          r = f.get(max(1L, left), TimeUnit.MILLISECONDS)
+          break
+        } catch (e: TimeoutException) {
+          if (SystemClock.elapsedRealtime() >= deadline) throw e
+        }
+      }
+      r
     } catch (e: Exception) {
       val c = e.cause ?: e
       Log.i(TAG, "no band: ${(c as? Stop)?.why ?: c.javaClass.simpleName}")
@@ -257,10 +289,13 @@ class RoomPano(private val lowMemory: Boolean) {
     override fun close() { all.forEach { it.release() } }
   }
 
-  private var deadline = Long.MAX_VALUE
+  @Volatile private var deadline = Long.MAX_VALUE
+  /** The layout is given, or there is none: nothing but the band is left to do. */
+  private var planned = false
 
   private fun check() {
     if (cancelled) throw Stop("cancelled")
+    if (noBand && planned) throw Stop("not wanted")
     if (SystemClock.elapsedRealtime() > deadline) throw Stop("out of time")
   }
 
@@ -268,7 +303,7 @@ class RoomPano(private val lowMemory: Boolean) {
     // the sweep is over and the user is waiting
     Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     val job = depth
-    deadline = SystemClock.elapsedRealtime() + bandMs + (job?.leftMs() ?: 0L)
+    planned = job == null
     var clock = SystemClock.elapsedRealtime()
     val ms = JSONObject()
     fun lap(name: String) {
@@ -285,13 +320,14 @@ class RoomPano(private val lowMemory: Boolean) {
     if (broken) throw Stop("memory")
     val views = bins.values.sortedBy { (it.pose.bearing + 360) % 360 }
     bins.clear()
-    if (views.size < MIN_VIEWS) throw Stop("views ${views.size}")
     val gaps = DoubleArray(views.size) {
       val next = views[(it + 1) % views.size].pose.bearing - views[it].pose.bearing
       (next % 360 + 360) % 360
     }
     val turned = gaps.filter { it <= MAX_GAP_DEG }.sum()
-    if (turned < MIN_TURN_DEG) throw Stop("turned ${turned.roundToInt()}")
+    // Too little for a band. A short look at one corner still says how far that corner is.
+    val short = if (views.size < MIN_VIEWS) "views ${views.size}" else if (turned < MIN_TURN_DEG) "turned ${turned.roundToInt()}" else null
+    if (short != null && (job == null || views.size < DEPTH_VIEWS)) throw Stop(short)
     GlintPipeline.ensureOpenCv()
 
     Mats().use { small ->
@@ -314,24 +350,32 @@ class RoomPano(private val lowMemory: Boolean) {
       // How near things are: the depth model knows it everywhere, the corners know it well where there are some.
       val far = if (job == null) null else {
         val said = job.await { step(mine) }
-        deadline = max(deadline, SystemClock.elapsedRealtime() + bandMs)
+        deadline = SystemClock.elapsedRealtime() + bandMs
         lap("depth")
         check()
-        val f = if (said == null) null else runCatching { distances(said, views, poses, solved.points) }.getOrElse {
+        val f = if (said == null) null else runCatching { distances(said, views, poses, solved.points) to said }.getOrElse {
           Log.w(TAG, "depth not used: ${(it as? Stop)?.why ?: it.javaClass.simpleName}")
+          if (it is Unfit) job.fitted(false)
           null
         }
-        if (f == null) onPlan(null) // nobody has to wait for that
+        if (f != null) job.fitted(true)
+        depthWhy = if (f != null) null else if (said == null) job.why ?: "failed" else "views"
+        // At once: the band takes a few seconds more, and may not come at all.
+        val plan = f?.let { (far, from) -> runCatching { layout(far, from, views, poses) }.getOrNull() }
+        if (!cancelled) onPlan(plan)
+        planned = true
         lap("merge")
-        f
+        check()
+        f?.first
       }
+      if (short != null) throw Stop(short)
       val field = far?.let { nearer(it, sparse, solved.points) } ?: sparse
       debug?.let { d -> runCatching { File(d, "poses.json").writeText(told(views, poses, field)) } }
 
       val focal = views.minOf { it.pose.focalPx }
       val rho = PanoMath.median(DoubleArray(field.q.size) { field.q[it].toDouble() }).coerceIn(RHO_MIN, RHO_MAX)
       val frames = focal * PI / 180 / (1 - rho) // px a degree the frames have, seen from the eye
-      val wish = if (lowMemory) WIDTH_LOW else if (freeBytes < FREE_BYTES) WIDTH_MID else WIDTH
+      val wish = if (lowMemory) WIDTH_LOW else if (freeBytes() < FREE_BYTES) WIDTH_MID else WIDTH
       val width = WIDTHS.firstOrNull { it <= wish && it <= MAX_STRETCH * 360 * frames } ?: WIDTHS.last()
       val steps = seams(pairs, poses, field, width / 360.0)
       val order = views.indices.sortedBy { (poses[it].bearing + 360) % 360 } // two close views can have changed places
@@ -346,7 +390,6 @@ class RoomPano(private val lowMemory: Boolean) {
       val rows = min(ceil(sight.rows * LOOK_STEP * width / 360 / 16 - 1e-6).toInt() * 16, width * MAX_ROWS / WIDTH)
       val high = rows * 360.0 / width
       val gain = (205f / sight.bright).coerceIn(1f, 3f) // one for the whole picture, as in RoomPicture
-      if (far != null) onPlan(layout(far, sight))
       step(6)
       lap("look")
 
@@ -438,7 +481,7 @@ class RoomPano(private val lowMemory: Boolean) {
     if (sign < -SURE_SIGN) list = taken(true)
     check()
     val fit = DepthMath.fit(list, points)
-    if (!(fit.overlap < MAX_OVERLAP)) throw Stop("views differ by ${round2(fit.overlap)}") // NaN: they don't overlap at all
+    if (!(fit.overlap < MAX_OVERLAP)) throw Unfit("views differ by ${round2(fit.overlap)}") // NaN: most don't fit at all
     check()
     val cells = DepthMath.merge(list, fit, FAR_TOP, FAR_HIGH, DepthMath.MAP_W, FAR_ROWS)
     if (cells.count { it > 0 } < cells.size / 8) throw Stop("little depth")
@@ -479,26 +522,59 @@ class RoomPano(private val lowMemory: Boolean) {
       val from = floor((FAR_TOP - (top - (r + 0.5) * high / h)) / FAR_HIGH * FAR_ROWS).toInt()
       if (from in 0 until FAR_ROWS) System.arraycopy(mm, from * w, out, r * w, w)
     }
-    return RoomDepth(w, h, out, -eye.toFloat(), f.size.ceil?.let { (it * f.size.unit).toFloat() }, eye.toFloat(), f.size.by)
+    val slices = DepthMath.slices(f.cells, w, FAR_ROWS, FAR_TOP, FAR_HIGH, f.size.unit, eye)
+    return RoomDepth(
+      w, h, out, -eye.toFloat(), f.size.ceil?.let { (it * f.size.unit).toFloat() }, eye.toFloat(), f.size.by,
+      slices.indices.filter { slices[it].open }.toIntArray(),
+    )
   }
 
-  /** RoomLayout for JS: 72 slices clockwise from the start of this sweep. */
-  private fun layout(f: Far, s: Sight): Map<String, Any?> {
+  /**
+   * RoomLayout for JS: 72 slices clockwise from the start of this sweep. `sure` = the floor was found, so the size is known; else it
+   * comes from how far people usually hold a phone, which can be off by half: nothing in metres is then worth saying.
+   */
+  private fun layout(f: Far, said: List<DepthModel.Seen>, views: List<Kept>, poses: List<Pose>): Map<String, Any?> {
     val slices = DepthMath.slices(f.cells, DepthMath.MAP_W, FAR_ROWS, FAR_TOP, FAR_HIGH, f.size.unit, eye)
+    val shares = shares(f, said, views, poses, slices.size)
     fun known(v: Double) = if (v.isNaN()) null else Math.round(v * 100) / 100.0
     return mapOf(
-      "floor" to -eye, "ceiling" to f.size.ceil?.let { known(it * f.size.unit) },
+      "floor" to -eye, "ceiling" to f.size.ceil?.let { known(it * f.size.unit) }, "sure" to (f.size.by == "floor"),
       "slices" to slices.mapIndexed { k, x ->
-        var n = 0
-        val from = k * LOOK_W / slices.size
-        val until = (k + 1) * LOOK_W / slices.size
-        for (r in s.first until s.first + s.rows) for (c in from until until) n += s.mask[r * LOOK_W + c]
-        val seen = n / (s.rows * (until - from)).toDouble()
-        // a direction nobody turned to: what the map has there was only filled in from its sides
+        val seen = shares[k]
+        // a direction nobody turned to, or the depth model never got to: what the map has there was only filled in from its sides
         if (seen < 0.05) mapOf("wall" to null, "hidden" to 0.0, "behind" to null, "seen" to 0.0)
         else mapOf("wall" to known(x.wall), "hidden" to (known(x.hidden) ?: 0.0), "behind" to known(x.behind), "seen" to known(seen))
       },
     )
+  }
+
+  /** The part of each slice that is in a view the depth model saw, of the heights that such a view reaches. */
+  private fun shares(f: Far, said: List<DepthModel.Seen>, views: List<Kept>, poses: List<Pose>, n: Int): DoubleArray {
+    val from = said.mapNotNull { s -> views.indexOfFirst { it.view == s.view }.takeIf { it >= 0 }?.let { poses[it] to s } }
+    val rows = FAR_ROWS / SHARE_STEP
+    val hit = Array(rows) { BooleanArray(n * SHARE_COLUMNS) }
+    val ray = DoubleArray(3)
+    for (r in 0 until rows) for (c in 0 until n * SHARE_COLUMNS) {
+      val rel = (c + 0.5) * 360 / (n * SHARE_COLUMNS)
+      val row = r * SHARE_STEP + SHARE_STEP / 2
+      val el = FAR_TOP - (row + 0.5) * FAR_HIGH / FAR_ROWS
+      val d = f.cells[row * DepthMath.MAP_W + (rel / 360 * DepthMath.MAP_W).toInt()].toDouble().let { if (it > 0) it else 1 / RoomSolve.NEAR_USUAL }
+      ray[0] = sin(rel * PI / 180) * cos(el * PI / 180) * d
+      ray[1] = cos(rel * PI / 180) * cos(el * PI / 180) * d
+      ray[2] = sin(el * PI / 180) * d
+      hit[r][c] = from.any { (p, s) ->
+        val x = ray[0] - p.at[0]
+        val y = ray[1] - p.at[1]
+        val z = ray[2] - p.at[2]
+        val ahead = x * p.rows[6] + y * p.rows[7] + z * p.rows[8]
+        ahead > 0.05 && abs(x * p.rows[0] + y * p.rows[1] + z * p.rows[2]) * s.fx < ahead * s.w / 2 &&
+          abs(x * p.rows[3] + y * p.rows[4] + z * p.rows[5]) * s.fy < ahead * s.h / 2
+      }
+    }
+    val used = hit.filter { line -> line.any { it } }
+    return DoubleArray(n) { k ->
+      if (used.isEmpty()) 0.0 else used.sumOf { line -> (k * SHARE_COLUMNS until (k + 1) * SHARE_COLUMNS).count { line[it] } } / (used.size * SHARE_COLUMNS).toDouble()
+    }
   }
 
   /** Dev: where the views stood and looked, to go on with it on a computer. */
@@ -558,23 +634,69 @@ class RoomPano(private val lowMemory: Boolean) {
       val r = back.toArray()
       val s1 = ok1.toArray()
       val s2 = ok2.toArray()
-      val good = straight(p.indices.filter {
+      val ia = ByteArray(MATCH_W * MATCH_H).also { pa.get(0, 0, it) }
+      val ib = ByteArray(MATCH_W * MATCH_H).also { pb.get(0, 0, it) }
+      val all = p.indices.filter {
         s1[it].toInt() != 0 && s2[it].toInt() != 0 && hypot(p[it].x - r[it].x, p[it].y - r[it].y) < BACK_PX &&
-          abs(q[it].x - p[it].x) < MAX_DX && abs(q[it].y - p[it].y) < MAX_DY
-      }, p, q)
-      if (good.isEmpty()) return none
-      val ra = DoubleArray(good.size * 3)
-      val rb = DoubleArray(good.size * 3)
-      good.forEachIndexed { k, c ->
+          abs(q[it].x - p[it].x) < MAX_DX && abs(q[it].y - p[it].y) < MAX_DY && alike(ia, p[it], ib, q[it]) > ALIKE
+      }
+      val ra = DoubleArray(all.size * 3)
+      val rb = DoubleArray(all.size * 3)
+      all.forEachIndexed { k, c ->
         PanoMath.ray(a.rows, a.at, RHO_ELSE, (from + p[c].x + 0.5) * MATCH_STEP, top - (p[c].y + 0.5) * MATCH_STEP, ra, k * 3)
         PanoMath.ray(b.rows, b.at, RHO_ELSE, (from + q[c].x + 0.5) * MATCH_STEP, top - (q[c].y + 0.5) * MATCH_STEP, rb, k * 3)
       }
-      return RoomSolve.Pair(i, j, ra, rb)
+      val good = straight(all, p, q).ifEmpty { moved(ra, rb, mats) }
+      if (good.isEmpty()) return none
+      fun of(v: DoubleArray) = DoubleArray(good.size * 3) { v[good[it / 3] * 3 + it % 3] }
+      return RoomSolve.Pair(i, j, of(ra), of(rb))
     }
   }
 
   /**
-   * Those of [all] that really are the same corner. Near things move more to the side than far ones, and a wrong tilt or roll
+   * Like [straight], for a view that stood quite somewhere else, as the last one of the turn may beside the first: the rays
+   * [a] and [b] must fit one move of the camera. It lets a wrong corner through more easily, so it is only the second try.
+   */
+  private fun moved(a: DoubleArray, b: DoubleArray, mats: Mats): List<Int> {
+    val n = a.size / 3
+    if (n < MIN_MOVED) return emptyList()
+    fun flat(v: DoubleArray) = mats.add(MatOfPoint2f(*Array(n) { Point(v[it * 3] / v[it * 3 + 2], v[it * 3 + 1] / v[it * 3 + 2]) }))
+    val ok = mats.add(Mat())
+    val e = try {
+      mats.add(Calib3d.findEssentialMat(flat(a), flat(b), mats.add(Mat.eye(3, 3, CvType.CV_64F)), Calib3d.RANSAC, 0.999, SAME_RAY, MOVED_TRIES, ok))
+    } catch (e: CvException) { // corners it can't work with: this pair then has none
+      return emptyList()
+    }
+    if (e.rows() != 3 || ok.total() != n.toLong()) return emptyList()
+    val said = ByteArray(n).also { ok.get(0, 0, it) }
+    val good = (0 until n).filter { said[it].toInt() != 0 }
+    return if (good.size < max(MIN_MOVED.toDouble(), n * MIN_AGREE)) emptyList() else good
+  }
+
+  /** How alike two small pieces are, -1..1. On a bare wall there is only noise, which can be followed too, but is never alike. */
+  private fun alike(a: ByteArray, p: Point, b: ByteArray, q: Point): Double {
+    val x = floor(p.x + 0.5).toInt()
+    val y = floor(p.y + 0.5).toInt()
+    val u = floor(q.x + 0.5).toInt()
+    val v = floor(q.y + 0.5).toInt()
+    val r = ALIKE_HALF
+    if (min(x, u) < r || min(y, v) < r || max(x, u) >= MATCH_W - r || max(y, v) >= MATCH_H - r) return -1.0
+    var sa = 0.0
+    var sb = 0.0
+    var aa = 0.0
+    var bb = 0.0
+    var ab = 0.0
+    for (j in -r..r) for (i in -r..r) {
+      val m = (a[(y + j) * MATCH_W + x + i].toInt() and 0xFF).toDouble()
+      val n = (b[(v + j) * MATCH_W + u + i].toInt() and 0xFF).toDouble()
+      sa += m; sb += n; aa += m * m; bb += n * n; ab += m * n
+    }
+    val all = (2 * r + 1) * (2 * r + 1)
+    return (ab - sa * sb / all) / sqrt(max((aa - sa * sa / all) * (bb - sb * sb / all), 1e-9))
+  }
+
+  /**
+   * Which of [all] really are the same corner, as places in it. Near things move more to the side than far ones, and a wrong tilt or roll
    * moves them up or down, but always smoothly: a plane goes through most of them. On a plain wall "corners" are noise and go
    * anywhere: nothing is left then.
    */
@@ -592,7 +714,7 @@ class RoomPano(private val lowMemory: Boolean) {
       val fits = f.indices.filter { k -> abs(x[0] + x[1] * f[k][1] + x[2] * f[k][2] + x[3] * f[k][3] - up[k]) < SAME_DY }
       if (fits.size > best.size) best = fits
     }
-    return if (best.size < max(MIN_SAME.toDouble(), all.size * MIN_AGREE)) emptyList() else best.map { all[it] }
+    return if (best.size < max(MIN_SAME.toDouble(), all.size * MIN_AGREE)) emptyList() else best
   }
 
   /** The steps that are left near the seams, in px of the band. */
@@ -889,6 +1011,11 @@ class RoomPano(private val lowMemory: Boolean) {
     private const val MIN_LEVEL = 0.5
     private const val MIN_VIEWS = 8
     private const val MIN_TURN_DEG = 90.0
+    /** So many are enough for the distances alone: two neighbours and one more, a corner of a room. */
+    private const val DEPTH_VIEWS = 3
+    /** How finely the seen part of a slice is counted: rows of the map, and columns in a slice. */
+    private const val SHARE_STEP = 6
+    private const val SHARE_COLUMNS = 3
     /** Neighbours further apart than this share too little to be compared. */
     private const val MAX_GAP_DEG = 36.0
 
@@ -909,7 +1036,17 @@ class RoomPano(private val lowMemory: Boolean) {
     private const val SAME_DY = 2.1
     private const val MIN_AGREE = 0.5
     private const val MIN_SAME = 8
+    /**
+     * And so alike must 15 x 15 pixels round the two be. In pure noise it is 0.34 at most; in the first recorded room 99 of 100
+     * corners have more than 0.77.
+     */
+    private const val ALIKE = 0.6
+    private const val ALIKE_HALF = 7
     private const val TRIES = 120
+    /** The second try, for a camera that moved a lot: so many corners, this far off at most (tan; 0.17 degrees). */
+    private const val MIN_MOVED = 15
+    private const val SAME_RAY = 0.003
+    private const val MOVED_TRIES = 1000
 
     /** arm / distance where nothing else is known */
     private const val RHO_ELSE = 0.2
