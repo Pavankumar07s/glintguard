@@ -67,7 +67,7 @@ export function createSession(start: Start) {
     // The values of the Round 2 room scan, which were tried on the phone. 0 EV: at room distances the torch is weak.
     camera: (picture) => ({
       start: async () => (await view()).startScan({
-        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180, evBias: 0, sensitivity: settings.get().sensitivity, export: false, picture,
+        room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180, evBias: 0, sensitivity: settings.get().sensitivity, export: settings.get().saveScans, picture,
       }),
       finish: async () => (await view()).finishScan(),
       cancel: async () => (await view()).cancelScan(),

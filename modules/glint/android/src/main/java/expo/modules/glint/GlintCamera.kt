@@ -135,6 +135,8 @@ class GlintCamera(
   private var picture: RoomPicture? = null
   /** The sharp one (docs/ROOMVIEW.md), from the same frames. Null = not asked for, or `room.sharp` is off. */
   private var pano: RoomPano? = null
+  /** Dev, "Save scans on this phone": the raw views of a room sweep. Null = off, the normal case. */
+  private var recorder: RoomRecorder? = null
   /** Rolling shutter: from the first to the last row's exposure, as the scan's first frame reports it. */
   private var skewNs = 0L
   /** Orientation when the chosen torch-on frame of this cycle arrived (glint pixels live in that frame). */
@@ -345,6 +347,8 @@ class GlintCamera(
     picture = null
     pano?.cancel()
     pano = null
+    recorder?.cancel()
+    recorder = null
     gen++
     scanGen++ // stale metering/timeout timers become no-ops (don't clear the queue: a pending open() may be in it)
     motion.stop()
@@ -517,6 +521,8 @@ class GlintCamera(
         picture = null
         pano?.cancel()
         pano = null
+        recorder?.cancel()
+        recorder = null
         scan = null
         startPreview()
         listener.camState("cancelled", "Scan cancelled")
@@ -679,6 +685,8 @@ class GlintCamera(
     pano?.cancel()
     pano = if (picture != null && sharpOn()) runCatching { RoomPano(memory().let { it.first || it.second.lowMemory }) }.getOrNull() else null
     skewNs = 0L
+    recorder?.cancel()
+    recorder = if (opts.room && opts.export) recordRoom() else null
     mode = "scanning"
     guard("setRepeatingBurst") { s.setRepeatingBurst(burst, scanCallback, handler) }
     if (mode != "scanning") return
@@ -713,7 +721,7 @@ class GlintCamera(
     val info = scan?.info ?: return
     if (!captureNoted) {
       captureNoted = true
-      if (pano != null) skewNs = r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L
+      if (pano != null || recorder != null) skewNs = r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L
       info.put("processing", JSONObject()
         .put("noiseReduction", r.get(CaptureResult.NOISE_REDUCTION_MODE) ?: -1)
         .put("edge", r.get(CaptureResult.EDGE_MODE) ?: -1)
@@ -893,6 +901,9 @@ class GlintCamera(
           picture?.offer(litUp, uw, uh, m, start)
           pano?.let { offerSharp(it, litUp, uw, uh, m, start) }
         }
+        recorder?.add(roomViews - 1, uw, uh, litUp, unlitUp, JSONObject()
+          .put("matrix", RoomRecorder.matrix(middle()?.let { OrientationHub.matrixAt(it) })).put("late", RoomRecorder.matrix(m))
+          .put("startBearing", start ?: JSONObject.NULL).put("about", vMeta))
         motion.mark()
         val bearing = m?.let { OrientationTracker.forward(it).first }
         lastViewBearing = bearing ?: lastViewBearing
@@ -925,14 +936,26 @@ class GlintCamera(
     resetCycle()
   }
 
+  private fun recordRoom(): RoomRecorder? {
+    val id = "room_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+    return RoomRecorder.open(context, id, JSONObject()
+      .put("id", id).put("device", android.os.Build.MODEL).put("focalPx", focalPx * opts.zoomRatio)
+      .put("exposureNs", lockedExposureNs).put("iso", lockedIso).put("realtime", caps?.tsRealtime == true).put("stepDeg", opts.stepDeg)
+      .put("sensitivity", opts.sensitivity).put("epoch", orientation.epoch).put("absolute", orientation.absolute))
+  }
+
+  /** When the exposure of the chosen torch-on frame was half done, on the sensors' clock. Null = not known on this phone. */
+  private fun middle(): Long? {
+    val ts = bestLitMeta?.optLong("ts") ?: return null
+    return if (ts > 0 && caps?.tsRealtime == true) ts + (lockedExposureNs + skewNs) / 2 else null
+  }
+
   /** The same frame for the sharp picture, with the time its exposure was half done. It reads the frame, never writes it. */
   private fun offerSharp(p: RoomPano, nv21: ByteArray, w: Int, h: Int, late: FloatArray, start: Double) {
     val meta = bestLitMeta ?: return
-    val ts = meta.optLong("ts")
-    val mid = if (ts > 0 && caps?.tsRealtime == true) ts + (lockedExposureNs + skewNs) / 2 else null
     p.offer(
       RoomPano.Shot(
-        roomViews - 1, nv21, w, h, focalPx * opts.zoomRatio, mid, lockedExposureNs,
+        roomViews - 1, nv21, w, h, focalPx * opts.zoomRatio, middle(), lockedExposureNs,
         meta.optDouble("gyroSpeed", 0.0), meta.optDouble("sharpness", 0.0), late,
       ),
       start,
@@ -961,6 +984,8 @@ class GlintCamera(
     picture = null
     val sharp = pano
     pano = null
+    val raw = recorder
+    recorder = null
     if (sharp != null) joining = sharp
     if (pic != null) making = pic
     if (rp != null) {
@@ -974,6 +999,7 @@ class GlintCamera(
             mapOf("spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to 0, "windows" to 0,
               "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
           }
+          raw?.finish(JSONObject().put("skewNs", skewNs).put("reason", reason).put("room", RoomRecorder.plain(result)).put("spots", rp.everySpot()))
           listener.camComplete(base + ("roomResult" to (withPicture(result, pic, sharp) + mapOf(
             "absoluteBearing" to orientation.absolute,
             // what Find it needs to project a spot onto the live preview
@@ -985,6 +1011,7 @@ class GlintCamera(
       }.onFailure {
         pic?.cancel()
         sharp?.cancel()
+        raw?.cancel()
         made(pic, sharp)
         listener.camComplete(base)
       }

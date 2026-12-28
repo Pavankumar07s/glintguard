@@ -1,0 +1,97 @@
+package expo.modules.glint
+
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Dev: keeps the raw views of a room sweep, so that the room picture and the detector can be worked on with a real room.
+ * Only with "Save scans on this phone" on. The files stay in the app's own folder on this phone; nothing is sent anywhere.
+ *
+ * roomraw/<id>/v<k>.nv21 = torch on, upright, with colour; v<k>_off.y = torch off, luma only; meta.json is written last, so a
+ * folder without it is not complete. No encoding here: that would warm the phone and change what is being measured.
+ */
+internal class RoomRecorder private constructor(private val dir: File, private val head: JSONObject) {
+  private val exec = Executors.newSingleThreadExecutor()
+  private val views = JSONArray() // exec thread only
+  private var lost = 0 // exec thread only
+
+  /** Camera thread; returns at once. The frames are only read. */
+  fun add(k: Int, w: Int, h: Int, lit: ByteArray, unlit: ByteArray, about: JSONObject) {
+    runCatching {
+      exec.execute {
+        try {
+          FileOutputStream(File(dir, "v$k.nv21")).use { it.write(lit, 0, w * h * 3 / 2) }
+          FileOutputStream(File(dir, "v${k}_off.y")).use { it.write(unlit, 0, w * h) }
+          views.put(about.put("k", k).put("w", w).put("h", h))
+        } catch (e: Throwable) { // no space, for example: the scan itself goes on
+          lost++
+          Log.w(TAG, "view $k not kept: ${e.javaClass.simpleName}")
+        }
+      }
+    }
+  }
+
+  /** Writes meta.json. [result] = what the scan found, without its photos. */
+  fun finish(result: JSONObject) {
+    runCatching {
+      exec.execute {
+        runCatching {
+          File(dir, "meta.json").writeText(head.put("views", views).put("lost", lost).put("result", result).toString())
+          Log.i(TAG, "kept ${dir.name} views=${views.length()} lost=$lost")
+        }.onFailure { Log.w(TAG, "no meta: ${it.javaClass.simpleName}") }
+      }
+    }
+    exec.shutdown()
+  }
+
+  fun cancel() {
+    exec.shutdownNow()
+    Thread({ // the camera thread must not wait for the disk
+      runCatching { exec.awaitTermination(2, TimeUnit.SECONDS) }
+      dir.deleteRecursively()
+    }, "glint-recorder-off").start()
+  }
+
+  companion object {
+    private const val TAG = "GlintRecorder"
+    private const val DIR = "roomraw"
+    /** A sweep is about 220 MB. */
+    private const val KEEP = 3
+    private const val NEEDS_BYTES = 900_000_000L
+
+    /** Null when there is not enough space. */
+    fun open(ctx: Context, id: String, head: JSONObject): RoomRecorder? = runCatching {
+      val root = File(ctx.getExternalFilesDir(null) ?: return null, DIR)
+      root.mkdirs()
+      (root.listFiles() ?: emptyArray()).sortedBy { it.lastModified() }.dropLast(KEEP - 1).forEach { it.deleteRecursively() }
+      if (root.usableSpace < NEEDS_BYTES) {
+        Log.w(TAG, "not enough space: ${root.usableSpace}")
+        return null
+      }
+      val dir = File(root, id)
+      dir.mkdirs()
+      RoomRecorder(dir, head)
+    }.getOrNull()
+
+    fun matrix(m: FloatArray?): Any = if (m == null) JSONObject.NULL else JSONArray().also { a -> m.forEach { a.put(it.toDouble()) } }
+
+    /** Everything the sweep says, without the photos. */
+    fun plain(v: Any?): Any = when (v) {
+      null -> JSONObject.NULL
+      is Map<*, *> -> JSONObject().also { o ->
+        v.forEach { (k, x) -> if (k != "cropLit" && k != "cropUnlit" && k != "thumb") o.put(k.toString(), plain(x)) }
+      }
+      is List<*> -> JSONArray().also { a -> v.forEach { a.put(plain(it)) } }
+      is Double -> if (v.isNaN() || v.isInfinite()) JSONObject.NULL else v
+      is Float -> if (v.isNaN() || v.isInfinite()) JSONObject.NULL else v.toDouble()
+      is Number, is Boolean, is String -> v
+      else -> v.toString()
+    }
+  }
+}

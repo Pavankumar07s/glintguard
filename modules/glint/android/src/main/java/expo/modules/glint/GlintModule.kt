@@ -358,7 +358,7 @@ class GlintModule : Module() {
     Function("deleteAllData") {
       Backup.cancel() // it holds the vault's thread, which the wipe waits for
       ScanStore.dropAll()
-      val files = listOf("scans", "evidence", "synth", "twolight", "dark").map {
+      val files = listOf("scans", "roomraw", "evidence", "synth", "twolight", "dark").map {
         java.io.File(context.getExternalFilesDir(null), it).deleteRecursively()
       }.all { it }
       val shared = ShareFiles.clear(context)

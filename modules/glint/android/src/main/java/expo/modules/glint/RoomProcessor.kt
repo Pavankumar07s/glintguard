@@ -333,6 +333,15 @@ class RoomProcessor(
     }
   }
 
+  /** Dev: every spot, also those the result leaves out. Only after [finish]. */
+  fun everySpot(): JSONArray = JSONArray().also { a ->
+    spots.toList().forEach { s ->
+      a.put(JSONObject().put("bearing", round1(s.bearing)).put("elevation", round1(s.elevation)).put("score", s.score)
+        .put("windows", s.windows).put("lookWindows", s.lookWindows).put("view", s.view).put("px", s.px).put("py", s.py)
+        .put("features", RoomRecorder.plain(s.features)).put("reasons", RoomRecorder.plain(s.reasons)))
+    }
+  }
+
   private fun emptyResult(error: String?) = mapOf<String, Any?>(
     "spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to arrived,
     "windows" to windowsDone, "coveredDeg" to coveredBins() * 10, "coverage" to coverage(),
