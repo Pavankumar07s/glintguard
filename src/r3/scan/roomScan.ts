@@ -63,6 +63,9 @@ export type RoomScanState = {
   leaving: 'saved' | 'discarded' | null;
 };
 
+/** After these an arrow may be shown. */
+const ASKS_WHERE: ReadonlySet<ScanEvent['type']> = new Set(['start', 'scanOne', 'scanAll', 'shutter', 'keepGoing', 'roomPlan', 'sweepDone']);
+
 /** Longer than this nobody waits for the last part of a scan that is already saved. */
 const LEAVE_MS = 100_000;
 
@@ -130,7 +133,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let busy = false;
   function send(e: ScanEvent) {
     if (over) return;
-    if (e.type === 'start' || e.type === 'scanOne' || e.type === 'scanAll' || e.type === 'shutter' || e.type === 'keepGoing') tellSession();
+    if (ASKS_WHERE.has(e.type)) tellSession();
     queue.push(e);
     if (busy) return;
     busy = true;
@@ -159,7 +162,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   /** The orientation session may have changed while the phone was away: an arrow must not point by the old one. */
   function tellSession() {
     const session = deps.heading(0)?.session;
-    if (session !== undefined && machine.visits.some((v) => v.asked && v.state === 'todo' && v.heading && v.heading.session !== session)) send({ type: 'facing', session });
+    if (session !== undefined && machine.session !== session) send({ type: 'facing', session });
   }
 
   /** The machine decides, this does. A call that the store refuses means the place is gone or can't be opened. */
@@ -421,6 +424,11 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       if (p.roomWindows || p.roomBuild) {
         work = { ...work, windows: p.roomWindows ?? work.windows, picture: p.roomBuild ?? work.picture };
         if (s !== 'running') progress();
+      }
+      // The picture is still being made, but what comes next is known: they can go there meanwhile
+      if (p.roomPlan && s === 'analysing') {
+        const { coverage, startBearing, epoch, views, layout } = p.roomPlan;
+        send({ type: 'roomPlan', bins: coverage, heading: deps.heading(startBearing, epoch), views, layout });
       }
       // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.
       if (s === 'running' && p.roomSpots) {

@@ -175,10 +175,13 @@ export function workDone(w: Work, resultIsIn: boolean): number | null {
 
 /**
  * Every direction was turned past, or "Finish now" was tapped, and we wait for the analysis: show "Building your room" already.
- * After the first turn nobody knows yet whether another place is needed: that comes with its result, once the picture is made.
+ * After the first turn nobody knows yet whether another place is needed: that comes with ProgressEvent.roomPlan, or without it
+ * with the result, once the picture is made.
  */
 export function endingScan(m: Machine): boolean {
-  if (m.phase !== 'scanning' || m.sweep?.state !== 'finishing') return false;
+  if (m.phase !== 'scanning' || !m.sweep) return false;
+  if (m.soon) return m.soon.machine.phase === 'building';
+  if (m.sweep.state !== 'finishing') return false;
   return m.ending || (progressOf(m) >= LIMITS.doneAt && !goesOn(m));
 }
 

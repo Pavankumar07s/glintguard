@@ -287,6 +287,10 @@ export const ROUND = {
   hidden: 'Behind something',
   far: 'Further away',
   own: 'Another place',
+  /** the next place was shown before the result was in, and the result says something else */
+  changed: 'I looked again.',
+  /** the same, and there is no result at all: that turn has to be done over, where they stood */
+  failed: 'That turn didn’t work. Go back to where you stood, then tap to try again.',
   /** what may be in the way, by the kind of room. Only "may": objects are not recognised */
   hides: {
     bedroom: 'The bed or a wardrobe may be in the way.', bathroom: 'The shower or a door may be in the way.',
@@ -581,6 +585,10 @@ export const SCAN = {
   /** the turn looked finished, but a part of it could not be read. From the same place, without walking */
   missed: 'I missed a part. Stay where you are, and follow the green arrow.',
   follow: 'Follow the green arrow',
+  /** "I'm there" was tapped before the last turn is analysed. The next one begins by itself */
+  almost: 'Nearly ready. I’ll start by myself',
+  /** the last turn is still being analysed, and more is needed from here */
+  stay: 'Stay where you are',
   roundDone: 'All the way round. Well done.',
   spotDone: 'That’s every spot. Well done.',
   hold: 'Hold still',
@@ -956,6 +964,10 @@ export const REWORDED: Record<string, string> = {
   'Something shines here. Turn on slowly.': 'new: a round is stopped once at most, and nothing is called a find before it is checked',
   'Something shines here. I’m staying quiet, in case it can hear. Turn on slowly.': 'new: the same',
   'Turn all the way round': 'new: was "Spot 1 of 3" (docs/ROOM3D.md)',
+  'I looked again.': 'new: the next place is shown before the result is in (docs/ROOM3D.md)',
+  'That turn didn’t work. Go back to where you stood, then tap to try again.': 'new: the same',
+  'Nearly ready. I’ll start by myself': 'new: the same',
+  'Stay where you are': 'new: the same',
   'Turn to both sides': 'new: the same, at a later place',
   'One more place': 'new: the same',
   'Behind something': 'new: the same. Objects are not recognised, so not "Behind the bed"',

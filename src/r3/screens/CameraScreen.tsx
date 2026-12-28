@@ -11,7 +11,7 @@ import { db, isComparable, usePlace, usePlaces } from '../data';
 import { BEFORE, BUILDING, CAMERA, COMMON, HAND, LEAVE, NEW_PLACE, PLACES, ROUND, SCAN, SPOTS } from '../data/copy';
 import { gapsOf } from '../data/gaps';
 import { roomView } from '../data/records';
-import { arrow, canAddPlace, canFinishNow, LIMITS, liveCoverage, type Machine, openPart, wayToPlace, wordsFor } from '../data/scanMachine';
+import { arrow, canAddPlace, canFinishNow, LIMITS, liveCoverage, type Machine, openPart, viewOf, waitsThere, wayToPlace, wordsFor } from '../data/scanMachine';
 import type { Find, HandThing, PlaceType, RoomKind } from '../data/types';
 import { notice } from '../outside';
 import { liveScan } from '../outside/live';
@@ -112,6 +112,9 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const dark = useSyncExternalStore(session.dark.subscribe, session.dark.get);
   const wifi = useSyncExternalStore(session.wifi.subscribe, session.wifi.get);
   const m = scan.machine;
+  /** what to show: `m`, or already the way to the next place while the last turn is still analysed */
+  const v = viewOf(m);
+  const there = waitsThere(m);
   const isRoom = mode === 'room';
   /** Dark and Wi-Fi: the other ways to look. They bring their own buttons (camera/DarkMode, camera/WifiMode) */
   const other = mode === 'dark' || mode === 'wifi';
@@ -290,7 +293,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const paused = isRoom && (m.phase === 'paused' || m.phase === 'leaving' || m.phase === 'lost');
   const off = permission.status === 'refused' || permission.status === 'blocked';
   const lost = granted && camera.status === 'lost' && !building && !over;
-  const strip = isRoom && ['scanning', 'holdStill', 'lost', 'paused', 'leaving'].includes(m.phase) && !scan.leaving;
+  const strip = isRoom && ['scanning', 'holdStill', 'lost', 'paused', 'leaving'].includes(v.phase) && !scan.leaving;
   const rec = usePlace(session.target.get()?.placeId ?? null).rec;
   const find = rec?.finds.find((f) => f.id === close.answer?.findId) ?? null;
   const coverage = useStrip(session, scan, strip);
@@ -362,7 +365,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
             right={idle && granted ? more.button : null}
           >
             <ScanPill
-              session={session} moving={isRoom && m.phase === 'moving' && !scan.leaving && !talk.pill && !pill.warn}
+              session={session} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talk.pill && !pill.warn}
               text={pill.text} warn={pill.warn} options={idle ? more.open : undefined}
               coverage={coverage}
             />
@@ -370,17 +373,17 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
           <CameraBottom
             above={
               <>
-                {isRoom && m.visits[m.at] && !scan.leaving ? <NextSpot m={m} away={talking} onSkip={() => room.send({ type: 'skip' })} /> : null}
-                {isRoom && !scan.leaving && !talking ? <RoundChips m={m} send={room.send} /> : null}
+                {isRoom && v.visits[v.at] && !scan.leaving ? <NextSpot m={v} away={talking || there} onSkip={() => room.send({ type: 'skip' })} /> : null}
+                {isRoom && !scan.leaving && !talking ? <RoundChips m={v} send={room.send} onSkip={there && scan.canSkip ? room.skipPicture : undefined} /> : null}
                 <TalkChips link={talk} />
-                {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && m.phase === 'moving' && !scan.leaving && !talking} />}
+                {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talking} />}
               </>
             }
             button={isRoom ? (
               <Shutter
                 mode={talk.shape && button.sign === 'paused' ? 'scan' : button.sign} label={button.label} onPress={press} voice={talk.shape ?? (scan.sweep === 'analysing' ? 'think' : 'quiet')} level={talk.shape === 'listen' ? talk.talk.level : undefined}
                 progress={m.phase === 'scanning' && scan.work !== null ? scan.work : undefined}
-                disabled={!!scan.leaving || (['ready', 'paused', 'moving'].includes(m.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
+                disabled={!!scan.leaving || there || (['ready', 'paused', 'moving'].includes(v.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
               />
             ) : (
               <Shutter
@@ -502,7 +505,8 @@ function useStrip(session: Session, scan: RoomScanState, shown: boolean) {
 
 /** Green over what is still to turn past. Nothing here is an alarm: what shines is not checked yet. */
 function Liquid({ scan, paused, still }: { scan: RoomScanState; paused: boolean; still: boolean }) {
-  const { machine: m, candidate } = scan;
+  const { candidate } = scan;
+  const m = viewOf(scan.machine);
   const on = ['scanning', 'holdStill', 'lost', 'paused', 'leaving'].includes(m.phase) && scan.sweep !== 'opening';
   const { visits, at, sweep } = m;
   const coverage = useMemo(() => liquidCoverage({ visits, at, sweep }), [at, sweep, visits]);
@@ -568,7 +572,7 @@ function WayOn({ session }: { session: Session }) {
 /** Degrees to turn towards the next place. Null = there is no arrow: its direction is not known, or not any more. */
 function turnToPlace(session: Session): number | null {
   const now = session.hooks.direction?.now;
-  const to = wayToPlace(session.room.get().machine);
+  const to = wayToPlace(viewOf(session.room.get().machine));
   return now && to && isComparable(to) ? turnTo(now.bearing, to.bearing) : null;
 }
 
@@ -583,12 +587,17 @@ function ScanPill({ session, moving, ...pill }: { session: Session; moving: bool
 }
 
 /** What is never decided for them: enough, or one place more. While the turn runs there is nothing to tap but pause. */
-function RoundChips({ m, send }: { m: Machine; send: (e: { type: 'finishNow' } | { type: 'addPlace' }) => void }) {
+function RoundChips({ m, send, onSkip }: {
+  m: Machine; send: (e: { type: 'finishNow' } | { type: 'addPlace' }) => void;
+  /** they stand at the next place, and only the picture of the last one keeps them waiting */
+  onSkip?: () => void;
+}) {
   if (m.phase !== 'moving' && m.phase !== 'paused') return null;
   const [end, add] = [canFinishNow(m), canAddPlace(m)];
-  if (!end && !add) return null;
+  if (!end && !add && !onSkip) return null;
   return (
     <Chips style={styles.rounds}>
+      {onSkip ? <Chip camera label={BUILDING.skip} sound="tap" onPress={onSkip} /> : null}
       {end ? <Chip camera label={CAMERA.finishNow} sound="tap" onPress={() => send({ type: 'finishNow' })} /> : null}
       {add ? <Chip camera label={CAMERA.addPlace} sound="tap" onPress={() => send({ type: 'addPlace' })} /> : null}
     </Chips>

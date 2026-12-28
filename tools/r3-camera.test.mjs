@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CLOSE_UP, FIND, GUIDE, SCAN, WAY } from '../src/r3/data/copy.ts';
+import { CLOSE_UP, FIND, GUIDE, ROUND, SCAN, WAY } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { replayOf } from '../src/r3/data/replay.ts';
-import { newScan, next, wayToPlace } from '../src/r3/data/scanMachine.ts';
+import { newScan, next, viewOf, wayToPlace } from '../src/r3/data/scanMachine.ts';
 import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
 import * as L from '../src/r3/scan/live.ts';
@@ -344,6 +344,92 @@ test('the arrow to the next place goes when the phone lost its sense of directio
   r.scan.send({ type: 'shutter' });
   r.sweep(ARC, {}, 200);
   assert.equal(r.m().phase, 'building');
+});
+
+/** The first turn is analysed, its picture is not made yet, and the plan has come. */
+async function planned(layout = ONE, o = {}) {
+  const r = await room(Object.defineProperties({ layout: ONE }, Object.getOwnPropertyDescriptors(o)));
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL);
+  r.scan.onState('analysing');
+  r.plan = (l = layout) => r.scan.onProgress({ roomPlan: { coverage: ALL.map(() => true), startBearing: 100, epoch: 1, views: 36, layout: l } }, 9);
+  r.pill = () => roomPill(r.scan.get(), 'ready').text;
+  r.plan();
+  return r;
+}
+
+test('the next place is shown while the picture is still made; the next turn waits for the result and its finds', async () => {
+  const r = await planned();
+  assert.ok(!L.endingScan(r.m()));
+  assert.deepEqual([r.pill(), roomButton(r.m()).label, r.said.at(-1)], ['One more place', 'I’m there', 'Behind something. Turn to the arrow and take about 2 steps.']);
+  assert.deepEqual([r.rec().scans[0].spots.length, r.rec().scans[0].spots[0].state], [1, 'todo'], 'nothing stored');
+  r.scan.send({ type: 'shutter' });
+  assert.deepEqual([r.pill(), r.said.at(-1), r.log.at(-1)], [SCAN.almost, `${SCAN.almost}.`, 'fx done']);
+  assert.equal(r.log.filter((x) => x.startsWith('start')).length, 1);
+  assert.equal(r.log.includes('not sharp'), false, 'the picture is not spoiled for it');
+  r.result(ALL, { spots: [spot(0, 40)], pictureId: 'roompic.a' });
+  assert.deepEqual([r.m().phase, r.m().at, r.log.at(-1), r.rec().finds.length], ['scanning', 1, 'start', 1]);
+  assert.equal(r.rec().observations[0].spotKey, 'middle');
+  r.sweep(ARC, { spots: [spot(0, 5)] });
+  assert.equal(r.m().phase, 'building');
+  await r.db.flush(); await tick(); await tick();
+  assert.deepEqual([r.rec().observations.map((o) => o.spotKey), r.rec().rooms[0].pictureId], [['middle', 'place2'], 'roompic.a']);
+});
+
+test('nothing more is needed: "Building your room" at once; and without the news everything is as before', async () => {
+  const r = await planned(null, { layout: null });
+  assert.ok(L.endingScan(r.m()));
+  r.result(ALL);
+  assert.equal(r.m().phase, 'building');
+  const q = await room({ layout: ONE });
+  q.scan.start(OK);
+  q.sweep(ALL);
+  assert.deepEqual([q.m().phase, q.m().soon], ['moving', null]);
+});
+
+test('"Skip the picture" while they wait at the next place: the result comes and the turn begins', async () => {
+  const r = await planned();
+  r.scan.send({ type: 'shutter' });
+  assert.equal(r.scan.get().canSkip, true);
+  r.scan.skipPicture();
+  assert.equal(r.log.at(-1), 'no picture');
+  r.result(ALL, { pictureId: 'roompic.a' });
+  assert.deepEqual([r.m().phase, r.m().at, r.log.at(-1), r.dropped], ['scanning', 1, 'start', ['roompic.a']]);
+});
+
+test('hidden, left, or no result at all, after the next place was shown', async () => {
+  const h = await planned();
+  h.scan.send({ type: 'shutter' });
+  h.scan.interrupt('hidden');
+  h.result(ALL);
+  assert.deepEqual([h.m().phase, h.rec().scans[0].spots.map((s) => s.state), h.log.filter((x) => x.startsWith('start')).length], ['paused', ['done', 'todo'], 1]);
+  h.scan.send({ type: 'shutter' });
+  assert.equal(h.m().phase, 'moving');
+
+  const s = await planned();
+  s.scan.send({ type: 'back' });
+  s.scan.send({ type: 'saveForLater' });
+  assert.ok(!s.log.includes('left saved'), 'waits for the result');
+  s.result(ALL, { spots: [spot(0, 40)] });
+  await s.db.flush(); await tick(); await tick();
+  assert.deepEqual([s.log.at(-1), s.rec().finds.length, s.rec().scans[0].spots.map((x) => x.state)], ['left saved', 1, ['done', 'todo']]);
+
+  const n = await planned();
+  n.time.pass(WAIT.analyse);
+  assert.deepEqual([n.m().phase, n.m().paused.why, n.pill(), n.said.at(-1)], ['paused', 'failed', SCAN.pausedFailed, ROUND.failed]);
+  n.plan(); // much too late
+  assert.equal(n.m().soon, null);
+});
+
+test('the arrow that was shown early goes with the sense of direction', async () => {
+  let session = 's:1';
+  const r = await planned(ONE, { get session() { return session; } });
+  assert.deepEqual(wayToPlace(viewOf(r.m())), { bearing: 100, session: 's:1' });
+  session = 's:2';
+  r.scan.interrupt('hidden');
+  r.scan.send({ type: 'shutter' });
+  assert.deepEqual([wayToPlace(viewOf(r.m())), r.said.at(-1)], [null, 'Behind something. Go to a part you couldn’t see from where you started.']);
 });
 
 test('"Finish now" while the turn runs: what was seen is kept, and the rest is named', async () => {

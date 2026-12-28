@@ -34,7 +34,7 @@ export function glintsOfSweep(r: RoomResult, heading: Heading | null, spot0: Hea
     if (!verdict) return [];
     const direction: Direction = { rel: wrap(s.relBearing + shift), elevation: s.elevation, heading: base };
     // The picture's 0 is where this sweep started, so it shifts in the same way
-    const onPicture = known(s.picRel) && known(s.picElevation) ? { rel: wrap(s.picRel + shift), elevation: s.picElevation } : null;
+    const onPicture = known(s.picRel) && known(s.picElevation) ? { rel: wrap(s.picRel + shift), elevation: s.picElevation, ...(known(s.metres) ? { metres: s.metres } : {}) } : null;
     return [{ verdict, score: s.score, band: s.band, direction, reasons: s.reasons, features: s.features, windows: s.windows, photos: crops(s),
       ...(s.cropGx !== undefined && s.cropGy !== undefined ? { cropAt: [s.cropGx, s.cropGy] as [number, number] } : {}),
       ...(onPicture ? { onPicture } : {}) }];

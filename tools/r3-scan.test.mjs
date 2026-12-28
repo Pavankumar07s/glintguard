@@ -208,7 +208,8 @@ test('a place added by hand is turned all the way round, and comes before what t
 
 test('the arrow goes when the phone no longer knows the direction; the place stays', () => {
   const r = round({ layout: layout(BED) });
-  const m = r.m;
+  assert.deepEqual(M.wayToPlace(r.do({ type: 'facing', session: 's:1' }).m), at(190));
+  const { m } = r;
   assert.equal(r.do({ type: 'facing', session: 's:1' }).m, m);
   r.do({ type: 'facing', session: 's:2' });
   assert.equal(M.wayToPlace(r.m), null);
@@ -243,6 +244,149 @@ test('a first turn that begins again has another 0, so what was asked for from t
   const keep = M.newScan('bedroom', [half, asked], { spot: 'middle', keep: true });
   assert.deepEqual([keep.at, M.degreesOf(keep.visits[0].coverage), keep.visits[1].asked.rel], [0, 300, 90]);
   assert.equal(new Run(M.newScan('bedroom', [half, asked])).start().m.phase, 'building', 'given up once: not again by itself');
+});
+
+// ---- what comes next, before the result is in ----
+
+const news = (l, o = {}) => ({ type: 'roomPlan', views: 36, bins: all36, heading: at(100), layout: l, ...o });
+const GO = 'Behind something. Turn to the arrow and take about 2 steps.';
+/** The first turn is over and still being analysed, and the plan of it has come. */
+const early = (l = layout(BED), o) => new Run().start().began().views(FULL).do(news(l, o));
+const finalOf = (r, l = layout(BED), o = {}) => r.result(FULL, { reason: 'done', layout: l, ...o });
+
+test('early: the way to the next place is shown and said at once, and nothing of it is stored', () => {
+  const r = early();
+  const v = M.viewOf(r.m);
+  assert.deepEqual([r.m.phase, r.m.at, r.m.visits.length, r.m.visits[0].state], ['scanning', 0, 1, 'todo'], 'the scan itself waits for the result');
+  assert.deepEqual([v.phase, v.at, M.pillOf(v).text, M.wayToPlace(v)], ['moving', 1, 'One more place', at(190)]);
+  assert.deepEqual([r.said, r.kinds], [[GO], ['fx', 'say']]);
+  assert.deepEqual(r.do(news(layout())).last, [], 'once');
+  // Walking is not turning too fast, and nobody is lost
+  assert.deepEqual([r.motion(250, 400).m.phase, r.m.tooFast], ['scanning', false]);
+  finalOf(r);
+  assert.deepEqual([r.m.phase, r.m.at, r.m.soon, r.said, r.kinds], ['moving', 1, null, [], ['saveSpot', 'saveSpot']], 'stored now, and not said twice');
+  assert.deepEqual(r.m.visits, round({ layout: layout(BED) }).m.visits, 'exactly what it would be without it');
+});
+
+test('early: nothing more is needed, or there is no depth', () => {
+  for (const l of [layout(), null]) {
+    const r = early(l);
+    assert.deepEqual([r.m.phase, r.m.soon.machine.phase, M.viewOf(r.m) === r.m, r.last], ['scanning', 'building', true, []]);
+    finalOf(r, l);
+    assert.deepEqual([r.m.phase, r.said], ['building', [SCAN.roundDone]]);
+  }
+});
+
+test('early: "I’m there" before the result: it says so, and begins by itself', () => {
+  const r = early().do('shutter');
+  assert.deepEqual([r.said, r.kinds.includes('startSweep'), M.waitsThere(r.m)], [['Nearly ready. I’ll start by myself.'], false, true]);
+  assert.deepEqual(r.do('shutter').last, [], 'again: it still waits, and is not paused');
+  finalOf(r);
+  assert.deepEqual([r.m.phase, r.m.at, r.said, r.kinds.at(-1)], ['scanning', 1, [ROUND.sides], 'startSweep']);
+  assert.equal(r.sweep(ARC, at(190)).m.phase, 'building');
+});
+
+test('early: the result says something else, and has the last word', () => {
+  const other = layout({ from: 230, to: 290, hidden: 0.6, behind: 1.6 });
+  for (const there of [false, true]) {
+    const r = early();
+    if (there) r.do('shutter');
+    finalOf(r, other);
+    assert.deepEqual([r.m.phase, r.m.visits[1].asked.rel, r.said, r.kinds.includes('startSweep')], ['moving', -100, [`I looked again. ${GO}`], false], 'no turn begins at the wrong place');
+  }
+  assert.deepEqual([finalOf(early(), layout()).m.phase, finalOf(early().do('shutter'), null).m.phase], ['building', 'building'], 'none is needed after all');
+  const more = finalOf(early(layout()));
+  assert.deepEqual([more.m.phase, more.said], ['moving', [`I looked again. ${GO}`]]);
+  // Hardly another direction: the same place
+  const near = finalOf(early().do('shutter'), layout({ ...BED, from: 70, to: 130 }));
+  assert.deepEqual([near.m.phase, near.m.visits[1].asked.rel], ['scanning', 100]);
+});
+
+test('early: the turn failed after all', () => {
+  const fails = [{ type: 'sweepLost', why: 'failed' }, { type: 'sweepDone', ok: false, views: 36, bins: all36, heading: at(100), reason: 'done' }];
+  for (const e of fails) for (const there of [false, true]) {
+    const r = early();
+    if (there) r.do('shutter');
+    r.do(e);
+    assert.deepEqual([r.m.phase, r.m.paused.why, r.m.at, r.m.soon, r.said], ['paused', 'failed', 0, null, [ROUND.failed]]);
+    assert.deepEqual([r.do('shutter').m.phase, r.kinds.at(-1)], ['scanning', 'startSweep'], 'the first turn again');
+  }
+  assert.deepEqual(early(layout()).do(fails[0]).said, [], 'they were not sent anywhere');
+});
+
+test('early: a part was missed, so nobody leaves', () => {
+  const part = { bins: bins(FULL.filter((b) => b < 20 || b > 24)) };
+  const r = early(layout(BED), part);
+  assert.deepEqual([M.staysHere(r.m), M.viewOf(r.m) === r.m, r.said], [true, true, []]);
+  r.result(FULL.filter((b) => b < 20 || b > 24), { reason: 'done', layout: layout(BED) });
+  assert.deepEqual([r.m.phase, r.said, r.kinds.at(-1)], ['scanning', [SCAN.missed], 'startSweep']);
+});
+
+test('early: a pause, a call, leaving and going back in that moment', () => {
+  for (const stop of [['shutter', { type: 'interrupt', why: 'hidden' }], [{ type: 'interrupt', why: 'call' }], ['back']]) {
+    const carryOn = stop[0] === 'back' ? 'keepGoing' : 'shutter';
+    // carried on before the result
+    const r = early().do(...stop);
+    assert.ok(['paused', 'leaving'].includes(r.m.phase) && M.viewOf(r.m) === r.m);
+    r.do(carryOn);
+    assert.deepEqual([M.viewOf(r.m).phase, M.waitsThere(r.m), r.said], ['moving', false, [GO]], 'it says again where to go, and not to turn');
+    assert.deepEqual([finalOf(r).m.phase, r.said], ['moving', []]);
+    // and after it
+    const q = finalOf(early().do(...stop));
+    assert.deepEqual([q.kinds, q.m.soon], [['saveSpot', 'saveSpot'], null]);
+    assert.ok(['paused', 'leaving'].includes(q.m.phase), 'nothing begins by itself');
+    assert.deepEqual([q.do(carryOn).m.phase, q.said.at(-1)], ['moving', GO]);
+  }
+  // It comes while they are away
+  const away = new Run().start().began().views(FULL).do({ type: 'interrupt', why: 'hidden' }, news(layout(BED)));
+  assert.deepEqual([away.m.phase, away.said], ['paused', []]);
+  assert.deepEqual(away.do('shutter').said, [GO]);
+  const saved = finalOf(early().do('back', 'saveForLater'));
+  assert.deepEqual([saved.m.outcome, saved.m.visits.map((v) => v.state)], ['saved', ['done', 'todo']]);
+  const gone = early().do('back', 'discard');
+  assert.deepEqual([gone.m.outcome, gone.m.soon, finalOf(gone).last], ['discarded', null, []]);
+});
+
+test('early: skip, another place and "Finish now" are done with the result', () => {
+  const l = layout(BED, { from: 230, to: 270, hidden: 0.6, behind: 1 });
+  const r = early(l).do('skip');
+  assert.deepEqual([r.said, M.viewOf(r.m).at, r.kinds.includes('saveSpot')], [['Behind something. Turn to the arrow and take about one step.'], 2, false]);
+  finalOf(r, l);
+  assert.deepEqual([r.m.phase, r.m.at, r.m.visits.map((v) => v.state), r.said], ['moving', 2, ['done', 'skipped', 'todo'], []]);
+  const last = early().do('skip');
+  assert.equal(last.m.soon.machine.phase, 'building');
+  assert.deepEqual([finalOf(last).m.phase, last.m.visits.map((v) => v.state)], ['building', ['done', 'skipped']]);
+  const paused = finalOf(early().do('skip', { type: 'interrupt', why: 'call' }));
+  assert.deepEqual([paused.m.phase, paused.m.visits.map((v) => v.state)], ['paused', ['done', 'skipped']]);
+
+  const a = early().do('addPlace');
+  assert.deepEqual([a.said, M.viewOf(a.m).at], [[ROUND.added], 1], 'the shown place stays');
+  assert.equal(a.do('addPlace').m.soon.choices.length, 1);
+  assert.deepEqual([finalOf(a).m.at, a.m.visits.map((v) => v.asked?.why), a.said], [1, [undefined, 'hidden', 'own'], []]);
+  const b = early(layout()).do('addPlace');
+  assert.deepEqual([M.viewOf(b.m).phase, b.said], ['moving', [ROUND.goOwn]], 'when it was only building');
+  assert.deepEqual([finalOf(b, layout()).m.phase, b.said], ['moving', []]);
+
+  const f = early().do('finishNow');
+  assert.deepEqual([f.m.ending, M.viewOf(f.m) === f.m], [true, true]);
+  assert.deepEqual([finalOf(f).m.phase, f.m.visits.map((v) => v.state)], ['building', ['done', 'skipped']]);
+});
+
+test('early: the sense of direction goes before the result', () => {
+  const r = early().do({ type: 'facing', session: 's:2' });
+  assert.equal(M.wayToPlace(M.viewOf(r.m)), null);
+  finalOf(r);
+  assert.deepEqual([r.m.phase, M.wayToPlace(r.m), r.said], ['moving', null, []]);
+  const q = new Run().start().began().views(FULL).do({ type: 'facing', session: 's:2' }, news(layout(BED)));
+  assert.deepEqual(q.said, ['Behind something. Go to a part you couldn’t see from where you started.']);
+});
+
+test('early: news that says nothing is not used', () => {
+  assert.equal(early(layout(BED), { views: 2 }).m.soon, null);
+  assert.equal(new Run().start().do(news(layout(BED))).m.soon, null, 'no sweep is analysed');
+  assert.equal(new Run().start().began().views([0, 1, 2]).do(news(layout(BED), { bins: bins([0, 1, 2]) })).m.soon, null, 'it ran out of time: a pause is coming');
+  assert.equal(new Run().start().began().views(FULL.slice(0, 30)).do(news(layout(BED))).m.soon.machine.phase, 'moving', 'the native side saw it was all round');
+  assert.equal(round({ layout: layout(BED) }).do(news(layout(BED))).m.soon, null, 'late');
 });
 
 // ---- the plan itself ----
@@ -704,6 +848,7 @@ const anyRoom = (rnd) => ({
 test('60,000 random events: the rules always hold', () => {
   const kinds = Object.keys(SPOTS);
   const seen = new Set();
+  const early_ = new Set();
   for (let seed = 1; seed <= 600; seed++) {
     const rnd = random(seed);
     const pick = (list) => list[Math.floor(rnd() * list.length)];
@@ -719,6 +864,7 @@ test('60,000 random events: the rules always hold', () => {
         () => 'scanOne', () => 'scanAll', () => 'closePanel', () => 'shutter', () => 'skip', () => 'back', () => 'keepGoing',
         () => (rnd() < 0.1 ? 'saveForLater' : 'keepGoing'), () => (rnd() < 0.1 ? 'discard' : 'keepGoing'), () => (rnd() < 0.3 ? 'addPlace' : 'shutter'), () => (rnd() < 0.2 ? 'finishNow' : 'shutter'),
         () => ({ type: 'facing', session: rnd() < 0.9 ? 's:1' : 's:2' }),
+        ...new Array(3).fill(() => ({ type: 'roomPlan', views: 36, bins: bins(rnd() < 0.7 ? FULL : ARC), heading: at(rnd() * 360), layout: rnd() < 0.8 ? anyRoom(rnd) : null })),
         () => ({ type: 'interrupt', why: pick(['call', 'hidden', 'screenOff', 'camera']) }),
         () => ({ type: 'motion', dps: rnd() * 300, t }), () => ({ type: 'motion', dps: rnd() * 20, t }),
         () => ({ type: 'steady', steady: rnd() < 0.5, t }), () => ({ type: 'candidate', t }), () => 'candidateGone',
@@ -744,6 +890,10 @@ test('60,000 random events: the rules always hold', () => {
       }
       const m = r.m;
       seen.add(m.phase);
+      if (m.soon) early_.add(M.viewOf(m).phase);
+      if (e.type === 'roomPlan') assert.ok(r.last.every((x) => x.type === 'fx' || x.type === 'say'), 'nothing is stored or started from it');
+      if (e.type === 'roomPlan') assert.deepEqual([m.visits, m.at, m.phase], [before.visits, before.at, before.phase]);
+      assert.ok(!m.soon || (m.sweep !== null && m.soon.machine.soon === null), 'only while a sweep is analysed');
       const where = `seed ${seed}, event ${i} ${JSON.stringify(e)}: ${before.phase} to ${m.phase}`;
       assert.equal(m.sweep !== null, sweeping, where);
       assert.equal(m.paused !== null, m.phase === 'paused' || (m.phase === 'leaving' && m.leavingFrom === 'paused'), where);
@@ -765,5 +915,6 @@ test('60,000 random events: the rules always hold', () => {
       M.pillOf(m);
     }
   }
+  assert.ok(early_.has('moving') && early_.has('scanning'));
   assert.equal(seen.size, 10, `every state was reached: ${[...seen]}`);
 });

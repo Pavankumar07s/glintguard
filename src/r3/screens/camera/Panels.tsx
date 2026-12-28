@@ -52,9 +52,11 @@ export function BeforePanel({ machine, device, onOne, onAll, onHand, onClose }: 
 }
 
 /** 43. Discard has no undo, so it is last and red. `asBefore`: only one spot of an earlier scan is being finished, and that scan stays. */
-export function LeavePanel({ machine, onKeep, onLater, onDiscard, asBefore }: {
+export function LeavePanel({ machine: scan, onKeep, onLater, onDiscard, asBefore }: {
   machine: Machine; onKeep: () => void; onLater: () => void; onDiscard: () => void; asBefore?: boolean;
 }) {
+  // The last turn may still be analysed: what it will bring is known already
+  const machine = scan.soon?.machine ?? scan;
   return (
     <View>
       <PanelHeader title={LEAVE.title} sub={LEAVE.text(spotsDone(machine), machine.visits.filter((v) => v.state === 'todo').length)} onClose={onKeep} />

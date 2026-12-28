@@ -157,7 +157,7 @@ export type Observation = {
    * from `direction`. `rel` counts from the same 0. Only for a mark on that picture; to find the thing, `direction` is right.
    * Missing = not known: scans from before sharp pictures, and those that got none
    */
-  onPicture?: { rel: number; elevation: number };
+  onPicture?: { rel: number; elevation: number; /** about, from the distance map; left out = not known */ metres?: number };
   /** for "Marked because" (lib/explain) */
   reasons: string[];
   features: Spot['features'] | null;

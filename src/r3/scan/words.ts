@@ -5,7 +5,7 @@ import type { Machine } from '../data/scanMachine';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { CAMERA, SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { pillOf, wayToPlace } from '../data/scanMachine.ts';
+import { pillOf, staysHere, viewOf, waitsThere, wayToPlace } from '../data/scanMachine.ts';
 
 /** retrying: it is being opened again by itself. lost: that didn't work, the user can. */
 export type CameraStatus = 'starting' | 'ready' | 'retrying' | 'lost';
@@ -20,9 +20,10 @@ export function readyPill(camera: CameraStatus, ready: string): Pill {
 }
 
 export function roomPill(s: Pick<RoomScanState, 'machine' | 'sweep' | 'leaving'>, camera: CameraStatus): Pill {
-  const m = s.machine;
+  const m = viewOf(s.machine);
   if (s.leaving) return { text: s.leaving === 'saved' ? SCAN.saving : SCAN.leaving, warn: false };
   if (m.phase === 'ready' || m.phase === 'lowBattery') return readyPill(camera, CAMERA.ready);
+  if (staysHere(m)) return { text: SCAN.stay, warn: false };
   if (m.phase === 'scanning') {
     if (s.sweep === 'opening' || s.sweep === 'cancelling') return { text: SCAN.hold, warn: true };
     if (s.sweep === 'finishing' || s.sweep === 'analysing') return { text: SCAN.reading, warn: false };
@@ -32,11 +33,14 @@ export function roomPill(s: Pick<RoomScanState, 'machine' | 'sweep' | 'leaving'>
     if (camera === 'retrying') return { text: CAMERA.retrying, warn: true };
     if (camera === 'lost') return { text: CAMERA.lostTitle, warn: true };
   }
+  if (waitsThere(s.machine)) return { text: SCAN.almost, warn: false };
   return pillOf(m);
 }
 
 /** Room mode's big button. `hint` is the line under it. */
-export function roomButton(m: Machine): { label: string; hint: string; sign: 'ready' | 'scan' | 'paused' } {
+export function roomButton(scan: Machine): { label: string; hint: string; sign: 'ready' | 'scan' | 'paused' } {
+  if (waitsThere(scan)) return { label: SCAN.almost, hint: '', sign: 'scan' };
+  const m = viewOf(scan);
   switch (m.phase) {
     case 'ready': case 'lowBattery':
       return { label: CAMERA.scanRoom, hint: '', sign: 'ready' };

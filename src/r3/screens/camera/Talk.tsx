@@ -7,6 +7,7 @@ import { db } from '../../data';
 import { TALK } from '../../data/copyDevice';
 import { fx } from '../../fx';
 import { Chip, RoundButton, type VoiceState } from '../../parts';
+import { viewOf } from '../../data/scanMachine';
 import { zeroOf } from '../../scan/live';
 import type { RoomScanState } from '../../scan/roomScan';
 import { type Captions, usePermission } from '../../shell';
@@ -98,7 +99,7 @@ export function useTalk(session: Session, scan: RoomScanState, captions: Caption
       return () => clearTimeout(t);
     },
     place: () => {
-      const { machine: m } = session.room.get();
+      const m = viewOf(session.room.get().machine);
       return `${m.phase} ${m.at}`;
     },
   }));

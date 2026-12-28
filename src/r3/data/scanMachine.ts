@@ -63,6 +63,23 @@ export type Sweep = {
   bins: boolean[];
 };
 
+/**
+ * What comes after the turn that is still being analysed, from ProgressEvent.roomPlan. Only for showing: the machine itself
+ * stays where it is, stores nothing of this, and takes every interruption as always. The result has the last word.
+ */
+export type Soon = {
+  plan: PlanNews;
+  /** what the scan will be when the result says the same */
+  machine: Machine;
+  /** it was said */
+  told: boolean;
+  /** decided about the places in `machine` meanwhile. Done with the result */
+  choices: ({ type: 'skip'; place: SpotVisit } | { type: 'add' })[];
+  /** they stand at the next place already: begin as soon as the result is in */
+  there: boolean;
+};
+export type PlanNews = { views: number; bins: readonly boolean[]; heading: Heading | null; layout: RoomLayout | null };
+
 export type Machine = {
   phase: Phase;
   /** how it ended; only set in `done` */
@@ -82,6 +99,10 @@ export type Machine = {
   again: number[];
   /** what the first place could see, in the directions of its coverage; null = not known */
   layout: RoomLayout | null;
+  /** null = not known yet, and always without a sweep that is being analysed */
+  soon: Soon | null;
+  /** the orientation session of now; null = not told */
+  session: string | null;
   issues: Issue[];
   paused: { from: Active; why: PauseWhy } | null;
   leavingFrom: Active | 'paused' | null;
@@ -135,6 +156,8 @@ export type ScanEvent =
   /** onScanComplete. ok = no error in the result. heading: RoomResult.startBearing with its session */
   | { type: 'sweepDone'; ok: boolean; views: number; bins: readonly boolean[]; heading: Heading | null; reason: 'done' | 'timeout' | 'user'; /** the torch hardly changed the picture */ torchWeak?: boolean;
     /** RoomResult.layout, from where this sweep began */ layout?: RoomLayout | null }
+  /** ProgressEvent.roomPlan of the sweep that is being analysed */
+  | ({ type: 'roomPlan' } & PlanNews)
   /** native state 'cancelled', startScan rejected, or onCameraError */
   | { type: 'sweepLost'; why: 'camera' | 'failed' }
   /** t = any clock in ms that only goes forward */
@@ -204,7 +227,7 @@ export function newScan(kind: RoomKind, saved?: readonly SpotVisit[], finish?: {
   const first = asked >= 0 ? asked : nextOpen(visits);
   return {
     phase: 'ready', outcome: null, kind, visits, at: first >= 0 ? first : isLeftOpen(visits) ? visits.length - 1 : 0, onlyOne: false, ending: false, rounds: visits.filter(isRound).length,
-    again: [], layout: null, issues: [], paused: null,
+    again: [], layout: null, soon: null, session: null, issues: [], paused: null,
     leavingFrom: null, sweep: null, tooFast: false, unsteadySince: null, slow: false, fastSince: null, lostAt: null, hold: null,
     marks: 0, light: 'ok', hot: false, saidNearly: false, buildProgress: null, picture: null,
   };
@@ -325,6 +348,15 @@ export function wordsFor(m: Pick<Machine, 'visits' | 'kind'>, index: number): Pl
 /** The bearing the arrow to the next place points to, with its session. Null = there is no arrow. */
 export const wayToPlace = (m: Machine): Heading | null => (m.visits[m.at].asked && m.visits[m.at].asked?.why !== 'own' ? m.visits[m.at].heading : null);
 
+/** The next place, while the last turn is still being analysed: the scan as it will be. Null = there is none, or it is not known. */
+const placeSoon = (m: Machine): Machine | null => (m.phase === 'scanning' && m.soon?.machine.phase === 'moving' ? m.soon.machine : null);
+/** What to show: the scan itself, or already the way to the next place. Everything that is sent goes to the scan itself. */
+export const viewOf = (m: Machine): Machine => placeSoon(m) ?? m;
+/** "I'm there" was tapped, and the result is not in yet. */
+export const waitsThere = (m: Machine): boolean => placeSoon(m) !== null && m.soon?.there === true;
+/** The analysis is not over, and more is needed from where they stand. */
+export const staysHere = (m: Machine): boolean => m.phase === 'scanning' && m.soon?.machine.phase === 'scanning';
+
 /** The pill at the top. */
 export function pillOf(m: Machine): { text: string; warn: boolean } {
   const warn = (text: string) => ({ text, warn: true });
@@ -427,7 +459,8 @@ function begin(m: Machine, onlyOne: boolean): Step {
 
 /** While scanning with no sweep running: the place is done, or it needs (another) sweep. */
 function goOn(m: Machine): Step {
-  if (m.phase !== 'scanning' || m.sweep) return same(m);
+  if (m.phase !== 'scanning') return same(m);
+  if (m.sweep) return tell(m);
   if (m.ending) return m.visits.some(isBegun) ? finish(m) : pause(m, 'failed');
   if (m.visits[m.at].state === 'done') return then({ machine: calm(m), effects: [fx('done')] }, nextPlace);
   return sweepAgain(m);
@@ -444,6 +477,8 @@ function setVisit(m: Machine, patch: Partial<SpotVisit>): Machine {
   return { ...m, visits: m.visits.map((v, i) => (i === m.at ? { ...v, ...patch } : v)) };
 }
 
+/** A direction of another orientation session. */
+const isGone = (h: Heading, session: string | null) => session !== null && h.session !== session;
 const freeKey = (m: Machine): SpotKey | null => LATER.map((x) => x.key).find((k, i) => i >= m.visits.length - 1 && !m.visits.some((v) => v.key === k)) ?? null;
 /** The place that comes after this one, -1 = none. With "Scan one spot" only one that the person added since. */
 const waiting = (m: Machine) => m.visits.findIndex((v, i) => i > m.at && v.state === 'todo' && (!m.onlyOne || v.asked?.why === 'own'));
@@ -452,7 +487,8 @@ const waiting = (m: Machine) => m.visits.findIndex((v, i) => i > m.at && v.state
 function withPlace(m: Machine, asked: Asked, state: 'todo' | 'skipped' = 'todo'): Step {
   const key = freeKey(m);
   if (!key) return same(m);
-  const a: Machine = { ...m, visits: [...m.visits, { ...newVisit(key, asked, towards(m.visits[0], asked)), state }] };
+  const way = towards(m.visits[0], asked);
+  const a: Machine = { ...m, visits: [...m.visits, { ...newVisit(key, asked, way && isGone(way, m.session) ? null : way), state }] };
   return { machine: a, effects: [saveSpot(a, a.visits.length - 1)] };
 }
 const askFor = (g: RoomGap): Asked => ({ why: g.why === 'far' ? 'far' : 'hidden', rel: g.rel, metres: g.metres });
@@ -517,7 +553,7 @@ const activeOf = (p: Phase): Active | null => (p === 'holdStill' ? 'scanning' : 
 function pause(m: Machine, why: PauseWhy): Step {
   const from = activeOf(m.phase);
   if (!from) return same(m);
-  const p: Machine = { ...calm(m), phase: 'paused', ending: false, paused: { from, why } };
+  const p: Machine = { ...calm(m), phase: 'paused', ending: false, paused: { from, why }, soon: untold(m.soon) };
   return then({ machine: p, effects: [{ type: 'saveScan', state: 'paused', why }] }, endSweep);
 }
 
@@ -526,7 +562,67 @@ function goBackTo(m: Machine, from: Active): Step {
   const effects: Effect[] = [{ type: 'saveScan', state: 'running', why: null }];
   if (from === 'moving') return { machine: r, effects: [...effects, say(wordsFor(m, m.at).go)] };
   if (from === 'lost') return { machine: r, effects };
-  return then({ machine: r, effects: [...effects, say(SCAN.again)] }, goOn);
+  // Every direction was turned past, and the result is still to come: nothing to turn for
+  return then({ machine: r, effects: r.soon && !staysHere(r) ? effects : [...effects, say(SCAN.again)] }, goOn);
+}
+
+// ---- what comes next, before the result is in ----
+
+/** After a pause it is said again, and nobody stands there any more. */
+const untold = (s: Soon | null): Soon | null => s && { ...s, told: false, there: false };
+
+/** The same place, whatever it is called: the arrow would hardly move. */
+const samePlace = (a: SpotVisit, b: SpotVisit) => a.key === b.key && a.asked?.why === b.asked?.why
+  && (a.asked?.rel == null || b.asked?.rel == null ? (a.asked?.rel ?? null) === (b.asked?.rel ?? null) : Math.abs(turnTo(a.asked.rel, b.asked.rel)) < PLAN.half / 2);
+
+const OWN: Asked = { why: 'own', rel: null, metres: null };
+
+/** Does to a scan what was decided while its result was still to come. Also to one that is paused or was left. */
+function choose(s: Step, choices: Soon['choices']): Step {
+  return choices.reduce((x, c) => then(x, (m) => {
+    if (c.type === 'add') return withPlace(m, OWN);
+    const i = waiting({ ...m, at: m.phase === 'moving' ? m.at - 1 : m.at });
+    if (i < 0 || !samePlace(m.visits[i], c.place)) return same(m);
+    if (m.phase === 'moving') return next(m, { type: 'skip' });
+    const skipped: Machine = { ...m, visits: m.visits.map((v, k) => (k === i ? { ...v, state: 'skipped' } : v)) };
+    return then({ machine: skipped, effects: [saveSpot(skipped, i)] }, plan);
+  }), s);
+}
+
+/** Works out what the result will bring, by the same steps that the result takes. */
+function foresee(m: Machine, soon: Pick<Soon, 'plan' | 'choices'>): Machine {
+  const e = { type: 'sweepDone', ok: true, reason: 'user', ...soon.plan } as const;
+  return choose(sweepDone({ ...m, soon: null, phase: 'scanning', paused: null, leavingFrom: null }, e), soon.choices).machine;
+}
+const foreseen = (m: Machine): Machine => (m.soon ? { ...m, soon: { ...m.soon, machine: foresee(m, m.soon) } } : m);
+
+function roomPlan(m: Machine, plan_: PlanNews): Step {
+  if (!m.sweep || m.sweep.state === 'starting' || m.soon || m.ending || plan_.views < LIMITS.minViews) return same(m);
+  const machine = foresee(m, { plan: plan_, choices: [] });
+  // The native side ended it by itself. Why comes with the result; without a finished place it may be a pause
+  if (m.sweep.state === 'running' && machine.visits[m.at].state !== 'done') return same(m);
+  return goOn({ ...m, soon: { plan: plan_, machine, told: false, choices: [], there: false } });
+}
+
+/** Says where to go, once. */
+function tell(m: Machine): Step {
+  if (!m.soon || m.soon.told) return same(m);
+  const to = placeSoon(m);
+  return { machine: { ...calm(m), soon: { ...m.soon, told: true } }, effects: to ? [fx('done'), say(wordsFor(to, to.at).go)] : [] };
+}
+
+/** The result, after something was shown already. The same: nothing is said twice. Something else: that counts, and it is said. */
+function settle(m: Machine, soon: Soon, result: Step): Step {
+  const s = choose(result, soon.choices);
+  const shown = soon.told && soon.machine.phase === 'moving' ? soon.machine.visits[soon.machine.at] : null;
+  const now = s.machine;
+  if (now.phase === 'paused' && m.phase === 'scanning') return shown ? { machine: now, effects: [...s.effects, say(ROUND.failed)] } : s;
+  if (now.phase !== 'moving' || m.phase !== 'scanning' || !soon.told) return s;
+  const place = now.visits[now.at];
+  // What was said on the way to a place that was skipped since is not worth a word
+  const quiet = s.effects.filter((e) => e.type !== 'say' && !(e.type === 'fx' && e.name === 'done'));
+  if (!shown || !samePlace(shown, place)) return { machine: now, effects: [...quiet, fx('done'), say(`${ROUND.changed} ${wordsFor(now, now.at).go}`)] };
+  return then({ machine: now, effects: quiet }, (x) => (soon.there ? next(x, { type: 'shutter' }) : same(x)));
 }
 
 function sweepDone(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): Step {
@@ -581,6 +677,7 @@ function onMotion(m: Machine, dps: number, t: number): Step {
     return same(m);
   }
   if (m.phase !== 'scanning' && m.phase !== 'holdStill') return same(m);
+  if (m.soon || m.ending) return same(m); // the turn is over, and they may walk: nothing is turned past now
   const fastSince = dps > LIMITS.lostOver ? (m.fastSince ?? t) : null;
   if (fastSince !== null && t - fastSince >= LIMITS.lostAfterMs) {
     return { machine: { ...calm(m), phase: 'lost', lostAt: t }, effects: [fx('slow'), say(SCAN.lost)] };
@@ -616,6 +713,12 @@ export const canAddPlace = (m: Machine): boolean => m.phase !== 'building' && m.
 
 /** The whole machine. An event that means nothing in the current state changes nothing. */
 export function next(m: Machine, e: ScanEvent): Step {
+  const s = step(m, e);
+  // What will come is only known of a sweep that is still being analysed
+  return s.machine.soon && !s.machine.sweep ? { ...s, machine: { ...s.machine, soon: null } } : s;
+}
+
+function step(m: Machine, e: ScanEvent): Step {
   switch (e.type) {
     case 'start': {
       if (m.phase !== 'ready') return same(m);
@@ -634,15 +737,30 @@ export function next(m: Machine, e: ScanEvent): Step {
         const there: Machine = setVisit({ ...m, phase: 'scanning', saidNearly: false }, { coverage: noSlices(), heading: wayToPlace(m) });
         return then({ machine: there, effects: [fx('arrive'), say(wordsFor(m, m.at).at)] }, goOn);
       }
+      if (m.soon && placeSoon(m)) {
+        return m.soon.there ? same(m) : { machine: { ...m, soon: { ...m.soon, there: true } }, effects: [say(`${SCAN.almost}.`)] };
+      }
       return pause(m, 'user');
     case 'skip': {
+      const soon = placeSoon(m);
+      if (m.soon && soon) {
+        const x: Machine = { ...m, soon: { ...m.soon, there: false, told: false, choices: [...m.soon.choices, { type: 'skip', place: soon.visits[soon.at] }] } };
+        return tell(foreseen(x));
+      }
       if (m.phase !== 'moving') return same(m);
       const s = setVisit(m, { state: 'skipped' });
       return then(then({ machine: s, effects: [saveSpot(s)] }, plan), nextPlace);
     }
     case 'addPlace': {
       if (!canAddPlace(m)) return same(m);
-      const a = withPlace({ ...m, ending: false }, { why: 'own', rel: null, metres: null });
+      if (m.soon && placeSoon(m)) {
+        // After the place that is shown: that one is not stored yet
+        if (!canAddPlace(m.soon.machine)) return same(m);
+        const x = foreseen({ ...m, soon: { ...m.soon, choices: [...m.soon.choices, { type: 'add' }] } });
+        return { machine: x, effects: [say(ROUND.added)] };
+      }
+      const a = withPlace({ ...m, ending: false }, OWN);
+      if (m.phase === 'scanning' && m.soon) return then({ ...a, machine: foreseen({ ...a.machine, soon: untold(m.soon) }) }, tell);
       if (m.phase !== 'ready' && m.phase !== 'lowBattery') return { machine: a.machine, effects: [...a.effects, say(ROUND.added)] };
       // Nothing is stored before the start. Added to a finished scan: every other place has been dealt with, so go straight there.
       return same({ ...a.machine, at: nextOpen(a.machine.visits) });
@@ -650,13 +768,14 @@ export function next(m: Machine, e: ScanEvent): Step {
     case 'finishNow': {
       if (!canFinishNow(m)) return same(m);
       const stopped = m.phase === 'paused' || m.phase === 'leaving';
-      const e: Machine = { ...calm(m), phase: 'scanning', ending: true, paused: null, leavingFrom: null, lostAt: null };
+      const e: Machine = { ...calm(m), phase: 'scanning', ending: true, soon: null, paused: null, leavingFrom: null, lostAt: null };
       const r: Step = { machine: e, effects: stopped ? [{ type: 'saveScan', state: 'running', why: null }] : [] };
       return then(then(r, endSweep), goOn);
     }
     case 'facing': {
-      const gone = (v: SpotVisit, i: number) => i > 0 && !!v.asked && v.state === 'todo' && v.heading !== null && v.heading.session !== e.session && !isBegun(v);
-      return m.visits.some(gone) ? same({ ...m, visits: m.visits.map((v, i) => (gone(v, i) ? { ...v, heading: null } : v)) }) : same(m);
+      if (m.session === e.session) return same(m);
+      const gone = (v: SpotVisit, i: number) => i > 0 && !!v.asked && v.state === 'todo' && v.heading !== null && isGone(v.heading, e.session) && !isBegun(v);
+      return same(foreseen({ ...m, session: e.session, visits: m.visits.map((v, i) => (gone(v, i) ? { ...v, heading: null } : v)) }));
     }
 
     case 'back': {
@@ -666,7 +785,7 @@ export function next(m: Machine, e: ScanEvent): Step {
       if (m.phase === 'leaving') return next(m, { type: 'keepGoing' });
       const from = m.phase === 'paused' ? 'paused' : activeOf(m.phase);
       const why: PauseWhy = m.paused?.why ?? 'user';
-      const l: Machine = { ...calm(m), phase: 'leaving', ending: false, leavingFrom: from };
+      const l: Machine = { ...calm(m), phase: 'leaving', ending: false, leavingFrom: from, soon: untold(m.soon) };
       return then({ machine: l, effects: [{ type: 'saveScan', state: 'paused', why }] }, endSweep);
     }
     case 'keepGoing':
@@ -699,12 +818,16 @@ export function next(m: Machine, e: ScanEvent): Step {
       if (p < LIMITS.nearlyAt || m.saidNearly || m.phase !== 'scanning') return { machine: v, effects: drop };
       return { machine: { ...v, saidNearly: true }, effects: [...drop, say(SCAN.nearly)] };
     }
+    case 'roomPlan':
+      return roomPlan(m, e);
     case 'sweepDone':
-      return sweepDone(m, e);
+      return m.soon && m.sweep ? settle(m, m.soon, sweepDone({ ...m, soon: null }, e)) : sweepDone(m, e);
     case 'sweepLost': {
       if (!m.sweep) return same(m);
       const g: Machine = { ...m, sweep: null };
-      return activeOf(m.phase) ? pause(g, e.why) : same(g);
+      const went = m.soon?.told && placeSoon(m) !== null;
+      const lost = activeOf(m.phase) ? pause(g, e.why) : same(g);
+      return went ? { ...lost, effects: [...lost.effects, say(ROUND.failed)] } : lost;
     }
 
     case 'motion':
@@ -716,7 +839,7 @@ export function next(m: Machine, e: ScanEvent): Step {
       return m.unsteadySince !== null && slow === m.slow ? same(m) : same({ ...m, unsteadySince: since, slow }); // four times a second
     }
     case 'candidate':
-      if (m.phase !== 'scanning') return same(m); // one at a time; the others are in the sweep's result anyway
+      if (m.phase !== 'scanning' || m.soon || m.ending) return same(m); // one at a time; the others are in the sweep's result anyway
       return { machine: { ...m, phase: 'holdStill', hold: { since: e.t, last: e.t, turned: 0 } }, effects: [fx('near', 'find')] };
     case 'candidateGone':
       return m.phase === 'holdStill' ? resumeScanning(m, []) : same(m);

@@ -8,7 +8,7 @@ import { SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { TALK } from '../data/copyDevice.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { openPart, type Phase, wordsFor } from '../data/scanMachine.ts';
+import { openPart, type Phase, viewOf, wordsFor } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { currentFinds, fainterFinds, shownAs } from '../data/verdict.ts';
 
@@ -29,11 +29,11 @@ export type Scene = {
 
 /** `turned`: degrees from the spot's 0 to where the phone points; null = not known. */
 export function sceneOf(scan: Pick<RoomScanState, 'machine' | 'sweep' | 'marks'>, rec: PlaceRecord | null, at: { roomId: string; scanId: string } | null, turned: number | null): Scene {
-  const m = scan.machine;
+  const m = viewOf(scan.machine);
   const mine = rec && at ? [...currentFinds(rec, at.roomId), ...fainterFinds(rec, at.roomId)].filter((f) =>
     shownAs(f) !== 'fine' && (f.firstSeenScanId === at.scanId || rec.observations.some((o) => o.findId === f.id && o.scanId === at.scanId))) : [];
   return {
-    phase: m.phase, checking: scan.sweep === 'finishing' || scan.sweep === 'analysing', go: wordsFor(m, m.at).go,
+    phase: m.phase, checking: m.phase !== 'moving' && (scan.sweep === 'finishing' || scan.sweep === 'analysing'), go: wordsFor(m, m.at).go,
     arrow: m.phase === 'scanning' && turned !== null && openPart(m, turned) !== null, marks: scan.marks.length, kept: mine.length,
     torchWeak: m.visits.some((v) => v.torchWeak === true),
   };

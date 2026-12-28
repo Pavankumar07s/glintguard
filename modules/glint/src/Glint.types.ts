@@ -97,6 +97,11 @@ export type ProgressEvent = {
   roomWindows?: [done: number, total: number];
   /** making the room picture, after the analysis: real steps done, all steps */
   roomBuild?: [done: number, total: number];
+  /**
+   * room scan: what this sweep turned past and could see, once and as early as it is known: after the detector and the depth,
+   * before the picture. Only for showing what comes next; what is stored comes with the result, which has the same layout.
+   */
+  roomPlan?: RoomPlan;
   /** sent with frameW and frameH when a room scan starts: pass all three to GlintLiquidView */
   focalPx?: number;
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
@@ -110,6 +115,8 @@ export type ProgressEvent = {
   /** two-light test progress (docs/TWO_LIGHT.md §4) */
   twoLight?: TwoLightProgress;
 };
+/** ProgressEvent.roomPlan. The fields are those of RoomResult */
+export type RoomPlan = { coverage: boolean[]; startBearing: number; epoch: number; views: number; layout: RoomLayout | null };
 export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number;
   /** room scan: direction of coverage bin 0 */ startBearing?: number };
 export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
@@ -619,7 +626,7 @@ export type RoomProjectEvent = { points: ProjectedMarker[]; yaw: number; pitch: 
  * Comes again at every change. sharp: 'none' = discs (an old room, or the sharp picture can't be shown): from above only.
  * 'preview' = the small picture is there and works; 'full' = the sharp one as well; 'failed' = it stays the small one, see reload()
  */
-export type RoomStateEvent = { state: 'loading' | 'ready' | 'error'; message?: string; sharp: 'none' | 'preview' | 'full' | 'failed' };
+export type RoomStateEvent = { state: 'loading' | 'ready' | 'error'; message?: string; sharp: 'none' | 'preview' | 'full' | 'failed'; /** the picture lies on the real shape of the room */ deep?: boolean };
 /** How we stand in the room, only with `mode`. At most 30 a second, the last one always arrives. Degrees */
 export type RoomLookEvent = {
   /** the middle of the view, from the start of the scan, -180..180, positive to the right. From above: the direction at the back */
