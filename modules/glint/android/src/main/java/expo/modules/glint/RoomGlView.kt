@@ -430,6 +430,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private var homeYaw = YAW
     private var homePitch = PITCH
     private var homeDistance = DISTANCE
+    private var deep = false
     /** When [homeYaw] changed while somebody stood inside. JS sets it together with `mode`, and either can come first. */
     private var homedNs = 0L
 
@@ -504,7 +505,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     fun home(yaw: Double = homeYaw, pitch: Double = homePitch, distance: Double = homeDistance) {
       // Standing inside, a person's own direction stays: these three are about the view from above
       if (yaw != homeYaw) { homeYaw = yaw; if (inside) homedNs = System.nanoTime() else aim(yaw) }
-      if (pitch != homePitch) { homePitch = pitch; this.pitch.toOrJump(pitch, placed) }
+      if (pitch != homePitch) { homePitch = pitch; this.pitch.toOrJump(homeTilt(), placed) }
       if (distance != homeDistance) { homeDistance = distance; this.distance.toOrJump(distance, placed) }
     }
 
@@ -515,7 +516,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
     private fun goHome() {
       aim(homeYaw)
-      pitch.to(homePitch)
+      pitch.to(homeTilt())
       distance.to(homeDistance)
       listOf(panX, panY, panZ).forEach { it.to(0.0) }
     }
@@ -836,6 +837,13 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         yaw.jump(if (inside) 0.0 else homeYaw)
         tilt.jump(0.0)
         lens.jump(0.0)
+        // The room settles into its place: a small step closer, and a small turn
+        if (!inside && deep && !still) {
+          distance.jump(homeDistance * COME_FROM)
+          distance.to(homeDistance)
+          yaw.jump(homeYaw - COME_TURN)
+          yaw.to(homeYaw)
+        }
       }
       val l = waiting ?: return
       if (l.cut || l.drag || still) {
@@ -912,14 +920,30 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val s = pano.shape
       if (s === framed) return
       framed = s
-      val lo = DoubleArray(3) { m.eye[it] + (s?.lo?.get(it) ?: (m.lo[it] - m.eye[it]).toDouble()) }
-      val hi = DoubleArray(3) { m.eye[it] + (s?.hi?.get(it) ?: (m.hi[it] - m.eye[it]).toDouble()) }
-      // the same rules as in RoomFiles.model
-      val fit = 0.15 * sqrt((0..2).sumOf { (hi[it] - lo[it]).pow(2) })
-      val reach = sqrt((0..2).sumOf { max(hi[it] - m.eye[it], m.eye[it] - lo[it]).pow(2) })
-      frame = Frame(doubleArrayOf((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + 0.33 * (hi[2] - lo[2])), fit, hi[0] - lo[0], reach)
+      steep(s != null)
+      if (s != null) {
+        val lo = DoubleArray(3) { m.eye[it] + s.lo[it] }
+        val hi = DoubleArray(3) { m.eye[it] + s.hi[it] }
+        val reach = sqrt((0..2).sumOf { max(hi[it] - m.eye[it], m.eye[it] - lo[it]).pow(2) })
+        val aim = s.ground + RoomShape.AIM * (s.cut - s.ground)
+        frame = Frame(doubleArrayOf(m.eye[0] + s.middleX, m.eye[1] + s.middleY, m.eye[2] + aim), RoomShape.FIT * s.round, hi[0] - lo[0], reach)
+        settleMarks()
+        return
+      }
+      // the assumed box: as the room was opened, the same rules as in RoomFiles.model
+      val reach = sqrt((0..2).sumOf { max(m.hi[it] - m.eye[it], m.eye[it] - m.lo[it]).toDouble().pow(2) })
+      frame = Frame(DoubleArray(3) { m.centre[it].toDouble() }, m.fit, (m.hi[0] - m.lo[0]).toDouble(), reach)
       settleMarks()
     }
+
+    /** One looks steeper into a real shape than at the box: the floor shows, and an upright screen is filled. */
+    private fun steep(on: Boolean) {
+      if (on == deep) return
+      deep = on
+      pitch.toOrJump(homeTilt(), placed)
+    }
+
+    private fun homeTilt() = if (deep) max(homePitch, RoomShape.PITCH) else homePitch
 
     /** A mark lies on the surface, in the direction it has from where the picture was made. */
     private fun settleMarks() {
@@ -942,7 +966,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         val on = k.on
         k.clear.to(when {
           s == null || on == null || k.at.id == chosen -> 1.0
-          s.hides(on, from) || c.above > 0.5 && s.turnedAway(on, from) -> BEHIND
+          s.hides(on, from, if (c.above > 0.5) s.cut else 1e3) || c.above > 0.5 && s.turnedAway(on, from) -> BEHIND
           else -> 1.0
         })
       }
@@ -1172,11 +1196,11 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       }
       if (drawn) {
         val sharp = pano.state
-        val deep = framed != null && pano.shape != null
-        if (told != "$sharp $deep") {
-          told = "$sharp $deep"
+        val real = framed != null && pano.shape != null
+        if (told != "$sharp $real") {
+          told = "$sharp $real"
           val mine = opening
-          main.post { if (mine == this@GlintRoomView.opening) tell("ready", null, sharp, deep) }
+          main.post { if (mine == this@GlintRoomView.opening) tell("ready", null, sharp, real) }
         }
         if (!placed) {
           placed = true
@@ -1417,6 +1441,9 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private const val GROWN = 1.3
     /** What is left of a mark behind something. */
     private const val BEHIND = 0.32
+    /** A real shape opens a little further away, and turned by so many degrees. */
+    private const val COME_FROM = 1.14
+    private const val COME_TURN = 14.0
     /** Rounds of [Room.turnFor]: after 8 less than a hundredth of a degree is left. */
     private const val TURN_ROUNDS = 8
     private const val DARK_GRID = 8

@@ -15,7 +15,6 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -418,8 +417,8 @@ internal class PanoBox(
           val out = sqrt((0..2).sumOf { (c.p[it] - m.eye[it]) * (c.p[it] - m.eye[it]) })
           val x = ((out - LEAVE_FROM) / (LEAVE_TO - LEAVE_FROM)).coerceIn(0.0, 1.0)
           q.set("Cl", x * x * (3 - 2 * x))
-          q.set("Ce", s.ceiling)
-          q.set("Lo", max(0.0, ln(r.previewH / BLUR_ROWS) / ln(2.0)))
+          // The cut comes down on the way out
+          q.set("Ce", s.cut + (1 - c.above) * (s.ceiling + 0.6 - s.cut))
         }
         return
       } catch (e: Throwable) { // no frame of its own to be had
@@ -496,8 +495,6 @@ internal class PanoBox(
     /** Metres from where the person stood: from here on, and from there on fully, what faces away from us is left out. The eye leans less than this. */
     private const val LEAVE_FROM = 0.45
     private const val LEAVE_TO = 1.0
-    /** Rows of the small picture that are left in the blur behind everything. */
-    private const val BLUR_ROWS = 11.0
 
     /** On the worker. Throws when it can't be shown: the caller goes on with the discs. */
     fun prepare(s: PanoSource): Ready {
@@ -506,7 +503,7 @@ internal class PanoBox(
       val b = decode(s.seen, 1, null)
       val seen = BooleanArray(b.w * b.h) { b.pixels.get(it * 4).toInt() != 0 }
       val shape = try {
-        s.depth?.let { RoomShape.of(s, it) }
+        s.depth?.let { RoomShape.of(s, it, RoomShape.Picture(p.pixels, p.w, p.h, seen, b.w, b.h)) }
       } catch (e: Throwable) { // incl. OutOfMemoryError: the picture on the assumed box
         Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
         null
