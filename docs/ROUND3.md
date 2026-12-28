@@ -9,7 +9,8 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
 - If something can't be measured, leave it out (no distance, no "Opening 1.8 mm", no "seen from 2 sides" unless true).
 - Quiet by default: no spoken words or found/arrive sounds about a find unless "Say finds out loud" allows it.
 - Sample names (Harbour Hotel, Casa Olive, Room 412, IPCAM-3F2A) never appear in the app outside the practice room.
-- Nothing leaves the phone unless the user presses a button that says so. Don't log names, pictures or places.
+- Nothing leaves the phone unless the user presses a button that says so. Don't log names, pictures or places. The one thing the app
+  does online by itself: once a day it asks GitHub for a new version and downloads it on Wi-Fi (`src/r3/update`, can be switched off).
 - The measured pipeline (GlintPipeline, RoomProcessor decisions, thresholds, torch timing) is not changed by UI work.
 
 ## Decisions where the handoff can't be followed as written

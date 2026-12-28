@@ -16,6 +16,7 @@ import { HomeScreen } from './HomeScreen';
 import { links, openCamera } from './links';
 import { lastRoom, type ListedPlace, placeBadge, placeDates, placeLine, placePage } from './lists';
 import { type NewPlace, NewPlacePanel, PLACE_ICON } from './NewPlacePanel';
+import { UpdateLine } from './UpdateLine';
 
 type Panels = { newPlace: undefined } & SettingsPanels;
 const BAR = 54;
@@ -56,7 +57,7 @@ export function PlacesList() {
       )}
       stage={(space) => (
         state === 'ready' ? (
-          <List space={space} places={places} query={query} onQuery={setQuery} now={now} onNew={() => nav.open('newPlace')} covered={nav.current !== null} />
+          <List space={space} places={places} query={query} onQuery={setQuery} now={now} onNew={() => nav.open('newPlace')} onUpdate={() => nav.open('updates')} covered={nav.current !== null} />
         ) : (
           <InSpace space={space}>
             {state === 'failed' ? <Notice title={PLACES.failed} actions={[{ label: COMMON.tryAgain, onPress: () => void db.open() }]} /> : <Loading />}
@@ -76,8 +77,8 @@ export function PlacesList() {
   );
 }
 
-function List({ space, places, query, onQuery, now, onNew, covered }: {
-  space: StageSpace; places: ListedPlace[]; query: string; onQuery: (q: string) => void; now: number; onNew: () => void;
+function List({ space, places, query, onQuery, now, onNew, onUpdate, covered }: {
+  space: StageSpace; places: ListedPlace[]; query: string; onQuery: (q: string) => void; now: number; onNew: () => void; onUpdate: () => void;
   /** a panel is over it: TalkBack should not wander in here */
   covered: boolean;
 }) {
@@ -101,6 +102,7 @@ function List({ space, places, query, onQuery, now, onNew, covered }: {
         ListHeaderComponent={(
           <>
             <Txt t="pageTitle" heading style={styles.title}>{PLACES.title}</Txt>
+            <UpdateLine onOpen={onUpdate} />
             {page.current ? <CurrentCard place={page.current} width={space.width - 2 * S.side} onPress={openPlace} /> : null}
             {page.empty ? (
               <View style={styles.empty}>

@@ -3,6 +3,9 @@
   <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
+  <!-- New versions of this app, and of nothing else (AppUpdate.kt). The second one: from Android 12 on without a question each time -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
   <!-- A phone without a microphone can still scan: RECORD_AUDIO would hide the app from it in Google Play -->
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
 
@@ -36,6 +39,13 @@
 
     <!-- "End" on the note about a paused scan (ScanNotice.kt) -->
     <receiver android:name="expo.modules.glint.ScanNoticeReceiver" android:exported="false"/>
+
+    <!-- Android's answer to an update, and "Install by itself" (AppUpdate.kt). Only our own intent and Android reach them. -->
+    <receiver android:name="expo.modules.glint.UpdateReceiver" android:exported="false"/>
+    <service
+      android:name="expo.modules.glint.UpdateJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE"/>
 
     <!-- "Scan this room" in quick settings (ScanTile.kt). Only Android itself may bind to it. -->
     <service

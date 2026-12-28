@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { LockGate } from '@/r3/lock/LockGate';
 import { startOutside } from '@/r3/outside';
 import { startStore } from '@/r3/shell/start';
+import { startUpdates, UpdateWatch } from '@/r3/update';
 import { C } from '@/ui/theme';
 
 // The fonts are in the app itself: app.json, plugin expo-font. The name of the file is the name of the family.
@@ -12,11 +13,13 @@ export default function RootLayout() {
   useEffect(() => {
     startStore();
     startOutside();
+    startUpdates();
   }, []);
   const dev = { headerShown: false };
   return (
     <LockGate>
       <StatusBar style="light" />
+      <UpdateWatch />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.base }, animation: 'fade' }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="r3" />

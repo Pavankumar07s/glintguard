@@ -7,6 +7,7 @@ import { LOCK } from '../../data/copyDevice';
 import { SETTINGS } from '../../data/copySettings';
 import { setAppLock } from '../../lock/lock';
 import { type Anchor, Group, PanelHeader, SwitchDisc, ValueRow } from '../../parts';
+import { useUpdateView } from '../../update';
 import type { PanelMenu } from '../find/FindPanel';
 import { Body, Foot } from './bits';
 import { useAiModel } from './useAiModel';
@@ -15,7 +16,7 @@ import { useDepthModel } from './useDepthModel';
 const LEVELS = ['low', 'standard', 'high'] as const;
 const LOUD: readonly Loud[] = ['never', 'headphones', 'always'];
 
-export type SettingsPage = 'permissions' | 'data' | 'help' | 'ai' | 'room3d' | 'plus';
+export type SettingsPage = 'permissions' | 'data' | 'help' | 'ai' | 'room3d' | 'updates' | 'plus';
 
 /**
  * 084 and 085. "Distance in" is left out, because nothing measures a distance.
@@ -26,6 +27,7 @@ export function SettingsPanel({ onPage, onMenu, onClose }: {
   const st = useSettings();
   const ai = useAiModel();
   const depth = useDepthModel();
+  const updates = useUpdateView();
   const loud = (label: string, anchor: Anchor, now: Loud, set: (l: Loud) => void) => onMenu({
     anchor, label, items: LOUD.map((l) => ({ key: l, ...SETTINGS.loud[l], checked: l === now, onPress: () => set(l) })),
   });
@@ -62,6 +64,7 @@ export function SettingsPanel({ onPage, onMenu, onClose }: {
           <ValueRow title={SETTINGS.help} opens="page" onPress={() => onPage('help')} />
           <ValueRow title={SETTINGS.ai} value={ai.view.short} opens="page" onPress={() => onPage('ai')} />
           <ValueRow title={SETTINGS.room3d} value={depth.view.short} opens="page" onPress={() => onPage('room3d')} />
+          <ValueRow title={SETTINGS.updates} value={updates.short} opens="page" onPress={() => onPage('updates')} />
           <ValueRow title={SETTINGS.plus} value={SETTINGS.free} opens="page" onPress={() => onPage('plus')} />
         </Group>
         <Group>

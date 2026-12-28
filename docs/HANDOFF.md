@@ -13,6 +13,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **Round 3 app, version 8** (branch `room-view`, "GlintGuard R3" on the A52s) was tested by Pavan today and is not good enough:
   the webcam was missed, the "3D room" was a flat picture on an assumed box, there were always three rounds, and shiny things were
   marked at random.
+- **App updates (29 Dec): written, device test pending.** Off until the owner's release key is made and pinned (`tools/release.sh key`, then `pin`).
+  Before the first real release: install it over v1.4.1 on a phone and see that scans, settings and the AI model are still there. Details: `docs/PLAN.md`.
 - **Version 9 is in work** on the same branch. Plan, rules and contracts: `docs/ROOM3D.md`.
   - **Rounds as needed:** written and tested in code. One full turn, then another place only where something was not seen.
   - **3D room with real distances:** the viewer is written. The distance map (Depth Anything 3 Small, downloaded by the app on the

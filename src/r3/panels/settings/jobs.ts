@@ -12,6 +12,7 @@ import { planRestore } from '../../data/restore';
 import type { KeepFor, PlaceRecord } from '../../data/types';
 import { fx } from '../../fx';
 import { message } from '../../parts';
+import { work } from '../../update/work';
 import { codeOf, jobError } from './states';
 
 // The work of "Your data". It doesn't belong to a panel, because the page under it can change while it runs: after a backup was
@@ -34,7 +35,8 @@ const notStored = () => (db.getPlaces().saveError === 'full' ? JOB.noSpace : COM
 export type BackupEnd = { end: 'saved'; skipped: number } | { end: 'stopped' } | { end: 'failed'; text: string };
 
 /** One at a time. Glint.cancelBackup() stops it. */
-export async function backUp(password: string, onProgress: (p: BackupProgress) => void): Promise<BackupEnd> {
+export const backUp = (password: string, onProgress: (p: BackupProgress) => void): Promise<BackupEnd> => work.during(() => makeBackup(password, onProgress));
+async function makeBackup(password: string, onProgress: (p: BackupProgress) => void): Promise<BackupEnd> {
   if (!(await db.flush())) return { end: 'failed', text: notStored() };
   const sub = Glint.addListener('onBackup', onProgress);
   try {
@@ -51,9 +53,9 @@ export async function backUp(password: string, onProgress: (p: BackupProgress) =
 export type RestoreEnd = { end: 'back'; places: number; missing: number; already: number } | { end: 'stopped' } | { end: 'failed'; text: string; wrong: boolean };
 
 /** `stopped` is asked between reading the file and adding what is in it: from there on it runs to its end. */
-export async function bringBack(
-  uri: string, password: string, on: { progress: (p: BackupProgress) => void; adding: () => void; stopped: () => boolean },
-): Promise<RestoreEnd> {
+export const bringBack = (uri: string, password: string, on: RestoreNews): Promise<RestoreEnd> => work.during(() => restore(uri, password, on));
+type RestoreNews = { progress: (p: BackupProgress) => void; adding: () => void; stopped: () => boolean };
+async function restore(uri: string, password: string, on: RestoreNews): Promise<RestoreEnd> {
   const sub = Glint.addListener('onBackup', on.progress);
   try {
     const info = await Glint.openBackup(uri, password, SCHEMA);
@@ -96,6 +98,9 @@ let exporting = false;
 export async function exportEverything(): Promise<void> {
   if (exporting) return;
   exporting = true;
+  await work.during(packEverything);
+}
+async function packEverything(): Promise<void> {
   let doing = 0;
   try {
     const { places } = db.getPlaces();
@@ -147,7 +152,8 @@ export function keepScansFor(keepFor: KeepFor): void {
  * "Delete every scan": places, photos, reports, the scans of the older screens and files made for sharing. The country goes too,
  * because it says where someone was. How the app sounds and looks stays: a phone that was silent must not make noise after this.
  */
-export async function deleteEverything(): Promise<void> {
+export const deleteEverything = (): Promise<void> => work.during(wipeEverything);
+async function wipeEverything(): Promise<void> {
   message.show({ text: WIPE.doing, icon: 'work', stay: true });
   const gone = await db.wipe();
   store.clear(); // and with it what the AI wrote about them

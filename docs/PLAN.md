@@ -315,3 +315,14 @@ Pending, in order:
 - **3D viewer** (`RoomMesh.kt`): the picture on a surface with the room's real shape. Tested on made-up rooms on the laptop only.
 - **In work:** distance map and layout, detector port, tests on public pictures of real rooms, website.
 - **Not run on a phone yet:** all of version 9.
+
+### 2026-12-29: updates of the app, written, not run on a phone yet
+
+- **What:** once a day the app reads `update.json` of the latest GitHub release, downloads a newer APK on Wi-Fi, checks it (size, SHA-256,
+  package, higher versionCode, minSdk, the pinned release certificate) and installs it when "Update now" is pressed. "Install by itself"
+  (off) does it after 10 minutes in the background, Android 12 and later. Rules: `src/r3/update`, phone side: `AppUpdate.kt`.
+- **Not set up yet:** without the release certificate in `AppUpdate.kt` it does nothing. `tools/release.sh` makes the key, pins it, and signs
+  with a hand-over from the old public debug key, so that people with older versions keep their data. Tried with throwaway keys only.
+- **Checked again in the code and repaired:** Android's question may stay open as long as it takes, nothing installs while a panel is open, an AI
+  download goes first, and `tools/release.sh` ran through with a full-size APK and a throwaway key.
+- **Device test pending:** the update itself, on the A52s and on the iQOO 16.

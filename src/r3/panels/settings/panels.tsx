@@ -12,11 +12,12 @@ import { deleteEverything } from './jobs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { PlusPanel } from './PlusPanel';
 import { SettingsPanel } from './SettingsPanel';
+import { UpdatesPanel } from './UpdatesPanel';
 
 /** The names are those of PANEL_PARENTS, so back goes where docs/08 says. `call` is the one of safetyPanels. */
 export type SettingsPanels = {
   settings: undefined;
-  permissions: undefined; data: undefined; help: undefined; ai: undefined; room3d: undefined; plus: undefined;
+  permissions: undefined; data: undefined; help: undefined; ai: undefined; room3d: undefined; updates: undefined; plus: undefined;
   backup: undefined; restore: undefined; exportAll: undefined; privacy: undefined; deleteAll: undefined;
   cantFind: undefined; falseAlarms: undefined; howWell: undefined; foundCamera: undefined;
   call: { findId?: string; noDialler?: boolean };
@@ -35,6 +36,7 @@ export function settingsPanels({ nav, onMenu, dim, here }: {
     help: { label: SETTINGS.help, dim, render: () => <HelpPanel here={here} onPage={(page) => (page === 'call' ? nav.open('call', {}) : nav.open(page))} onBack={back} /> },
     ai: { label: SETTINGS.ai, dim, render: () => <AiPanel onMenu={onMenu} onBack={back} /> },
     room3d: { label: SETTINGS.room3d, dim, render: () => <Room3dPanel onBack={back} /> },
+    updates: { label: SETTINGS.updates, dim, render: () => <UpdatesPanel onBack={back} /> },
     plus: { label: SETTINGS.plus, dim, render: () => <PlusPanel onBack={back} /> },
     backup: { label: DATA.backup, dim, render: () => <BackupPanel onBack={back} /> },
     restore: { label: DATA.restore, dim, render: () => <RestorePanel onBack={back} onDone={nav.closeAll} /> },

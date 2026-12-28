@@ -158,11 +158,13 @@ commit. The phone downloads them directly; GlintGuard does not redistribute the 
 
 ## Privacy
 
-- The **only internet request** GlintGuard makes is the **one-time model download from Hugging Face**, started by the
-  user. It sends a generic `User-Agent: GlintGuard/1.0 (Android)` and nothing about the user, the phone's scans or the room.
+- The model comes from **Hugging Face, once, only if the user asks for it** (the 3D room's file too). The
+  request has a generic `User-Agent: GlintGuard/1.0 (Android)` and nothing about the user, the phone's scans or the room.
+- The only other thing online: **once a day the app asks GitHub for a new version** of itself and downloads it on Wi-Fi. It
+  sends a plain `User-Agent: GlintGuard`, and can be switched off in Settings → Updates. Both sites see the internet address.
 - Scans, images, results, device names and every explanation stay on the phone. Prompts and model outputs are never
   uploaded or logged off the device. No account, no analytics.
-- After the download, explanations work offline (airplane mode).
+- After the model's download, explanations work offline (airplane mode).
 - The Wi-Fi check talks only to devices on the local network; it is not an internet call.
 
 ## Auditable agent steps

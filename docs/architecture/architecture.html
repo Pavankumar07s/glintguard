@@ -32,7 +32,7 @@ h2 img{width:40px}
 .step .label{font-size:11px;color:var(--brand)}
 </style></head><body>
 <h2><img src="../banner/logo.svg">GlintGuard architecture</h2>
-<p class="cap">Everything that touches a photo runs on the phone. The laptop is only for tuning; the only network request is the one-time AI model download.</p>
+<p class="cap">Everything that touches a photo runs on the phone. The laptop is only for tuning. Online, the app only looks for new versions and gets the AI, if you want it.</p>
 
 <div class="zone phone"><span class="label">On the phone · Android (arm64)</span>
  <div class="row ui"><div class="box"><h3>React Native app · Expo SDK 58 · Expo Router <code>src/app/</code></h3>
@@ -68,9 +68,9 @@ h2 img{width:40px}
   <div class="box"><h3>Tests</h3><p>Synthetic decoys, Python ↔ Kotlin parity, 107 logic tests.</p><p><code>test_*.py · *.test.mjs</code></p></div>
  </div></div>
 
-<div class="zone cloud"><span class="label">Internet · once</span>
- <div class="box"><h3>Hugging Face</h3><p>One-time model download (404 MB), sha256-checked, then fully offline.</p></div>
- <div class="box" style="margin-top:12px"><h3>Nothing else</h3><p>No account, no upload. Scans and results stay on the phone unless you export a report.</p></div>
+<div class="zone cloud"><span class="label">Internet</span>
+ <div class="box"><h3>Hugging Face</h3><p>The AI (404 MB) and the 3D room, once, only if you ask. sha256-checked, then offline.</p></div>
+ <div class="box" style="margin-top:12px"><h3>GitHub</h3><p>Once a day: is there a new version? Can be switched off. No account; scans stay on the phone unless you export.</p></div>
 </div>
 
 <div class="flow">

@@ -36,6 +36,8 @@ export type Settings = {
   appLock: boolean; // fingerprint, face or the phone's PIN to open the app (src/r3/lock)
   askedNotes: boolean; // Android's question about notifications was asked: once, at the first paused scan
   askedDepth: boolean; // the 3D room was offered before a scan: once (src/r3/scan/depth.ts)
+  updateLook: boolean; // once a day, ask GitHub for a new version of the app (src/r3/update)
+  updateInstall: boolean; // install it while the app is put away, where Android allows that
   country: string | null; // for the emergency number, ISO capitals such as 'IN', 'ZZ' = another country; null = guess it (emergencyOf)
 };
 
@@ -73,6 +75,8 @@ const DEFAULTS: Settings = {
   appLock: false,
   askedNotes: false,
   askedDepth: false,
+  updateLook: true,
+  updateInstall: false,
   country: null,
 };
 
@@ -107,7 +111,7 @@ export const settings = {
     listeners.forEach((l) => l());
   },
   reset() {
-    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3, irFront: state.irFront, irBack: state.irBack, appLock: state.appLock, askedNotes: state.askedNotes, askedDepth: state.askedDepth };
+    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3, irFront: state.irFront, irBack: state.irBack, appLock: state.appLock, askedNotes: state.askedNotes, askedDepth: state.askedDepth, updateLook: state.updateLook, updateInstall: state.updateInstall };
     this.set({});
   },
   subscribe(fn: () => void) {

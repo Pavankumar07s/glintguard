@@ -6,11 +6,13 @@ import { MessageHost } from '../parts/Message';
 import { Panel } from '../parts/Panel';
 import type { Heights } from '../parts/panelHeights';
 import { K, S } from '../tokens';
+import { usePageNow } from '../update';
 import { usePane } from './pane';
 import { contentId, createPanels, type Entry, SERIOUS_PANELS, topOf } from './panelStack';
 import type { StageSpace } from './stage';
 import { useBack } from './useBack';
 import { useFade } from './useFade';
+import { useInFront } from './useInFront';
 
 /** Names of the panels of a screen and what each needs, for example `{ room: undefined; find: { findId: string } }`. */
 export type PanelMap = Record<string, unknown>;
@@ -129,6 +131,10 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, bare 
   const dismiss = useCallback(() => (def?.onDismiss ? def.onDismiss() : void nav.back()), [def, nav]);
   useBack('panel', !nav.atBase, dismiss);
   useBack('screen', !!onBack, () => onBack?.());
+  // Nothing is open over the page, or it is the one about updates: a new version may be looked for. A safety panel stops even a download
+  const inFront = useInFront();
+  const over = nav.current?.id ?? '';
+  usePageNow(!inFront ? null : SERIOUS_PANELS.has(over) ? 'serious' : nav.atBase || over === 'updates' ? 'quiet' : 'panel');
 
   // The same place as in Panel.tsx
   const under = insets.bottom > 32 ? insets.bottom + S.panelInset : S.panelInset;
