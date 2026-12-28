@@ -78,7 +78,7 @@ On the A52s (Fast model, CPU): ~4 s to the first word, 15–17 tokens/s, 7–11 
 | 50–62 s | Close-up: torch on / torch off toggle; "Why it was flagged" card | "Every flag comes with a close-up and the reasons: bright only with the torch, dark without it, seen in every view, small and round." |
 | 62–72 s | Results table (held-out numbers) + "0 bytes uploaded · analysed in under a second" | "On our held-out test, it found more lenses with 74% fewer false alarms, all on the phone, offline." |
 | 72–85 s | Guide screen: leave the area, don't dismantle, report, call 112 | "And it never tells you a room is safe. It tells you where to look, and what to do next." |
-| 85–90 s | Logo + "GlintGuard · redString · built for iQOO 16" | — |
+| 85–90 s | Logo + "GlintGuard · Xor7 · built for iQOO 16" | — |
 
 **Filming checklist**
 - Hide the lens target first: the laptop webcam bezel or a phone camera behind a 3 mm hole in a box or clock. Add decoys nearby: screws, a coin, glossy plastic, a charger.
