@@ -81,6 +81,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   deleteDepth(): Promise<boolean>;
   /** Dev: raw sweeps on this phone, the newest first ("Save scans on this phone") */
   roomRawList(): string[];
+  /** deletes every kept sweep; how many went */
+  roomRawDelete(): Promise<number>;
   /** Dev: makes the picture and the distances of such a sweep again. JSON with times, seams, layout, spots and the vault picture's id */
   roomRebuild(id: string, options: {
     depth?: boolean; store?: boolean; /** files next to the sweep, in out/ */ debug?: boolean; ignoreHeat?: boolean; limitMs?: number;

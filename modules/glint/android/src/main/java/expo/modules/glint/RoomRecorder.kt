@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -45,6 +46,7 @@ internal class RoomRecorder private constructor(private val dir: File, private v
           File(dir, "meta.json").writeText(head.put("views", views).put("lost", lost).put("result", result).toString())
           Log.i(TAG, "kept ${dir.name} views=${views.length()} lost=$lost")
         }.onFailure { Log.w(TAG, "no meta: ${it.javaClass.simpleName}") }
+        busy.remove(dir.name)
       }
     }
     exec.shutdown()
@@ -55,29 +57,54 @@ internal class RoomRecorder private constructor(private val dir: File, private v
     Thread({ // the camera thread must not wait for the disk
       runCatching { exec.awaitTermination(2, TimeUnit.SECONDS) }
       dir.deleteRecursively()
+      busy.remove(dir.name)
     }, "glint-recorder-off").start()
   }
 
   companion object {
     private const val TAG = "GlintRecorder"
     private const val DIR = "roomraw"
-    /** A sweep is about 220 MB. */
-    private const val KEEP = 3
+    /** A sweep is about 220 MB. One scan can have a full turn and three more places. */
+    private const val KEEP = 5
     private const val NEEDS_BYTES = 900_000_000L
 
     /** Null when there is not enough space. */
     fun open(ctx: Context, id: String, head: JSONObject): RoomRecorder? = runCatching {
       val root = File(ctx.getExternalFilesDir(null) ?: return null, DIR)
       root.mkdirs()
-      (root.listFiles() ?: emptyArray()).sortedBy { it.lastModified() }.dropLast(KEEP - 1).forEach { it.deleteRecursively() }
+      makeRoom(root)
       if (root.usableSpace < NEEDS_BYTES) {
         Log.w(TAG, "not enough space: ${root.usableSpace}")
         return null
       }
       val dir = File(root, id)
       dir.mkdirs()
+      busy.add(id)
       RoomRecorder(dir, head)
     }.getOrNull()
+
+    /** The sweeps being written now: never deleted from outside. */
+    private val busy: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun kept(root: File) = (root.listFiles() ?: emptyArray()).filter { it.isDirectory && it.name !in busy }
+
+    /** The oldest go first, but the newest full turn stays: only from that one can the room be made again. */
+    private fun makeRoom(root: File) {
+      val all = kept(root).sortedBy { it.lastModified() }
+      val turn = all.lastOrNull(::fullTurn)
+      all.filter { it != turn }.dropLast(if (turn == null) KEEP - 1 else KEEP - 2).forEach { it.deleteRecursively() }
+    }
+
+    private fun fullTurn(dir: File): Boolean = runCatching {
+      val c = JSONObject(File(dir, "meta.json").readText()).getJSONObject("result").getJSONObject("room").getJSONArray("coverage")
+      c.length() > 0 && (0 until c.length()).count { c.optBoolean(it) } >= c.length() * 0.9
+    }.getOrDefault(false)
+
+    /** Deletes every kept sweep, except one that is being written now. How many went. */
+    fun deleteAll(ctx: Context): Int {
+      val root = File(ctx.getExternalFilesDir(null) ?: return 0, DIR)
+      return kept(root).count { it.deleteRecursively() }
+    }
 
     fun matrix(m: FloatArray?): Any = if (m == null) JSONObject.NULL else JSONArray().also { a -> m.forEach { a.put(it.toDouble()) } }
 

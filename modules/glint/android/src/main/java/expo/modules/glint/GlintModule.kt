@@ -369,6 +369,7 @@ class GlintModule : Module() {
 
     // Dev: the room picture and its distances again, from the raw views of a sweep (RoomRebuild.kt). JSON.
     Function("roomRawList") { RoomRebuild.list(context) }
+    AsyncFunction("roomRawDelete") Coroutine { -> withContext(Dispatchers.IO) { RoomRecorder.deleteAll(context) } }
     AsyncFunction("roomRebuild") Coroutine { id: String, options: RoomRebuildRecord ->
       withContext(Dispatchers.IO) { RoomRebuild.run(context, id, options.toOptions()) }
     }
