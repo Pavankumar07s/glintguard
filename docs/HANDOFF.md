@@ -14,8 +14,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   version 7 runs on the A52s as a separate app, "GlintGuard R3". The main path was tried on the phone. Settings, help, photos,
   backup, Wi-Fi, check by hand, voice questions, app lock, notification, tile, widgets, history and replay have **hardly been tried**.
 - **v1.4.1** (branch `final-fixes`) is installed next to it. It goes into `master` once voice prompts are heard on a phone set to silent.
-- **New website** (branch `website-v2`, newest state on `website-v2-wip`): being built as one long scroll story. The live site
-  (`gh-pages`) is unchanged until Pavan has seen the new one and says so.
+- **New website** (branch `website-v2`, b4ea511): built, reviewed and fixed. Checked in headless Chrome with software 3D only; speed on a real
+  graphics chip and touch on a real phone are not checked. The live site (`gh-pages`) stays as it is until Pavan has seen the new one and says so.
 
 **Next, in order**
 1. Dark on version 7 with a TV remote: does the ring sit on the light, and what else gets one in a room that isn't fully dark?
