@@ -103,9 +103,9 @@ export const bitmap = (url, { raw = false } = {}) => {
 export const wakeImages = (el) => el.querySelectorAll('img[data-src]').forEach((i) => { if (i.dataset.srcset) i.srcset = i.dataset.srcset; i.src = i.dataset.src; i.removeAttribute('data-src'); });
 
 /* ---------- canvas ---------- */
-/** Size a canvas for its CSS box. Call from resize(), never from update(). */
-export function fit(canvas, w, h, cap = 2) {
-  const d = Math.min(devicePixelRatio || 1, cap) * E.scale; const W = Math.max(1, Math.round(w * d)); const H = Math.max(1, Math.round(h * d));
+/** Size a canvas for its CSS box. Call from resize(), never from update(). least: draw finer than the screen, for clean edges. */
+export function fit(canvas, w, h, cap = 2, least = 0) {
+  const d = Math.max(Math.min(devicePixelRatio || 1, cap), least) * E.scale; const W = Math.max(1, Math.round(w * d)); const H = Math.max(1, Math.round(h * d));
   if (canvas.width !== W) canvas.width = W; if (canvas.height !== H) canvas.height = H;
   return W / w;
 }

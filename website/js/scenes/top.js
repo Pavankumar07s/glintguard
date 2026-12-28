@@ -16,7 +16,6 @@ export default {
     words = split(ctx.$('h1'), { mask: true }); cueB = ctx.$('.cue-b'); count(ctx.$('.top-count strong'), ctx.still);
     if (ctx.still) return;
     night.mount().then(() => { ready = true; ctx.wake(); }).catch(() => { ready = told = true; ctx.el.classList.add('found'); cueB.textContent = SAY; ctx.wake(); });
-    for (const i of [1, 2]) night.ready.then(() => night.room.want(i)).catch(() => {});
     ctx.$('[data-show]').addEventListener('click', () => { if (told) scrollTo({ top: ctx.walkTop() + E.scenes[1].track * 0.13, behavior: 'smooth' }); else { night.forced = true; ctx.wake(); } });
     // the light goes back to the hand as soon as it really moves
     addEventListener('pointermove', (e) => { if (night.forced && Math.abs(e.movementX) + Math.abs(e.movementY) > 6) night.forced = false; }, { passive: true });

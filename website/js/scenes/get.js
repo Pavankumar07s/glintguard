@@ -1,6 +1,6 @@
 // 11. The end. A giant name with the Mark for its i-dot, a light switch, and then in through the Mark, back to the dark room.
 import { split, rise, range, track, ease, lerp, clamp, Spring, fit, E } from '../engine.js';
-import { night } from './night.js';
+import { night, AM } from './night.js';
 import { LENS } from '../lib/bedroom.js';
 
 const OFF = 0.2; const ZOOM = [0.42, 0.8]; // when the lights go by themselves; the way in
@@ -18,7 +18,7 @@ export default {
     stops = ctx.$$('.stop'); if (ctx.still) { stops.forEach((s) => s.classList.add('on')); ctx.el.dataset.word = 'Good night'; return; }
     c = ctx.$('canvas'); g = c.getContext('2d'); foot = ctx.$('.foot'); sw = ctx.$('.sw'); safe = ctx.safe; bed = ctx.$('.bed'); side = ctx.$('.bed-side'); words = split(ctx.$('#get-h'), { mask: true }); made = split(ctx.$('.who h2'), { mask: true });
     sw.addEventListener('click', () => { pick = !this.on; ctx.wake(); });
-    night.mount().then(() => { ready = this.fresh = true; ctx.wake(); }).catch(() => { ready = true; ctx.wake(); });
+    night.mount().then(() => { ready = this.fresh = true; ctx.wake(); return Promise.all([1, 2, 3].map((i) => night.room.want(i))); }).then(() => { this.fresh = true; ctx.wake(); }).catch(() => { ready = true; ctx.wake(); });
     G = [...'GlıntGuard'].map((t, i) => ({ t, i, y: new Spring(0, 190, 11), r: new Spring(0, 120, 8), x: 0, w: 0 }));
     return document.fonts.load('900 100px "Red Hat Display"', 'Glıntuard').catch(() => {});
   },
@@ -49,8 +49,8 @@ export default {
     // --- the room behind, once there is a hole to see it through
     if (z > 0 && ready && night.room?.ok) {
       const R = night.room; const v = R.v; const W = vw / vh > 0.9; const k = ease.out(z);
-      Object.assign(v, { w: lerp(2.6, 0.35, k), ax: lerp(0.5, W ? 0.7 : 0.62, k), ay: W ? 0.4 : 0.33, fov: W ? 62 : 74, sx: P.on && P.type === 'mouse' ? P.nx * 0.06 : 0, sz: 0, tx: tx.x, ty: ty.x, tr: W ? 17 : 19, gain: 1.1, ti: 1, am: 0.07, lit: 1, photo: 0, em: 1, macro: 0, ring: 0, mark: 0, iris: 0, gz: 1.1, sb: W ? 0.72 : 0.95 });
-      R.aim(); const L = this.L = R.project(LENS); const near = 1 - clamp((Math.hypot(tx.x - L.x, ty.x - L.y) - 26) / (this.pool * 0.5)); const shine = glint.step(dt, z > 0.9 ? near : 0); go = shine | go; v.glint = glint.x; this.near = near; if (move || shine || z !== this.z || v.sx !== this.sx || this.fresh) R.draw(); this.z = z; this.sx = v.sx; this.fresh = false; // no redraw while only the Mark breathes
+      Object.assign(v, { w: lerp(2.6, 0.35, k), ax: lerp(0.5, W ? 0.5 : 0.6, k), ay: W ? 0.4 : 0.33, fov: W ? 62 : 74, sx: P.on && P.type === 'mouse' ? P.nx * 0.06 : 0, sz: 0, tx: tx.x, ty: ty.x, tr: W ? 17 : 19, gain: 1.1, ti: 1, am: AM, lit: 1, photo: 0, em: 1, macro: 0, ring: 0, mark: 0, iris: 0, gz: 1.1, sb: W ? 0.72 : 0.95 });
+      R.aim(); const L = this.L = R.project(LENS); const near = 1 - clamp((Math.hypot(tx.x - L.x, ty.x - L.y) - 26) / (this.pool * 0.5)); const shine = glint.step(dt, z > 0.9 ? near : 0); go = shine | go; v.glint = glint.x; this.near = near; if (move || shine || z !== this.z || v.sx !== this.sx || this.fresh || R.fresh) R.draw(); this.z = z; this.sx = v.sx; this.fresh = false; // no redraw while only the Mark breathes
     }
 
     // --- wall, letters, the Mark, and the way through it

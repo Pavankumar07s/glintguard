@@ -4,6 +4,7 @@
 #room .room-view canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .js:not(.no-gl) #room .room-still{display:none}
 .no-gl #room canvas{display:none}
+.js.no-gl #room .room-still{position:absolute;left:var(--rx,50%);top:var(--ry,50%);width:var(--rw,60vw);height:auto;transform:translate(-50%,-50%)}
 #room .room-pin,#room .room-lead,#room .room-turn{display:none}
 .js #room .room-pin{display:grid}
 #room .room-grab{position:absolute;inset:0;touch-action:pan-y;cursor:grab}

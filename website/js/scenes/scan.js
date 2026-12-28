@@ -1,22 +1,26 @@
 // 4. A scan, acted out. One canvas draws one room: nearly black around the phone, lit inside it, in register, so the phone is a
 // window you turn. The green is the app's own effect (cells fixed to directions in the room, after the handoff's shader): it lies
 // on what has not been looked at yet, and lets go where you have looked.
-import { split, rise, gl2, bitmap, fit, FULL, hole, range, hump, track, ease, clamp, lerp, Spring, E } from '../engine.js';
+import { split, rise, gl2, fit, FULL, hole, range, hump, track, ease, clamp, lerp, Spring, E } from '../engine.js';
+import { AM } from './night.js';
+import { file } from '../lib/room-files.js';
 
 const R = Math.PI / 180;
-const CLOCK = { yaw: 340.13, lat: -14.5 }; const START = 150; const PITCH = -7; const F = 430; const CY = 396; // the camera, in design dp
+const CLOCK = { yaw: 340.13, lat: -7.81 }; // where the lens is, seen from the desk (2.9, -0.62, 1.2)
+const START = 150; const PITCH = -7; const F = 430; const CY = 396; // the camera, in design dp
 // the moments, in progress
 const PRESS = 0.105; const HOLD = [0.505, 0.58]; const FOUND = 0.585; const ON = [0.685, 0.775]; const SHEET = 0.8; const SEE = 0.885; const BACK = [0.892, 0.955]; const DIVE = [0.958, 1.03]; // DIVE: data-hole, in this scene's own p
 const SAYS = [[-1, -0.5, 0.095, 0.125], [0.114, 0.152, 0.3, 0.33], [0.33, 0.375, 0.475, 0.5], [0.5, 0.53, 0.578, 0.595], [0.595, 0.625, 0.68, 0.7], [0.7, 0.725, 0.785, 0.805], [0.81, 0.845, 0.962, 0.985]];
 
 const FS = `precision highp float;precision highp int;precision highp sampler2D;
-uniform sampler2D A;uniform vec2 Rs,Pc,Ph,Yp,Lo,Gp;uniform float Dp,U,F,Cy,T,Ys,Fr,Lq,Lw,La,Al,Gl,Di,Vh,Am,Sl,Ds;out vec4 O;
+uniform sampler2D A,B;uniform vec2 Rs,Pc,Ph,Yp,Lo,Gp;uniform float Dp,U,F,Cy,T,Ys,Fr,Lq,Lw,La,Al,Gl,Di,Vh,Am,Sl,Ds;out vec4 O;
 const float PI=3.14159265,Pn=.0215;
 float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
 vec3 dir(vec2 q){vec3 v=normalize(vec3((q.x-196.5)/F,1.,(Cy-q.y)/F));float a=cos(Yp.y),b=sin(Yp.y);v=vec3(v.x,v.y*a-v.z*b,v.y*b+v.z*a);a=cos(Yp.x);b=sin(Yp.x);return vec3(v.x*a+v.y*b,v.y*a-v.x*b,v.z);}
 vec2 ll(vec3 v){return vec2(atan(v.x,v.y),atan(v.z,length(v.xy)));}
-vec3 pic(vec2 q){vec2 l=ll(dir(q));return textureLod(A,vec2(l.x/(2.*PI)+.5,(1.04719755-l.y)/2.44346095),0.).rgb;}
+vec2 at(vec2 q){vec2 l=ll(dir(q));return vec2(l.x/(2.*PI)+.5,(1.04719755-l.y)/2.44346095);}
+vec3 pic(vec2 q){return textureLod(A,at(q),0.).rgb;}
 // how far this direction has been looked at: from where you started, up to a soft edge a little ahead of the middle of the picture
 float seen(float lon){float d=mod(lon-Ys+.5,2.*PI)-.5;return (1.-smoothstep(Fr-.10,Fr+.13,d))*step(-.5,d);}
 float en(vec2 id,vec2 q){float e=0.;if(Lq>.001){float lon=(id.x+.5)*Pn+(ns(id*.09+3.)-.5)*.42,cv=seen(lon);float n=ns(id*.21+vec2(T*.22,-T*.13)),m=ns(id*.07-vec2(T*.1,T*.17));e=Lq*(1.-smoothstep(.12,.95,cv+(n-.5)*.5))*(.24+1.25*n*m);}
@@ -24,8 +28,8 @@ float en(vec2 id,vec2 q){float e=0.;if(Lq>.001){float lon=(id.x+.5)*Pn+(ns(id*.0
 float box(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
 void main(){vec2 q=vec2(gl_FragCoord.x,Rs.y-gl_FragCoord.y)/Dp;vec2 p=(q-Pc)/U;float sn=sin(-Ph.x),cs=cos(-Ph.x);p=vec2(p.x*cs-p.y*sn,p.x*sn+p.y*cs)+vec2(196.5,426.);
  float inside=box(p-vec2(196.5,426.),vec2(197.5,427.),48.);vec3 c;
- if(inside>0.){ // the room around the phone: only what spills out of the torch
-  c=pic(p);float d=length((p-vec2(196.5,Cy))/vec2(1.,1.12));float t=exp(-d*d/210000.);c=c*vec3(.55,.70,.84)*Am*(.35+.65*exp(-d*d/900000.))+pow(c,vec3(1.1))*vec3(1.0,.96,.88)*t*Sl;
+ if(inside>0.){ // the room around the phone: moonlight, and what spills out of the torch
+  vec2 l=at(p);vec3 m=textureLod(B,l,0.).rgb;c=textureLod(A,l,0.).rgb;float d=length((p-vec2(196.5,Cy))/vec2(1.,1.12));float t=exp(-d*d/210000.);c=sqrt(m*m*Am+c*c*vec3(1.,.96,.9)*t*Sl);
   c*=smoothstep(1.02,.55,q.y/Vh);c*=1.-.7*smoothstep(120.,10.,q.y);O=vec4(c*Ds+(h1(q+fract(T)*61.)-.5)*.014,1.);return;}
  float fld=0.;vec2 gr=vec2(0);
  if(Lq+La>.001){vec2 l=ll(dir(p));vec2 g=vec2(l.x,-l.y)/Pn;vec2 b=floor(g);
@@ -36,7 +40,7 @@ void main(){vec2 q=vec2(gl_FragCoord.x,Rs.y-gl_FragCoord.y)/Dp;vec2 p=(q-Pc)/U;f
  if(Gl>.001){vec2 k=p-Gp;float r=length(k);float s=exp(-r*r/16.)*1.4+exp(-r/9.)*.5+exp(-abs(k.y)*.9)*exp(-abs(k.x)/24.)*.5+exp(-abs(k.x)*1.2)*exp(-abs(k.y)/14.)*.3;c+=vec3(1.,.97,.9)*s*Gl;}
  c*=1.-Di*(.55+.45*smoothstep(250.,430.,p.y));c*=1.-.28*pow(smoothstep(170.,0.,p.y),1.3);c+=(h1(q*2.+fract(T)*61.)-.5)*.022;O=vec4(clamp(c,0.,1.),1.);}`;
 
-let kit = null; let prog; let tex; let cv; let el; let ui; let caps; let spoken; let box; let d = 1; let u = 1; let W = 1;
+let kit = null; let prog; let tex; let moon; let cv; let el; let ui; let caps; let spoken; let box; let d = 1; let u = 1; let W = 1;
 let T = 0; let lively = 0; let lastP = -1; let shutterHome;
 const s = { press: new Spring(0, 420, 24), scan: new Spring(0, 130, 22), sheet: new Spring(0, 190, 25), see: new Spring(0, 420, 22), arrow: new Spring(0, 110, 15), hold: new Spring(0, 220, 24), ring: new Spring(0, 200, 13), mark: new Spring(0, 200, 11), al: new Spring(0, 60, 15) };
 
@@ -65,7 +69,8 @@ export default {
     for (const k in ui) ui[k] = ctx.$(ui[k]); ui.o = ctx.$$('.blob .o'); ui.e = ['.e1', '.e2', '.e3', '.chev'].map((c) => ctx.$(c));
     kit = gl2(cv); if (!kit) return;
     prog = kit.program(FULL, FS);
-    bitmap(new URL('../../assets/pano/room-2880.webp', import.meta.url).href).then((b2) => { tex = kit.texture(b2); kit.g.texParameteri(kit.g.TEXTURE_2D, kit.g.TEXTURE_WRAP_S, kit.g.REPEAT); lively = Math.max(lively, 1); ctx.wake(); }).catch(() => document.documentElement.classList.add('no-gl'));
+    const load = async (f) => { const r = await fetch(file(f)); if (!r.ok) throw Error(`${r.status} ${f}`); const b2 = await createImageBitmap(await r.blob()); const t = kit.texture(b2); b2.close(); kit.g.texParameteri(kit.g.TEXTURE_2D, kit.g.TEXTURE_WRAP_S, kit.g.REPEAT); lively = Math.max(lively, 1); ctx.wake(); return t; };
+    const small = E.tier < 2 || kit.g.getParameter(kit.g.MAX_TEXTURE_SIZE) < 4096; load('pano/moon.webp').then((t) => { moon = t; return load(`pano/room-${small ? 's' : 'l'}.webp`); }).then((t) => { tex = t; }).catch(() => document.documentElement.classList.add('no-gl'));
   },
   resize(ctx) {
     if (ctx.still) return; const old = el.style.transform; el.style.transform = 'none'; const b = el.getBoundingClientRect(); const o = ctx.stage.getBoundingClientRect(); el.style.transform = old;
@@ -98,11 +103,11 @@ export default {
     const wave = p < 0.3 ? { x: 196.5, y: 748, r: 1000 * w1, a: 1.15 * hump(p, PRESS, PRESS + 0.004, 0.125, 0.17) } : { x: c?.x ?? -300, y: c?.y ?? 420, r: 760 * w2, a: 1.35 * hump(p, FOUND, FOUND + 0.004, 0.62, 0.665) };
     const near = c && !away ? 1 - clamp(Math.abs(c.x - 196.5) / 190) : 0; const blink = p > HOLD[0] + 0.012 && p < FOUND - 0.008 ? 0.55 + 0.45 * Math.sign(Math.sin((p - HOLD[0]) * 520)) : 1;
     if (kit && !kit.lost && tex) {
-      const { g } = kit; const v = prog.u; g.viewport(0, 0, cv.width, cv.height); g.useProgram(prog.p); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex);
-      const f = (n, ...a) => g[`uniform${a.length}f`](v[n], ...a); g.uniform1i(v.A, 0);
+      const { g } = kit; const v = prog.u; g.viewport(0, 0, cv.width, cv.height); g.useProgram(prog.p); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tex); g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, moon);
+      const f = (n, ...a) => g[`uniform${a.length}f`](v[n], ...a); g.uniform1i(v.A, 0); g.uniform1i(v.B, 1);
       f('Rs', cv.width, cv.height); f('Dp', d); f('Pc', box.x + dx, box.y + dy); f('U', u * sc); f('Ph', tilt * R, 0); f('Yp', at.yaw * R, at.pit); f('F', F); f('Cy', CY); f('T', T % 1000); f('Vh', E.lvh);
       f('Ys', START * R); f('Fr', front); f('Lq', lq); f('Lo', wave.x, wave.y); f('Lw', wave.r); f('La', wave.a); f('Al', clamp(al)); f('Gp', c?.x ?? -999, c?.y ?? -999); f('Gl', c ? near * blink * (found ? 1 : 0.35 + 0.65 * clamp(held)) : 0);
-      f('Di', clamp(sheet) * lerp(0.62, 0.12, range(p, BACK[0], BACK[1]))); f('Am', 0.26); f('Sl', 0.5); f('Ds', lit); kit.full();
+      f('Di', clamp(sheet) * lerp(0.62, 0.12, range(p, BACK[0], BACK[1]))); f('Am', AM * 0.8); f('Sl', 0.22); f('Ds', lit); kit.full();
     } else set('cam', undefined, `translate3d(calc(${(-(((at.yaw + 180) % 360) * 7.5 - 196.5)).toFixed(1)}*var(--u)),${`calc(${((at.pit / R - PITCH) * 7.5).toFixed(1)}*var(--u))`},0)`), set('dots', lq.toFixed(3));
 
     // --- the app on top of it

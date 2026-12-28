@@ -1,11 +1,10 @@
 // Puts the room's discs in order, far to near, and leaves out the ones that face away. Runs in a worker; where that is not
 // possible, room-gl.js calls Sorter directly. One counting pass over 16 bit keys, no memory thrown away between runs.
 export class Sorter {
-  /** raw: the file's four bands as RGBA bytes, W pixels wide, n discs. lo, hi: the corners of the room */
-  constructor(raw, W, n, lo, hi) {
+  /** raw: the file's four bands as RGBA bytes, W pixels wide; the first n discs are used. band: bytes in one band. lo, hi: the corners of the room */
+  constructor(raw, W, n, lo, hi, band = n * 4) {
     this.n = n; const X = this.X = new Float32Array(n * 3); const N = this.N = new Int8Array(n * 3); this.wall = new Uint8Array(n);
     this.key = new Uint16Array(n); this.pick = new Uint32Array(n); this.z = new Float32Array(n); this.cnt = new Uint32Array(65537);
-    const band = n * 4;
     for (let i = 0; i < n; i++) {
       const o = i * 4; const j = i * 3;
       for (let k = 0; k < 3; k++) X[j + k] = lo[k] + ((raw[o + k] * 256 + raw[band + o + k]) / 65520) * (hi[k] - lo[k]);
@@ -32,7 +31,7 @@ export class Sorter {
 }
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   let S; self.onmessage = ({ data: m }) => {
-    if (m.raw) { S = new Sorter(m.raw, m.W, m.n, m.lo, m.hi); postMessage({ ready: true }); return; }
+    if (m.raw) { S = new Sorter(m.raw, m.W, m.n, m.lo, m.hi, m.band); postMessage({ ready: true }); return; }
     const out = m.buf ? new Uint32Array(m.buf) : new Uint32Array(S.n); const n = S.run(m.P, m.d, m.cull, out); postMessage({ n, buf: out.buffer }, [out.buffer]);
   };
 }

@@ -13,7 +13,9 @@ export default {
     stops = ctx.$$('.stop');
     if (ctx.still) return;
     beats.forEach((b) => rise(b.i, 0));
-    night.mount().then(async () => { for (const i of [1, 2, 3, 4, 5, 6, 7, 'photo', 'macro']) await night.room.want(i); }).catch((e) => { if (night.room.ok) console.warn('walk pictures', e); });
+    // the first screen stays light: the other steps come with the first scroll, or when nobody has moved for a while
+    night.mount(); const go = () => { clearTimeout(late); removeEventListener('scroll', go); night.ready.then(() => night.rest()).catch((e) => { if (night.room.ok) console.warn('walk pictures', e); }); };
+    const late = setTimeout(go, 12000); if (E.ty > 1) go(); else addEventListener('scroll', go, { passive: true });
   },
   resize() { if (!E.still) night.resize(); },
   enter() { this.over = null; night.show(true); },

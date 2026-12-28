@@ -4,15 +4,22 @@ import { Spring, E, clamp, lerp, range, track, ease } from '../engine.js';
 
 /** progress of the walk at which the torch goes off, and on again */
 export const DARK = 0.475; export const LIT = 0.635;
+/** how much of the moonlight reaches the eye */
+export const AM = 0.4;
 const host = document.getElementById('bedroom');
 export const night = {
-  room: null, found: false, near: 0, forced: false, idle: 0, drawn: -1, ready: null, open: 1,
+  room: null, all: null, found: false, near: 0, forced: false, idle: 0, drawn: -1, ready: null, open: 1,
   tx: new Spring(0, 95, 16), ty: new Spring(0, 95, 16), lamp: new Spring(1, 320, 26), ring: new Spring(0, 200, 11), glint: new Spring(0, 90, 14), sx: new Spring(0, 40, 12), sz: new Spring(0, 40, 12),
 
   mount() {
     if (this.room) return this.ready; this.room = new Bedroom(host);
-    this.ready = this.room.want(0).then(() => { host.classList.add('lit'); }); this.ready.catch(() => { document.documentElement.classList.add('no-gl'); });
+    this.ready = this.room.want(0).then(() => { host.classList.add('lit'); }); this.ready.catch((e) => { console.warn('no room', e); document.documentElement.classList.add('no-gl'); });
     return this.ready;
+  },
+  /** the rest of the walk, from the moment somebody scrolls: first small pictures of every step, then the files of the sharp ones */
+  rest() {
+    const R = this.room; if (!R?.ok) return Promise.reject(Error('no WebGL2'));
+    return (this.all ??= (async () => { await this.ready; R.moving = true; for (const i of [1, 2, 3, 4, 5, 6, 7]) await R.want(i); await R.want('photo'); await R.want('macro'); for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) await R.ahead(i); })().catch((e) => { this.all = null; throw e; }));
   },
   resize() { this.room.resize(E.vw, E.lvh, E.vh); this.wide = E.vw / E.vh > 0.9; const x = E.vw * (this.wide ? 0.62 : 0.6); if (!this.tx.x) { this.tx.set(x); this.ty.set(E.vh * 0.3); } },
 
@@ -53,17 +60,17 @@ export const night = {
       const s = Math.sin(steps * Math.PI) * 26; aim = { x: lens.x + Math.sin(steps * 21) * s, y: lens.y + Math.cos(steps * 17) * s * 0.6 };
     }
     const k = h > 0.45 ? 300 : 95; for (const [S, a] of [[this.tx, aim.x], [this.ty, aim.y]]) { S.k = k; S.c = 2 * Math.sqrt(k) * 0.82; go = S.step(dt, a) | go; }
-    v.tx = this.tx.x; v.ty = this.ty.x; v.tr = lerp(W ? 17.5 : 19, W ? 25 : 27, range(p, 0.05, 0.42)); v.gain = lerp(1, 1.6, range(p, 0.08, 0.4)); const pool = R.F * Math.tan((v.tr * Math.PI) / 180);
+    v.tx = this.tx.x; v.ty = this.ty.x; v.tr = lerp(W ? 17.5 : 19, W ? 25 : 27, range(p, 0.05, 0.42)); v.gain = lerp(1, 0.8, range(p, 0.08, 0.4)); const pool = R.F * Math.tan((v.tr * Math.PI) / 180);
     const off = Math.hypot(v.tx - lens.x, v.ty - lens.y); this.near = 1 - clamp((off - pool * 0.22) / (pool * 0.42));
     if (this.near > 0.55 && this.open > 0.9) this.found = true;
 
     // --- torch off, torch on: what is left tells you what it was
     go = this.lamp.step(dt, dark ? 0 : 1) | go; const on = clamp(this.lamp.x, 0, 1.15);
-    v.ti = on * lerp(0.2, 1, clamp(this.open * 1.4)); v.am = 0.07 * lerp(1, 0.25, range(p, 0.42, 0.5)); v.lit = on;
+    v.ti = on * lerp(0.2, 1, clamp(this.open * 1.4)); v.am = AM * lerp(1, 0.4, range(p, 0.42, 0.5)); v.lit = on;
     go = this.glint.step(dt, this.near * (dark ? 0 : 1)) | go; go = this.ring.step(dt, this.found && p < DARK ? 1 : 0) | go;
 
     // --- close enough: the photo of the clock takes over from the room, then the lens itself
-    const match = R.matchScale(); v.photo = range(p, 0.372, 0.402, ease.inOut); v.em = 1 - v.photo;
+    const match = R.matchScale(); v.photo = range(p, 0.372, 0.402, ease.inOut); v.em = 1 - v.photo; v.turn = range(p, 0.385, 0.47);
     const dive = range(p, 0.665, 0.845, ease.in); const zoom = Math.max(match, 0.9);
     const s1 = Math.max(4.2, zoom * 2.4); v.ps = Math.exp(lerp(Math.log(match), Math.log(s1), dive)) * lerp(1, 1.12, range(p, 0.58, 0.7, ease.linear));
     const m = range(p, 0.785, 0.84); v.macro = m; const mz = range(p, 0.775, 0.93, ease.out); v.ms = lerp(0.62, W ? 2.5 : 2.1, mz);
@@ -82,5 +89,5 @@ export const night = {
   /** no WebGL: the still room, then the photo of the clock, then green */
   fallback(p) { host.classList.toggle('unlit', p > DARK && p < LIT); host.style.setProperty('--clock', range(p, 0.42, 0.5).toFixed(3)); host.style.setProperty('--in', range(p, 0.86, 0.98, ease.in).toFixed(4)); },
   iris0: () => Math.min(170, E.vw * 0.34),
-  show(on) { host.style.visibility = on ? '' : 'hidden'; },
+  show(on) { host.style.visibility = on ? '' : 'hidden'; if (!on) this.room?.ok && this.room.rest(); },
 };

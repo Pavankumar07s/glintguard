@@ -60,7 +60,7 @@ html:not(.js) #found .fd-ph{display:none}
 #found .rm{position:absolute;left:calc(-46*var(--u));top:calc(206*var(--u));width:calc(490*var(--u))}
 #found .rm img{width:100%;height:auto}
 #found .mk{position:absolute;display:grid;place-items:center;width:calc(40*var(--u));height:calc(40*var(--u));margin:calc(-20*var(--u));border-radius:50%;font:800 calc(23*var(--u))/1 var(--display);font-style:normal;background:var(--orange);color:var(--on-orange);box-shadow:0 0 0 calc(3*var(--u)) #fff}
-#found .bad{left:58.7%;top:32%}#found .ask{left:43.9%;top:8.4%;scale:.72;background:var(--amber);color:var(--on-amber)}#found .ok{left:60.6%;top:11.5%;scale:.36;background:var(--green)}
+#found .bad{left:54.7%;top:31.1%}#found .ask{left:41%;top:10.2%;scale:.72;background:var(--amber);color:var(--on-amber)}#found .ok{left:56.6%;top:12.9%;scale:.36;background:var(--green)}
 #found .pnl{position:absolute;left:calc(8*var(--u));right:calc(8*var(--u));bottom:calc(8*var(--u));padding:calc(20*var(--u)) calc(16*var(--u)) calc(22*var(--u));border-radius:calc(40*var(--u));background:#111815;box-shadow:inset 0 0 0 1px #ffffff1a}
 #found .pnl .h,#found .pnl .s{padding:0 calc(6*var(--u))}
 #found .ui .h{font:700 calc(23*var(--u))/calc(28*var(--u)) var(--display);letter-spacing:-.02em}
