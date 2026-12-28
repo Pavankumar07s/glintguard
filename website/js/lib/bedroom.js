@@ -22,24 +22,29 @@ uniform sampler2D La,Ma,Da,Lb,Mb,Db;uniform vec4 Ra,Rb,Ua,Ub;uniform vec3 P,Pa,P
 const vec3 R0=vec3(0,-1.6,0),R1=vec3(4.8,4.17,2.7);
 const vec3 L[8]=vec3[8](vec3(1.07,3.685,.14),vec3(1.152,3.797,.519),vec3(1.68,1.96,0),vec3(1.63,4.014,0),vec3(3.61,3.69,.14),vec3(0,1.26,.05),vec3(1.78,3.64,.65),vec3(4.2,-.19,0));
 const vec3 H[8]=vec3[8](vec3(1.59,4.17,.519),vec3(1.448,3.905,.677),vec3(3.53,4.17,.65),vec3(3.57,4.17,1.13),vec3(4.125,4.17,.522),vec3(.516,2.94,.5),vec3(3.42,4.014,.79),vec3(4.8,.9,2.19));
-float hit(vec3 o,vec3 v){vec3 iv=1./v;vec3 a=(R0-o)*iv,b=(R1-o)*iv;vec3 m=max(a,b);float t=min(m.x,min(m.y,m.z));
+float hit(vec3 o,vec3 v,out float wall){vec3 iv=1./v;vec3 a=(R0-o)*iv,b=(R1-o)*iv;vec3 m=max(a,b);float t=min(m.x,min(m.y,m.z));wall=t*1.03;
  for(int i=0;i<8;i++){vec3 c=(L[i]-o)*iv,d=(H[i]-o)*iv;vec3 n=min(c,d),x=max(c,d);float s=max(n.x,max(n.y,n.z)),e=min(x.x,min(x.y,x.z));if(s>.02&&s<e&&s<t)t=s;}return t;}
 // r: the part of the globe a picture shows: left, width, top, height
 vec2 at(vec4 r,vec3 w){return vec2((atan(w.x,w.y)-r.x)/r.y,(r.z-atan(w.z,length(w.xy)))/r.w);}
-float far(sampler2D D,vec2 u){return .3*exp(textureLod(D,u,0.).r*3.4012);}
-// a place right beside the edge of something nearer has some of its colour in it: better take it from the other picture
-float clean(sampler2D D,vec4 r,vec3 w){vec2 u=at(r,w),e=1.2/vec2(textureSize(D,0));float n=min(min(far(D,u+vec2(e.x,0)),far(D,u-vec2(e.x,0))),min(far(D,u+vec2(0,e.y)),far(D,u-vec2(0,e.y))));return n<length(w)*.94?.04:1.;}
+float far(sampler2D D,vec2 u){float c=textureLod(D,u,0.).r;return c>.997?40.:.3*exp(c*3.4012);} // the last step means: outside, behind the glass
+// a place right beside the edge of something nearer has some of its colour in it. Better take it from the other picture (z small),
+// and if the eye has moved sideways, so that the two have come apart, from a finger's breadth further away (xy, radians)
+vec3 edge(sampler2D D,vec4 r,vec3 K,vec3 w){vec2 u=at(r,w),p=1./vec2(textureSize(D,0)),o=vec2(0);float l=length(w),m=l*.94,n=99.;
+ for(int i=0;i<(N>4?2:1);i++){float q=N>4?1.+1.1*float(i):1.4;vec2 e=p*q;float a=far(D,u+vec2(e.x,0)),b=far(D,u-vec2(e.x,0)),c=far(D,u+vec2(0,e.y)),d=far(D,u-vec2(0,e.y));n=min(n,min(min(a,b),min(c,d)));
+  vec2 h=vec2(step(b,m)-step(a,m),step(d,m)-step(c,m))*(N>4?3.1-q:2.2);o=mix(o,h,vec2(equal(o,vec2(0))));}
+ if(n>m)return vec3(0,0,1);return vec3(o*p*r.yw*smoothstep(.3,1.5,length(P-K)*917.*(1./n-1./l)),.04);}
 // where along the ray is the thing that this picture saw there? t comes in as the simple model's answer, exact for walls and floor;
-// the map of distances corrects it for everything else. Gives back how well it fits: low where something stands in the way
-float seek(sampler2D D,vec4 r,vec3 K,vec3 v,inout float t){float t0=t,e,be=9.,bt=t,ft=0.;
- for(int i=0;i<=N;i++){vec3 w=P+v*t-K;float l=length(w),d=far(D,at(r,w));e=abs(d-l)/l;if(i==0&&e<.011)return N==0?1.:clean(D,r,w);if(e<be){be=e;bt=t;}if(i>1)ft=max(ft,t);if(i<N)t=clamp(t+(d-l),.15,t0*1.6);}
- t=mix(bt,max(ft,bt),smoothstep(.03,.05,be));return N==0?1.:exp(-be*be*900.)*clean(D,r,P+v*t-K)+.002;} // hidden from this picture: then what is behind
+// the map of distances corrects it for everything else. Gives back how well it fits: low where something stands in the way. o: see edge
+float seek(sampler2D D,vec4 r,vec3 K,vec3 v,float wall,inout float t,out vec2 o){o=vec2(0);if(N==0)return 1.;float e,be=9.,bt=t,fd=0.,ft=t;
+ for(int i=0;i<=N;i++){vec3 w=P+v*t-K;float l=length(w),d=far(D,at(r,w));e=abs(d-l)/l;if(e<be){be=e;bt=t;}if(i==0&&e<.011)break;if(d>fd*1.02){fd=d;ft=t;}if(i<N)t=clamp(t+(d-l),.15,d>30.?44.:wall);}
+ if(be>.04)bt=ft; // hidden from this picture: then the farthest thing that came up on the way, which is what lies behind
+ t=bt;vec3 c=edge(D,r,K,P+v*t-K);o=c.xy;return exp(-be*be*900.)*c.z+.002;}
 void main(){vec2 q=css();vec3 v=normalize(vec3((q.x-C.x)/F,1.,(C.y-q.y)/F));
  float a=cos(Yp.y),b=sin(Yp.y);v=vec3(v.x,v.y*a-v.z*b,v.y*b+v.z*a);a=cos(Yp.x);b=sin(Yp.x);v=vec3(v.x*a+v.y*b,v.y*a-v.x*b,v.z);
- float t=hit(P,v),ta=t,tb=t,ka=1.-Mx,kb=Mx;if(ka>.004)ka*=seek(Da,Ua,Pa,v,ta);else ka=0.;if(kb>.004)kb*=seek(Db,Ub,Pb,v,tb);else kb=0.;float s=ka+kb;ka/=s;kb/=s;t=ta*ka+tb*kb;
+ vec2 oa,ob;float wall,t=hit(P,v,wall),ta=t,tb=t,ka=1.-Mx,kb=Mx;if(ka>.004)ka*=seek(Da,Ua,Pa,v,wall,ta,oa);else ka=0.;if(kb>.004)kb*=seek(Db,Ub,Pb,v,wall,tb,ob);else kb=0.;float s=ka+kb;ka/=s;kb/=s;t=ta*ka+tb*kb;
  vec3 day=vec3(0),moon=vec3(0);float me=0.;vec2 u,g;
- if(ka>.002){vec3 w=P+v*ta-Pa;u=at(Ra,w);g=smoothstep(vec2(0),vec2(.03),u)*smoothstep(vec2(1),vec2(.97),u);day+=ka*g.x*g.y*texture(La,u).rgb;moon+=ka*g.x*g.y*texture(Ma,u).rgb;me+=ka*textureLod(Da,at(Ua,w),0.).g;}
- if(kb>.002){vec3 w=P+v*tb-Pb;u=at(Rb,w);g=smoothstep(vec2(0),vec2(.03),u)*smoothstep(vec2(1),vec2(.97),u);day+=kb*g.x*g.y*texture(Lb,u).rgb;moon+=kb*g.x*g.y*texture(Mb,u).rgb;me+=kb*textureLod(Db,at(Ub,w),0.).g;}
+ if(ka>.002){vec3 w=P+v*ta-Pa;u=at(Ra,w)+oa/Ra.yw;g=smoothstep(vec2(0),vec2(.03),u)*smoothstep(vec2(1),vec2(.97),u);day+=ka*g.x*g.y*texture(La,u).rgb;moon+=ka*g.x*g.y*texture(Ma,u).rgb;me+=ka*textureLod(Da,at(Ua,w)+oa/Ua.yw,0.).g;}
+ if(kb>.002){vec3 w=P+v*tb-Pb;u=at(Rb,w)+ob/Rb.yw;g=smoothstep(vec2(0),vec2(.03),u)*smoothstep(vec2(1),vec2(.97),u);day+=kb*g.x*g.y*texture(Lb,u).rgb;moon+=kb*g.x*g.y*texture(Mb,u).rgb;me+=kb*textureLod(Db,at(Ub,w)+ob/Ub.yw,0.).g;}
  // light adds up: the moon's, and the torch's on everything that doesn't shine by itself
  float an=acos(clamp(dot(v,To),-1.,1.));float k=smoothstep(Tr,Tr*.3,an);k=k*k*(.62+.38*k)+.028*exp(-an*an/(Tr*Tr*2.8));
  float near=clamp(pow(2.7/max(t,.5),.7),.6,1.25);me=smoothstep(.08,.5,me);
@@ -47,6 +52,21 @@ void main(){vec2 q=css();vec3 v=normalize(vec3((q.x-C.x)/F,1.,(C.y-q.y)/F));
  o=sqrt(o*(1.+.12*o)/(1.+.55*o));
  o*=1.-Sb*smoothstep(.36,.98,q.y/Vh);o*=1.-.5*smoothstep(130.,24.,q.y);
  o+=(h1(q+fract(T)*61.)-.5)*.014;O=vec4(o,1.);}`;
+// Where one thing ends in front of another, the room is decided pixel by pixel: the outline comes in little steps. This finds such steps and
+// takes every pixel on them a little from the other side (after FXAA 3.11 by Timothy Lottes). Everything without a hard step stays as it is.
+const CALM = HEAD + `
+uniform sampler2D A;
+float lu(vec2 p){return dot(textureLod(A,p,0.).rgb,vec3(.299,.587,.114));}
+void main(){vec2 e=1./Rs,p=gl_FragCoord.xy*e;vec3 c=textureLod(A,p,0.).rgb;O=vec4(c,1.);
+ float M=dot(c,vec3(.299,.587,.114)),n=lu(p+vec2(0,-e.y)),s=lu(p+vec2(0,e.y)),r=lu(p+vec2(e.x,0)),l=lu(p-vec2(e.x,0));
+ float hi=max(M,max(max(n,s),max(l,r))),ra=hi-min(M,min(min(n,s),min(l,r)));if(ra<max(.035,hi*.08))return;
+ float nl=lu(p-e),nr=lu(p+vec2(e.x,-e.y)),sl=lu(p+vec2(-e.x,e.y)),sr=lu(p+e);
+ bool h=abs(nl+sl-2.*l)+2.*abs(n+s-2.*M)+abs(nr+sr-2.*r)>=abs(nl+nr-2.*n)+2.*abs(l+r-2.*M)+abs(sl+sr-2.*s);
+ float a=h?n:l,b=h?s:r,ga=abs(a-M),gb=abs(b-M),si=ga>=gb?-1.:1.,la=.5*((ga>=gb?a:b)+M),g=.25*max(ga,gb);
+ vec2 st=h?vec2(0,si*e.y):vec2(si*e.x,0),al=h?vec2(e.x,0):vec2(0,e.y),q=p+st*.5;float d1=0.,d2=0.,e1=0.,e2=0.;bool r1=false,r2=false;
+ for(int i=0;i<8;i++){float w=i<4?1.:i<5?1.5:i<7?2.:4.;if(!r1){d1+=w;e1=lu(q-al*d1)-la;r1=abs(e1)>=g;}if(!r2){d2+=w;e2=lu(q+al*d2)-la;r2=abs(e2)>=g;}if(r1&&r2)break;}
+ float o=((d1<d2?e1:e2)<0.)!=(M<la)?.5-min(d1,d2)/(d1+d2):0.;float k=clamp(abs((2.*(n+s+l+r)+nl+nr+sl+sr)/12.-M)/ra,0.,1.);k=k*k*(3.-2.*k);
+ O=vec4(textureLod(A,p+st*max(o,k*k*.6),0.).rgb,1.);}`;
 const SHOT = HEAD + `
 uniform sampler2D A;uniform mat2 Sc;uniform vec2 Sz,Ce,At;uniform float Al,Lt,Tr,Dg,Sb,Gn;
 void main(){vec2 q=css();vec2 p=Ce+Sc*(q-At);vec2 u=p/Sz;vec3 c=textureLod(A,clamp(u,0.,1.),0.).rgb;
@@ -73,7 +93,7 @@ export class Bedroom {
     this.host = host; this.c = document.createElement('canvas'); host.append(this.c); this.k = gl2(this.c); this.shots = {}; this.wait = {}; this.data = {};
     this.fresh = false; this.quick = []; this.sharp = new Map(); this.set = ''; this.gen = 0; // pictures: small ones of all eight places, sharp ones only of those around you
     this.v = { w: 0, ax: 0.5, ay: 0.5, fov: 60, sx: 0, sz: 0, tx: 0, ty: 0, ti: 1, tr: 17, am: 0.5, sb: 0.6, glint: 0, gz: 1, ring: 0, ringR: 60, ringO: 1.2, photo: 0, macro: 0, ps: 1, ms: 1, lit: 1, em: 1, gain: 1, mark: 0, markTurn: 0, markOpen: 0, iris: 0 };
-    if (this.k) { this.room = this.k.program(FULL, ROOM); this.shot = this.k.program(FULL, SHOT); this.over = this.k.program(FULL, OVER); }
+    if (this.k) { this.room = this.k.program(FULL, ROOM); this.shot = this.k.program(FULL, SHOT); this.over = this.k.program(FULL, OVER); this.calm = this.k.program(FULL, CALM); }
   }
   get ok() { return !!this.k && !this.k.lost; }
   /** the file, kept as it came (small). What is unpacked from it lives on the graphics chip only as long as it is needed */
@@ -100,7 +120,17 @@ export class Bedroom {
     (async () => { const L = await this.tex(`walk/${set}${i}-lit.webp`); const M = await this.tex(`walk/${set}${i}-moon.webp`); if (gen !== this.gen) { g.deleteTexture(L); g.deleteTexture(M); } else this.sharp.set(i, { L, M, set }); })()
       .catch((e) => { this.lame = (this.lame ?? 0) + 1; if (this.lame < 4) console.warn('room picture', e); }).finally(() => { this.busy = false; if (!(this.lame > 3)) E.wake(); });
   }
-  /** out of sight: only the small pictures stay */
+  /** a canvas-sized picture beside the screen, for the room before its outlines are smoothed. Weak devices do without */
+  side(W, H) {
+    const { g } = this.k; if (E.tier < 1) { this.unside(); return null; }
+    if (this.sd?.w === W && this.sd.h === H) return this.sd; this.unside(); const t = g.createTexture(); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, t); g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA8, W, H);
+    for (const [n, v] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, n, v);
+    const f = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, f); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, t, 0); g.bindFramebuffer(g.FRAMEBUFFER, null); return (this.sd = { t, f, w: W, h: H });
+  }
+  unside() { if (this.sd) { this.k.g.deleteFramebuffer(this.sd.f); this.k.g.deleteTexture(this.sd.t); this.sd = null; } }
+  /** the walk is over: only the start stays on the graphics chip. The files are kept, want() unpacks them again */
+  free() { if (!this.ok) return; this.rest(); this.unside(); const { g } = this.k; for (let i = 1; i < 8; i++) { const q = this.quick[i]; if (!q) continue; for (const t of [q.L, q.M, q.D]) g.deleteTexture(t); delete this.quick[i]; delete this.wait[i]; } }
+  /** out of sight or another size: only the small pictures stay */
   rest() { this.gen++; for (const s of this.sharp.values()) { this.k.g.deleteTexture(s.L); this.k.g.deleteTexture(s.M); } this.sharp.clear(); }
   resize(w, h, vh) {
     this.w = w; this.h = h; this.vh = vh; this.d = fit(this.c, w, h, E.tier > 1 ? 1.6 : E.tier ? 1.5 : 1, E.tier > 1 ? 1.4 : 1);
@@ -143,6 +173,7 @@ export class Bedroom {
     this.fresh = false; g.viewport(0, 0, W, H); g.disable(g.BLEND);
     const L = (this.lens = this.project(LENS));
     if (v.photo < 1) {
+      const side = this.side(W, H); g.bindFramebuffer(g.FRAMEBUFFER, side?.f ?? null);
       const { p, u } = this.room; g.useProgram(p); common(u);
       const w = clamp(v.w, 0, 7); const a0 = Math.min(6, Math.floor(w)); if (Math.abs(w - (this.w0 ?? w)) > 0.002) this.way = w < this.w0 ? -1 : 1; if (this.w0 === undefined || Math.abs(w - this.w0) > 0.002) this.w0 = w; const way = this.way ?? 1; const f = w - a0; let m = clamp((f - 0.2) / 0.6); m = m * m * (3 - 2 * m);
       // sharp ones: the two around you, and the next one on your way
@@ -154,6 +185,7 @@ export class Bedroom {
       g.uniform3fv(u.P, this.P); g.uniform3fv(u.To, this.ray(v.tx, v.ty)); g.uniform2f(u.C, this.w / 2, this.vh / 2); g.uniform2f(u.Yp, this.yw, this.pt); g.uniform1i(u.N, [0, 4, 6][E.tier] ?? 6);
       g.uniform1f(u.F, this.F); g.uniform1f(u.Mx, m); g.uniform1f(u.Ti, v.ti); g.uniform1f(u.Tr, (v.tr * Math.PI) / 180); g.uniform1f(u.Am, v.am); g.uniform1f(u.Sb, v.sb); g.uniform1f(u.Em, v.em); g.uniform1f(u.Ga, v.gain);
       this.k.full();
+      if (side) { g.bindFramebuffer(g.FRAMEBUFFER, null); const { p: q, u: o } = this.calm; g.useProgram(q); common(o); bind(0, side.t, o.A); this.k.full(); }
     }
     g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
     const shot = (t, S, m, al, digits, gain) => {
