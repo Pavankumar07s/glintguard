@@ -1,0 +1,63 @@
+/* 11. The last room, and the footer. Lights on, lights off, and in through the Mark. */
+#get{--f:var(--ink)}
+#get .foot a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none;font-weight:700}
+#get .foot a:hover{text-decoration:underline}
+#get .links{font-size:var(--t-lead)}
+#get .wm{font:900 18.4vw/.8 var(--display);letter-spacing:-.06em;margin:3rem 0 0 -.05em;padding-bottom:.08em;white-space:nowrap}
+#get .bed{color:#fff}
+#get>.stage{padding-bottom:0}
+#get .bed .btn{--b:var(--green);--f:var(--on-green)}#get .bed .btn.quiet{--b:#26302b;--f:#fff}
+#get .get-go{display:flex;flex-wrap:wrap;gap:10px}
+:is(html:not(.move) #get,#get.is-dead) .sw,:is(html:not(.move) #get,#get.is-dead) canvas{display:none}
+:is(html:not(.move) #get,#get.is-dead) .foot,#get.is-dead .foot{display:grid;grid-template-columns:1fr auto;gap:2rem 6vw}
+:is(html:not(.move) #get,#get.is-dead) .foot .note{grid-column:1/-1}
+:is(html:not(.move) #get,#get.is-dead) .who .lead{margin-top:1rem}
+:is(html:not(.move) #get,#get.is-dead) .bed,#get.is-dead .bed{margin:4rem calc(var(--side)*-1) 0;padding:52svh var(--side) 6svh;background:var(--night) url(../assets/photos/room-found.webp) 50% 0/cover no-repeat}
+:is(html:not(.move) #get,#get.is-dead) .bed-side{display:grid;gap:1rem;margin-top:1.6rem;max-width:34em}
+#get.is-dead canvas,#get.is-dead .sw{display:none}
+@media (max-aspect-ratio:9/10){:is(html:not(.move) #get,#get.is-dead) .bed{background-image:url(../assets/photos/room-found-tall.webp)}}
+
+.move #get:where(:not(.is-dead)){--len:330}
+.move #get:where(:not(.is-dead)).is-ready{background:none}
+.move #get:where(:not(.is-dead)) .foot,.move #get:where(:not(.is-dead)) .sw{transition:color .12s}
+.move #get:where(:not(.is-dead)) .foot{position:absolute;inset:calc(var(--top) + 5svh) var(--side) auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3svh 7vw;padding-right:calc(var(--sw) + 7vw);color:var(--f);--sw:min(15vw,24svh)}
+.move #get:where(:not(.is-dead)) .foot h2{font-size:clamp(2.6rem,min(7.6vw,15svh),9rem);line-height:.9;letter-spacing:-.052em;margin-left:-.04em}
+.move #get:where(:not(.is-dead)) .foot .lead{margin-top:2.4svh;max-width:25em}
+.move #get:where(:not(.is-dead)) .foot .note{grid-column:1/-1;color:inherit}
+.move #get:where(:not(.is-dead)) .stop::before{background:var(--f)}
+.move #get:where(:not(.is-dead)) .links{padding-top:.6svh}
+.move #get:where(:not(.is-dead)) .wm{visibility:hidden;position:absolute;margin:0}
+.move #get:where(:not(.is-dead)) .dark{--f:#c3cec8}
+
+/* a wall switch. The small light in it only shows in the dark, like on a real one */
+.move #get:where(:not(.is-dead)) .sw{--sw:min(15vw,24svh);position:absolute;right:var(--side);top:calc(var(--top) + 5svh);width:var(--sw);height:calc(var(--sw)*1.32);touch-action:manipulation}
+#get .sw:focus-visible{border-radius:22%/17%}
+#get .plate{position:absolute;inset:0;display:grid;grid-template:1fr 1fr/1fr;padding:13% 20%;border-radius:17%/13%;background:#e3e9e5;transition:background-color .1s}
+#get .plate i{background:#fff;border-radius:14px 14px 0 0;transform-origin:50% 100%;transition:transform .32s var(--spring),background-color .1s}
+#get .plate i+i{border-radius:0 0 14px 14px;transform-origin:50% 0}
+#get [aria-checked=true] i:first-child,#get [aria-checked=false] i+i{background:#ccd5cf;transform:scale(.955,.93)}
+#get .plate b{position:absolute;left:50%;top:27%;width:9%;aspect-ratio:1;translate:-50% 0;border-radius:50%;background:#a9b5ae}
+#get .dark .plate{background:#161e1a}#get .dark .plate i{background:#222d27}#get .dark .plate i+i{background:#1b241f}#get .dark .plate b{background:var(--orange)}
+#get .sw:hover .plate{background:#d8e0db}#get .dark .sw:hover .plate{background:#1b2520}
+
+.move #get:where(:not(.is-dead)) .bed{position:absolute;inset:auto var(--side) clamp(28px,5.4svh,64px);display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,27vw);column-gap:4vw;align-items:end;background:none;visibility:hidden}
+.move #get:where(:not(.is-dead)) .bed .stop::before{background:#fff}
+.move #get:where(:not(.is-dead)) .bed h2{font-size:clamp(3.2rem,min(9.3vw,20svh),12.5rem);line-height:.88;letter-spacing:-.055em;max-width:6.4em;margin-left:-.045em}
+.move #get:where(:not(.is-dead)) .bed-side{display:grid;gap:18px}
+
+@media (max-aspect-ratio:1/1){
+  .move #get:where(:not(.is-dead)) .foot{grid-template-columns:minmax(0,1fr);padding-right:0;gap:1.8svh;top:calc(var(--top) + 2svh);--sw:min(25vw,17svh)}
+  .move #get:where(:not(.is-dead)) .foot h2{max-width:4.2em;font-size:clamp(2.6rem,min(15.4vw,10svh),8rem);min-height:calc(var(--sw)*1.32)}
+  .move #get:where(:not(.is-dead)) .foot .lead{margin-top:1.6svh}
+  .move #get:where(:not(.is-dead)) .links{display:grid;grid-template-columns:1fr 1fr;column-gap:16px;padding:0;font-size:1.0625rem}
+  .move #get:where(:not(.is-dead)) .sw{--sw:min(25vw,17svh);top:calc(var(--top) + 2svh)}
+  .move #get:where(:not(.is-dead)) .bed{grid-template-columns:minmax(0,1fr);row-gap:2.6svh;bottom:max(26px,env(safe-area-inset-bottom))}
+  .move #get:where(:not(.is-dead)) .bed h2{font-size:clamp(2.9rem,min(17vw,11.5svh),9rem);max-width:none}
+  .move #get:where(:not(.is-dead)) .get-go .btn{flex:1}
+}
+@media (max-height:640px) and (max-aspect-ratio:1/1){.move #get:where(:not(.is-dead)) .foot,.move #get:where(:not(.is-dead)) .sw{--sw:min(21vw,14svh)}.move #get:where(:not(.is-dead)) .foot{gap:1svh}.move #get:where(:not(.is-dead)) .foot .lead{font-size:1rem;line-height:1.35}.move #get:where(:not(.is-dead)) .foot .note{font-size:.75rem}}
+@media (max-height:520px) and (orientation:landscape){
+  .move #get:where(:not(.is-dead)) .foot{top:74px;gap:4px 5vw}.move #get:where(:not(.is-dead)) .sw{top:74px}.move #get:where(:not(.is-dead)) .foot h2{font-size:2.2rem}.move #get:where(:not(.is-dead)) .foot .lead{font-size:.875rem;margin-top:6px}
+  .move #get:where(:not(.is-dead)) .links{display:grid;grid-template-columns:1fr 1fr;column-gap:22px;font-size:.875rem;padding:0}.move #get:where(:not(.is-dead)) .foot .note{font-size:.75rem}
+  .move #get:where(:not(.is-dead)) .bed-side{gap:8px}.move #get:where(:not(.is-dead)) .bed .note{font-size:.75rem}
+}

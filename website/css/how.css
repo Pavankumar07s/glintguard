@@ -1,0 +1,38 @@
+/* 3. HOW. One long wall seen from above: you walk past a screw, a pane of glass and a lens, and the light tells them apart */
+#how .sheet{display:none}
+#how h2{max-width:9em}
+#how .acts{display:grid;gap:clamp(40px,7svh,72px) clamp(24px,4vw,64px);margin-top:clamp(32px,6svh,64px)}
+#how .acts h3{max-width:8em}
+#how .acts p{margin-top:.6em}
+#how .fig{width:100%;height:auto;aspect-ratio:1/1.02;margin-bottom:22px}
+html:not(.js) #how .fig,.move #how:where(:not(.is-dead)) .fig,.is-dead .fig{display:none}
+#how .how-end{margin-top:clamp(40px,8svh,88px)}
+#how .how-end h3{font-size:var(--t-l);line-height:.98;letter-spacing:-.04em;max-width:9em}
+#how .how-end p{margin-top:.8em}
+@media (min-width:820px){#how .acts{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.move #how:where(:not(.is-dead)){--len:594;margin-top:calc(-100lvh - 56svh)} /* it stands over the end of the walk, and opens out of the lens */
+.move #how:where(:not(.is-dead)) .sheet{display:block}
+.move #how:where(:not(.is-dead)) .acts,.move #how:where(:not(.is-dead)) .how-end{margin:0}
+.move #how:where(:not(.is-dead)) h2{position:absolute;left:calc(var(--side) - .045em);right:var(--side);top:50%;transform:translateY(-46%);max-width:none;font-size:clamp(3.4rem,min(14.4vw,26svh),19rem);line-height:.86;letter-spacing:-.058em}
+.move #how:where(:not(.is-dead)) .acts li,.move #how:where(:not(.is-dead)) .how-end{position:absolute;left:var(--side);right:var(--side);bottom:clamp(30px,5.4svh,56px);display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,24vw);column-gap:4vw;align-items:end}
+.move #how:where(:not(.is-dead)) .acts h3{font-size:clamp(2.8rem,min(7.4vw,12svh),9rem);line-height:.88;letter-spacing:-.052em;max-width:none;margin-left:-.04em}
+.move #how:where(:not(.is-dead)) .acts p,.move #how:where(:not(.is-dead)) .how-end p{margin:0 0 .5em}
+.move #how:where(:not(.is-dead)) .how-end{right:auto;width:min(41vw,760px);bottom:auto;top:50%;transform:translateY(-50%);display:block}
+.move #how:where(:not(.is-dead)) .how-end h3{font-size:clamp(2.6rem,min(6.4vw,14svh),7.6rem);line-height:.9;letter-spacing:-.05em}
+.move #how:where(:not(.is-dead)) .how-end p{margin:1.1em 0 0;max-width:25em}
+@media (max-width:900px),(max-aspect-ratio:1/1){
+  .move #how:where(:not(.is-dead)) h2{font-size:clamp(3.2rem,min(21vw,13.2svh),12rem)}
+  .move #how:where(:not(.is-dead)) .acts li{display:block}
+  .move #how:where(:not(.is-dead)) .acts h3{font-size:clamp(2.6rem,min(13.6vw,8.6svh),7rem)}
+  .move #how:where(:not(.is-dead)) .acts p{margin:.7em 0 0;max-width:26em}
+  .move #how:where(:not(.is-dead)) .how-end{left:var(--side);right:var(--side);width:auto;top:auto;bottom:clamp(30px,5.4svh,56px);transform:none}
+  .move #how:where(:not(.is-dead)) .how-end h3{font-size:clamp(2.5rem,min(13vw,8.4svh),6.6rem)}
+  .move #how:where(:not(.is-dead)) .how-end p{margin-top:.8em}
+}
+@media (max-height:520px) and (orientation:landscape){
+  .move #how:where(:not(.is-dead)) h2{font-size:min(14vw,27svh);top:58%}
+  .move #how:where(:not(.is-dead)) .acts li,.move #how:where(:not(.is-dead)) .how-end{display:block;right:auto;width:40vw;top:auto;bottom:22px;transform:none}
+  .move #how:where(:not(.is-dead)) .acts h3,.move #how:where(:not(.is-dead)) .how-end h3{font-size:min(5.6vw,13svh)}
+  .move #how:where(:not(.is-dead)) .acts p,.move #how:where(:not(.is-dead)) .how-end p{margin:.6em 0 0;font-size:.875rem;line-height:1.35}
+}

@@ -1,0 +1,111 @@
+/* 9. What we counted, on paper. Then what it can't do, just as large, on amber. */
+#results h2{letter-spacing:-.042em}
+#results .big{font:800 clamp(5.4rem,min(21vw,37svh),25rem)/.76 var(--display);letter-spacing:-.05em;white-space:nowrap;margin-left:-.055em}
+#results .lead b{display:block;margin-bottom:.15em;font:800 var(--t-m)/1.08 var(--display);letter-spacing:-.028em}
+#results .rs{display:grid;gap:1.6rem;padding:2.4rem 0;align-items:end}
+#results .miss,#results .fakes,#results .lenses,#results .b0,html:not(.js) #results .jet{display:none}
+#results>.stage{padding-bottom:0}
+#results .cant{background:var(--bg);color:var(--fg);margin:4rem calc(var(--side)*-1) 0;padding:clamp(64px,12svh,130px) var(--side)}
+#results .cant h3{font-size:clamp(4rem,min(17vw,29svh),20rem);line-height:.8;letter-spacing:-.06em}
+#results h4{margin:0;font:800 clamp(2.35rem,min(6.6vw,12svh),7.6rem)/.96 var(--display);letter-spacing:-.045em;text-wrap:balance}
+#results .cant ul{display:grid;gap:2.2rem;margin:1.6rem 0 2.4rem}
+#results .cant li p{margin-top:.55em;max-width:26em;font-size:clamp(1.125rem,1.75vw,1.9rem);line-height:1.35}
+#results .cant a{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+#results .stop::before{background:var(--fg)}
+
+/* five lenses: a photo of a real one, cut round, in a plain bezel like on the back of a phone. Not in a hole: that was not the test */
+#results .ln{--d:min(15.4vw,29svh);position:relative;display:block;width:var(--d);height:var(--d);border-radius:50%;background:#101211 url(../assets/photos/lens-close-up.webp) calc(var(--d)*-1.23) calc(var(--d)*-1.76)/calc(var(--d)*5.4) auto no-repeat;box-shadow:inset 0 0 0 calc(var(--d)*.035) #2b322f,0 0 0 calc(var(--d)*.04) #cfd6d2;will-change:transform}
+#results .ln b{position:absolute;inset:0;border-radius:50%;background:#0b0e0d;opacity:.55}
+#results .ln svg{position:absolute;left:38.5%;top:50%;width:110%;height:110%;margin:-55%;transform:scale(0);will-change:transform}
+#results .ln em{position:absolute;inset:-11%;border:max(4px,.42vw) solid var(--orange);border-radius:50%;transform:scale(0);will-change:transform}
+
+/* the phone in flight */
+#results .jet .phone{--pw:min(37svh,23vw,370px)}
+#results .time{position:absolute;left:calc(26*var(--u));top:calc(13*var(--u));font-weight:600;font-size:calc(15*var(--u))}
+#results .sys{position:absolute;right:calc(22*var(--u));top:calc(14*var(--u));width:calc(50*var(--u))}
+#results .air{position:absolute;left:50%;top:calc(58*var(--u));translate:-50% 0;padding:calc(11*var(--u)) calc(22*var(--u)) calc(12*var(--u));border-radius:calc(24*var(--u));background:#1b2420;font-weight:700;white-space:nowrap}
+#results .ui img{position:absolute;left:calc(-30*var(--u));top:calc(124*var(--u));width:calc(452*var(--u));max-width:none;height:auto}
+#results .sh{position:absolute;left:calc(8*var(--u));right:calc(8*var(--u));bottom:calc(8*var(--u));padding:calc(24*var(--u)) calc(22*var(--u)) calc(16*var(--u));border-radius:calc(40*var(--u));background:#111815;box-shadow:inset 0 0 0 1px #ffffff1a}
+#results .sh p{margin:0}
+#results .sh .h{font:700 calc(25*var(--u))/calc(30*var(--u)) var(--display);letter-spacing:-.02em}
+#results .sh .s{color:var(--green);font-size:calc(15*var(--u))}
+#results .sh dl{margin-top:calc(16*var(--u))}
+#results .sh dl>div{display:flex;justify-content:space-between;padding:calc(13*var(--u)) 0;border-top:1px solid #ffffff1a}
+#results .sh dt{color:var(--text-2)}#results .sh dd{font-weight:600}
+
+/* staged */
+.move #results:where(:not(.is-dead)){--len:600;margin-top:-40lvh} /* same paper as the end of the scene before */
+#results .prop{display:none}
+.move #results:where(:not(.is-dead)) .prop{--q:min(46svh,28.5vw);display:block;position:absolute;right:calc(var(--side) + 3vw);top:calc(52svh - var(--q)*.5);width:var(--q);height:var(--q)}
+#results .prop>*,#results .eye>*{position:absolute;inset:0;border-radius:50%}
+#results .eye{--d:var(--q);box-shadow:0 0 0 calc(var(--q)*.035) #2e1d00}
+#results .ph{background:#101211 url(../assets/photos/lens-close-up.webp) calc(var(--d)*-1.23) calc(var(--d)*-1.76)/calc(var(--d)*5.4) auto no-repeat}
+#results .eye .gl{inset:auto;left:38.5%;top:50%;width:110%;height:110%;margin:-55%}
+#results .day{background:#fff8e4;opacity:0}
+#results .prop .sun{inset:-24%;background:#fff1cc;transform:scale(0)}
+#results .prop .pane{inset:-14% -10%;border-radius:calc(var(--q)*.06);background:#15110af5;box-shadow:inset calc(var(--q)*.02) 0 0 #5a4a2b}
+#results .prop .net{inset:-24%;width:148%;height:148%;max-width:none;fill:none;stroke:var(--on-amber);stroke-width:2.4;stroke-dasharray:3 7;stroke-linecap:round;opacity:0}#results .net circle{cx:100px;cy:100px}
+#results .prop .mic{background:radial-gradient(circle,#ffc24a 0 30%,#0000 34%) 50% 50%/calc(var(--q)*.085) calc(var(--q)*.085),var(--on-amber);box-shadow:inset 0 0 0 calc(var(--q)*.09) var(--on-amber);transform:scale(0)}
+#results .prop .none{border:calc(var(--q)*.02) dashed var(--on-amber);transform:scale(0)}
+.move #results:where(:not(.is-dead)) h2{position:absolute;left:calc(var(--side) - .03em);top:calc(var(--top) + 3.4svh)}
+.move #results:where(:not(.is-dead)) .lenses{display:block;position:absolute;inset:0;pointer-events:none}
+.move #results:where(:not(.is-dead)) .ln{position:absolute;left:0;top:0}
+.move #results:where(:not(.is-dead)) .miss{display:block;position:absolute;left:0;top:0;font:800 var(--t-m)/1 var(--display);letter-spacing:-.028em;white-space:nowrap;visibility:hidden}
+.move #results:where(:not(.is-dead)) .fakes{display:block;position:absolute;inset:0;pointer-events:none}
+#results .fakes i{position:absolute;left:0;top:0;display:grid;place-items:center;width:var(--b);height:var(--b);margin:calc(var(--b)*-.5);border-radius:50%;background:var(--orange);color:var(--on-orange);font:900 calc(var(--b)*.6)/1 var(--display);will-change:transform}
+.move #results:where(:not(.is-dead)) .rs{position:absolute;inset:auto var(--side) clamp(28px,5.4svh,64px);padding:0;gap:4vw;grid-template-columns:minmax(0,1fr) minmax(300px,27vw);pointer-events:none}
+.move #results:where(:not(.is-dead)) .big{padding-bottom:.02em}
+.move #results:where(:not(.is-dead)) .rs-b{grid-template-columns:auto minmax(0,1fr)}#results .side .lead{font-size:clamp(1.125rem,1.75vw,1.9rem);max-width:22em}#results .side .lead b{font-size:var(--t-l);line-height:.98;letter-spacing:-.04em;margin-bottom:.3em}
+.move #results:where(:not(.is-dead)) .side{display:grid}.move #results:where(:not(.is-dead)) .side>*{display:block;grid-area:1/1;align-self:end}
+#results .rs-c.rs-c{display:block}#results .rs-c .big{margin-bottom:.19em}#results .rs-c .lead b{margin:0 0 .28em;font-size:var(--t-l);line-height:.98;letter-spacing:-.04em}#results .rs-c .big{font-size:clamp(5rem,min(16.6vw,34svh),21rem)}.move #results:where(:not(.is-dead)) .rs-c .lead{max-width:25em}.move #results:where(:not(.is-dead)) .rs-c .big{margin-bottom:.19em}
+.move #results:where(:not(.is-dead)) .jet{position:absolute;left:0;top:0;will-change:transform}
+#results .roll{display:inline-block;position:relative}
+.move #results:where(:not(.is-dead)) .roll{overflow:clip;overflow-clip-margin:.04em;height:.8em;vertical-align:-.06em;width:.62em}
+.move #results:where(:not(.is-dead)) .roll s{position:absolute;left:0;right:0;top:0;text-align:center;text-decoration:none;line-height:.8em}
+.move #results:where(:not(.is-dead)) .cant{position:absolute;z-index:3;inset:0 auto 0 0;margin:0;padding:0;width:100%;overflow:hidden;visibility:hidden}
+.move #results:where(:not(.is-dead)) .cant-in{position:absolute;left:0;top:0;width:var(--w,100vw);height:100svh}
+.move #results:where(:not(.is-dead)) .cant h3{position:absolute;left:calc(var(--side) - .045em);top:calc(var(--top) + 6svh);white-space:nowrap}
+.move #results:where(:not(.is-dead)) .cant ul{position:absolute;left:calc(var(--side) - .02em);right:calc(min(50svh,33vw) + 9vw + var(--side));top:50svh;margin:0;display:block}
+.move #results:where(:not(.is-dead)) .cant li{position:absolute;left:0;right:0;top:0;will-change:transform,opacity}
+.move #results:where(:not(.is-dead)) .cant h4{max-width:none}
+.move #results:where(:not(.is-dead)) .cant-go{position:absolute;left:var(--side);bottom:clamp(20px,4.6svh,54px)}
+
+/* without movement */
+.still #results .lenses{display:flex;gap:2vw;margin:2.4rem 0 .5rem}
+.still #results .ln:not(:nth-child(4)) :is(svg,em){transform:none}.still #results .ln:not(:nth-child(4)) b{opacity:0}
+:is(html:not(.move) #results,#results.is-dead) .rs{grid-template-columns:minmax(0,1fr) minmax(260px,30vw)}
+:is(html:not(.move) #results,#results.is-dead) .jet{display:none}
+:is(html:not(.move) #results,#results.is-dead) .big{font-size:clamp(5rem,17vw,16rem)}
+
+@media (max-aspect-ratio:1/1){
+  .move #results:where(:not(.is-dead)) .rs,:is(html:not(.move) #results,#results.is-dead) .rs{grid-template-columns:minmax(0,1fr);gap:2.2svh}
+  .move #results:where(:not(.is-dead)) .rs{bottom:max(24px,3.4svh)}
+  #results .big{font-size:min(31vw,24svh)}
+  .move #results:where(:not(.is-dead)) .lead{min-height:5.8em}
+  #results .ln{--d:min(27vw,13svh)}
+  .still #results .ln{--d:16vw}
+  .move #results:where(:not(.is-dead)) .rs-c .lead{min-height:0}
+  #results .jet .phone{--pw:min(27svh,60vw)}
+  #results .cant h3{font-size:min(29vw,17svh)}
+  .move #results:where(:not(.is-dead)) .cant h3{top:calc(var(--top) + 2svh)}.move #results:where(:not(.is-dead)) .cant ul{top:calc(var(--top) + 20svh);right:var(--side)}
+  .move #results:where(:not(.is-dead)) .prop{--q:min(56vw,25svh);right:auto;left:50%;margin-left:calc(var(--q)*-.5);top:auto;bottom:calc(max(24px,4.6svh) + 74px)}
+  .move #results:where(:not(.is-dead)) .cant-go{bottom:max(14px,2.4svh)}
+  #results h4{font-size:clamp(2.1rem,min(12.6vw,7.4svh),7.2rem)}
+  #results .rs-c .big{font-size:min(23.500vw,20svh)}
+  .move #results:where(:not(.is-dead)) .rs-b{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-height:700px) and (max-aspect-ratio:1/1){
+  .move #results:where(:not(.is-dead)) .prop{--q:17svh;bottom:calc(4.6svh + 60px)}.move #results:where(:not(.is-dead)) .cant ul{top:calc(var(--top) + 17svh)}#results h4{font-size:6.2svh}
+  .move #results:where(:not(.is-dead)) h2{top:calc(var(--top) - 8px);font-size:2rem}
+  #results .ln{--d:min(24vw,12svh)}#results .big{font-size:min(30vw,17svh)}
+  .move #results:where(:not(.is-dead)) .lead{min-height:0;font-size:1rem;line-height:1.36}.move #results:where(:not(.is-dead)) .rs-a .lead,.move #results:where(:not(.is-dead)) .rs-b .lead{min-height:6.6em}
+  #results .jet .phone{--pw:23svh}#results .rs-c .lead b{font-size:2rem}
+}
+@media (max-height:520px) and (orientation:landscape){
+  #results .miss{font-size:1rem!important}.move #results:where(:not(.is-dead)) .rs-a{grid-template-columns:minmax(0,1fr) minmax(300px,44vw)}.move #results:where(:not(.is-dead)) .rs-a .lead{font-size:.8125rem;line-height:1.35;max-width:none}
+  .move #results:where(:not(.is-dead)) h2{top:74px;font-size:1.6rem}
+  .move #results:where(:not(.is-dead)) .cant h3{top:64px;font-size:19svh}.move #results:where(:not(.is-dead)) .cant ul{top:46svh}
+  #results .ln{--d:min(12vw,24svh)}#results .big{font-size:min(19vw,32svh)}
+  #results .lead{font-size:.875rem;line-height:1.36}#results .lead b{font-size:1.2rem}
+  #results .cant li p{font-size:.9375rem}
+}
