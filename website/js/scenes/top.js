@@ -1,18 +1,19 @@
 // 1. You arrive. The Mark opens onto a dark room; your cursor or finger is the torch.
 import { split, rise, clamp, range, ease, Spring, E } from '../engine.js';
 import { night } from './night.js';
+import { count, startCount } from './top-count.js';
 
 const SAY = 'There it is. In the alarm clock.';
 const root = document.documentElement;
 let words; let t = -1; let cuts; let line; let part; let ready = false; let cueB; let told = false; let loaded = 0;
 
 function finish() { // the opening is over (or was skipped)
-  root.classList.remove('intro'); root.classList.add('opened'); t = 9; night.open = 1;
+  root.classList.remove('intro'); root.classList.add('opened'); t = 9; night.open = 1; startCount();
 }
 
 export default {
   setup(ctx) {
-    words = split(ctx.$('h1'), { mask: true }); cueB = ctx.$('.cue-b');
+    words = split(ctx.$('h1'), { mask: true }); cueB = ctx.$('.cue-b'); count(ctx.$('.top-count strong'), ctx.still);
     if (ctx.still) return;
     night.mount().then(() => { ready = true; ctx.wake(); }).catch(() => { ready = told = true; ctx.el.classList.add('found'); cueB.textContent = SAY; ctx.wake(); });
     for (const i of [1, 2]) night.ready.then(() => night.room.want(i)).catch(() => {});
@@ -37,7 +38,7 @@ export default {
       line.style.transform = `rotate(25.1deg) scaleY(${range(t, 0.72, 1.25, ease.inOutQuint).toFixed(4)})`; line.style.opacity = (1 - range(t, 1.4, 1.7)).toFixed(3);
       const far = Math.hypot(E.vw, E.lvh) * 0.62; const o = part.step(E.dt, t > 1.32 ? 1 : 0) ? part.x : part.x; night.open = o;
       cuts[0].style.transform = `rotate(25.1deg) translateX(calc(-100% - ${(o * far).toFixed(1)}px))`; cuts[1].style.transform = `rotate(25.1deg) translateX(${(o * far).toFixed(1)}px)`;
-      if (o > 0.985) finish();
+      if (t > 1.9) startCount(); if (o > 0.985) finish();
     }
     const said = t >= 9 ? 1 : range(t, 1.55, 2.55, ease.linear); if (this.said !== said) { this.said = said; rise(words, said); ctx.el.style.setProperty('--said', range(said, 0.35, 1).toFixed(3)); }
 
