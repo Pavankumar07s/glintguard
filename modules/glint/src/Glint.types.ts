@@ -157,8 +157,31 @@ export type RoomSpot = {
   view?: number;
   px?: number;
   py?: number;
+  /** estimated distance from the phone, from the depth model (docs/ROOM3D.md 4.3). "About", never a measurement. Missing = not known */
+  metres?: number;
+};
+/**
+ * What one round could see, for "is another round needed, and where" (docs/ROOM3D.md 4.2). 72 slices of 5 degrees from the start
+ * of the sweep, clockwise. Estimates from a depth model.
+ */
+export type RoomLayout = {
+  slices: {
+    /** how far the room goes in this direction, metres. null = not known */
+    wall: number | null;
+    /** 0..1: how much of this direction, from the floor up to the wall, is behind something */
+    hidden: number;
+    /** metres to what hides it, null = nothing does */
+    behind: number | null;
+    /** 0..1: how much of the band up and down was in a view */
+    seen: number;
+  }[];
+  /** metres, both from the eye: the floor is negative */
+  floor: number;
+  ceiling: number | null;
 };
 export type RoomResult = {
+  /** null or missing = there is no depth model, or it did not work this time */
+  layout?: RoomLayout | null;
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
   pictureId?: string;
   /** small JPEG of it (data URI), not stored */
