@@ -7,26 +7,24 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-28, 18:45): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-29, 02:20): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
-- **Round 3 app, version 8** (branch `room-view`, "GlintGuard R3" on the A52s) was tested by Pavan today and is not good enough:
-  the webcam was missed, the "3D room" was a flat picture on an assumed box, there were always three rounds, and shiny things were
-  marked at random.
-- **App updates (29 Dec): written, device test pending.** Off until the owner's release key is made and pinned (`tools/release.sh key`, then `pin`).
-  Before the first real release: install it over v1.4.1 on a phone and see that scans, settings and the AI model are still there. Details: `docs/PLAN.md`.
-- **Version 9 is in work** on the same branch. Plan, rules and contracts: `docs/ROOM3D.md`.
-  - **Rounds as needed:** written and tested in code. One full turn, then another place only where something was not seen.
-  - **3D room with real distances:** the viewer is written. The distance map (Depth Anything 3 Small, downloaded by the app on the
-    phone) and the joining of the pictures are in work.
-  - **Detector:** new rules put the webcam first on the one real recorded sweep they were tuned on. The Kotlin port is in work.
-  - **None of version 9 has run on a phone yet.** Its speed and heat with the depth model are unknown.
+- **Version 9, build 5** (branch `room-view`, commit afa3056) is installed on the A52s as "GlintGuard R3". **It has not been opened there yet.**
+  All laptop tests pass. What is new in it (details: last entries of the status log in `docs/PLAN.md`):
+  - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.
+  - **Detector:** the real webcam is 3rd in the newest kept recording (was 7th) and 1st in the other, replayed on the laptop.
+  - **"Take me there"** recognises the room again while walking, and says "there" only for the thing itself.
+  - **Safety card** before the first scan, honest empty results, "not confirmed" in the report, licences, privacy, terms (a draft).
+- **App updates:** written, device test pending. Off until the owner's release key is made and pinned (`tools/release.sh key`, then `pin`).
+  Before the first real release: install it over v1.4.1 on a phone and see that scans, settings and the AI model are still there.
 - **v1.4.1** (branch `final-fixes`) is installed next to it.
-- **New website** (branch `website-v2`): code finished, last visible fixes in work, then a final render of about 1.5 hours. The live
-  site (`gh-pages`) stays as it is until Pavan has seen the new one and says so.
+- **New website:** live since 29 December. Its button still gives v1.2.
+- **No new public release** before Pavan has decided. Reason: the Cup terms say "Carrying in a completed product is not allowed"; ask the
+  organiser what may be brought along.
 
 **Next, in order**
-1. Build version 9, install it, download the depth model on the phone, and rebuild the kept room scans on it.
+1. Open build 5 on the A52s and rebuild the kept room scans on it: pictures, build time, `GLINT_SCENE` and `lockMs` in the log, heat.
 2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
 3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
 4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
