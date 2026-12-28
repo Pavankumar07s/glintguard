@@ -5,7 +5,7 @@ import type { Machine } from '../data/scanMachine';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { CAMERA, SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { pillOf } from '../data/scanMachine.ts';
+import { pillOf, wayToPlace } from '../data/scanMachine.ts';
 
 /** retrying: it is being opened again by itself. lost: that didn't work, the user can. */
 export type CameraStatus = 'starting' | 'ready' | 'retrying' | 'lost';
@@ -43,7 +43,7 @@ export function roomButton(m: Machine): { label: string; hint: string; sign: 're
     case 'paused': case 'leaving':
       return { label: SCAN.carryOn, hint: SCAN.tapCarryOn, sign: 'paused' };
     case 'moving':
-      return { label: SCAN.there, hint: SCAN.tapThere, sign: 'scan' };
+      return { label: SCAN.there, hint: wayToPlace(m) ? SCAN.tapArrow : SCAN.tapThere, sign: 'scan' };
     default:
       return { label: SCAN.pause, hint: SCAN.tapPause, sign: 'scan' };
   }

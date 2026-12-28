@@ -156,7 +156,7 @@ export function PracticeScreen() {
   const nudge = (by: number) => view.to(view.target() + by);
   const ready = now.phase === 'ready';
   const done = now.phase === 'done';
-  const text = ready ? PRACTICE.ready : now.phase === 'holding' ? SCAN.hold : now.tooFast ? SCAN.slow : now.goBack ? PRACTICE.goBack : PRACTICE.spot(1, 1);
+  const text = ready ? PRACTICE.ready : now.phase === 'holding' ? SCAN.hold : now.tooFast ? SCAN.slow : now.goBack ? PRACTICE.goBack : PRACTICE.turn;
   const how = gyro ? PRACTICE.how : PRACTICE.drag;
   const horizon = size.h * 0.41;
   const yaw = () => view.now().x;

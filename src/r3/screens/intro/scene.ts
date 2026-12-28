@@ -163,17 +163,17 @@ export const toStage = (p: Point, place: Place): Point => ({ x: (p.x - place.x) 
 // ---- 5, 6 and 8: the sample room in 3D ----
 
 /** Metres in the sample bedroom (handoff reference/sample-data.json). */
-export const SPOTS_3D = [{ x: 2.55, y: 0.35 }, { x: 1.32, y: 2.5 }, { x: 2.75, y: -0.62 }] as const;
+export const SPOTS_3D = [{ x: 2.55, y: 0.35 }, { x: 1.32, y: 2.5 }] as const;
 export const LENS_3D = { x: 1.304, y: 3.7965, z: 0.556 } as const;
 const FLOOR = 0.02;
-/** Dots on the floor from one spot to the next. */
+/** Dots on the floor from the first place to the other one. */
 const DOTS = 6;
-export type FloorDot = { id: string; leg: 0 | 1; x: number; y: number; z: number };
-export const FLOOR_DOTS: readonly FloorDot[] = ([0, 1] as const).flatMap((leg) => Array.from({ length: DOTS }, (_, i) => {
+export type FloorDot = { id: string; x: number; y: number; z: number };
+export const FLOOR_DOTS: readonly FloorDot[] = Array.from({ length: DOTS }, (_, i) => {
   const t = (i + 1) / (DOTS + 1);
-  const [a, b] = [SPOTS_3D[leg], SPOTS_3D[leg + 1]];
-  return { id: `d${leg}${i}`, leg, x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), z: FLOOR };
-}));
+  const [a, b] = SPOTS_3D;
+  return { id: `d${i}`, x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), z: FLOOR };
+});
 export const ROOM_MARKERS = [
   ...SPOTS_3D.map((s, i) => ({ id: `s${i}`, ...s, z: FLOOR })), { id: 'lens', ...LENS_3D }, ...FLOOR_DOTS.map(({ id, x, y, z }) => ({ id, x, y, z })),
 ];

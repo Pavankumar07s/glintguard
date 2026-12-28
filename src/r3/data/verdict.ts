@@ -187,9 +187,18 @@ function lastAtOf(rec: PlaceRecord, roomId: string, newest: Scan | undefined): n
   return times.length > 0 ? Math.max(...times) : null;
 }
 
+/** How many places. "1 of 3" only for a scan from before, which had a list: of any other nobody knows how many it takes. */
+export function stoodWords(spots: Scan['spots']): string {
+  const done = spots.filter((v) => v.state === 'done').length;
+  return STATUS.spots(done, spots.length === 1 || spots.some((v) => v.asked) ? done : spots.length);
+}
+
 function unfinishedWords(s: Scan): string {
   const done = doneSpots(s);
-  const progress = done > 0 ? STATUS.spots(done, s.spots.length) : STATUS.started;
+  const listed = s.spots.length > 1 && !s.spots.some((v) => v.asked);
+  const turned = Math.max(0, ...s.spots.map((v) => v.coverage.filter((c) => c > 0).length * 5));
+  const progress = done > 0 ? (!listed && s.spots.some((v) => v.state === 'todo') ? STATUS.goOn(done) : stoodWords(s.spots))
+    : turned > 0 && !listed ? STATUS.turned(turned) : STATUS.started;
   if (s.pausedWhy !== 'call') return progress;
   return `${STATUS.pausedByCall}, ${done > 0 ? progress : progress.toLowerCase()}`;
 }

@@ -65,7 +65,7 @@ const said = (intent, o) => answerTo(intent, scene(o)).text;
 
 test('answers: from the state of the scan', () => {
   const A = TALK.answers;
-  assert.deepEqual([said('check'), said('check', { phase: 'paused' }), said('check', { phase: 'moving' })], [A.check, A.checkLater, A.checkNext]);
+  assert.deepEqual([said('check'), said('check', { phase: 'paused' }), said('check', { phase: 'moving' }), said('check', { checking: true })], [A.check, A.checkLater, A.checkNext, A.checkOver]);
   assert.equal(said('where', { phase: 'moving', go: 'Now stand beside the bed.' }), 'Now stand beside the bed.');
   assert.deepEqual([said('where'), said('where', { arrow: true }), said('where', { phase: 'paused' }), said('where', { phase: 'lost' }), said('where', { checking: true }), said('where', { phase: 'holdStill' })],
     [A.whereTurn, A.whereArrow, A.wherePaused, SCAN.lost, A.whereWait, SCAN.hold]);
@@ -74,7 +74,7 @@ test('answers: from the state of the scan', () => {
   assert.match(A.foundSome(1), /1 thing shone back.*it is\./);
   assert.match(A.foundSome(3), /3 things shone back.*they are\./);
   assert.deepEqual([said('recording'), said('recording', { kept: 1 })], [A.recording, A.recordingFound]);
-  assert.deepEqual([said('far'), said('far', { marks: 1 }), said('far', { marks: 1, phase: 'paused' })], [A.far, A.farArrow, A.far]);
+  assert.deepEqual([said('far'), said('far', { marks: 1 })], [A.far, A.far]);
   assert.equal(answerTo('stop', scene()).act, 'pause');
 });
 
@@ -350,7 +350,12 @@ test('the note: which spot is next, how much of it is done, and no name of a pla
   assert.deepEqual([all.spot, all.part, all.nextSpot], [2, 1, '']);
   assert.deepEqual(refOf(n.id), { placeId: p.placeId, scanId: p.scanId });
   for (const bad of [null, '', 'a', 'a.b.c', '.b']) assert.equal(refOf(bad), null);
-  assert.deepEqual(Object.keys(Copy.NOTICE_SPOT).sort(), ['bed', 'bench', 'corner', 'desk', 'middle', 'people', 'shower', 'toilet']);
+  assert.deepEqual(Object.keys(Copy.NOTICE_SPOT).sort(), ['bed', 'bench', 'corner', 'desk', 'middle', 'people', ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `place${n}`), 'shower', 'toilet']);
+  // Of a scan without a list nobody knows how many places it takes: the bar is the round, and it never says "1 of 3"
+  const part = noticeOf(p.placeId, scan({ spots: [visit('middle', 'todo', 36)] }));
+  assert.deepEqual([part.spot, part.total, part.part], [1, 1, 0.5]);
+  const more = noticeOf(p.placeId, scan({ spots: [visit('middle', 'done', 72), { ...visit('place2'), asked: { why: 'hidden', rel: 90, metres: 1 } }] }));
+  assert.deepEqual([more.spot, more.total, more.part, more.nextSpot], [1, 1, 0, 'look from one more place']);
 });
 
 test('the note: there while the scan is paused, gone when it runs, is finished, or was deleted', async () => {
@@ -442,14 +447,14 @@ test('the note: one from before the app was started again stays, until its scan 
   assert.deepEqual(await gone.settle(), ['hide', 'remember null']);
 });
 
-test('End: what was not stood at is skipped, what was found stays, and it is never called "Nothing found" without a spot', async () => {
+test('End: what was not stood at is skipped, what was left halfway stays open, what was found stays, and it is never called "Nothing found" without a spot', async () => {
   const s = await opened();
   const p = await scanned(s, [visit('middle', 'done', 72), visit('bed', 'todo', 5), visit('desk')]);
   s.db.addFinds(p.placeId, p.roomId, { scanId: p.scanId, spotKey: 'middle' }, [glint()]);
   s.db.setScanState(p.placeId, p.scanId, 'paused', 'user');
   assert.equal(endScan(s.db, p), true);
   const view = roomView(s.db.getPlace(p.placeId).rec, p.roomId);
-  assert.deepEqual([view.scans[0].state, view.scans[0].spots.map((v) => v.state), view.openScan, view.finds.length], ['done', ['done', 'skipped', 'skipped'], null, 1]);
+  assert.deepEqual([view.scans[0].state, view.scans[0].spots.map((v) => v.state), view.openScan, view.finds.length], ['done', ['done', 'todo', 'skipped'], null, 1]);
   assert.equal(endScan(s.db, p), true, 'twice is fine');
   assert.equal(endScan(s.db, { placeId: 'nowhere', scanId: 'x' }), true);
   const q = await scanned(s, BED(), 'Other');

@@ -3,8 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SCAN, SPOTS } from '../src/r3/data/copy.ts';
+import * as Copy from '../src/r3/data/copy.ts';
 import * as M from '../src/r3/data/scanMachine.ts';
+import * as P from '../src/r3/scan/plan.ts';
+
+const { ROUND, SCAN, SPOTS } = Copy;
 
 const OK = { battery: 80, charging: false, freeBytes: 5e9, torch: true, orientation: true };
 const at = (bearing, session = 's:1') => ({ bearing, session });
@@ -40,11 +43,25 @@ class Run {
 }
 const FULL = all36.map((_, i) => i);
 
-test('the whole path: three spots, building, done', () => {
-  const r = new Run().start();
+/** A scan from before 28 December 2026: a list of spots, none of them done. */
+const listed = (kind = 'bedroom') => SPOTS[kind].map(({ key }) => ({ key, state: 'todo', startedAt: null, endedAt: null, coverage: new Array(72).fill(0), heading: null }));
+const old = (kind = 'bedroom') => new Run(M.newScan(kind, listed(kind)));
+
+/** What the depth of the first turn says: everything 2.5 m away and in sight, but for the parts given in degrees. */
+function layout(...parts) {
+  const slices = Array.from({ length: 72 }, () => ({ wall: 2.5, hidden: 0, behind: null, seen: 1 }));
+  for (const { from, to, ...rest } of parts) for (let d = from + 2.5; d < to; d += 5) Object.assign(slices[Math.floor((((d % 360) + 360) % 360) / 5)], rest);
+  return { slices, floor: -1.4, ceiling: 1 };
+}
+const BED = { from: 60, to: 120, hidden: 0.6, behind: 1.6 };
+const FAR = { from: -40, to: 0, wall: 6 };
+const round = (o = {}, list = FULL) => new Run().start().began().views(FULL).result(list, { reason: 'done', ...o });
+
+test('a scan from before, with its list of spots: the whole path', () => {
+  const r = old().start();
   assert.equal(r.m.phase, 'scanning');
   assert.deepEqual(r.kinds, ['fx', 'saveScan', 'say', 'startSweep']);
-  assert.deepEqual(M.pillOf(r.m), { text: 'Spot 1 of 3', warn: false });
+  assert.deepEqual(M.pillOf(r.m), { text: 'Turn all the way round', warn: false });
   r.began().views(FULL);
   assert.equal(r.kinds.filter((k) => k === 'finishSweep').length, 1, 'finished once every direction was seen');
   assert.equal(r.m.phase, 'scanning', 'not done before the result is in');
@@ -52,7 +69,9 @@ test('the whole path: three spots, building, done', () => {
   r.result(FULL, { reason: 'done' });
   assert.equal(r.m.phase, 'moving');
   assert.deepEqual(r.said, ['Now stand beside the bed.']);
+  assert.equal(M.pillOf(r.m).text, 'One more place');
   r.do('shutter');
+  assert.equal(M.pillOf(r.m).text, 'Turn to both sides');
   assert.deepEqual([r.m.phase, r.said, r.kinds.at(-1)], ['scanning', ['Good. Look back at the room from here.'], 'startSweep']);
   r.sweep(ARC);
   assert.deepEqual([r.m.phase, r.m.at], ['moving', 2]);
@@ -67,12 +86,210 @@ test('the whole path: three spots, building, done', () => {
   assert.deepEqual([r.m.phase, r.m.outcome, r.m.picture, M.spotsDone(r.m)], ['done', 'finished', true, 3]);
 });
 
-test('spots of every kind of room', () => {
-  const keys = (k) => M.newScan(k).spots.map((s) => s.key);
-  assert.deepEqual(keys('bedroom'), ['middle', 'bed', 'desk']);
-  assert.deepEqual(keys('bathroom'), ['middle', 'shower', 'toilet']);
-  assert.deepEqual(keys('changing'), ['middle', 'bench']);
-  for (const k of ['living', 'kitchen', 'other']) assert.deepEqual(keys(k), ['middle', 'people']);
+test('every kind of room begins with one turn, and nobody is told how many places there will be', () => {
+  for (const kind of Object.keys(SPOTS)) {
+    const m = M.newScan(kind);
+    assert.deepEqual(m.visits.map((v) => v.key), ['middle'], kind);
+    assert.ok(!/\d/.test(M.pillOf(new Run(m).start().m).text), kind);
+  }
+});
+
+test('one turn that saw everything is the whole scan', () => {
+  for (const l of [layout(), null, undefined]) { // no layout: the depth could not be worked out
+    const r = round({ layout: l });
+    assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state), r.said], ['building', ['done'], ['All the way round. Well done.']]);
+    assert.ok(r.kinds.indexOf('saveScan') < r.kinds.indexOf('buildPicture'), 'saved before the picture');
+    r.do({ type: 'buildProgress', progress: 0.6 }, { type: 'buildProgress', progress: 0.4 });
+    assert.equal(r.m.buildProgress, 0.6, 'never runs backwards');
+    r.do({ type: 'built', picture: true });
+    assert.deepEqual([r.m.phase, r.m.outcome, r.m.picture], ['done', 'finished', true]);
+  }
+});
+
+test('something hidden: one more place, the way there, and only that part to turn past', () => {
+  const r = round({ layout: layout(BED) });
+  assert.deepEqual([r.m.phase, r.m.at, M.pillOf(r.m).text], ['moving', 1, 'One more place']);
+  assert.deepEqual(r.said, ['Behind something. Turn to the arrow and take about 2 steps.']);
+  assert.deepEqual(r.m.visits[1].asked, { why: 'hidden', rel: 90, metres: 1.6 });
+  assert.deepEqual(M.wayToPlace(r.m), at(190), 'the first turn began at 100, and the part is 90 to the right of that');
+  assert.equal(M.wordsFor(r.m, 1).why, 'Turn to the arrow and take about 2 steps. The bed or a wardrobe may be in the way.');
+  assert.deepEqual(r.last.filter((e) => e.type === 'saveSpot').map((e) => [e.index, e.visit.state]), [[0, 'done'], [1, 'todo']], 'stored at once, so it can be carried on');
+  r.do('shutter');
+  assert.deepEqual([r.m.phase, r.said, M.pillOf(r.m).text], ['scanning', ['Good. Turn slowly to both sides.'], 'Turn to both sides']);
+  // They face 40 to the left of it, so the bins lie 40 further
+  r.began(at(150)).views([34, 35, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(r.kinds.includes('finishSweep'), 'not all the way round');
+  r.result([34, 35, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9], { heading: at(150) });
+  assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state), r.said], ['building', ['done', 'done'], [SCAN.spotDone]]);
+});
+
+test('a far part, and the way round north', () => {
+  const r = round({ layout: layout(FAR) });
+  assert.deepEqual(r.m.visits[1].asked, { why: 'far', rel: -20, metres: 4 });
+  assert.deepEqual([M.wayToPlace(r.m), r.said], [at(80), ['Further away. Turn to the arrow and take about 6 steps.']]);
+  assert.match(M.wordsFor(r.m, 1).why, /The torch is too weak for that part from here\.$/);
+  const north = new Run().start().began(at(350)).views(FULL).result(FULL, { heading: at(350), layout: layout({ from: 10, to: 50, wall: 6 }) });
+  assert.deepEqual(M.wayToPlace(north.m), at(20));
+});
+
+test('a second place: back to the start first, because the arrow is from there', () => {
+  const l = layout(BED, { from: 230, to: 270, hidden: 0.6, behind: 1 });
+  const r = round({ layout: l });
+  assert.ok(M.goesOn(r.m) === true);
+  r.do('shutter').sweep(ARC, at(190));
+  assert.deepEqual([r.m.phase, r.m.at, r.m.visits[2].asked.rel], ['moving', 2, -110]);
+  assert.deepEqual(r.said, ['Behind something. Go back to where you started. Turn to the arrow and take about one step.']);
+  const skipped = round({ layout: l }).do('skip');
+  assert.deepEqual([skipped.m.at, skipped.said], [2, ['Behind something. Turn to the arrow and take about one step.']], 'they never left');
+});
+
+test('a missed part is asked for once more, from the same place', () => {
+  const part = FULL.filter((b) => b < 20 || b > 24); // every direction was in a picture, but these could not be read
+  const r = round({ layout: layout() }, part);
+  assert.deepEqual([r.m.phase, r.m.at, r.said, r.kinds.at(-1)], ['scanning', 0, [SCAN.missed], 'startSweep']);
+  assert.equal(M.pillOf(r.m).text, 'Follow the green arrow');
+  assert.equal(M.openPart(r.m, 0), 225);
+  r.began(at(300)).views([1, 2, 3, 4]);
+  assert.ok(r.kinds.includes('finishSweep'), 'only what was missed');
+  r.result([1, 2, 3, 4], { heading: at(300) });
+  assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state)], ['building', ['done']]);
+  // It can't be read this time either: something else is wrong there
+  const q = round({}, part).began(at(300)).views([1, 2, 3, 4]).result([5, 6, 9], { heading: at(300), reason: 'done' });
+  assert.deepEqual([q.m.phase, q.m.visits.map((v) => v.state)], ['building', ['todo']], 'and it is not called done');
+  assert.equal(P.missedPart(q.m.visits[0].coverage, M.neededSlices(0)) !== null, true);
+});
+
+test('never more than three rounds are asked for, and the rest is named', () => {
+  const l = layout(...[0, 90, 180, 270].map((from) => ({ from, to: from + 25, wall: 8 })));
+  assert.equal(P.gapsLeft(l, []).length, 4);
+  const r = round({ layout: l });
+  let places = 0;
+  while (r.m.phase === 'moving') { places++; r.do('shutter').sweep(ARC, M.wayToPlace(r.m) ?? undefined); }
+  assert.equal(places, P.PLAN.rounds);
+  assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state)], ['building', ['done', 'done', 'done', 'done', 'skipped']]);
+  assert.equal(new Set(r.m.visits.slice(1).map((v) => v.asked.rel)).size, 4, 'never the same twice');
+  assert.ok(!r.said.includes(SCAN.spotDone));
+});
+
+test('"Finish now": on the way, while paused and while the turn runs', () => {
+  const r = round({ layout: layout(BED) }).do('finishNow');
+  assert.deepEqual([r.m.phase, r.m.visits.map((v) => [v.state, v.asked?.rel])], ['building', [['done', undefined], ['skipped', 90]]]);
+  assert.deepEqual(r.said, [], 'no praise for half of it');
+  const p = new Run().start().began().views(FULL.slice(0, 9)).do('shutter').result(FULL.slice(0, 9)).do('finishNow');
+  assert.deepEqual([p.m.phase, p.m.visits.map((v) => v.state), M.degreesOf(p.m.visits[0].coverage)], ['building', ['todo'], 110], 'what was turned past stays');
+  const s = new Run().start().began().views(FULL.slice(0, 9)).do('finishNow');
+  assert.deepEqual([s.m.phase, s.kinds, s.m.ending], ['scanning', ['finishSweep'], true]);
+  assert.equal(s.result(FULL.slice(0, 9), { layout: layout(BED) }).m.phase, 'building', 'and nothing more is asked for');
+  // The part it was analysing when they paused still counts
+  const w = new Run().start().began().views(FULL).do('shutter', 'finishNow');
+  assert.equal(w.result(FULL).m.phase, 'building');
+  const none = new Run().start();
+  assert.equal(none.do('finishNow').m.ending, false, 'nothing to finish with');
+  const lost = new Run().start().began().views(FULL.slice(0, 9)).do('finishNow', { type: 'sweepLost', why: 'camera' });
+  assert.deepEqual([lost.m.phase, lost.m.ending], ['paused', false]);
+});
+
+test('a place added by hand is turned all the way round, and comes before what the scan asks for', () => {
+  const r = new Run().start().began().views(FULL).do('addPlace');
+  assert.deepEqual(r.said, ['Added. That comes next.']);
+  assert.equal(r.do('addPlace').m.visits.length, 2, 'one at a time');
+  r.result(FULL, { layout: layout(BED) });
+  assert.deepEqual([r.m.phase, r.m.visits[1].asked.why, r.said, M.wayToPlace(r.m)], ['moving', 'own', [ROUND.goOwn], null]);
+  r.do('shutter').began(at(10)).views(ARC);
+  assert.ok(!r.kinds.includes('finishSweep'));
+  r.views(FULL).result(FULL, { heading: at(10) });
+  assert.deepEqual([r.m.phase, r.m.at, r.m.visits[2].asked.why, r.m.rounds], ['moving', 2, 'hidden', 1]);
+  const done = new Run(M.newScan('bedroom', round().m.visits)).do('addPlace').start();
+  assert.deepEqual([done.m.phase, done.m.at], ['moving', 1], 'also to a finished scan');
+  const one = new Run().start({ battery: 9 }).do('scanOne').began().views(FULL).do('addPlace').result(FULL, { layout: layout(BED) });
+  assert.equal(one.m.phase, 'moving');
+  assert.equal(one.do('shutter').sweep(FULL).m.phase, 'building', 'with "Scan one spot" nothing is asked for besides');
+});
+
+test('the arrow goes when the phone no longer knows the direction; the place stays', () => {
+  const r = round({ layout: layout(BED) });
+  const m = r.m;
+  assert.equal(r.do({ type: 'facing', session: 's:1' }).m, m);
+  r.do({ type: 'facing', session: 's:2' });
+  assert.equal(M.wayToPlace(r.m), null);
+  assert.equal(M.wordsFor(r.m, 1).go, 'Behind something. Go to a part you couldn’t see from where you started.');
+  r.do('shutter').sweep(ARC, at(20, 's:2'));
+  assert.deepEqual([r.m.phase, r.m.visits[1].heading], ['building', at(20, 's:2')]);
+});
+
+test('a pause in the middle, and carrying on later, keep the plan', () => {
+  // The two halves of the first turn each bring what they could see
+  const seen = (l, from, to) => ({ ...l, slices: l.slices.map((s, i) => ({ ...s, seen: i * 5 >= from && i * 5 < to ? 1 : 0 })) });
+  const r = new Run().start().began().views(FULL.slice(0, 18)).do('shutter').result(FULL.slice(0, 18), { layout: seen(layout(BED), 0, 180) }).do('shutter');
+  r.began(at(270)).views(FULL.slice(1, 19)).result(FULL.slice(1, 19), { heading: at(270), layout: seen(layout(), 0, 180) });
+  assert.deepEqual([r.m.phase, r.m.visits[1].asked.rel], ['moving', 90]);
+  // Left while the first turn was still being analysed
+  const q = new Run().start().began().views(FULL).do('back', 'saveForLater').result(FULL, { layout: layout(BED) });
+  assert.deepEqual([q.kinds, q.m.phase], [['saveSpot', 'saveSpot'], 'done']);
+  const n = new Run(M.newScan('bedroom', q.m.visits)).start();
+  assert.deepEqual([n.m.phase, n.m.at, n.said, M.wayToPlace(n.m)], ['moving', 1, ['Behind something. Turn to the arrow and take about 2 steps.'], at(190)]);
+  n.do('shutter').began(at(190)).views([0, 1, 2]).do('shutter').result([0, 1, 2], { heading: at(190) }).do('shutter');
+  assert.deepEqual([n.m.phase, n.kinds.at(-1)], ['scanning', 'startSweep']);
+  n.sweep(ARC, at(190));
+  assert.deepEqual([n.m.phase, n.m.visits.map((v) => v.state)], ['building', ['done', 'done']]);
+});
+
+test('a first turn that begins again has another 0, so what was asked for from the old one has no direction', () => {
+  const half = { ...round({ layout: layout(BED) }).m.visits[0], state: 'todo' };
+  half.coverage = half.coverage.map((c, i) => (i < 60 ? c : 0));
+  const asked = { ...round({ layout: layout(BED) }).m.visits[1], state: 'skipped' };
+  const m = M.newScan('bedroom', [half, asked], { spot: 'middle', keep: false });
+  assert.deepEqual([m.at, M.degreesOf(m.visits[0].coverage), m.visits[1].asked.rel], [0, 0, null]);
+  const keep = M.newScan('bedroom', [half, asked], { spot: 'middle', keep: true });
+  assert.deepEqual([keep.at, M.degreesOf(keep.visits[0].coverage), keep.visits[1].asked.rel], [0, 300, 90]);
+  assert.equal(new Run(M.newScan('bedroom', [half, asked])).start().m.phase, 'building', 'given up once: not again by itself');
+});
+
+// ---- the plan itself ----
+
+const visit = (o = {}) => ({ coverage: new Array(72).fill(1), ...o });
+const planned = (l, o = {}) => P.planNext({ visits: [visit()], layout: l, rounds: 0, ...o });
+
+test('plan: neighbours are one part, small ones and unsure ones are none', () => {
+  assert.equal(planned(layout()), null);
+  assert.equal(planned(null), null);
+  assert.equal(planned({ slices: [], floor: -1, ceiling: null }), null);
+  assert.equal(planned(layout({ ...BED, to: 75 })), null, 'a lamp');
+  assert.equal(planned(layout({ ...BED, hidden: 0.2 })), null, 'the foot of the wall');
+  assert.equal(planned(layout({ ...BED, seen: 0.1 })), null, 'hardly in a view');
+  assert.equal(planned(layout({ from: 0, to: 360, wall: 2.83 })), null, 'the corners of an ordinary room are not far');
+  const split = planned(layout({ ...BED, to: 85 }, { ...BED, from: 95 }));
+  assert.deepEqual([split.rel, split.width], [90, 60], 'a flicker in between does not make two of it');
+  assert.equal(planned(layout({ ...BED, wall: null })).why, 'hidden', 'also when the wall behind it is not known');
+  const nan = planned(layout({ ...BED, wall: null, behind: null }));
+  assert.equal(nan, null, 'nothing is known of it');
+  assert.equal(planned(layout({ ...BED, behind: null })).metres, null);
+});
+
+test('plan: the most useful first, across the start of the turn, never wider than one look', () => {
+  assert.equal(planned(layout({ ...BED, to: 90 }, { from: 200, to: 280, hidden: 0.7, behind: 1 })).rel, -120);
+  assert.deepEqual([planned(layout({ ...BED, from: -30, to: 30 })).rel, planned(layout({ ...BED, from: 150, to: 210 })).rel].map(Math.abs), [0, 180]);
+  const wide = planned(layout({ from: 0, to: 360, wall: 6 }));
+  assert.ok(wide.width <= 2 * P.PLAN.half);
+  const gaps = P.gapsLeft(layout({ from: 0, to: 360, wall: 6 }), []);
+  for (const [i, a] of gaps.entries()) for (const b of gaps.slice(i + 1)) assert.ok(Math.abs((((a.rel - b.rel) % 360) + 540) % 360 - 180) >= P.PLAN.half, `${a.rel} ${b.rel}`);
+});
+
+test('plan: never the same part twice, and only so many', () => {
+  const l = layout(BED);
+  assert.equal(planned(l, { visits: [visit(), visit({ asked: { why: 'hidden', rel: 95, metres: 1 } })] }), null);
+  assert.equal(planned(l, { visits: [visit(), visit({ asked: { why: 'own', rel: null, metres: null } })] }).rel, 90);
+  assert.equal(planned(l, { rounds: P.PLAN.rounds }), null);
+  const open = new Array(72).fill(1).fill(0, 10, 18);
+  const need = new Array(72).fill(true);
+  const here = { coverage: open, need, again: [] };
+  assert.deepEqual(planned(l, { here }), { why: 'missed', rel: 70, width: 40, metres: 0 }, 'first what is missing here');
+  assert.equal(planned(l, { here: { ...here, again: [75] } }).why, 'hidden');
+  assert.equal(planned(null, { here: { ...here, coverage: new Array(72).fill(1).fill(0, 10, 12) } }), null, '10 degrees were in the pictures beside it');
+});
+
+test('plan: steps are rough, at least one, and nobody is sent far', () => {
+  assert.deepEqual([null, 0, 0.3, 1.6, 2.1, 40].map((metres) => P.stepsOf({ metres })), [null, 1, 1, 2, 3, P.PLAN.mostSteps]);
 });
 
 test('coverage: 36 bins are 72 slices, and the other spots need 124 degrees', () => {
@@ -86,7 +303,7 @@ test('coverage: 36 bins are 72 slices, and the other spots need 124 degrees', ()
   assert.equal(M.degreesOf(M.toSlices(bins([0, 1, 2]))), 30);
 
   assert.deepEqual(M.lookedAt(bins([0])).flatMap((v, i) => (v ? [i] : [])), [0, 1, 35], 'a picture also sees the directions beside it');
-  const r = new Run().start().sweep(FULL).do('shutter').began().views(ARC.filter((b) => b !== 4 && b !== 5));
+  const r = old().start().sweep(FULL).do('shutter').began().views(ARC.filter((b) => b !== 4 && b !== 5));
   assert.ok(!r.kinds.includes('finishSweep'));
   assert.ok(M.progressOf(r.m) > 0.9 && M.progressOf(r.m) < 1);
   r.views([20]);
@@ -117,7 +334,7 @@ test('"Nearly there" is said once per spot', () => {
 });
 
 test('a pause ends the sweep; carrying on adds to the same spot, turned by where it starts', () => {
-  const r = new Run().start().began(at(100)).views(FULL.slice(0, 18));
+  const r = old().start().began(at(100)).views(FULL.slice(0, 18));
   r.do('shutter');
   assert.deepEqual([r.m.phase, r.m.paused], ['paused', { from: 'scanning', why: 'user' }]);
   assert.deepEqual(r.kinds, ['saveScan', 'finishSweep']);
@@ -211,7 +428,7 @@ test('lost over 210 for 0.12 s, found under 26 and at least 1.5 s later', () => 
   assert.ok(!r.kinds.includes('startSweep'), 'the sweep went on');
 });
 
-test('hold still: a mark after 1.9 s, none when moving away or when it goes', () => {
+test('hold still: an end after 1.9 s, none when moving away or when it goes', () => {
   const hold = () => { const r = new Run().start().began().motion(5, 20); return r.do({ type: 'candidate', t: r.t }); };
   const r = hold();
   assert.deepEqual([r.m.phase, M.pillOf(r.m)], ['holdStill', { text: 'Hold still', warn: true }]);
@@ -220,7 +437,8 @@ test('hold still: a mark after 1.9 s, none when moving away or when it goes', ()
   r.motion(3, 20);
   assert.deepEqual([r.m.phase, r.m.marks], ['scanning', 1]);
   assert.ok(r.last.every((e) => e.about === 'find'), 'about a find, so it stays quiet unless allowed');
-  assert.equal(r.last.find((e) => e.type === 'say').quiet, SCAN.foundQuiet);
+  assert.equal(r.last.find((e) => e.type === 'say').quiet, SCAN.shinesQuiet);
+  assert.ok(!r.last.some((e) => e.name === 'found'), 'not checked yet, so no alarm');
   const away = hold().motion(40, 400);
   assert.deepEqual([away.m.phase, away.m.marks], ['scanning', 0]);
   const gone = hold().do('candidateGone');
@@ -234,7 +452,7 @@ test('a result that comes while holding still or lost waits, then the spot goes 
     [(r) => r.do({ type: 'candidate', t: r.t }), (r) => r.do('candidateGone')],
     [(r) => r.motion(250, 200), (r) => r.motion(5, 1600)],
   ]) {
-    const r = new Run().start().began().motion(5, 20).views(FULL);
+    const r = old().start().began().motion(5, 20).views(FULL);
     enter(r);
     const phase = r.m.phase;
     r.result(FULL, { reason: 'done' });
@@ -262,32 +480,21 @@ test('low battery or space: the panel first', () => {
 });
 
 test('"Scan one spot" ends after the first; the others are not called checked', () => {
-  const r = new Run().start({ battery: 9 }).do('scanOne').sweep(FULL);
+  const r = old().start({ battery: 9 }).do('scanOne').sweep(FULL);
   assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state)], ['building', ['done', 'skipped', 'skipped']]);
-  assert.deepEqual(r.last.filter((e) => e.type === 'saveSpot').map((e) => [e.index, e.visit.state]), [[0, 'todo'], [0, 'done'], [1, 'skipped'], [2, 'skipped']], 'first what was analysed, then that it is done');
+  assert.deepEqual(r.last.filter((e) => e.type === 'saveSpot').map((e) => [e.index, e.visit.state]), [[0, 'done'], [1, 'skipped'], [2, 'skipped']]);
 });
 
 test('skip: not stood at, and the last skip goes on to building', () => {
-  const r = new Run().start().sweep(FULL).do('skip');
+  const r = old().start().sweep(FULL).do('skip');
   assert.deepEqual([r.m.phase, r.m.at, r.said], ['moving', 2, ['Last one. Go to the desk.']]);
   r.do('skip');
   assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state), M.spotsDone(r.m)], ['building', ['done', 'skipped', 'skipped'], 1]);
 });
 
-test('another spot can be added, during a scan or to a finished one', () => {
-  const r = new Run().start().do('addSpot', 'addSpot');
-  assert.equal(r.m.spots.length, 4);
-  assert.equal(M.pillOf(r.m).text, 'Spot 1 of 4');
-  r.sweep(FULL).do('skip').do('skip');
-  assert.deepEqual([r.m.phase, r.said], ['moving', ['One more. Go round the corner.']]);
-  const saved = new Run().start().sweep(FULL).do('skip', 'skip').m.visits;
-  const again = new Run(M.newScan('bedroom', saved)).do('addSpot').start();
-  assert.deepEqual([again.m.phase, again.m.at], ['moving', 3]);
-  assert.deepEqual(again.m.visits.map((v) => v.state), ['done', 'skipped', 'skipped', 'todo']);
-});
 
 test('save for later, then carry on at the next spot', () => {
-  const r = new Run().start().sweep(FULL).do('shutter').began().views([0, 1, 2]).do('back');
+  const r = old().start().sweep(FULL).do('shutter').began().views([0, 1, 2]).do('back');
   assert.deepEqual([r.m.phase, r.m.leavingFrom, r.kinds], ['leaving', 'scanning', ['saveScan', 'finishSweep']]);
   r.do('saveForLater');
   assert.deepEqual([r.m.outcome, r.last], ['saved', [{ type: 'saveScan', state: 'paused', why: 'saved' }, { type: 'exit' }]]);
@@ -312,19 +519,19 @@ test('a spot whose result comes after the scan was left is done, and carrying on
     lost: (r) => r.motion(300, 200),
   };
   for (const [name, go] of Object.entries(leave)) {
-    const r = go(new Run().start().began().views(FULL)).result(FULL, { reason: 'done' });
+    const r = go(old().start().began().views(FULL)).result(FULL, { reason: 'done' });
     assert.deepEqual([r.kinds, r.last[0].visit.state, M.spotsDone(r.m)], [['saveSpot'], 'done', 1], name);
     assert.notEqual(r.m.phase, 'moving', `${name}: it doesn’t go on by itself`);
     assert.equal(M.newScan('bedroom', r.m.visits).at, 1, name);
   }
-  const p = leave.paused(new Run().start().began().views(FULL)).result(FULL).do('shutter');
+  const p = leave.paused(old().start().began().views(FULL)).result(FULL).do('shutter');
   assert.deepEqual([p.m.phase, p.m.at], ['moving', 1]);
   // a part of the spot is still only a part
-  assert.equal(new Run().start().began().views([0, 1, 2]).do('shutter').result([0, 1, 2]).m.visits[0].state, 'todo');
+  assert.equal(old().start().began().views([0, 1, 2]).do('shutter').result([0, 1, 2]).m.visits[0].state, 'todo');
 });
 
 test('carrying on with no spot left to do goes straight to building, whatever the battery', () => {
-  const r = new Run().start().sweep(FULL).do('skip', 'shutter').began().views(ARC).do('back', 'saveForLater').result(ARC);
+  const r = old().start().sweep(FULL).do('skip', 'shutter').began().views(ARC).do('back', 'saveForLater').result(ARC);
   assert.deepEqual(r.m.visits.map((v) => v.state), ['done', 'skipped', 'done']);
   const n = new Run(M.newScan('bedroom', r.m.visits)).start({ battery: 5 });
   assert.deepEqual([n.m.phase, n.m.visits.map((v) => v.state)], ['building', ['done', 'skipped', 'done']]);
@@ -333,9 +540,9 @@ test('carrying on with no spot left to do goes straight to building, whatever th
 });
 
 test('"That’s every spot" only when they stood at every one', () => {
-  assert.deepEqual(new Run().start().sweep(FULL).do('shutter').sweep(ARC).do('shutter').sweep(ARC).said, [SCAN.spotDone]);
-  assert.ok(!new Run().start({ battery: 9 }).do('scanOne').sweep(FULL).said.includes(SCAN.spotDone));
-  assert.ok(!new Run().start().sweep(FULL).do('skip', 'skip').said.includes(SCAN.spotDone));
+  assert.deepEqual(old().start().sweep(FULL).do('shutter').sweep(ARC).do('shutter').sweep(ARC).said, [SCAN.spotDone]);
+  assert.ok(!old().start({ battery: 9 }).do('scanOne').sweep(FULL).said.includes(SCAN.spotDone));
+  assert.ok(!old().start().sweep(FULL).do('skip', 'skip').said.includes(SCAN.spotDone));
 });
 
 test('a torch that barely shows is kept with the spot, until the spot is started over', () => {
@@ -368,7 +575,7 @@ test('discard: nothing of it is kept, not even a result that comes late', () => 
 });
 
 test('building: skip, back and failure all keep the result', () => {
-  const building = () => new Run().start().sweep(FULL).do('skip', 'skip');
+  const building = () => old().start().sweep(FULL).do('skip', 'skip');
   for (const e of ['skipPicture', 'back']) {
     const r = building().do(e);
     assert.deepEqual([r.m.phase, r.m.outcome, r.m.picture], ['done', 'finished', false]);
@@ -388,13 +595,13 @@ const STATES = {
   finishing: () => new Run().start().began().views(FULL),
   holdStill: () => new Run().start().began().views([0, 1, 2]).do({ type: 'candidate', t: 0 }),
   lost: () => new Run().start().began().views([0, 1, 2]).motion(300, 200),
-  moving: () => new Run().start().sweep(FULL),
+  moving: () => old().start().sweep(FULL),
   paused: () => new Run().start().began().views([0, 1, 2]).do('shutter'),
-  pausedMoving: () => new Run().start().sweep(FULL).do({ type: 'interrupt', why: 'call' }),
+  pausedMoving: () => old().start().sweep(FULL).do({ type: 'interrupt', why: 'call' }),
   leaving: () => new Run().start().began().views([0, 1, 2]).do('back'),
   leavingPaused: () => new Run().start().began().views([0, 1, 2]).do('shutter', 'back'),
-  building: () => new Run().start().sweep(FULL).do('skip', 'skip'),
-  done: () => new Run().start().sweep(FULL).do('skip', 'skip', 'skipPicture'),
+  building: () => new Run().start().sweep(FULL),
+  done: () => new Run().start().sweep(FULL).do('skipPicture'),
 };
 
 test('a call, the app hidden, the screen off and the camera taken, in every state', () => {
@@ -445,9 +652,9 @@ test('back in every state never loses anything', () => {
   }
 });
 
-test('heat: noted at severe without hiding which spot this is, paused at critical', () => {
+test('heat: noted at severe without hiding what to do, paused at critical', () => {
   const r = new Run().start().began().do({ type: 'heat', thermal: 3 });
-  assert.deepEqual([r.m.phase, r.m.hot, M.pillOf(r.m).text], ['scanning', true, 'Spot 1 of 3']);
+  assert.deepEqual([r.m.phase, r.m.hot, M.pillOf(r.m).text], ['scanning', true, 'Turn all the way round']);
   r.do({ type: 'heat', thermal: 4 });
   assert.deepEqual([r.m.phase, r.m.paused.why], ['paused', 'hot']);
   assert.equal(new Run().do({ type: 'heat', thermal: 5 }).m.phase, 'ready');
@@ -489,13 +696,19 @@ function random(seed) {
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
 }
 
-test('30,000 random events: the rules always hold', () => {
+const anyRoom = (rnd) => ({
+  floor: -1, ceiling: null,
+  slices: Array.from({ length: 72 }, () => ({ wall: rnd() < 0.2 ? null : rnd() * 9, hidden: rnd(), behind: rnd() < 0.3 ? null : rnd() * 4, seen: rnd() < 0.1 ? 0 : 1 })),
+});
+
+test('60,000 random events: the rules always hold', () => {
   const kinds = Object.keys(SPOTS);
   const seen = new Set();
-  for (let seed = 1; seed <= 300; seed++) {
+  for (let seed = 1; seed <= 600; seed++) {
     const rnd = random(seed);
     const pick = (list) => list[Math.floor(rnd() * list.length)];
-    const r = new Run(M.newScan(pick(kinds)));
+    const kind = pick(kinds);
+    const r = new Run(rnd() < 0.3 ? M.newScan(kind, listed(kind)) : M.newScan(kind));
     let sweeping = false; // what the camera is really doing
     let list = [];
     let t = 0;
@@ -504,7 +717,8 @@ test('30,000 random events: the rules always hold', () => {
       const e = pick([
         () => ({ type: 'start', device: { ...OK, battery: rnd() < 0.2 ? 5 : 80 } }),
         () => 'scanOne', () => 'scanAll', () => 'closePanel', () => 'shutter', () => 'skip', () => 'back', () => 'keepGoing',
-        () => (rnd() < 0.1 ? 'saveForLater' : 'keepGoing'), () => (rnd() < 0.1 ? 'discard' : 'keepGoing'), () => (rnd() < 0.3 ? 'addSpot' : 'shutter'),
+        () => (rnd() < 0.1 ? 'saveForLater' : 'keepGoing'), () => (rnd() < 0.1 ? 'discard' : 'keepGoing'), () => (rnd() < 0.3 ? 'addPlace' : 'shutter'), () => (rnd() < 0.2 ? 'finishNow' : 'shutter'),
+        () => ({ type: 'facing', session: rnd() < 0.9 ? 's:1' : 's:2' }),
         () => ({ type: 'interrupt', why: pick(['call', 'hidden', 'screenOff', 'camera']) }),
         () => ({ type: 'motion', dps: rnd() * 300, t }), () => ({ type: 'motion', dps: rnd() * 20, t }),
         () => ({ type: 'steady', steady: rnd() < 0.5, t }), () => ({ type: 'candidate', t }), () => 'candidateGone',
@@ -518,7 +732,7 @@ test('30,000 random events: the rules always hold', () => {
           if (x < 0.7) { sweeping = false; return { type: 'sweepLost', why: 'failed' }; }
           sweeping = false;
           const whole = rnd() < 0.6 ? FULL : list;
-          return { type: 'sweepDone', ok: rnd() < 0.9, views: whole.length, bins: bins(whole), heading: at(rnd() * 360), reason: 'user' };
+          return { type: 'sweepDone', ok: rnd() < 0.9, views: whole.length, bins: bins(whole), heading: at(rnd() * 360), reason: 'user', layout: rnd() < 0.5 ? anyRoom(rnd) : null };
         }),
       ])();
       const before = r.m;
@@ -536,10 +750,13 @@ test('30,000 random events: the rules always hold', () => {
       assert.equal(m.leavingFrom !== null, m.phase === 'leaving', where);
       assert.equal(m.hold !== null, m.phase === 'holdStill', where);
       assert.equal(m.outcome !== null, m.phase === 'done', where);
-      assert.equal(m.visits.length, m.spots.length, where);
+      assert.equal(new Set(m.visits.map((v) => v.key)).size, m.visits.length, `${where}: every place has its own key`);
+      assert.ok(m.rounds <= P.PLAN.rounds, where);
+      assert.ok(!m.ending || m.sweep !== null, `${where}: "Finish now" waits only for a sweep`);
+      M.wordsFor(m, m.at);
       // a spot is only ever done when enough of it was turned past and analysed, and stays done
       m.visits.forEach((v, k) => {
-        if (v.state === 'done') assert.ok(v.coverage.filter((c, j) => c && M.neededSlices(k)[j]).length >= M.neededSlices(k).filter(Boolean).length * 0.985, where);
+        if (v.state === 'done') assert.equal(P.missedPart(v.coverage, M.neededSlices(k, v)), null, where);
         if (before.visits[k]?.state === 'done') assert.equal(v.state, 'done', where);
       });
       if (m.phase === 'scanning') assert.ok(m.sweep !== null, `${where}: scanning without a sweep`);

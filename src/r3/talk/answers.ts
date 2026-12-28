@@ -8,7 +8,7 @@ import { SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { TALK } from '../data/copyDevice.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { openPart, type Phase } from '../data/scanMachine.ts';
+import { openPart, type Phase, wordsFor } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { currentFinds, fainterFinds, shownAs } from '../data/verdict.ts';
 
@@ -16,11 +16,11 @@ export type Scene = {
   phase: Phase;
   /** the sweep has ended and is being checked */
   checking: boolean;
-  /** what the next spot's card says: "Now stand beside the bed." */
+  /** what is said on the way to the next place */
   go: string;
   /** the green arrow has somewhere to lead */
   arrow: boolean;
-  /** glints marked from where they stand: the orange arrow leads to them */
+  /** points that are marked now, from where they stand */
   marks: number;
   /** things this scan has stored, that nobody has called harmless */
   kept: number;
@@ -33,7 +33,7 @@ export function sceneOf(scan: Pick<RoomScanState, 'machine' | 'sweep' | 'marks'>
   const mine = rec && at ? [...currentFinds(rec, at.roomId), ...fainterFinds(rec, at.roomId)].filter((f) =>
     shownAs(f) !== 'fine' && (f.firstSeenScanId === at.scanId || rec.observations.some((o) => o.findId === f.id && o.scanId === at.scanId))) : [];
   return {
-    phase: m.phase, checking: scan.sweep === 'finishing' || scan.sweep === 'analysing', go: m.spots[m.at]?.go ?? '',
+    phase: m.phase, checking: scan.sweep === 'finishing' || scan.sweep === 'analysing', go: wordsFor(m, m.at).go,
     arrow: m.phase === 'scanning' && turned !== null && openPart(m, turned) !== null, marks: scan.marks.length, kept: mine.length,
     torchWeak: m.visits.some((v) => v.torchWeak === true),
   };
@@ -51,7 +51,7 @@ export function answerTo(intent: Intent, s: Scene): Answer {
   const find = (text: string): Answer => ({ text, about: 'find' });
   switch (intent) {
     case 'check':
-      return other(s.phase === 'paused' ? A.checkLater : s.phase === 'moving' || s.checking ? A.checkNext : A.check);
+      return other(s.phase === 'paused' ? A.checkLater : s.phase === 'moving' ? A.checkNext : s.checking ? A.checkOver : A.check);
     case 'why':
       return other(A.why);
     case 'recording':
@@ -69,7 +69,7 @@ export function answerTo(intent: Intent, s: Scene): Answer {
       if (s.marks > 0) return find(A.foundMark);
       return find(s.torchWeak ? A.foundWeak : A.foundNone);
     case 'far':
-      return find(s.marks > 0 && s.phase === 'scanning' ? A.farArrow : A.far);
+      return find(A.far);
     case 'stop':
       return { ...other(A.stop), act: 'pause' };
   }

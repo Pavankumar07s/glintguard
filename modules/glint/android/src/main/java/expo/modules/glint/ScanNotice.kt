@@ -70,7 +70,7 @@ object ScanNotice {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val icon = Icon.createWithResource(ctx, R.drawable.gg_mark)
-    val of = ctx.getString(R.string.gg_paused_spot, spot, total)
+    val of = if (total == 1) "" else ctx.getString(R.string.gg_paused_spot, spot, total) // one place: nothing to count
     val b = Notification.Builder(ctx, CHANNEL)
       .setSmallIcon(icon)
       .setColor(ctx.getColor(R.color.gg_native_green))
@@ -83,7 +83,7 @@ object ScanNotice {
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setWhen(System.currentTimeMillis())
       .setShowWhen(true)
-      .setSubText(of)
+      .setSubText(of.ifEmpty { null })
       .addAction(Notification.Action.Builder(icon, ctx.getString(R.string.gg_paused_end), end).build())
       .addAction(Notification.Action.Builder(icon, ctx.getString(R.string.gg_paused_carry_on), open).build())
     val next = r.nextSpot.trim().take(80)
@@ -106,7 +106,7 @@ object ScanNotice {
         .setStyledByProgress(true)
         .setProgress(done),
     )
-    b.setShortCriticalText(of)
+    if (of.isNotEmpty()) b.setShortCriticalText(of)
     b.addExtras(Bundle().apply { putBoolean(EXTRA_PROMOTED, true) })
   }
 

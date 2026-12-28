@@ -255,6 +255,6 @@ test('the first minute asks for no permission', () => {
 });
 
 test('practice says it is one, and names no object the real app could not name', () => {
-  for (const s of [Copy.PRACTICE.ready, Copy.PRACTICE.label('x'), Copy.PRACTICE.spot(1, 1), Copy.PRACTICE.saved]) assert.match(s, /practice/i);
+  for (const s of [Copy.PRACTICE.ready, Copy.PRACTICE.label('x'), Copy.PRACTICE.turn, Copy.PRACTICE.saved]) assert.match(s, /practice/i);
   assert.match(Copy.PRACTICE.result, /can’t tell what/);
 });

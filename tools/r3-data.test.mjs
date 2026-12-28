@@ -975,6 +975,8 @@ test('wording is the handoff’s, or listed with a reason', { skip: !existsSync(
   const { REWORDED, COUNTRIES, MESSAGES, SPOT_BY_KEY, ...rest } = Copy;
   walk(rest);
   const lowerSpots = new Set([...Object.values(Copy.SPOTS).flat(), Copy.EXTRA_SPOT].map((s) => s.short));
+  // New: a place that was asked for has only a number (docs/ROOM3D.md)
+  for (const s of Copy.LATER) for (const x of [s.key, s.name, s.short]) lowerSpots.add(x);
   for (const s of new Set(fixed)) {
     const ok = s === '' || official.has(s) || (s.endsWith('.') && [...official].some((o) => o.endsWith(s))) || s in REWORDED || lowerSpots.has(s) || s === 'Shape is approximate' || prototype.includes(`'${s}'`) || /^[a-z]+$/.test(s);
     assert.ok(ok, `not in the handoff and not in REWORDED: ${s}`);

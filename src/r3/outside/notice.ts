@@ -28,8 +28,10 @@ export function noticeOf(placeId: string, scan: Pick<Scan, 'id' | 'roomId' | 'sp
   const at = todo < 0 ? scan.spots.length - 1 : todo;
   // "Saved for later" starts that spot over, so nothing of it counts
   const half = scan.pausedWhy === 'saved' || todo < 0 ? 0 : progressOf({ visits: scan.spots, at, sweep: null } as unknown as Machine);
+  // Only a scan from before had a list of spots. Of any other nobody knows how many places it will take: the bar is this round
+  const listed = scan.spots.length > 1 && !scan.spots.some((v) => v.asked);
   return {
-    id: idOf({ placeId, scanId: scan.id }), spot: at + 1, total: scan.spots.length, nextSpot: todo < 0 ? '' : NOTICE_SPOT[scan.spots[at].key],
+    id: idOf({ placeId, scanId: scan.id }), spot: listed ? at + 1 : 1, total: listed ? scan.spots.length : 1, nextSpot: todo < 0 ? '' : NOTICE_SPOT[scan.spots[at].key],
     part: todo < 0 ? 1 : half, page: `/r3/camera?placeId=${placeId}&roomId=${scan.roomId}&resume=1`,
   };
 }
@@ -38,7 +40,8 @@ export function noticeOf(placeId: string, scan: Pick<Scan, 'id' | 'roomId' | 'sp
 export function endScan(db: Db, { placeId, scanId }: ScanRef): boolean {
   const scan = db.getPlace(placeId).rec?.scans.find((s) => s.id === scanId);
   if (!scan || scan.state === 'done') return true;
-  const left = scan.spots.filter((v) => v.state === 'todo');
+  // One that was left halfway stays open, and the result says how much of it is
+  const left = scan.spots.filter((v) => v.state === 'todo' && !v.coverage.some((c) => c > 0));
   return left.every((v) => db.saveSpot(placeId, scanId, { ...v, state: 'skipped' })) && db.setScanState(placeId, scanId, 'done', null);
 }
 

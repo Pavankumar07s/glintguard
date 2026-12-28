@@ -5,13 +5,13 @@ import type { Find, PlaceRecord, PlaceType, Room, RoomKind, SpotKey } from '../d
 import type { PlaceSummary, Problem, RoomSummary, RoomView } from '../data/records';
 import type { RoomStatus, Tone } from '../data/verdict';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { LEAVE, NEW_PLACE, PLACES, RESULT, ROOM_NAMES, SPOT_BY_KEY, STATUS } from '../data/copy.ts';
+import { LEAVE, NEW_PLACE, PLACES, RESULT, ROOM_NAMES, STATUS } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { dateRange, monthName, zoneAt } from '../data/dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { cleanName, placeTime, sameName, searchPlaces, sortRooms, splitPlaces } from '../data/records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { degreesOf } from '../data/scanMachine.ts';
+import { degreesOf, nameOfPlace } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { roomStatus, scansOf, shownAs } from '../data/verdict.ts';
 
@@ -178,7 +178,7 @@ export const firstTicks = (type: PlaceType): boolean[] => NEW_PLACE.choices[type
 
 // ---- the result of a scan ----
 
-export type SpotLine = { key: SpotKey; name: string; state: 'done' | 'skipped' | 'todo'; /** degrees */ turned: number; /** the torch barely showed there */ weak: boolean };
+export type SpotLine = { key: SpotKey; name: string; state: 'done' | 'skipped' | 'todo'; /** turned past in part */ begun: boolean; /** the scan asked for it, so nobody need have skipped it */ asked: boolean; /** degrees */ turned: number; /** the torch barely showed there */ weak: boolean };
 export type Result = {
   title: string;
   sub: string;
@@ -198,16 +198,17 @@ const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RES
 export function resultOf(view: RoomView): Result {
   const { status: s, scans, finds, openScan } = view;
   const spots = (scans[0]?.spots ?? []).map((v): SpotLine => ({
-    key: v.key, name: SPOT_BY_KEY[v.key].name, state: v.state, turned: v.state === 'done' ? degreesOf(v.coverage) : 0, weak: v.state === 'done' && v.torchWeak === true,
+    key: v.key, name: nameOfPlace(v), state: v.state, asked: v.asked !== undefined, begun: v.state === 'todo' && degreesOf(v.coverage) > 0, turned: v.state === 'skipped' ? 0 : degreesOf(v.coverage), weak: v.state === 'done' && v.torchWeak === true,
   }));
   const done = spots.filter((v) => v.state === 'done').length;
-  const missed = spots.length - done;
+  const begun = spots.filter((v) => v.begun).length;
+  const missed = spots.length - done - begun;
   const widest = Math.max(0, ...spots.map((v) => v.turned));
   const first = finds.find((f) => shownAs(f) !== 'fine') ?? null;
 
   const unsure = s.unsure > 0 ? RESULT.nThings(s.unsure) : RESULT.none;
   const facts = scans.length === 0 ? [] : [
-    { label: RESULT.stoodAt, value: RESULT.nSpots(done) },
+    { label: RESULT.stoodAt, value: RESULT.nSpots(done + begun) },
     ...(s.look + s.confirmed > 0 ? [{ label: RESULT.notSure, value: unsure }] : []),
     ...(missed > 0 ? [{ label: RESULT.notStoodAt, value: RESULT.nSpots(missed) }] : []),
     ...(widest > 0 ? [{ label: RESULT.turnedPast, value: turnedWords(widest) }] : []),
@@ -218,11 +219,11 @@ export function resultOf(view: RoomView): Result {
   if (first && s.look > 0) return { ...base, title: RESULT.title(s.look, s.unsure), sub: RESULT.first(finds.find((f) => shownAs(f) === 'likely')?.label ?? first.label), tone: 'orange' };
   if (first && s.confirmed > 0) return { ...base, title: STATUS.confirmed, sub: first.label, tone: 'orange' };
   if (first) return { ...base, title: RESULT.title(0, s.unsure), sub: RESULT.unsureText, tone: 'amber' };
-  if (openScan || done === 0) return { ...base, title: s.words, sub: LEAVE.text(done, spots.length), tone: 'amber' };
+  if (openScan || done === 0) return { ...base, title: s.words, sub: LEAVE.text(done, spots.filter((v) => v.state === 'todo').length), tone: 'amber' };
   // Not a result: offer to scan again
   if (s.torchWeak) return { ...base, title: s.words, sub: RESULT.torchWeak, tone: 'amber', unfinished: true };
   return { ...base, title: s.words, sub: RESULT.goodSign, tone: 'green' };
 }
 
-export const spotWords = (v: SpotLine): string => (v.weak ? STATUS.torchWeak : v.state === 'done' ? RESULT.checkedFrom : v.state === 'skipped' ? RESULT.skipped : RESULT.notStoodAt);
+export const spotWords = (v: SpotLine): string => (v.weak ? STATUS.torchWeak : v.state === 'done' ? RESULT.checkedFrom : v.state === 'skipped' && !v.asked ? RESULT.skipped : v.begun ? RESULT.notFinished : RESULT.notStoodAt);
 export const spotTurned = (v: SpotLine): string | undefined => (v.turned > 0 ? turnedWords(v.turned) : undefined);

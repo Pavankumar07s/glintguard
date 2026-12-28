@@ -1,6 +1,6 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, Animated, AppState, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { type DeviceStateInfo, GlintCameraView, type GlintCameraViewRef, GlintLiquidView, type ProgressEvent } from '@glint';
@@ -8,24 +8,24 @@ import { settings, useSettings } from '@/lib/settings';
 import { useRoomLight } from '@/lib/useRoomLight';
 
 import { db, isComparable, usePlace, usePlaces } from '../data';
-import { BEFORE, BUILDING, CAMERA, COMMON, HAND, LEAVE, NEW_PLACE, PLACES, SCAN, SPOTS } from '../data/copy';
+import { BEFORE, BUILDING, CAMERA, COMMON, HAND, LEAVE, NEW_PLACE, PLACES, ROUND, SCAN, SPOTS } from '../data/copy';
 import { gapsOf } from '../data/gaps';
 import { roomView } from '../data/records';
-import { LIMITS, liveCoverage, type Machine, openPart } from '../data/scanMachine';
+import { arrow, canAddPlace, canFinishNow, LIMITS, liveCoverage, type Machine, openPart, wayToPlace, wordsFor } from '../data/scanMachine';
 import type { Find, HandThing, PlaceType, RoomKind } from '../data/types';
 import { notice } from '../outside';
 import { liveScan } from '../outside/live';
-import { CameraPill, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
+import { CameraPill, Chip, Chips, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
 import { type CloseUpAnswer, closeUpPill } from '../scan/closeUp';
 import { darkPlan, looksForGlow } from '../scan/dark';
 import { optics, useDirection } from '../scan/direction';
-import { endingScan, liquidCoverage, nearestTurn, zeroOf } from '../scan/live';
+import { endingScan, liquidCoverage, type PointMark, zeroOf } from '../scan/live';
 import type { RoomScanState } from '../scan/roomScan';
 import { useAwake, useCamera } from '../scan/useCamera';
 import { keepsAwake, type Pill, readyPill, roomButton, roomPill } from '../scan/words';
 import { Caption, type Line, ObjectFrame, useBack, useCaptions, useInFront, usePermission } from '../shell';
 import { turnTo } from '../springMath';
-import { useFrames, useReducedMotion } from '../springs';
+import { fadeOf, useFrames, usePresence, useReducedMotion } from '../springs';
 import { K, S } from '../tokens';
 import { DarkMode } from './camera/DarkMode';
 import { CameraBottom, CameraTop, Fades, Grid, type ModeOptions, Notice, useLow } from './camera/Frame';
@@ -43,7 +43,7 @@ const MODES = (['room', 'object', 'dark', 'wifi'] as const).map((key) => ({ key,
 /** Where the camera was opened from. */
 const leave = () => (router.canGoBack() ? router.back() : router.replace(links.home));
 
-/** /r3/camera: 024 to 045 and 075. The room is read first, so that the scan starts with the right list of spots. */
+/** /r3/camera: 024 to 045 and 075. The room is read first: its kind gives the words for what may be in the way. */
 export function CameraScreen() {
   const p = useLocalSearchParams<Record<keyof CameraParams, string>>();
   const places = usePlaces();
@@ -174,7 +174,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
       },
       say: (text: string, about: 'find' | 'other', quiet?: string) => {
         // The end of a scan is also the end of this page, which stops talking then: a message stays on the next one
-        if (text === SCAN.spotDone || text === BUILDING.without) message.show({ text, icon: 'ok' });
+        if (text === SCAN.spotDone || text === SCAN.roundDone || text === BUILDING.without) message.show({ text, icon: 'ok' });
         else line(text, about, quiet);
       },
     });
@@ -182,7 +182,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   useEffect(() => () => session.dispose(), [session]);
 
   const { room, closeUp, dark: sweep, wifi: network } = session;
-  // Said once: any lamp is enough for it, and the pill has to say which spot this is
+  // Said once: any lamp is enough for it, and the pill has to say what to do here
   const lit = light === 'bright' && camera.status === 'ready';
   const saidLit = useRef(false);
   useEffect(() => {
@@ -190,7 +190,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     saidLit.current = true;
     message.show({ text: CAMERA.lightsOn });
   }, [lit]);
-  // The same for heat: in the pill it stood where "Spot 1 of 3" belongs, for the whole scan
+  // The same for heat: in the pill it stood where "Turn all the way round" belongs, for the whole scan
   const hot = isRoom && m.hot;
   const saidHot = useRef(false);
   useEffect(() => {
@@ -348,7 +348,8 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
       <Fades strong={building} />
       {mode === 'object' && granted ? <ObjectFrame shown={close.phase !== 'answer'} style={[styles.frame, { top: stage.h * 0.292, height: Math.min(stage.h * 0.437, stage.h * 0.708 - 230) }]} /> : null}
       {isRoom && m.phase === 'holdStill' ? <Candidate session={session} m={m} /> : null}
-      {isRoom && m.phase === 'scanning' && scan.sweep === 'running' ? <WayBack session={session} /> : null}
+      {isRoom && scan.sweep === 'running' && (m.phase === 'scanning' || m.phase === 'holdStill') ? <Points session={session} marks={scan.marks} /> : null}
+      {isRoom && m.phase === 'scanning' && scan.sweep === 'running' ? <WayOn session={session} /> : null}
 
       {mode === 'dark' ? (
         <DarkMode session={session} state={dark} camera={camera.status} granted={granted} stage={stage} tabs={tabs} options={more} onBack={back} onRoom={() => setMode('room')} />
@@ -360,7 +361,8 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
             onBack={options ? null : back}
             right={idle && granted ? more.button : null}
           >
-            <CameraPill
+            <ScanPill
+              session={session} moving={isRoom && m.phase === 'moving' && !scan.leaving && !talk.pill && !pill.warn}
               text={pill.text} warn={pill.warn} options={idle ? more.open : undefined}
               coverage={coverage}
             />
@@ -369,6 +371,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
             above={
               <>
                 {isRoom && m.visits[m.at] && !scan.leaving ? <NextSpot m={m} away={talking} onSkip={() => room.send({ type: 'skip' })} /> : null}
+                {isRoom && !scan.leaving && !talking ? <RoundChips m={m} send={room.send} /> : null}
                 <TalkChips link={talk} />
                 {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && m.phase === 'moving' && !scan.leaving && !talking} />}
               </>
@@ -391,7 +394,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
           />
         </>
       ) : null}
-      {building ? <Building scan={scan} onSkip={room.skipPicture} /> : null}
+      {building ? <Building scan={scan} onSkip={room.skipPicture} onAdd={canAddPlace(m) ? () => room.send({ type: 'addPlace' }) : undefined} /> : null}
       {(isRoom && scan.leaving) || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.middle]}><Spinner /></View> : null}
 
       {off && mode !== 'wifi' ? (
@@ -497,32 +500,19 @@ function useStrip(session: Session, scan: RoomScanState, shown: boolean) {
   }, [at, marks, session, shown, sweep, visits]);
 }
 
-const ALARM_MS = 1900;
-
-/** Green over what is still to turn past; an orange wave from a glint that was marked. */
+/** Green over what is still to turn past. Nothing here is an alarm: what shines is not checked yet. */
 function Liquid({ scan, paused, still }: { scan: RoomScanState; paused: boolean; still: boolean }) {
-  const { machine: m, found, foundAt, candidate } = scan;
-  const [seen, setSeen] = useState(found);
-  const [alarm, setAlarm] = useState(false);
-  if (found !== seen) {
-    setSeen(found);
-    setAlarm(true);
-  }
-  useEffect(() => {
-    if (!alarm) return;
-    const t = setTimeout(() => setAlarm(false), ALARM_MS);
-    return () => clearTimeout(t);
-  }, [alarm, seen]);
+  const { machine: m, candidate } = scan;
   const on = ['scanning', 'holdStill', 'lost', 'paused', 'leaving'].includes(m.phase) && scan.sweep !== 'opening';
   const { visits, at, sweep } = m;
   const coverage = useMemo(() => liquidCoverage({ visits, at, sweep }), [at, sweep, visits]);
-  // Without a direction the wave starts at the shutter: that is the one when a spot begins
-  const wave = useMemo(() => (found > 0 && foundAt ? { id: found, ...foundAt } : { id: 1000 + m.at }), [found, foundAt, m.at]);
+  // Without a direction the wave starts at the shutter: that is the one when a round begins
+  const wave = useMemo(() => ({ id: 1000 + m.at }), [m.at]);
   const o = optics.now;
   return (
     <GlintLiquidView
-      style={StyleSheet.absoluteFill} coverage={coverage} startBearing={zeroOf(m)?.bearing ?? null} amount={on ? 1 : 0} alarm={alarm ? 1 : 0}
-      wave={on ? wave : null} glint={candidate ?? (alarm ? foundAt : null)} focalPx={o?.focalPx} frameW={o?.frameW} frameH={o?.frameH}
+      style={StyleSheet.absoluteFill} coverage={coverage} startBearing={zeroOf(m)?.bearing ?? null} amount={on ? 1 : 0} alarm={0}
+      wave={on ? wave : null} glint={candidate} focalPx={o?.focalPx} frameW={o?.frameW} frameH={o?.frameH}
       paused={paused || m.phase === 'paused' || m.phase === 'leaving'} still={still}
     />
   );
@@ -537,11 +527,30 @@ function Candidate({ session, m }: { session: Session; m: Machine }) {
   if (!p || !hold) return null;
   return <HoldRing x={p.x} y={p.y} progress={() => (performance.now() - hold.since) / LIMITS.holdMs} />;
 }
-/** Turn past it and it is on the edge (30). */
-const OUT_OF_VIEW = 34;
+/** A small ring where something shines, for as long as it does. No words and no arrow back: the result says what it was. */
+function Points({ session, marks }: { session: Session; marks: readonly PointMark[] }) {
+  const [drawn, setDrawn] = useState<readonly PointMark[]>(marks);
+  const [last, setLast] = useState(marks);
+  if (last !== marks) {
+    setLast(marks);
+    // Those that are gone stay in the list until they have faded
+    setDrawn([...drawn.filter((d) => !marks.some((m) => m.n === d.n)), ...marks]);
+  }
+  return drawn.map((p) => (
+    <Point key={p.n} session={session} at={p} shown={marks.some((m) => m.n === p.n)} />
+  ));
+}
+function Point({ session, at, shown }: { session: Session; at: PointMark; shown: boolean }) {
+  const [s, here] = usePresence(shown, 'cm');
+  useFrames(here, 30);
+  const p = here ? session.pointOf(at) : null;
+  if (!p) return null;
+  return <Animated.View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={[styles.point, { left: p.x - POINT_SIZE / 2, top: p.y - POINT_SIZE / 2, opacity: fadeOf(s) }]} />;
+}
+
 const GAP_OUT_OF_VIEW = 12;
-/** Orange back to what was marked; once the circle is nearly closed, green to the part that is still open. */
-function WayBack({ session }: { session: Session }) {
+/** Once a round is nearly closed, or a part of it was missed: green to the part that is still open. */
+function WayOn({ session }: { session: Session }) {
   useFrames(true, 8);
   const gap = () => {
     const now = session.hooks.direction?.now;
@@ -552,39 +561,56 @@ function WayBack({ session }: { session: Session }) {
     const open = openPart(machine, facing);
     return open === null ? null : turnTo(facing, open);
   };
-  const turn = () => {
-    const now = session.hooks.direction?.now;
-    return now ? nearestTurn(session.room.get().marks, now.bearing) : null;
-  };
   const g = gap();
-  const t = turn();
-  const back = g === null && t !== null && Math.abs(t) > OUT_OF_VIEW;
-  const { hooks } = session;
-  useEffect(() => {
-    if (!back || hooks.saidWayBack) return;
-    hooks.saidWayBack = true; // once per visit: after that they know what it is
-    message.show({ text: SCAN.wayBack });
-  }, [back, hooks]);
-  if (g !== null) return <EdgeArrow key="gap" shown={Math.abs(g) > GAP_OUT_OF_VIEW} turn={() => gap() ?? 0} tone="green" />;
-  return <EdgeArrow key="find" shown={back} turn={() => turn() ?? 0} tone="orange" />;
+  return <EdgeArrow shown={g !== null && Math.abs(g) > GAP_OUT_OF_VIEW} turn={() => gap() ?? 0} tone="green" />;
 }
 
-/** 31: where to stand next. There is no arrow to it: nobody knows where the bed is (ROUND3, decision 3). */
+/** Degrees to turn towards the next place. Null = there is no arrow: its direction is not known, or not any more. */
+function turnToPlace(session: Session): number | null {
+  const now = session.hooks.direction?.now;
+  const to = wayToPlace(session.room.get().machine);
+  return now && to && isComparable(to) ? turnTo(now.bearing, to.bearing) : null;
+}
+
+/**
+ * The pill. On the way to another place it is the arrow there. The direction is from where the first turn was made, and the
+ * card says so: how far they have walked is not known.
+ */
+function ScanPill({ session, moving, ...pill }: { session: Session; moving: boolean } & Pick<ComponentProps<typeof CameraPill>, 'text' | 'warn' | 'options' | 'coverage'>) {
+  useFrames(moving, 8);
+  const turn = moving ? turnToPlace(session) : null;
+  return <CameraPill {...pill} directions={turn === null ? null : { title: arrow(turn, 'guide').words, sub: ROUND.more, turn: () => turnToPlace(session) ?? 0 }} />;
+}
+
+/** What is never decided for them: enough, or one place more. While the turn runs there is nothing to tap but pause. */
+function RoundChips({ m, send }: { m: Machine; send: (e: { type: 'finishNow' } | { type: 'addPlace' }) => void }) {
+  if (m.phase !== 'moving' && m.phase !== 'paused') return null;
+  const [end, add] = [canFinishNow(m), canAddPlace(m)];
+  if (!end && !add) return null;
+  return (
+    <Chips style={styles.rounds}>
+      {end ? <Chip camera label={CAMERA.finishNow} sound="tap" onPress={() => send({ type: 'finishNow' })} /> : null}
+      {add ? <Chip camera label={CAMERA.addPlace} sound="tap" onPress={() => send({ type: 'addPlace' })} /> : null}
+    </Chips>
+  );
+}
+
+/** 31: where to look from next, and why. */
 function NextSpot({ m, away, onSkip }: { m: Machine; /** the answer or the ready-made questions are in its place */ away: boolean; onSkip: () => void }) {
   const shown = m.phase === 'moving' && !away;
   const [ever, setEver] = useState(shown);
   if (shown && !ever) setEver(true);
   if (!ever || m.at === 0) return null;
-  const spot = m.spots[m.at];
+  const place = wordsFor(m, m.at);
   return (
     <View style={[styles.card, !shown && styles.gone]} pointerEvents={shown ? 'box-none' : 'none'}>
-      <SpotCard title={spot.name} reason={spot.why} spot={m.at + 1} total={m.spots.length} onSkip={onSkip} shown={shown} />
+      <SpotCard title={place.name} reason={place.why} onSkip={onSkip} shown={shown} />
     </View>
   );
 }
 
 /** 35. The number is of work that is done: parts analysed, steps of the picture, photos stored. */
-function Building({ scan, onSkip }: { scan: RoomScanState; onSkip: () => void }) {
+function Building({ scan, onSkip, onAdd }: { scan: RoomScanState; onSkip: () => void; /** left out: the scan is over */ onAdd?: () => void }) {
   const low = useLow();
   const top = useSafeAreaInsets().top;
   const percent = scan.work === null ? null : Math.floor(scan.work * 100);
@@ -604,10 +630,14 @@ function Building({ scan, onSkip }: { scan: RoomScanState; onSkip: () => void })
       <Txt t="step" center accessibilityLiveRegion="polite" style={styles.buildTitle}>{BUILDING.title}</Txt>
       <View style={styles.skipRoom}>
         {scan.canSkip ? <Press label={BUILDING.skip} onPress={onSkip} style={styles.skip}><Txt t="chip" center color="rgba(255,255,255,0.8)">{BUILDING.skip}</Txt></Press> : null}
+        {onAdd ? <Press label={CAMERA.addPlace} onPress={onAdd} style={styles.skip}><Txt t="chip" center color="rgba(255,255,255,0.8)">{CAMERA.addPlace}</Txt></Press> : null}
       </View>
     </View>
   );
 }
+
+/** dp: seen when looked for, and no more */
+const POINT_SIZE = 18;
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: K.black },
@@ -616,10 +646,12 @@ const styles = StyleSheet.create({
   tabs: { marginBottom: 20 },
   caption: { minHeight: 26, marginBottom: 50, marginHorizontal: 40 },
   card: { marginHorizontal: S.side, marginBottom: 28 },
+  rounds: { justifyContent: 'center', marginBottom: 16, paddingHorizontal: S.side },
+  point: { position: 'absolute', width: POINT_SIZE, height: POINT_SIZE, borderRadius: POINT_SIZE / 2, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.85)' },
   gone: { position: 'absolute', left: 0, right: 0, bottom: 220 },
   building: { position: 'absolute', left: S.side, right: S.side, alignItems: 'center' },
   ring: { width: 88, height: 88, alignItems: 'center', justifyContent: 'center' },
   buildTitle: { marginTop: 16, fontSize: 18, lineHeight: 24 },
-  skipRoom: { minHeight: 48, marginTop: 2, justifyContent: 'center' },
+  skipRoom: { minHeight: 48, marginTop: 2, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
   skip: { minHeight: 48, paddingHorizontal: 20, justifyContent: 'center' },
 });

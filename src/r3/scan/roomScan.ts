@@ -20,7 +20,7 @@ import { addTrail, createTrail } from '../data/replay.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { degreesOf, finishesSpot, LIMITS, newScan, next } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type Work, workDone } from './live.ts';
+import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type PointMark, type Work, workDone } from './live.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { createSweepDriver } from './sweepDriver.ts';
 
@@ -57,10 +57,8 @@ export type RoomScanState = {
   canSkip: boolean;
   /** the point to hold still on */
   candidate: Mark | null;
-  marks: readonly Mark[];
-  /** goes up with every glint that was kept, for the orange wave */
-  found: number;
-  foundAt: Mark | null;
+  /** points that shine, marked quietly. One that stops being strong is gone again */
+  marks: readonly PointMark[];
   /** the user has left; we wait until the last part is stored */
   leaving: 'saved' | 'discarded' | null;
 };
@@ -90,13 +88,15 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
   let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
   let hasPicture = false;
+  /** how far round the picture of this visit was turned; null = there is none */
+  let bestDegrees: number | null = null;
   let linking: Promise<unknown> = Promise.resolve();
   let photos: Promise<unknown>[] = [];
   let leaving: RoomScanState['leaving'] = null;
   let stopLeave: (() => void) | null = null;
   let over = false;
-  let found = 0;
-  let foundAt: Mark | null = null;
+  /** the first mark of a place is felt, the others are only seen */
+  let felt = false;
   /** "Turn slowly" must not be said while the camera still measures and the phone has to be held still */
   let toSay: Extract<Effect, { type: 'say' }>[] = [];
   const marks = createMarks();
@@ -130,6 +130,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let busy = false;
   function send(e: ScanEvent) {
     if (over) return;
+    if (e.type === 'start' || e.type === 'scanOne' || e.type === 'scanAll' || e.type === 'shutter' || e.type === 'keepGoing') tellSession();
     queue.push(e);
     if (busy) return;
     busy = true;
@@ -138,10 +139,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         const before = machine;
         const step = next(machine, x);
         machine = step.machine;
-        if (before.phase === 'holdStill' && machine.phase !== 'holdStill') {
-          if (machine.marks > before.marks) kept();
+        if (machine.at !== before.at) {
+          marks.clear(); // directions are from where they stand
+          felt = false;
         }
-        if (machine.at !== before.at) marks.clear(); // directions are from where they stand
         // While holding still only the clock of the hold moves, many times a second: nothing to draw for that
         const onlyHold = before.phase === 'holdStill' && machine.phase === 'holdStill' && before.tooFast === machine.tooFast && x.type === 'motion';
         if (machine !== before && !onlyHold) changed();
@@ -155,11 +156,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     leaveIfReady();
   }
 
-  /** A glint held still, or was turned past before the analysis got to it. */
-  function kept() {
-    foundAt = marks.keep();
-    found++;
-    changed();
+  /** The orientation session may have changed while the phone was away: an arrow must not point by the old one. */
+  function tellSession() {
+    const session = deps.heading(0)?.session;
+    if (session !== undefined && machine.visits.some((v) => v.asked && v.state === 'todo' && v.heading && v.heading.session !== session)) send({ type: 'facing', session });
   }
 
   /** The machine decides, this does. A call that the store refuses means the place is gone or can't be opened. */
@@ -174,8 +174,9 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         trail.start();
         skip = false;
         weak = false;
-        // From the middle only: that one turns all the way round. The others would make a picture of a part.
-        const wantsPicture = machine.at === 0;
+        // From the first place only: that one turns all the way round. The others would make a picture of a part, and so would
+        // one more look at a part that was missed. Without a picture its result comes sooner.
+        const wantsPicture = machine.at === 0 && !(machine.again.length > 0 && bestDegrees !== null);
         work = { ...NO_WORK, wantsPicture };
         if (t && scanId) db.startSpot(t.placeId, scanId, e.spot);
         return driver.start(deps.camera(wantsPicture));
@@ -244,7 +245,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     }
     if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
     else drop();
-    send({ type: 'sweepDone', ok, views: r?.views ?? 0, bins: r?.coverage ?? [], heading, reason: e.reason, torchWeak: weak });
+    send({ type: 'sweepDone', ok, views: r?.views ?? 0, bins: r?.coverage ?? [], heading, reason: e.reason, torchWeak: weak, layout: r?.layout ?? null });
     driver.next();
   }
 
@@ -282,7 +283,6 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     return { degrees: visit ? degreesOf(visit.coverage) : 0, ours: from?.scanId === scanId };
   }
 
-  let bestDegrees: number | null = null;
   function keepPicture(id: string, thumb: string | null, at: number, heading: Heading | null, degrees: number) {
     const had = hadPicture();
     if (!betterPicture(degrees, bestDegrees ?? had.degrees)) {
@@ -376,7 +376,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       state = {
         machine, sweep: s, work: machine.phase === 'building' ? machine.buildProgress : ending_ ? workDone(work, false) : null,
         canSkip: !skip && work.wantsPicture && s === 'analysing', candidate: machine.phase === 'holdStill' ? marks.candidate() : null,
-        marks: marks.marks(), found, foundAt, leaving,
+        marks: marks.marks(), leaving,
       };
       return state;
     },
@@ -424,16 +424,13 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       }
       // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.
       if (s === 'running' && p.roomSpots) {
-        marks.see(p.roomSpots);
+        if (marks.see(p.roomSpots) && !felt) {
+          felt = true;
+          deps.fx('near', 'find');
+        }
         if (machine.phase === 'holdStill' && marks.candidate() === null) send({ type: 'candidateGone' });
-        const at = machine.phase === 'scanning' ? marks.next(deps.facing(), deps.sees) : null;
-        if (at?.inView) send({ type: 'candidate', t });
-        else if (at) {
-          // The camera has already turned past it: mark it, and the arrow shows the way back.
-          kept();
-          deps.fx('found', 'find');
-          deps.say(SCAN.foundAloud, 'find', SCAN.foundQuiet);
-        } else if (p.roomSpots.length > 0) changed();
+        if (machine.phase === 'scanning' && marks.next(deps.facing(), deps.sees)) send({ type: 'candidate', t });
+        else changed();
       }
     },
     /** Home, a call, the screen went off. What was turned past since the last spot is lost with the camera. */

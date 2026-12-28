@@ -57,7 +57,7 @@ export function LeavePanel({ machine, onKeep, onLater, onDiscard, asBefore }: {
 }) {
   return (
     <View>
-      <PanelHeader title={LEAVE.title} sub={LEAVE.text(spotsDone(machine), machine.spots.length)} onClose={onKeep} />
+      <PanelHeader title={LEAVE.title} sub={LEAVE.text(spotsDone(machine), machine.visits.filter((v) => v.state === 'todo').length)} onClose={onKeep} />
       <View style={styles.actions}>
         <ActionTiles equal items={[
           { key: 'keep', label: LEAVE.keep, icon: 'scan', onPress: onKeep },

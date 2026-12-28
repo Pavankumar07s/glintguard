@@ -110,7 +110,7 @@ export function GapPanel({ gap, now, comparable, onScan, onClose }: {
   onClose: () => void;
 }) {
   const text = [
-    gap.kind === 'skipped' ? GAP.skipped : GAP.part(gap.degrees),
+    gap.kind === 'skipped' ? (gap.why ? GAP.unseen[gap.why] : GAP.skipped) : gap.why ? GAP.partOf(gap.degrees) : GAP.part(gap.degrees),
     ...(!onScan ? [] : !canFinish(gap, now) ? [GAP.old] : gap.kind === 'part' && !comparable ? [GAP.over] : []),
   ].join(' ');
   return (

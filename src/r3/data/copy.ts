@@ -3,7 +3,7 @@
 // that had to differ, or that the design did not have, are listed with the reason in REWORDED at the end; a test checks
 // that everything else is in the handoff word for word, and that no banned word or sample name is in here.
 // Pure: no React Native, so Node runs it directly.
-import type { CloseWhy, HandThing, PhotoKind, PlaceType, RoomKind, SpotKey, UserVerdict, Verdict } from './types';
+import type { CloseWhy, HandThing, LaterKey, PhotoKind, PlaceType, RoomKind, SpotKey, UserVerdict, Verdict } from './types';
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -31,7 +31,7 @@ export const ONBOARDING = {
   find: { title: 'There’s a camera in this practice room', text: 'Move the light to find it.', show: 'Show me' },
   found: { title: 'There it is', text: 'In the alarm clock.' },
   lens: { title: 'Every lens shines back', text: 'Even one this small. GlintGuard looks for that shine.' },
-  spots: { title: 'Stand in three spots', text: 'It checks the room from each one, and tells you where to go.' },
+  spots: { title: 'Turn once, all the way round', text: 'If something is in the way, it can ask you to look from one more place.' },
   phone: { title: 'It stays on this phone', text: 'No account. No uploads. Delete it any time.' },
   tell: {
     title: 'How should it tell you?', text: 'A hidden camera may be able to hear too.',
@@ -54,7 +54,7 @@ export const PRACTICE = {
   /** before the hint, all through the run: the words over it change */
   label: (hint: string) => `Practice room. ${hint}`,
   ready: 'Practice room. Press to start',
-  spot: (n: number, total: number) => `Practice, spot ${n} of ${total}`,
+  turn: 'Practice. Turn all the way round',
   how: 'Turn with your phone, or drag',
   drag: 'Drag to turn',
   view: 'The practice room. Swipe up or down to turn',
@@ -72,7 +72,7 @@ export const PLACES = {
   emptyTitle: 'No places yet',
   emptyText: 'Scan a room and it’s kept here, on this phone.',
   newScan: 'New scan',
-  newScanSub: 'Three spots, one at a time',
+  newScanSub: 'Turn once, all the way round',
   search: 'Search places and rooms',
   noMatch: 'Nothing called that',
   noMatchText: 'Try a room or the name of a place.',
@@ -219,7 +219,11 @@ export const STATUS = {
   toLookAt: (n: number) => `${n} to look at`,
   notSure: (n: number) => `${n} not sure`,
   started: 'Only just started',
-  spots: (done: number, total: number) => `${done} of ${total} spots`,
+  spots: (done: number, total: number) => (done === total ? count(done, 'spot', 'spots') : `${done} of ${total} spots`),
+  /** a scan that waits to be carried on at another place */
+  goOn: (done: number) => `${count(done, 'spot', 'spots')} done, one more to go`,
+  /** the first turn was left before it was all round */
+  turned: (degrees: number) => `${degrees}° turned past`,
   pausedByCall: 'Paused by a call',
   paused: 'Paused',
   roomsLeft: (n: number) => count(n, 'room left', 'rooms left'),
@@ -253,6 +257,7 @@ const PEOPLE: SpotCopy = {
   key: 'people', name: 'Where people sit or stand most', why: 'A camera would be pointed here',
   go: 'Last one. Stand where people sit or stand most.', at: 'Look back at the room from here.', short: 'where people sit or stand most',
 };
+/** The fixed lists of scans from before 28 December 2026. They can still be opened and carried on; a new scan has no list. */
 export const SPOTS: Record<RoomKind, SpotCopy[]> = {
   bedroom: [
     MIDDLE,
@@ -275,9 +280,40 @@ export const SPOTS: Record<RoomKind, SpotCopy[]> = {
 export const EXTRA_SPOT: SpotCopy = {
   key: 'corner', name: 'Round the corner', why: 'The spot you added', go: 'One more. Go round the corner.', at: 'Look round from here.', short: 'round the corner',
 };
+/** Another place to stand. It has a number and no name: we don't know what is there. */
+export const ROUND = {
+  /** the pill, on the way there */
+  more: 'One more place',
+  hidden: 'Behind something',
+  far: 'Further away',
+  own: 'Another place',
+  /** what may be in the way, by the kind of room. Only "may": objects are not recognised */
+  hides: {
+    bedroom: 'The bed or a wardrobe may be in the way.', bathroom: 'The shower or a door may be in the way.',
+    changing: 'A curtain or a door may be in the way.', living: 'A sofa or a shelf may be in the way.',
+    kitchen: 'A worktop or a door may be in the way.', other: 'Something is in the way.',
+  } satisfies Record<RoomKind, string>,
+  tooFar: 'The torch is too weak for that part from here.',
+  steps: (n: number) => (n === 1 ? 'Turn to the arrow and take about one step.' : `Turn to the arrow and take about ${n} steps.`),
+  toArrow: 'Turn to the arrow and go that way.',
+  /** the direction is from the first place, and they have left it */
+  back: 'Go back to where you started.',
+  /** the phone was put away for too long, so there is no arrow */
+  noArrow: 'Go to a part you couldn’t see from where you started.',
+  goOwn: 'Go to where you want to look from next.',
+  /** said when they are there */
+  sides: 'Good. Turn slowly to both sides.',
+  /** a place that was added by hand: nobody knows which part of it matters */
+  round: TURN,
+  added: 'Added. That comes next.',
+};
+const LATER_KEYS: readonly LaterKey[] = ['place2', 'place3', 'place4', 'place5', 'place6', 'place7', 'place8', 'place9'];
+export const LATER: readonly SpotCopy[] = LATER_KEYS.map((key, i) => (
+  { key, name: `Place ${i + 2}`, why: '', go: '', at: ROUND.sides, short: `place ${i + 2}` }));
 export const SPOT_BY_KEY = Object.fromEntries(
-  [...Object.values(SPOTS).flat(), EXTRA_SPOT].map((s) => [s.key, s]),
+  [...Object.values(SPOTS).flat(), EXTRA_SPOT, ...LATER].map((s) => [s.key, s]),
 ) as Record<SpotKey, SpotCopy>;
+
 
 export const CAMERA = {
   ready: 'Press to scan the room',
@@ -294,8 +330,8 @@ export const CAMERA = {
   offPill: 'Camera off',
   offTitle: 'The camera is off',
   offText: 'GlintGuard needs it to look for lenses. Nothing is sent anywhere.',
-  addSpot: 'Add another spot',
-  addSpotSub: 'For a big or L-shaped room',
+  addPlace: 'Another place',
+  finishNow: 'Finish now',
   starting: 'Starting the camera',
   retrying: 'The camera stopped. Starting it again',
   lostTitle: 'The camera stopped',
@@ -528,10 +564,13 @@ export const BEFORE = {
 };
 
 export const SCAN = {
-  spot: (n: number, total: number) => `Spot ${n} of ${total}`,
+  /** the pill, over the strip with what was turned past */
+  round: 'Turn all the way round',
+  sides: 'Turn to both sides',
   tapPause: 'Tap to pause',
   tapCarryOn: 'Tap to carry on',
   tapThere: 'Face the room, then tap',
+  tapArrow: 'Face the arrow, then tap',
   tapStop: 'Tap to stop',
   pause: 'Pause',
   carryOn: 'Carry on',
@@ -539,13 +578,19 @@ export const SCAN = {
   stop: 'Stop',
   turn: TURN,
   nearly: 'Nearly there. Follow the green arrow.',
+  /** the turn looked finished, but a part of it could not be read. From the same place, without walking */
+  missed: 'I missed a part. Stay where you are, and follow the green arrow.',
+  follow: 'Follow the green arrow',
+  roundDone: 'All the way round. Well done.',
   spotDone: 'That’s every spot. Well done.',
   hold: 'Hold still',
   /** shown when it stays quiet about a find */
   foundQuiet: 'Something shines back. I’m staying quiet, in case it can hear.',
   /** said when finds may be heard */
   foundAloud: 'Something shines back.',
-  wayBack: 'The orange arrow points back to what shone',
+  /** after the one stop of a round. What it is comes with the result, so nothing more is said of it */
+  shines: 'Something shines here. Turn on slowly.',
+  shinesQuiet: 'Something shines here. I’m staying quiet, in case it can hear. Turn on slowly.',
   slow: 'Slow down a little',
   lost: 'Lost my place. Point back at where you started',
   foundAgain: 'Got it. Carry on from there.',
@@ -567,8 +612,9 @@ export const SCAN = {
 export const LEAVE = {
   title: 'Leave this scan?',
   label: 'Leave this scan',
-  text: (done: number, total: number) =>
-    done > 0 ? `You’ve done ${done} of ${total} spots.` : `You’re still on the first of ${total} spots.`,
+  text: (done: number, open: number) =>
+    done === 0 ? 'You haven’t turned all the way round yet.'
+      : `You’ve looked from ${count(done, 'spot', 'spots')}${open === 0 ? '' : `, and ${open} more ${open === 1 ? 'is' : 'are'} open`}.`,
   keep: 'Keep going',
   later: 'Save for later',
   discard: 'Discard',
@@ -592,6 +638,8 @@ export const RESULT = {
   torchWeak: 'A lens is easy to miss like that. Scan again when it’s darker.',
   stoodAt: 'Stood at',
   notStoodAt: 'Not stood at',
+  /** they left before all of it was turned past */
+  notFinished: 'Not finished',
   notSure: 'Not sure',
   turnedPast: 'Turned past',
   allRound: 'All the way round',
@@ -649,6 +697,13 @@ export const REPLAY = {
 export const GAP = {
   notSeen: 'Not seen yet',
   skipped: 'You skipped this spot. It’s worth a look.',
+  /** a part that the first place could not see, and nobody went to */
+  unseen: {
+    hidden: 'I couldn’t see this part from where you stood. Something was in the way. It’s worth a look.',
+    far: 'This part was too far for the torch from where you stood. It’s worth a look.',
+    own: 'You added this place, and nobody looked from there. It’s worth a look.',
+  },
+  partOf: (degrees: number) => `You left before this part was done. ${degrees}° is still open.`,
   part: (degrees: number) => `You left before it was all round. ${degrees}° is still open.`,
   /** the open part alone can't be scanned: another place to stand, or the phone lost which way it started */
   over: 'This spot starts over.',
@@ -894,9 +949,40 @@ export const REWORDED: Record<string, string> = {
   'Practice room. Nothing was saved': 'new: the same, on its result',
   'It was in the alarm clock. In your own room I can’t tell what it is, only where it shone.': 'new: objects are not recognised',
   'In the alarm clock.': 'the distance is left out (ROUND3 decision 1)',
-  'It checks the room from each one, and tells you where to go.': 'nothing shows the way to a spot (decision 3)',
+  'Turn once, all the way round': 'was "Stand in three spots": a scan has as many rounds as the room needs (docs/ROOM3D.md)',
+  'If something is in the way, it can ask you to look from one more place.': 'the same',
+  'Practice. Turn all the way round': 'was "Practice, spot 1 of 1": the same',
   'Turn slowly, all the way round.': 'was "I’m reading every surface": coverage is of directions (decision 4)',
-  'Three spots, one at a time': 'was "about a minute", which was never measured',
+  'Something shines here. Turn on slowly.': 'new: a round is stopped once at most, and nothing is called a find before it is checked',
+  'Something shines here. I’m staying quiet, in case it can hear. Turn on slowly.': 'new: the same',
+  'Turn all the way round': 'new: was "Spot 1 of 3" (docs/ROOM3D.md)',
+  'Turn to both sides': 'new: the same, at a later place',
+  'One more place': 'new: the same',
+  'Behind something': 'new: the same. Objects are not recognised, so not "Behind the bed"',
+  'Further away': 'new: the same',
+  'Another place': 'new: the same',
+  'The bed or a wardrobe may be in the way.': 'new: the same',
+  'The shower or a door may be in the way.': 'new: the same',
+  'A curtain or a door may be in the way.': 'new: the same',
+  'A sofa or a shelf may be in the way.': 'new: the same',
+  'A worktop or a door may be in the way.': 'new: the same',
+  'Something is in the way.': 'new: the same',
+  'The torch is too weak for that part from here.': 'new: the same',
+  'Turn to the arrow and go that way.': 'new: the same',
+  'Go back to where you started.': 'new: the same',
+  'Go to a part you couldn’t see from where you started.': 'new: the same',
+  'Go to where you want to look from next.': 'new: the same',
+  'Good. Turn slowly to both sides.': 'new: the same',
+  'Added. That comes next.': 'new: the same',
+  'Finish now': 'new: the same',
+  'Face the arrow, then tap': 'new: the same',
+  'I missed a part. Stay where you are, and follow the green arrow.': 'new: the same',
+  'Follow the green arrow': 'new: the same',
+  'All the way round. Well done.': 'new: the same',
+  'Not finished': 'new: the same',
+  'I couldn’t see this part from where you stood. Something was in the way. It’s worth a look.': 'new: the same',
+  'This part was too far for the torch from where you stood. It’s worth a look.': 'new: the same',
+  'You added this place, and nobody looked from there. It’s worth a look.': 'new: the same',
   'Try a room or the name of a place.': 'places have no city',
   'Face the room, then tap': 'the part to check is centred on where they face when they tap (decision 3)',
   'Something shines back. I’m staying quiet, in case it can hear.': 'objects are not recognised',
@@ -906,7 +992,6 @@ export const REWORDED: Record<string, string> = {
   'Show fewer': 'new: folds them again',
   'I can lead you only to things from a room scan.': 'new: why "Take me there" is greyed out',
   'Close-up scan': 'new: says what "Look closer" does',
-  'The orange arrow points back to what shone': 'new: nothing explained the arrow (asked on the first test, 2026-12-27)',
   'Marked because a point this small and bright, seen only with the torch, can be a lens. Glass and metal can do it too.': 'was "is usually a lens": our own scans do not show that',
   'It could be a screw or a bit of glass. A closer look usually settles it.': 'was "A second look from the side": the button is called Look closer now',
   'Nearly there. Follow the green arrow.': 'was "Keep turning": after a full circle that does not say where to',
@@ -1034,7 +1119,7 @@ export const REWORDED: Record<string, string> = {
   'There’s no photo of this one.': 'new',
   'I can’t open this photo.': 'new',
   'Room number': 'new: the design has no field for it, only for the next one ("New room number")',
-  'Kind of room': 'new: decides which spots to stand at',
+  'Kind of room': 'new: gives words for what may be in the way',
   'Floor': 'new: rooms are grouped by floor (screen 15), but the design has nowhere to set it',
   'Women’s helpline': 'ROUND3 decision 10',
   'This phone can’t open a dialler. The number is above.': 'new',

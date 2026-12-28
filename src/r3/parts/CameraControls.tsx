@@ -139,9 +139,9 @@ function ZoomStep({ text, spoken, size, on, onPress }: { text: string; spoken: s
 /** The next place to stand: why, and Skip. Comes and goes with `shown`. */
 export function SpotCard({ title, reason, spot, total, onSkip, shown = true }: {
   title: string; reason: string;
-  /** The spot to go to, 1-based. */
-  spot: number;
-  total: number; onSkip: () => void; shown?: boolean;
+  /** The spot to go to, 1-based, of a known number of them. Left out: nobody knows how many there will be. */
+  spot?: number;
+  total?: number; onSkip: () => void; shown?: boolean;
 }) {
   const s = useSpring(0, 'mvc');
   useEffect(() => {
@@ -157,10 +157,10 @@ export function SpotCard({ title, reason, spot, total, onSkip, shown = true }: {
       }}
     >
       <Glass look="card" radius={36} style={styles.spot}>
-        <View style={styles.spotWords} accessible accessibilityLabel={`Next, spot ${spot} of ${total}: ${title}. ${reason}`}>
+        <View style={styles.spotWords} accessible accessibilityLabel={`Next${spot && total ? `, spot ${spot} of ${total}` : ''}: ${title}. ${reason}`}>
           <View style={styles.spotTitle}>
             <Txt t="number" style={styles.shrink}>{title}</Txt>
-            <View style={styles.dots}>
+            {spot && total ? <View style={styles.dots}>
               {Array.from({ length: total }, (_, i) => (
                 <View
                   key={i}
@@ -170,7 +170,7 @@ export function SpotCard({ title, reason, spot, total, onSkip, shown = true }: {
                   ]}
                 />
               ))}
-            </View>
+            </View> : null}
           </View>
           <Txt t="rowText" color="rgba(255,255,255,0.76)">{reason}</Txt>
         </View>

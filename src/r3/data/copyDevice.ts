@@ -1,7 +1,7 @@
 // The words of talking to the app (046 to 049), App lock, and what is seen outside the app: the note about a paused scan (101)
 // and the widget (103). The same rules as in copy.ts: from the handoff word for word, or listed with the reason in
 // REWORDED_DEVICE; tools/r3-device.test.mjs checks that. Pure: Node runs it directly.
-import type { SpotKey } from './types';
+import type { LaterKey, SpotKey } from './types';
 
 const things = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'}`;
 
@@ -29,6 +29,7 @@ export const TALK = {
     check: 'Yes. Turn slowly past it, so it’s in the picture, and I’ll look at it too.',
     checkLater: 'Yes. When you carry on, turn slowly past it, so it’s in the picture.',
     checkNext: 'Yes. From the next spot, turn slowly past it, so it’s in the picture.',
+    checkOver: 'This turn is over. Add another place, and turn slowly past it there.',
     why: 'A lens only shines back when it points at you.',
     recording: 'I can’t tell from here.',
     recordingFound: 'I can’t tell from here. Stay out of its view if you can.',
@@ -43,7 +44,6 @@ export const TALK = {
     foundMark: 'Something shone back. I can’t tell yet what it is.',
     foundSome: (n: number) => `So far, ${things(n)} shone back. I can’t tell from here what ${n === 1 ? 'it is' : 'they are'}.`,
     far: 'I can’t measure how far away things are.',
-    farArrow: 'I can’t measure how far away it is. The orange arrow shows which way.',
     stop: 'Paused. Tap the button to carry on.',
   },
 };
@@ -66,10 +66,16 @@ export const LOCK = {
   wentOff: 'App lock is off, because this phone has no screen lock',
 };
 
+const MORE = 'look from one more place';
+const LATER_NOTICE = {
+  place2: MORE, place3: MORE, place4: MORE, place5: MORE, place6: MORE, place7: MORE, place8: MORE, place9: MORE,
+} satisfies Record<LaterKey, string>;
+
 /** After "Next, " in the note. Anyone can read it on the lock screen, so it never says which place or room. */
 export const NOTICE_SPOT: Record<SpotKey, string> = {
   middle: 'stand in the middle of the room', bed: 'stand beside the bed', desk: 'stand at the desk', shower: 'stand in the shower',
   toilet: 'stand by the toilet', bench: 'sit on the bench', people: 'stand where people sit or stand most', corner: 'go round the corner',
+  ...LATER_NOTICE,
 };
 
 export const WIDGET = {
@@ -89,6 +95,8 @@ export const REWORDED_DEVICE: Record<string, string> = {
   'Tap a question instead.': 'new: the same',
   'Yes. Turn slowly past it, so it’s in the picture, and I’ll look at it too.': 'was "I’ll look at it when you get there": the app doesn’t know where things are, and only looks at what is in the picture',
   'Yes. When you carry on, turn slowly past it, so it’s in the picture.': 'the same, while paused',
+  'This turn is over. Add another place, and turn slowly past it there.': 'new: nobody knows yet whether there is a next place (docs/ROOM3D.md)',
+  'look from one more place': 'new: a scan has no fixed list of spots any more (docs/ROOM3D.md)',
   'Yes. From the next spot, turn slowly past it, so it’s in the picture.': 'the same, on the way to the next spot',
   'I can’t tell from here.': 'without the rest when nothing shone back',
   'Stay where you are, and turn slowly.': 'new: "where should I go" (docs/08-behaviour.md)',
@@ -100,7 +108,6 @@ export const REWORDED_DEVICE: Record<string, string> = {
   'Something shines back. Hold still, and I’ll look at it.': 'new: the same',
   'Something shone back. I can’t tell yet what it is.': 'new: the same',
   'I can’t measure how far away things are.': 'new: "how far" (ROUND3 decision 1)',
-  'I can’t measure how far away it is. The orange arrow shows which way.': 'new: the same',
   'Paused. Tap the button to carry on.': 'new: "stop"',
   'GlintGuard is locked': 'new: the lock page is not designed (docs/15-open-decisions.md)',
   'Use your fingerprint, your face or the phone’s PIN.': 'new: the same',

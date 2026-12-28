@@ -57,8 +57,8 @@ export const LOGO = { meetAt: 150, lightAt: 1150, partAt: 2000, endAt: 3100, sti
 export const FOUND = { walkAt: 1700, stillFor: 2600 } as const;
 /** Continue, then this long until the room comes out of the lens. */
 export const ROOM_AFTER = 420;
-/** Spots 1, 2 and 3 and then the find, after Continue. */
-export const SPOTS_AT = [2400, 3900, 5400, 6900] as const;
+/** The full turn, one more place, and then the find, after Continue. */
+export const SPOTS_AT = [2400, 3900, 5400] as const;
 /** When the ring is closed. */
 export const RING_CLOSED = 1250;
 

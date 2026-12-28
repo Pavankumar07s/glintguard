@@ -146,7 +146,8 @@ export function withoutVisit(rec: PlaceRecord, was: Scan, findIds: readonly stri
   const now = rec.scans.find((s) => s.id === was.id);
   if (!now) return rec;
   const old = new Map(was.spots.map((v) => [v.key, v]));
-  const spots = now.spots.map((v) => (v.state === 'done' ? v : (old.get(v.key) ?? v)));
+  // A place that this visit asked for, and nobody finished, was not there before
+  const spots = now.spots.flatMap((v) => (v.state === 'done' ? [v] : old.has(v.key) ? [old.get(v.key)!] : []));
   const more = spots.some((v) => v.state === 'done' && old.get(v.key)?.state !== 'done');
   const left = spots.some((v) => v.state === 'todo');
   // Nothing got done: exactly as it was

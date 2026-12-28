@@ -37,7 +37,8 @@ export function compareScans(rec: PlaceRecord, roomId: string): Compared | null 
   if (!now || !before) return null;
   const pairs = now.spots.flatMap((a) => {
     const b = before.spots.find((v) => v.key === a.key);
-    const ok = b && a.state === 'done' && b.state === 'done' && !a.torchWeak && !b.torchWeak && a.heading && a.heading.session === b.heading?.session;
+    // The second place of one scan is not the second place of another: only the first one has a name
+    const ok = b && !a.asked && !b.asked && a.state === 'done' && b.state === 'done' && !a.torchWeak && !b.torchWeak && a.heading && a.heading.session === b.heading?.session;
     return ok ? [{ now: a, before: b }] : [];
   });
   if (pairs.length === 0) return { matched: false };

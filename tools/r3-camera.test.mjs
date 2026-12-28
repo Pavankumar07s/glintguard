@@ -7,7 +7,7 @@ import { CLOSE_UP, FIND, GUIDE, SCAN, WAY } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { replayOf } from '../src/r3/data/replay.ts';
-import { newScan, next } from '../src/r3/data/scanMachine.ts';
+import { newScan, next, wayToPlace } from '../src/r3/data/scanMachine.ts';
 import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
 import * as L from '../src/r3/scan/live.ts';
@@ -143,37 +143,54 @@ test('speed: steady readings, a bunch after a pause, and the sensor coming back'
   near(up({ t: 200, bearing: 90, elevation: 80 }), L.separation(0, 80, 90, 80) * 5, 0.1, 'near the ceiling a bearing is small');
 });
 
-test('marks: the nearest new one, one at a time, and directions that move with the analysis', () => {
+test('marks: only what stays strong, quietly, and gone when it is not', () => {
   const m = L.createMarks();
   const at = (id, bearing, look = true) => ({ id, bearing, elevation: 0, look });
-  m.see([at(0, 100), at(1, 20), at(2, 5, false)]);
-  assert.deepEqual(m.next({ bearing: 15, elevation: 0 }), { bearing: 20, elevation: 0, inView: true });
-  assert.deepEqual(m.candidate(), { bearing: 20, elevation: 0 });
-  assert.deepEqual(m.keep(), { bearing: 20, elevation: 0 });
-  const second = m.next({ bearing: 15, elevation: 0 });
-  assert.deepEqual([second.bearing, second.inView], [100, false]);
-  assert.equal(m.next({ bearing: 15, elevation: 0 }), null, 'not the uncertain one');
-  m.keep();
-  m.see([at(0, 103), at(1, 20, false)]);
-  assert.deepEqual(m.marks().map((x) => x.bearing), [20, 103]);
-  m.newSweep(); // the numbers start again
-  m.see([at(0, 200)]);
-  assert.deepEqual(m.marks().map((x) => x.bearing), [20, 103]);
-  assert.equal(L.nearestTurn(m.marks(), 350), 30);
-  assert.equal(L.nearestTurn(m.marks(), 110), -7);
+  const seen = () => m.marks().map((x) => x.bearing);
+  assert.equal(m.see([at(0, 100), at(1, 20), at(2, 5, false)]), false);
+  assert.deepEqual(seen(), [], 'once says nothing');
+  assert.equal(m.see([at(0, 101), at(1, 20, false), at(2, 5, false)]), true);
+  assert.deepEqual(seen(), [101], 'the other one was pushed out by a stronger one');
+  assert.equal(m.see([at(0, 103), at(1, 20)]), false, 'it moves with the analysis and is not new');
+  assert.deepEqual(seen(), [103]);
+  const [{ n }] = m.marks();
+  m.see([at(0, 103, false), at(1, 20)]);
+  assert.deepEqual(seen(), [20], 'no longer strong: gone, and not counted');
+  m.see([]);
+  assert.deepEqual(seen(), []);
+  // After a pause its numbers start again, and the same thing is the same mark
+  m.see([at(0, 50)]); m.see([at(0, 50)]);
+  m.newSweep();
+  assert.deepEqual(seen(), [50]);
+  const [before] = m.marks();
+  assert.ok(before.n > n);
+  m.see([at(7, 52)]);
+  assert.equal(m.see([at(7, 52)]), false);
+  assert.deepEqual(m.marks().map((x) => [x.n, x.bearing]), [[before.n, 52]]);
   m.clear();
-  assert.equal(L.nearestTurn(m.marks(), 0), null);
+  assert.deepEqual(seen(), []);
 });
 
-test('marks: a room full of shiny things stops the person three times, not at every one', () => {
+test('marks: one stop in a round, for a point that stayed strong and is still in the picture', () => {
   const m = L.createMarks();
-  m.see([1, 2, 3, 4, 5, 6].map((id) => ({ id, bearing: id * 40, elevation: 0, look: true })));
-  let stops = 0;
-  while (m.next(null)) { m.keep(); stops++; }
-  assert.equal(stops, L.MAX_STOPS);
-  m.clear(); // another spot
-  m.see([{ id: 9, bearing: 10, elevation: 0, look: true }]);
-  assert.ok(m.next(null));
+  const list = [1, 2, 3, 4, 5].map((id) => ({ id, bearing: id * 40, elevation: 0, look: true }));
+  const here = { bearing: 82, elevation: 0 };
+  for (let i = 1; i < L.POINT.stopAfter; i++) { m.see(list); assert.equal(m.next(here), null, `${i} is not enough`); }
+  m.see(list);
+  assert.equal(m.next({ bearing: 100, elevation: 0 }), null, 'turned past: nobody is sent back');
+  assert.equal(m.next(null), null);
+  assert.deepEqual(m.next(here), { bearing: 80, elevation: 0 });
+  assert.deepEqual(m.candidate(), { bearing: 80, elevation: 0 });
+  m.see(list);
+  assert.equal(m.next({ bearing: 120, elevation: 0 }), null, 'one');
+  m.newSweep(); // the same round goes on after a pause
+  for (let i = 0; i < 5; i++) m.see(list);
+  assert.equal(m.next(here), null);
+  m.clear(); // another place
+  for (let i = 0; i < 5; i++) m.see(list);
+  assert.ok(m.next(here));
+  m.see(list.map((x) => ({ ...x, look: false })));
+  assert.equal(m.candidate(), null);
 });
 
 test('progress is only made of real counts', () => {
@@ -188,10 +205,12 @@ test('progress is only made of real counts', () => {
 });
 
 test('the liquid leaves alone what a later spot doesn’t need', () => {
-  let m = newScan('bedroom');
+  const place = { state: 'todo', startedAt: null, endedAt: null, coverage: new Array(72).fill(0), heading: null };
+  let m = newScan('bedroom', [{ key: 'middle', ...place }, { key: 'place2', asked: { why: 'hidden', rel: 0, metres: 1 }, ...place }, { key: 'place3', asked: { why: 'own', rel: null, metres: null }, ...place }]);
   assert.equal(L.liquidCoverage(m).filter(Boolean).length, 0);
   m = { ...m, at: 1 };
   assert.equal(L.liquidCoverage(m).filter((v) => v === 0).length, 24); // 124 degrees
+  assert.equal(L.liquidCoverage({ ...m, at: 2 }).filter((v) => v === 0).length, 72, 'added by hand: all of it');
 });
 
 // ---- a room scan with the real store ----
@@ -201,6 +220,17 @@ const spot = (id, relBearing, o = {}) => ({
   cropLit: `lit${id}`, cropUnlit: `dark${id}`, cropGx: 30, cropGy: 120, ...o,
 });
 
+/** What the first turn could see: one part that is hidden straight ahead, or a smaller one 120 to the right of it as well. */
+const hides = (...rels) => ({
+  floor: -1.4, ceiling: null,
+  slices: Array.from({ length: 72 }, (_, i) => {
+    const k = rels.findIndex((rel) => Math.abs(((i * 5 + 2.5 - rel + 540) % 360) - 180) < 25 - 5 * rels.indexOf(rel));
+    return k < 0 ? { wall: 2.5, hidden: 0, behind: null, seen: 1 } : { wall: 2.5, hidden: 0.8, behind: 1.5, seen: 1 };
+  }),
+});
+const [ONE, TWO] = [hides(0), hides(0, 120)];
+
+/** `layout`: comes with the result of each sweep, as from a phone that worked out distances */
 async function room(o = {}) {
   const time = fakeTime();
   const memory = o.memory ?? new Memory();
@@ -231,7 +261,7 @@ async function room(o = {}) {
     result(bins, x = {}) {
       scan.onState('analysing');
       scan.onComplete({ scanId: 'n', views: bins.length, reason: 'done', room: true, roomResult: {
-        spots: [], views: bins.length, coverage: ALL.map((i) => bins.includes(i)), startBearing: r.start, epoch: 1, error: null, ...x } });
+        spots: [], views: bins.length, coverage: ALL.map((i) => bins.includes(i)), startBearing: r.start, epoch: 1, error: null, ...(o.layout ? { layout: o.layout } : {}), ...x } });
     },
     sweep(bins, x, bearing) { r.open(bearing); r.views(bins); r.result(bins, x); },
     motion(dps, ms) { for (let i = 0; i < ms; i += 50) scan.send({ type: 'motion', dps, t: (t += 50) }); },
@@ -241,24 +271,25 @@ async function room(o = {}) {
 }
 
 test('a whole room scan: place, spots, finds, photos and picture are on the phone at each step', async () => {
-  const r = await room();
+  const r = await room({ layout: TWO });
   assert.equal(r.db.getPlaces().places.length, 0, 'nothing is made before the scan begins');
   assert.equal(r.scan.start(OK), true);
   assert.deepEqual([r.rec().place.name, r.rec().place.type, r.rec().rooms[0].name, r.rec().scans[0].state], ['New place', 'other', 'Bedroom', 'running']);
   assert.ok(r.log.includes('start+picture'));
   r.sweep(ALL, { spots: [spot(0, 40), spot(1, -90, { band: 'uncertain', score: 0.5 })], pictureId: 'roompic.a' });
-  // before spot 2 begins
+  // before the second place
   assert.deepEqual(r.rec().finds.map((f) => [f.label, f.verdict]), [['Glint 1', 'unsure'], ['Glint 2', 'unsure']], 'never "likely" from a sweep');
   assert.equal(r.rec().scans[0].spots[0].state, 'done');
   assert.deepEqual(r.rec().observations[0].direction, { rel: 40, elevation: 5, heading: { bearing: 100, session: 's:1' } });
   assert.deepEqual(r.rec().observations[0].cropAt, [30, 120]);
-  assert.equal(r.m().phase, 'moving');
+  assert.deepEqual([r.m().phase, r.rec().scans[0].spots.map((s) => [s.key, s.state])], ['moving', [['middle', 'done'], ['place2', 'todo']]]);
+  assert.equal(r.said.at(-1), 'Behind something. Turn to the arrow and take about 2 steps.');
   await r.db.flush();
   assert.deepEqual([r.rec().rooms[0].pictureId, r.rec().rooms[0].pictureFrom.spotKey], ['roompic.a', 'middle']);
   assert.equal(r.rec().photos.length, 4);
 
   r.scan.send({ type: 'shutter' });
-  assert.equal(r.log.at(-1), 'start', 'no picture from the other spots');
+  assert.equal(r.log.at(-1), 'start', 'no picture from the other places');
   r.sweep(ARC);
   r.scan.send({ type: 'skip' });
   assert.equal(r.m().phase, 'building');
@@ -273,8 +304,71 @@ test('a whole room scan: place, spots, finds, photos and picture are on the phon
   assert.deepEqual(r.dropped, []);
 });
 
+test('one turn that saw everything: that was the scan, and the result comes with its picture', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL);
+  assert.ok(L.endingScan(r.m()), 'nothing says that more will come');
+  r.result(ALL, { spots: [spot(0, 40)], pictureId: 'roompic.a' });
+  assert.equal(r.m().phase, 'building');
+  await r.db.flush(); await tick(); await tick();
+  assert.deepEqual([r.m().phase, r.m().picture, r.rec().scans[0].state, r.rec().scans[0].spots.length], ['done', true, 'done', 1]);
+  assert.ok(r.said.includes(SCAN.roundDone));
+});
+
+test('a missed part: again from the same place, without a second picture; its finds have the same 0', async () => {
+  const r = await room();
+  r.scan.start(OK);
+  r.sweep(ALL, { pictureId: 'roompic.a', coverage: ALL.map((i) => i < 20 || i > 25) });
+  assert.deepEqual([r.m().phase, r.m().at, r.log.at(-1)], ['scanning', 0, 'start']);
+  r.sweep([0, 1, 2, 3, 4, 5, 6, 7], { spots: [spot(0, 30)] }, 290);
+  assert.equal(r.m().phase, 'building');
+  assert.equal(r.rec().observations[0].direction.rel, -140);
+  await r.db.flush(); await tick(); await tick();
+  assert.deepEqual([r.rec().rooms[0].pictureId, r.said.includes(SCAN.missed)], ['roompic.a', true]);
+});
+
+test('the arrow to the next place goes when the phone lost its sense of direction meanwhile', async () => {
+  let session = 's:1';
+  const r = await room({ layout: ONE, get session() { return session; } });
+  r.scan.start(OK);
+  r.sweep(ALL);
+  assert.deepEqual(wayToPlace(r.m()), { bearing: 100, session: 's:1' });
+  assert.equal(roomButton(r.m()).hint, SCAN.tapArrow);
+  r.scan.interrupt('hidden');
+  session = 's:2';
+  r.scan.send({ type: 'shutter' });
+  assert.deepEqual([r.m().phase, wayToPlace(r.m()), roomButton(r.m()).hint], ['moving', null, SCAN.tapThere]);
+  assert.equal(r.said.at(-1), 'Behind something. Go to a part you couldn’t see from where you started.');
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ARC, {}, 200);
+  assert.equal(r.m().phase, 'building');
+});
+
+test('"Finish now" while the turn runs: what was seen is kept, and the rest is named', async () => {
+  const r = await room({ layout: ONE });
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL.slice(0, 20));
+  r.scan.send({ type: 'finishNow' });
+  assert.ok(L.endingScan(r.m()));
+  r.result(ALL.slice(0, 20), { spots: [spot(0, 40)] });
+  await r.db.flush(); await tick(); await tick();
+  const rec = r.rec();
+  assert.deepEqual([r.m().outcome, rec.scans[0].state, rec.finds.length], ['finished', 'done', 1]);
+  assert.deepEqual(gapsOf(rec, rec.rooms[0].id).map((g) => [g.kind, g.spot, g.degrees]), [['part', 'middle', 140]]);
+  const q = await room({ layout: ONE });
+  q.scan.start(OK);
+  q.sweep(ALL);
+  q.scan.send({ type: 'finishNow' });
+  await q.db.flush(); await tick(); await tick();
+  const [gap] = gapsOf(q.rec(), q.rec().rooms[0].id);
+  assert.deepEqual([gap.kind, gap.name, gap.why, gap.rel, gap.from, gap.spot], ['skipped', 'Behind something', 'hidden', 0, 'middle', 'place2']);
+});
+
 test('no room picture: it says so, and it is not called a picture', async () => {
-  const r = await room({ kind: 'changing' });
+  const r = await room({ kind: 'changing', layout: ONE });
   r.scan.start(OK);
   r.sweep(ALL);
   r.scan.send({ type: 'skip' });
@@ -305,28 +399,48 @@ test('"Scan one spot" and "Skip the picture" while it is made: finds stay, the p
   assert.equal(r.rec().finds.length, 1);
 });
 
-test('hold still: marked when held, not when moved away, and marked at once when already turned past', async () => {
+test('what shines: marked without a word, one stop at most, and the rest comes with the result', async () => {
   const r = await room();
   r.scan.start(OK);
   r.open();
-  r.live([{ id: 0, bearing: 104, elevation: 0, look: true }]);
-  assert.deepEqual([r.m().phase, r.scan.get().candidate], ['holdStill', { bearing: 104, elevation: 0 }]);
+  const spokenBefore = r.said.length;
+  const at = (id, bearing, look = true) => ({ id, bearing, elevation: 0, look });
+  const near = () => r.log.filter((x) => x === 'fx near').length;
+  r.live([at(0, 150), at(1, 170)]);
+  assert.deepEqual([r.scan.get().marks.length, near()], [0, 0]);
+  r.live([at(0, 150), at(1, 170)]);
+  r.live([at(0, 150), at(1, 170), at(2, 200)]);
+  r.live([at(0, 150), at(1, 170), at(2, 200)]);
+  assert.deepEqual([r.m().phase, r.scan.get().marks.map((m) => m.bearing), near(), r.said.length], ['scanning', [150, 170, 200], 1, spokenBefore], 'out of the picture: no stop, one touch');
+  r.live([at(1, 170), at(2, 200)]);
+  assert.deepEqual(r.scan.get().marks.map((m) => m.bearing), [170, 200]);
+  r.face({ bearing: 172, elevation: 0 });
+  r.live([at(1, 170), at(2, 200)]);
+  assert.deepEqual([r.m().phase, r.scan.get().candidate], ['holdStill', { bearing: 170, elevation: 0 }]);
   r.motion(3, 2100);
-  assert.deepEqual([r.m().phase, r.scan.get().found, r.said.at(-1)], ['scanning', 1, SCAN.foundQuiet]);
-  assert.deepEqual(r.scan.get().marks.map((m) => m.bearing), [104]);
-  r.live([{ id: 0, bearing: 104, elevation: 0, look: true }, { id: 1, bearing: 108, elevation: 0, look: true }]);
-  r.motion(50, 600);
-  assert.deepEqual([r.m().phase, r.scan.get().found], ['scanning', 1], 'moved away: no mark');
-  r.face({ bearing: 170, elevation: 0 });
-  r.live([{ id: 2, bearing: 120, elevation: 0, look: true }]);
-  assert.deepEqual([r.m().phase, r.scan.get().found], ['scanning', 2]);
-  // Only the uncertain list, or after the sweep: nobody is asked to hold still
-  r.live([{ id: 3, bearing: 170, elevation: 0, look: false }]);
-  assert.equal(r.m().phase, 'scanning');
+  assert.deepEqual([r.m().phase, r.said.at(-1)], ['scanning', SCAN.shinesQuiet]);
+  r.face({ bearing: 200, elevation: 0 });
+  for (let i = 0; i < 4; i++) r.live([at(1, 170), at(2, 200)]);
+  assert.equal(r.m().phase, 'scanning', 'not a second time');
+  assert.ok(!r.log.includes('fx found'));
   r.views(ALL);
   r.scan.onState('analysing');
-  r.live([{ id: 4, bearing: 170, elevation: 0, look: true }]);
+  r.live([at(4, 200), at(5, 200)]);
   assert.equal(r.m().phase, 'scanning');
+});
+
+test('what shines: moving on, or a point that goes, ends the stop', async () => {
+  for (const end of ['move', 'gone']) {
+    const r = await room();
+    r.scan.start(OK);
+    r.open();
+    for (let i = 0; i < 3; i++) r.live([{ id: 0, bearing: 104, elevation: 0, look: true }]);
+    assert.equal(r.m().phase, 'holdStill');
+    if (end === 'move') r.motion(50, 600);
+    else r.live([{ id: 0, bearing: 104, elevation: 0, look: false }]);
+    assert.deepEqual([r.m().phase, r.m().marks, r.said.length], ['scanning', 0, 1], end);
+    assert.equal(r.scan.get().marks.length, end === 'move' ? 1 : 0);
+  }
 });
 
 test('a pause and carry on: the spot goes on, and the same glint is not listed twice', async () => {
@@ -343,7 +457,7 @@ test('a pause and carry on: the spot goes on, and the same glint is not listed t
   // the second part starts at 270, so 150 from the spot's 0 is -20 from here
   r.sweep(ALL.slice(0, 20), { spots: [spot(0, -21), spot(1, 60)], pictureId: 'roompic.b' }, 270);
   assert.deepEqual(r.rec().observations.map((o) => o.direction.rel), [150, -130]);
-  assert.equal(r.m().phase, 'moving');
+  assert.equal(r.m().phase, 'building');
   await r.db.flush();
   assert.equal(r.rec().rooms[0].pictureId, 'roompic.b');
   assert.ok(!r.memory.entries.has('roompic.a'));
@@ -403,7 +517,7 @@ test('a spot done over in another orientation session replaces what its first pa
 });
 
 test('"Save for later" while the whole spot is being read: it is done, and carrying on goes to the next', async () => {
-  const r = await room();
+  const r = await room({ layout: ONE });
   r.scan.start(OK);
   r.open();
   r.views(ALL);
@@ -412,7 +526,7 @@ test('"Save for later" while the whole spot is being read: it is done, and carry
   r.result(ALL);
   await r.db.flush(); await tick(); await tick();
   const rec = r.rec();
-  assert.deepEqual([rec.scans[0].state, rec.scans[0].spots.map((s) => s.state)], ['paused', ['done', 'todo', 'todo']]);
+  assert.deepEqual([rec.scans[0].state, rec.scans[0].spots.map((s) => s.state)], ['paused', ['done', 'todo']]);
   const a = await room({ memory: r.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: rec.scans[0] });
   a.scan.start(OK);
   assert.deepEqual([a.m().phase, a.m().at], ['moving', 1]);
@@ -420,7 +534,7 @@ test('"Save for later" while the whole spot is being read: it is done, and carry
 
 test('"saved without the picture" is not said when nothing was saved', async () => {
   for (const end of ['built', 'skipPicture', 'back']) {
-    const r = await room({ kind: 'changing' });
+    const r = await room({ kind: 'changing', layout: ONE });
     r.memory.fail = (op) => (op === 'write' || op === 'putImage' ? 'E_VAULT_FULL' : null);
     r.scan.start(OK);
     r.sweep(ALL, { spots: [spot(0, 40)] });
@@ -433,7 +547,7 @@ test('"saved without the picture" is not said when nothing was saved', async () 
 });
 
 test('a torch that barely shows: the spot remembers, so the room is not called "Nothing found"', async () => {
-  const r = await room({ kind: 'changing' });
+  const r = await room({ kind: 'changing', layout: ONE });
   r.scan.start(OK);
   r.open();
   r.scan.onProgress({ warning: 'The torch barely changes the picture.' }, 5);
@@ -448,7 +562,7 @@ test('a torch that barely shows: the spot remembers, so the room is not called "
 
 test('hidden in the middle: paused, only the running sweep is lost, and nothing waits for ever', async () => {
   for (const order of ['state first', 'news first']) {
-    const r = await room();
+    const r = await room({ layout: ONE });
     r.scan.start(OK);
     r.sweep(ALL);
     r.scan.send({ type: 'shutter' });
@@ -468,7 +582,7 @@ test('hidden in the middle: paused, only the running sweep is lost, and nothing 
 });
 
 test('Save for later waits for the last part; carrying on later starts at the next spot', async () => {
-  const r = await room();
+  const r = await room({ layout: ONE });
   r.scan.start(OK);
   r.sweep(ALL);
   r.scan.send({ type: 'shutter' });
@@ -508,14 +622,14 @@ test('Discard: the scan, its finds, its picture and the place made for it are go
   assert.deepEqual([r.dropped, r.db.getPlaces().places.length], [['roompic.a'], 0]);
   assert.deepEqual([...r.memory.entries.keys()].filter((k) => k.startsWith('place-')), []);
 
-  const a = await room();
+  const a = await room({ layout: ONE });
   a.scan.start(OK);
   a.sweep(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.old' });
   a.scan.send({ type: 'back' });
   a.scan.send({ type: 'saveForLater' });
   await a.db.flush(); await tick(); await tick();
   const rec = a.rec();
-  const b = await room({ memory: a.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id });
+  const b = await room({ memory: a.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, layout: ONE });
   b.scan.start(OK);
   b.sweep(ALL, { spots: [spot(0, 70)], pictureId: 'roompic.new' });
   await b.db.flush();
@@ -527,7 +641,7 @@ test('Discard: the scan, its finds, its picture and the place made for it are go
 });
 
 test('replay: a scan keeps when each direction was turned past, and the replay ends in exactly the stored coverage', async () => {
-  const r = await room();
+  const r = await room({ layout: TWO });
   r.scan.start(OK);
   r.open(100);
   r.views(ALL.slice(0, 20));
@@ -535,26 +649,27 @@ test('replay: a scan keeps when each direction was turned past, and the replay e
   r.result([...ALL.slice(0, 19), 25], { spots: [spot(0, 150)] }); // 19 was not used, 25 was never told
   assert.deepEqual(r.rec().scans[0].spots[0].trail[0].views.at(-1), [18 * 200, 25]);
   r.scan.send({ type: 'shutter' });
-  r.sweep(ALL.slice(0, 22), { spots: [spot(1, 60)] }, 270);
+  r.sweep(ALL.slice(0, 22), { spots: [spot(1, 60)], layout: null }, 270);
   r.scan.send({ type: 'shutter' });
-  r.sweep(ARC, {}, 10);
+  r.sweep(ARC, {}, 90); // ten to the left of the way they were sent
   r.scan.send({ type: 'skip' });
   await r.db.flush(); await tick(); await tick();
   const rec = JSON.parse(JSON.stringify(r.rec())); // as it comes back from the phone
   const [middle, bed] = rec.scans[0].spots;
   assert.deepEqual([middle.trail.length, middle.trail[1].turn, bed.trail.length], [2, 170, 1]);
+  assert.equal(bed.trail[0].turn, -10);
   const play = replayOf(rec, rec.rooms[0].id);
   const last = (key) => play.steps.filter((s) => s.spot === key).at(-1).coverage;
-  assert.deepEqual([last('middle'), last('bed')], [middle.coverage, bed.coverage]);
+  assert.deepEqual([last('middle'), last('place2')], [middle.coverage, bed.coverage]);
   assert.equal(play.ms, [...middle.trail, ...bed.trail].reduce((n, x) => n + x.ms, 0));
   assert.ok(play.ms > 5000);
   const at = (label) => play.finds.find((f) => f.id === rec.finds.find((x) => x.label === label).id).at;
   assert.equal(at('Glint 1'), (14 * 200) / play.ms, 'when the camera first looked there, not when the analysis was done');
 });
 
-/** A finished scan in which the desk was skipped; `r` carries on with that spot. */
+/** A finished scan in which the third place was skipped; `r` carries on with that one. */
 async function finishDesk() {
-  const a = await room();
+  const a = await room({ layout: TWO });
   a.scan.start(OK);
   a.sweep(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.old' });
   a.scan.send({ type: 'shutter' });
@@ -564,7 +679,7 @@ async function finishDesk() {
   const was = a.rec().scans[0];
   a.time.pass(60_000);
   const r = await room({
-    memory: a.memory, from: 100, placeId: a.rec().place.id, roomId: a.rec().rooms[0].id, saved: was, missed: { spot: 'desk', keep: false, was },
+    memory: a.memory, from: 100, placeId: a.rec().place.id, roomId: a.rec().rooms[0].id, saved: was, missed: { spot: 'place3', keep: false, was },
   });
   return { was, r };
 }
@@ -576,7 +691,7 @@ test('"Scan it now" on a skipped spot: that spot joins its scan, and the rest st
   r.scan.start(OK);
   assert.equal(r.m().phase, 'moving', 'it says where to stand');
   r.scan.send({ type: 'shutter' });
-  r.sweep(ARC, { spots: [spot(0, 5)] });
+  r.sweep(ARC, { spots: [spot(0, 5)] }, 220); // the way it was asked for
   await r.db.flush(); await tick(); await tick();
   const rec = r.rec();
   assert.deepEqual([rec.scans.length, rec.scans[0].state, rec.finds.length, rec.rooms[0].pictureId], [1, 'done', 2, 'roompic.old']);
@@ -608,6 +723,26 @@ test('leaving a spot that is being finished: the scan is exactly as it was, neve
   }
 });
 
+test('"Scan it now" in the middle that brings a new place: leaving it there takes the place back too', async () => {
+  const a = await room();
+  a.scan.start(OK);
+  a.sweep(ALL.slice(0, 20));
+  a.scan.send({ type: 'finishNow' });
+  a.scan.send({ type: 'shutter' });
+  await a.db.flush(); await tick(); await tick();
+  const rec = a.rec();
+  const [was] = rec.scans;
+  assert.deepEqual([was.state, was.spots.map((s) => s.state)], ['done', ['todo']]);
+  const r = await room({ memory: a.memory, from: 100, placeId: rec.place.id, roomId: rec.rooms[0].id, saved: was, missed: { spot: 'middle', keep: true, was }, layout: ONE });
+  r.scan.start(OK);
+  r.sweep(ALL);
+  assert.deepEqual([r.m().phase, r.rec().scans[0].spots.map((s) => s.state)], ['moving', ['done', 'todo']]);
+  r.scan.send({ type: 'back' });
+  r.scan.send({ type: 'discard' });
+  await r.db.flush(); await tick(); await tick(); await tick();
+  assert.deepEqual([r.rec().scans[0].state, r.rec().scans[0].spots.map((s) => [s.key, s.state])], ['done', [['middle', 'done']]]);
+});
+
 test('"Scan it now" in the middle: only the open part is left while the phone knows its directions, else all of it', async () => {
   const a = await room();
   a.scan.start(OK);
@@ -627,7 +762,7 @@ test('"Scan it now" in the middle: only the open part is left while the phone kn
   assert.equal(kept.said.length, 0);
   kept.sweep(ALL.slice(0, 16), { pictureId: 'roompic.b' }, 300);
   assert.equal(kept.said[0], SCAN.again, 'not "all the way round"');
-  assert.deepEqual([kept.m().at, kept.rec().scans[0].spots[0].state, kept.rec().rooms[0].pictureId], [1, 'done', 'roompic.a']);
+  assert.deepEqual([kept.m().at, kept.rec().scans[0].spots[0].state, kept.rec().rooms[0].pictureId], [0, 'done', 'roompic.a']);
   const over = await go(false);
   over.scan.start(OK);
   over.sweep(ALL.slice(0, 16), {}, 300);
@@ -672,7 +807,7 @@ test('machine: the first view says where bin 0 points', () => {
 });
 
 test('the pill says what is happening: hold still while it measures, then turn, then what it waits for', async () => {
-  const r = await room();
+  const r = await room({ layout: ONE });
   const pill = (camera = 'ready') => roomPill(r.scan.get(), camera).text;
   assert.deepEqual([pill(), pill('starting'), pill('retrying'), pill('lost')],
     ['Press to scan the room', 'Starting the camera', 'The camera stopped. Starting it again', 'The camera stopped']);
@@ -680,13 +815,14 @@ test('the pill says what is happening: hold still while it measures, then turn, 
   r.scan.start(OK);
   assert.deepEqual([pill(), r.said], [SCAN.hold, []], '"Turn slowly" waits until the phone may move');
   r.open();
-  assert.deepEqual([pill(), r.said], ['Spot 1 of 3', [SCAN.turn]]);
+  assert.deepEqual([pill(), r.said], ['Turn all the way round', [SCAN.turn]]);
   r.views(ALL);
   assert.equal(pill(), SCAN.reading);
   r.result(ALL);
-  assert.deepEqual([pill(), pill('lost'), roomButton(r.m()).label], ['Spot 2 of 3', 'The camera stopped', 'I’m there']);
+  assert.deepEqual([pill(), pill('lost'), roomButton(r.m()).label], ['One more place', 'The camera stopped', 'I’m there']);
   r.scan.send({ type: 'shutter' });
   r.open();
+  assert.equal(pill(), 'Turn to both sides');
   r.scan.interrupt('call');
   assert.deepEqual([pill(), roomButton(r.m()).hint], [SCAN.pausedCall, SCAN.tapCarryOn]);
   r.scan.send({ type: 'back' });

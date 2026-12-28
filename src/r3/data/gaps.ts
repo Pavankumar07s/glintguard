@@ -1,11 +1,12 @@
-// "Not seen yet" (060): what the newest scan of a room did not turn past. We know directions, not surfaces, so there is no
-// "behind the curtain" here: only a spot that was skipped, or one that was left before it was all the way round. Pure: Node runs
+// "Not seen yet" (060): what the newest scan of a room did not see. A place that was left before it was turned past, one that was
+// skipped, and what was hidden or too far from the first place and nobody went to. Objects are not recognised, so it never says
+// "behind the curtain", only which way it is and that something is in the way. Pure: Node runs
 // it directly (tools/r3-history.test.mjs).
-import type { PlaceRecord, SpotKey } from './types';
+import type { Asked, PlaceRecord, SpotKey } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { EXTRA_SPOT, SPOT_BY_KEY, SPOTS } from './copy.ts';
+import { EXTRA_SPOT, SPOTS } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { neededSlices, SLICES } from './scanMachine.ts';
+import { nameOfPlace, neededSlices, SLICES } from './scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { scansOf } from './verdict.ts';
 
@@ -13,7 +14,7 @@ export type Gap = {
   /** for the marker and the panel; never the id of a find */
   id: string;
   spot: SpotKey;
-  /** where to stand: "Beside the bed" */
+  /** where to stand: "Beside the bed", or why to go there: "Behind something" */
   name: string;
   scanId: string;
   scannedAt: number;
@@ -21,8 +22,12 @@ export type Gap = {
   kind: 'skipped' | 'part';
   /** still to turn past */
   degrees: number;
-  /** the middle of the widest open part, degrees from the spot's 0; null = nothing is known of it */
+  /** its middle, degrees from the 0 of `from`; null = nothing is known of it */
   rel: number | null;
+  /** the place `rel` is counted from: this one, or the first one, which could not see it */
+  from: SpotKey;
+  /** why this place was asked for. Left out = the first place, or one of a fixed list */
+  why?: Asked['why'];
 };
 
 /** docs/08: "Show at most three". */
@@ -40,13 +45,13 @@ export function gapsOf(rec: PlaceRecord, roomId: string): Gap[] {
   const room = rec.rooms.find((r) => r.id === roomId);
   // Another kind of room was chosen since: it has other spots, so these can't be finished
   const usual = room ? [...SPOTS[room.kind], EXTRA_SPOT].map((s) => s.key) : [];
-  if (scan?.spots.some((v) => !usual.includes(v.key))) return [];
+  if (scan?.spots.some((v) => !v.asked && !usual.includes(v.key))) return [];
   if (!scan || scan.state === 'running' || !scan.spots.some((v) => v.coverage.some((c) => c > 0))) return [];
   return scan.spots.flatMap((v, i): Gap[] => {
-    const base = { id: `gap:${v.key}`, spot: v.key, name: SPOT_BY_KEY[v.key].name, scanId: scan.id, scannedAt: scan.startedAt };
-    const need = neededSlices(i);
+    const base = { id: `gap:${v.key}`, spot: v.key, name: nameOfPlace(v), scanId: scan.id, scannedAt: scan.startedAt, from: v.key, ...(v.asked ? { why: v.asked.why } : {}) };
+    const need = neededSlices(i, v);
     const step = 360 / SLICES;
-    if (v.state === 'skipped') return [{ ...base, kind: 'skipped', degrees: need.filter(Boolean).length * step, rel: null }];
+    if (v.state === 'skipped') return [{ ...base, kind: 'skipped', degrees: need.filter(Boolean).length * step, rel: v.asked?.rel ?? null, from: v.asked ? scan.spots[0].key : v.key }];
     // Not reached yet: "Carry on" goes there anyway
     if (v.state !== 'todo' || !v.coverage.some((c) => c > 0)) return [];
     const open = need.map((n, k) => n && !(v.coverage[k] > 0));

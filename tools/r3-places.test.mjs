@@ -141,13 +141,39 @@ test('result: nothing found only when a spot was finished, and always with "no s
   scan(db, p.placeId, other, ['skipped', 'skipped', 'skipped']);
   r = result(db, p.placeId, other);
   assert.notEqual(r.title, 'Nothing found', 'a scan that checked nothing found nothing out');
-  assert.deepEqual([r.tone, r.unfinished, r.sub], ['amber', true, 'You’re still on the first of 3 spots.']);
+  assert.deepEqual([r.tone, r.unfinished, r.sub], ['amber', true, 'You haven’t turned all the way round yet.']);
   assert.deepEqual(r.facts, [{ label: 'Stood at', value: '0 spots' }, { label: 'Not stood at', value: '3 spots' }]);
 
   time.pass(1000);
   scan(db, p.placeId, other, ['done', 'todo', 'todo'], 'paused');
   r = result(db, p.placeId, other);
-  assert.deepEqual([r.title, r.sub, r.unfinished], ['1 of 3 spots', 'You’ve done 1 of 3 spots.', true]);
+  assert.deepEqual([r.title, r.sub, r.unfinished], ['1 of 3 spots', 'You’ve looked from 1 spot, and 2 more are open.', true]);
+});
+
+test('result: a scan without a list never says "of 3", and names what nobody went to', async () => {
+  const { db, time } = await opened();
+  const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
+  const [room, other] = p.roomIds;
+  const visit = (key, state, n, asked) => ({ key, ...(asked ? { asked } : {}), state, startedAt: null, endedAt: null, coverage: new Array(72).fill(1).fill(0, n), heading: null });
+  const hidden = { why: 'hidden', rel: 90, metres: 1.6 };
+  const add = (roomId, spots, state = 'done') => {
+    time.pass(1000);
+    const id = db.startScan(p.placeId, roomId, { spots, appVersion: '1', phoneModel: 't' });
+    db.setScanState(p.placeId, id, state, state === 'paused' ? 'user' : null);
+  };
+  add(room, [visit('middle', 'done', 72)]);
+  let r = result(db, p.placeId, room);
+  assert.deepEqual([r.title, r.facts[0].value, r.spots.map(L.spotWords)], ['Nothing found', '1 spot', ['Checked from here']]);
+  add(other, [visit('middle', 'done', 72), visit('place2', 'todo', 0, hidden)], 'paused');
+  r = result(db, p.placeId, other);
+  assert.deepEqual([r.title, r.sub], ['1 spot done, one more to go', 'You’ve looked from 1 spot, and 1 more is open.']);
+  add(other, [visit('middle', 'done', 72), visit('place2', 'skipped', 0, hidden)]);
+  r = result(db, p.placeId, other);
+  assert.deepEqual(r.spots.map((s) => [s.name, L.spotWords(s)]), [['Middle of the room', 'Checked from here'], ['Behind something', 'Not stood at']]);
+  add(other, [visit('middle', 'todo', 40)]); // Finish now
+  r = result(db, p.placeId, other);
+  assert.deepEqual([r.title, r.tone, r.unfinished, r.facts[0].value, L.spotWords(r.spots[0])], ['200° turned past', 'amber', true, '1 spot', 'Not finished']);
+  assert.doesNotMatch(JSON.stringify([r, result(db, p.placeId, room)]), /\d of \d/);
 });
 
 test('result: skipped spots are said, finds come first, and only a likely one is "to look at"', async () => {

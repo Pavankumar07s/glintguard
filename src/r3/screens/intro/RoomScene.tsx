@@ -61,7 +61,7 @@ export function RoomScene({ step, forwards, screen, picture, still, running }: {
   // Never quite 0: Android may leave out a view nobody can see, and then the room would never be opened
   const faint = seen.value.interpolate({ inputRange: [0, 1], outputRange: [0.01, 1], extrapolate: 'clamp' });
 
-  // ---- spots 1, 2, 3 and the find: once, then they stay ----
+  // ---- the full turn, one more place and the find: once, then they stay ----
   const since = useRef(0); // Continue was pressed
   useEffect(() => {
     if (wanted) since.current = performance.now();
@@ -111,7 +111,7 @@ export function RoomScene({ step, forwards, screen, picture, still, running }: {
         />
         {hasSpots ? (
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: fadeOf(spots) }]}>
-            {FLOOR_DOTS.map((d) => <At key={d.id} place={placeOf(d.id)}><Dot shown={shown >= d.leg + 2} order={Number(d.id.slice(2))} /></At>)}
+            {FLOOR_DOTS.map((d) => <At key={d.id} place={placeOf(d.id)}><Dot shown={shown >= 2} order={Number(d.id.slice(1))} /></At>)}
             {SPOTS_3D.map((_, i) => <At key={i} place={placeOf(`s${i}`)}>{shown > i ? <Spot n={i + 1} sweep={!atOnce} /> : null}</At>)}
             <At place={placeOf('lens')}>{shown >= ALL ? <Find still={still} /> : null}</At>
           </Animated.View>

@@ -8,7 +8,7 @@ import type { HandThing, PlaceType, RoomKind, SpotKey } from '../data/types';
 export type CameraParams = {
   /** left out: a new place, which the camera makes when the scan starts */
   placeId?: string;
-  /** starts on spot 1 of this room's list (SPOTS[room.kind]) */
+  /** its kind gives the words for what may be in the way */
   roomId?: string;
   /** '1' = carry on roomView(...).openScan: newScan(room.kind, openScan.spots) */
   resume?: '1';

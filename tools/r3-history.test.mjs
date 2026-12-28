@@ -193,6 +193,24 @@ test('gaps: a skipped spot and one left halfway; never one that is done, not rea
   assert.deepEqual([canFinish({ scannedAt: 0 }, FINISH_WITHIN_MS - 1), canFinish({ scannedAt: 0 }, FINISH_WITHIN_MS)], [true, false]);
 });
 
+test('gaps: a place that was asked for keeps its direction and its reason, in every kind of room', () => {
+  const asked = (why, rel = 90) => ({ why, rel, metres: 1.5 });
+  const of = (spots, room) => gapsOf(record([scan('a', 1, spots)], [], room), 'r').map((g) => [g.name, g.kind, g.degrees, g.rel, g.from]);
+  const skipped = visit('place2', { state: 'skipped', coverage: NO, asked: asked('hidden') });
+  assert.deepEqual(of([visit('middle'), skipped], { kind: 'bathroom' }), [['Behind something', 'skipped', 120, 90, 'middle']]);
+  assert.deepEqual(of([visit('middle'), { ...skipped, asked: asked('own', null) }]), [['Another place', 'skipped', 360, null, 'middle']]);
+  const half = visit('place2', { state: 'todo', coverage: NO.map((_, i) => (i < 12 ? 1 : 0)), asked: asked('far') });
+  assert.deepEqual(of([visit('middle'), half]), [['Further away', 'part', 60, -30, 'place2']]);
+  // Every kind of gap opens the camera at its own place, also a scan of the time before
+  assert.deepEqual(of([visit('middle'), visit('bed', { state: 'skipped', coverage: NO })]), [['Beside the bed', 'skipped', 120, null, 'bed']]);
+});
+
+test('two scans: the second place of one is not the second place of the other', () => {
+  const two = visit('place2', { asked: { why: 'hidden', rel: 90, metres: 1 } });
+  const weak = visit('middle', { torchWeak: true });
+  assert.deepEqual(compareScans(record([scan('b', 100, [weak, two]), scan('a', 1, [weak, two])]), 'r'), { matched: false });
+});
+
 test('gaps: marked where the direction is known, and not counted as finds', () => {
   const cover = NO.map((_, i) => (i < 54 ? 1 : 0));
   const rec = record([scan('a', 1, [visit('middle', { state: 'todo', coverage: cover })], { state: 'paused' })], [['a', 'middle', 110]],

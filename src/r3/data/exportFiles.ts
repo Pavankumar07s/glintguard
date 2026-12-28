@@ -12,7 +12,7 @@ import { dateRange, fullMoment } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findWords, roomStatus, scansOf } from './verdict.ts';
+import { findWords, roomStatus, scansOf, stoodWords } from './verdict.ts';
 
 /** `image`: a vault id. Its name has no ending: the native side adds the one of its file type. */
 export type ExportEntry = { name: string; text: string } | { name: string; image: string };
@@ -41,7 +41,7 @@ function scanLines(s: Scan): string[] {
   const done = s.spots.filter((v) => v.state === 'done');
   return [
     ...line(EXPORT.scanned, fullMoment(s.startedAt, s.zone)),
-    ...line(EXPORT.spotsDone, [STATUS.spots(done.length, s.spots.length), ...done.map((v) => `${SPOT_BY_KEY[v.key].name}${v.torchWeak ? ` (${STATUS.torchWeak})` : ''}`)].join(', ')),
+    ...line(EXPORT.spotsDone, [stoodWords(s.spots), ...done.map((v) => `${SPOT_BY_KEY[v.key].name}${v.torchWeak ? ` (${STATUS.torchWeak})` : ''}`)].join(', ')),
   ];
 }
 

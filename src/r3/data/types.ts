@@ -5,7 +5,12 @@ import type { Spot } from '@glint';
 
 export type PlaceType = 'hotel' | 'house' | 'shop' | 'other';
 export type RoomKind = 'bedroom' | 'bathroom' | 'changing' | 'living' | 'kitchen' | 'other';
-export type SpotKey = 'middle' | 'bed' | 'desk' | 'shower' | 'toilet' | 'bench' | 'people' | 'corner';
+/**
+ * A place to stand. The first is always 'middle'. Later ones have no name, only a number: they were asked for because of what
+ * could not be seen, or added by hand. The named ones are from scans before 28 December 2026, which had a fixed list.
+ */
+export type SpotKey = 'middle' | LaterKey | 'bed' | 'desk' | 'shower' | 'toilet' | 'bench' | 'people' | 'corner';
+export type LaterKey = 'place2' | 'place3' | 'place4' | 'place5' | 'place6' | 'place7' | 'place8' | 'place9';
 
 /** What the app thinks. */
 export type Verdict = 'likely' | 'unsure' | 'fine';
@@ -60,14 +65,27 @@ export type Heading = {
   session: string;
 };
 
+/** Why a later place was gone to (scan/plan.ts). */
+export type Asked = {
+  /** hidden: behind something. far: too far for the torch. own: the person added it */
+  why: 'hidden' | 'far' | 'own';
+  /** which way it was, degrees from the 0 of the scan's first place; null = not known. Never where the phone was: nobody knows that */
+  rel: number | null;
+  /** about how far, an estimate; null = not known */
+  metres: number | null;
+};
+
 export type SpotVisit = {
   key: SpotKey;
+  /** Missing = the first place, and every place of a scan with a fixed list */
+  asked?: Asked;
   /** skipped = not stood at. Never count it as checked. */
   state: 'todo' | 'done' | 'skipped';
   startedAt: number | null;
   endedAt: number | null;
   /** 72 slices of 5 degrees from `heading`, clockwise, 0 or 1. Only what was turned past AND analysed. */
   coverage: number[];
+  /** where the first sweep began, or at a place that was asked for: the direction it was asked for in */
   heading: Heading | null;
   /** the torch hardly changed the picture in what was turned past, so a glint could not show. Missing = it did */
   torchWeak?: true;

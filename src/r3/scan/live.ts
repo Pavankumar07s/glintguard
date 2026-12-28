@@ -6,9 +6,9 @@ import type { NewGlint } from '../data/glints';
 import type { Covered, Machine } from '../data/scanMachine';
 import type { Heading } from '../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { LIMITS, liveCoverage, neededSlices, progressOf } from '../data/scanMachine.ts';
+import { goesOn, LIMITS, liveCoverage, neededSlices, progressOf } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { clamp, turnTo } from '../springMath.ts';
+import { clamp } from '../springMath.ts';
 
 // ---- how fast the phone turns ----
 
@@ -50,71 +50,93 @@ export function zeroOf(m: Covered): Heading | null {
 
 /** What the liquid must not cover: checked already, or not needed from this spot. */
 export function liquidCoverage(m: Covered): number[] {
-  const need = neededSlices(m.at);
+  const need = neededSlices(m.at, m.visits[m.at]);
   return liveCoverage(m).map((v, i) => (v > 0 || !need[i] ? 1 : 0));
 }
 
 // ---- things that shine while the sweep runs ----
 
 export type Mark = { bearing: number; elevation: number };
+/** `n` stays the same while the mark is there, so that the screen can let it fade. */
+export type PointMark = Mark & { n: number };
 /** Degrees from the middle of the picture, for as long as the lens's own numbers aren't known. */
 const IN_VIEW = 16;
-/**
- * How often one sweep stops the person to look at something. The sweep keeps at most five strong points anyway, and which
- * ones changes while it runs, so in a room full of shiny things it stopped them again and again (seen 2026-12-27). The rest
- * is in the result all the same.
- */
-export const MAX_STOPS = 3;
+/** Another sweep from the same place sees the same thing this near to where it was. */
+const SAME_POINT = 5;
 
 /**
- * Follows ProgressEvent.roomSpots (`see`). `next` gives the point that is new and strong enough to look at, the one nearest
- * to where the camera points; `marks` are those that were announced. Directions only mean something from the spot they were
- * seen from, so `clear` when the person goes to another one.
+ * Most things that shine are ordinary: of the five strong points of one turn in a real bedroom four were (2026-12-28), and
+ * being stopped at them felt random. So a point is only marked quietly, the person is hardly ever stopped, and what it is
+ * comes once, with the result.
+ *
+ * Counted in progress events in a row that call the point strong. One comes with every part of the sweep that was analysed:
+ * two more pictures, about 12 degrees of turning. Only the five strongest points are called strong, so one that a stronger
+ * one pushes out was never sure.
+ */
+export const POINT = {
+  /** marked: it was strong, and still is when 12 degrees more are in */
+  markAfter: 2,
+  /** worth a stop: still there after 24 degrees. Whoever turns at an even pace has it out of view by then and is not stopped */
+  stopAfter: 3,
+  /** in one round. Another part from the same place is the same round */
+  stops: 1,
+} as const;
+
+/**
+ * Follows ProgressEvent.roomSpots (`see`). `marks` are the points that stayed strong; one that is no longer strong is gone from
+ * them, and was never counted. `next` gives the one point worth a stop. Directions only mean something from the place they
+ * were seen from, so `clear` when the person goes to another one.
  */
 export function createMarks() {
-  let known = new Set<number>();
+  /** strong points of this sweep: how many events in a row */
+  let strong = new Map<number, number>();
   let now: LiveRoomSpot[] = [];
-  let marks: (Mark & { id: number | null })[] = [];
+  /** id: its number in this sweep, null = from an earlier one of this place */
+  let marks: (PointMark & { id: number | null })[] = [];
   let candidate: number | null = null;
   let stops = 0;
+  let n = 0;
   const place = (id: number) => now.find((s) => s.id === id);
   return {
-    see(spots: readonly LiveRoomSpot[]) {
+    /** True when there is a new mark. */
+    see(spots: readonly LiveRoomSpot[]): boolean {
       now = [...spots];
-      for (const m of marks) {
-        const s = m.id === null ? undefined : place(m.id);
-        if (s) Object.assign(m, { bearing: s.bearing, elevation: s.elevation });
+      strong = new Map(now.filter((s) => s.look).map((s) => [s.id, (strong.get(s.id) ?? 0) + 1]));
+      const had = n;
+      marks = marks.flatMap((m) => {
+        if (m.id === null) return [m];
+        const s = strong.has(m.id) ? place(m.id) : undefined;
+        return s ? [{ ...m, bearing: s.bearing, elevation: s.elevation }] : [];
+      });
+      for (const [id, times] of strong) {
+        const s = place(id);
+        if (!s || times < POINT.markAfter || marks.some((m) => m.id === id)) continue;
+        const { bearing, elevation } = s;
+        const same = marks.find((m) => m.id === null && separation(m.bearing, m.elevation, bearing, elevation) < SAME_POINT);
+        if (same) marks = marks.map((m) => (m === same ? { ...m, id, bearing, elevation } : m));
+        else marks = [...marks, { n: ++n, id, bearing, elevation }];
       }
+      return n > had;
     },
-    /** `sees`: is this direction in the camera picture now? The analysis is a little behind, so it may not be any more. */
-    next(facing: { bearing: number; elevation: number } | null, sees?: (m: Mark) => boolean): (Mark & { inView: boolean }) | null {
-      if (stops >= MAX_STOPS) return null;
-      const off = (s: Mark) => (facing ? separation(facing.bearing, facing.elevation, s.bearing, s.elevation) : 0);
-      const fresh = now.filter((s) => s.look && !known.has(s.id)).sort((a, b) => off(a) - off(b));
-      if (fresh.length === 0) return null;
-      // One at a time. The others stay unknown, so the next call brings them.
-      const [s] = fresh;
-      known.add(s.id);
+    /** `sees`: is this direction in the camera picture now? Nobody is sent back to one that was turned past. */
+    next(facing: { bearing: number; elevation: number } | null, sees?: (m: Mark) => boolean): Mark | null {
+      if (stops >= POINT.stops || !facing) return null;
+      const off = (s: Mark) => separation(facing.bearing, facing.elevation, s.bearing, s.elevation);
+      const [s] = now.filter((x) => (strong.get(x.id) ?? 0) >= POINT.stopAfter && (sees ? sees(x) : off(x) <= IN_VIEW)).sort((a, b) => off(a) - off(b));
+      if (!s) return null;
       candidate = s.id;
-      return { bearing: s.bearing, elevation: s.elevation, inView: facing !== null && (sees ? sees(s) : off(s) <= IN_VIEW) };
+      stops++; // also when they move on at once: they were asked
+      return { bearing: s.bearing, elevation: s.elevation };
     },
     /** The point we are holding still on, null when it is no longer one. */
     candidate(): Mark | null {
-      const s = candidate === null ? undefined : place(candidate);
-      return s?.look ? { bearing: s.bearing, elevation: s.elevation } : null;
+      const s = candidate === null || !strong.has(candidate) ? undefined : place(candidate);
+      return s ? { bearing: s.bearing, elevation: s.elevation } : null;
     },
-    keep(): Mark | null {
-      const s = candidate === null ? undefined : place(candidate);
-      candidate = null;
-      if (!s) return null;
-      stops++;
-      if (!marks.some((m) => m.id === s.id)) marks = [...marks, { id: s.id, bearing: s.bearing, elevation: s.elevation }];
-      return { bearing: s.bearing, elevation: s.elevation };
-    },
-    marks: (): readonly Mark[] => marks,
+    marks: (): readonly PointMark[] => marks,
     /** Another sweep: its numbers start again, what was marked from here stays. */
     newSweep() {
-      known = new Set();
+      strong = new Map();
       now = [];
       candidate = null;
       marks = marks.map((m) => ({ ...m, id: null }));
@@ -151,10 +173,13 @@ export function workDone(w: Work, resultIsIn: boolean): number | null {
   return share * (w.picture ? 1 : part(w.windows)) + (0.85 - share) * part(w.picture);
 }
 
-/** Every direction was turned past and we wait for the last analysis: show "Building your room" already. */
+/**
+ * Every direction was turned past, or "Finish now" was tapped, and we wait for the analysis: show "Building your room" already.
+ * After the first turn nobody knows yet whether another place is needed: that comes with its result, once the picture is made.
+ */
 export function endingScan(m: Machine): boolean {
-  if (m.phase !== 'scanning' || m.sweep?.state !== 'finishing' || progressOf(m) < LIMITS.doneAt) return false;
-  return m.onlyOne || !m.visits.some((v, i) => i > m.at && v.state === 'todo');
+  if (m.phase !== 'scanning' || m.sweep?.state !== 'finishing') return false;
+  return m.ending || (progressOf(m) >= LIMITS.doneAt && !goesOn(m));
 }
 
 // ---- what to keep of a sweep ----
@@ -177,14 +202,4 @@ export function onlyNew(glints: readonly NewGlint[], known: readonly { rel: numb
     return !known.some((k) => k.heading?.session === h.session
       && separation(h.bearing + d.rel, d.elevation, k.heading.bearing + k.rel, k.elevation) < SAME_DEG);
   });
-}
-
-/** The mark to point at: the nearest one, when it is out of view. Degrees to turn. */
-export function nearestTurn(marks: readonly Mark[], bearing: number): number | null {
-  let best: number | null = null;
-  for (const m of marks) {
-    const turn = turnTo(bearing, m.bearing);
-    if (best === null || Math.abs(turn) < Math.abs(best)) best = turn;
-  }
-  return best;
 }
