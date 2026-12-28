@@ -10,6 +10,8 @@ import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { useCameraPermission } from '@/lib/useCameraPermission';
 import { useRoomLight } from '@/lib/useRoomLight';
+import { links } from '@/r3/screens/links';
+import { instead } from '@/r3/shell/instead';
 import { CameraStage } from '@/ui/CameraStage';
 import { LightWarning } from '@/ui/LightWarning';
 import { IconButton, ModeTabs, Shutter, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -18,7 +20,7 @@ import { C } from '@/ui/theme';
 type Phase = 'frame' | 'metering' | 'sweep' | 'analysing';
 
 /** Room scan: stand in the middle, turn slowly in a full circle while the torch pulses. */
-export default function RoomScan() {
+function RoomScan() {
   const granted = useCameraPermission();
   const insets = useSafeAreaInsets();
   const st = useSettings();
@@ -221,3 +223,5 @@ const styles = StyleSheet.create({
   controls: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28 },
   side: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
 });
+
+export default instead(RoomScan, links.camera());

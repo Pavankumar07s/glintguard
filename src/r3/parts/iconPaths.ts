@@ -59,6 +59,7 @@ const P = {
   'sign-unsure': { d: 'M6.7 7.2a2.3 2.3 0 1 1 3.4 2c-.7.4-1.1.8-1.1 1.6M9 13.4v.01', box: '0 0 18 18', stroke: 2.4 },
   'sign-fine': { d: 'M5 9.4l2.8 2.8 5.4-6', box: '0 0 18 18', stroke: 2.4 },
   'sign-unseen': { d: 'M9 4.5v9M4.5 9h9', box: '0 0 18 18', stroke: 2.4 },
+  'sign-nothing': { d: 'M9 5.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z', box: '0 0 18 18', stroke: 2.4 },
   'sign-unfinished': { d: 'M5.5 9h7', box: '0 0 18 18', stroke: 2.4 },
 
   // Drawn here

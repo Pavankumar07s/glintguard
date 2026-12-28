@@ -9,6 +9,8 @@ import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { useCameraPermission } from '@/lib/useCameraPermission';
 import { useRoomLight } from '@/lib/useRoomLight';
+import { links } from '@/r3/screens/links';
+import { instead } from '@/r3/shell/instead';
 import { CameraStage } from '@/ui/CameraStage';
 import { LightWarning } from '@/ui/LightWarning';
 import { ScanSettingsSheet } from '@/ui/ScanSettingsSheet';
@@ -21,7 +23,7 @@ type Phase = 'frame' | 'metering' | 'sweep' | 'analysing';
  * 04 Object camera → 05 Guided scan → 06 Reflection analysis, on one live camera.
  * The camera stays open across phases so the sweep starts instantly.
  */
-export default function ScanScreen() {
+function ScanScreen() {
   const granted = useCameraPermission();
   const insets = useSafeAreaInsets();
   const st = useSettings();
@@ -258,3 +260,4 @@ const styles = StyleSheet.create({
   side: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center' },
 });
 
+export default instead(ScanScreen, links.camera({ mode: 'object' }));

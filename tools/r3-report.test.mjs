@@ -100,7 +100,7 @@ test('summary of a place: every room that wasn’t scanned or finished is named'
   const [bed, bath, living] = s.roomIds;
   s.scan(bed);
   let ex = S.summaryOfPlace(s.rec());
-  assert.match(ex.text, /^1 of 3 rooms was scanned\. Nothing is left open in what was scanned\. “Bathroom” and “Living room” were not scanned\. A scan can miss/);
+  assert.match(ex.text, /^1 of 3 rooms was scanned\. No mark is left to look at in what was scanned\. “Bathroom” and “Living room” were not scanned\. A scan can miss/);
   assert.equal(ex.facts.caveat.strict, true);
   s.scan(bath, ['done', 'todo', 'todo'], 'paused');
   s.scan(living, ['todo', 'todo', 'todo'], 'paused');

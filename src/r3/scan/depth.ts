@@ -17,9 +17,13 @@ export function flatWhy(measured: boolean, before: DepthWhy | undefined, now?: (
 }
 
 const FLAT: readonly string[] = ['hot', 'memory', 'failed', 'slow'] satisfies FlatWhy[];
-/** The same from what native says itself (RoomResult.depthWhy). An unknown reason is still one. */
+/**
+ * The same from what native says itself (RoomResult.depthWhy). An unknown reason is still one. "later" is stored as hot: whether it
+ * is still coming is only known while the app runs (depthStatus().later).
+ */
 export function flatOf(measured: boolean, why: string | null): FlatWhy | null {
   if (measured || why === null || why === 'absent' || why === 'unsupported' || why === 'off') return null;
+  if (why === 'later') return 'hot';
   return FLAT.includes(why) ? (why as FlatWhy) : 'failed';
 }
 

@@ -1,11 +1,12 @@
 import { StyleSheet, View } from 'react-native';
 
-import { GAP, HISTORY, RESULT, ROOM } from '../data/copy';
+import { GAP, HISTORY, RESULT, ROOM, STATUS } from '../data/copy';
 import { historyWhen, isComparable } from '../data';
 import { canFinish, type Gap } from '../data/gaps';
 import { type Compared, compareScans, scanLines } from '../data/history';
 import { findView } from '../data/records';
 import type { Find, PlaceRecord, Room } from '../data/types';
+import { foundNothing } from '../data/verdict';
 import { type Action, ActionTiles, Group, PanelHeader, Txt, useTextScale } from '../parts';
 import { K, R, S } from '../tokens';
 import { PhotoThumb, TONE } from './common';
@@ -54,6 +55,7 @@ export function HistoryPanel({ rec, room, now, onSee, onScan, onBack }: {
 }) {
   const compared = compareScans(rec, room.id);
   const cards = compared ? cardsOf(compared) : [];
+  const lines = scanLines(rec, room.id);
   const first = cards.find((c) => c.find)?.find ?? null;
   const items: Action[] = [
     ...(first ? [{ key: 'see', label: RESULT.see, spoken: `${RESULT.see}, ${first.label}`, icon: 'eye-sensitivity' as const, onPress: () => onSee(first.id) }] : []),
@@ -65,8 +67,9 @@ export function HistoryPanel({ rec, room, now, onSee, onScan, onBack }: {
       <View style={styles.body}>
         {cards.map((c) => <ChangeCard key={c.title} card={c} rec={rec} />)}
         <Group>
-          {scanLines(rec, room.id).map((s) => <ScanRow key={s.id} when={historyWhen(s.at, s.zone, now)} words={s.words} color={TONE[s.tone]} />)}
+          {lines.map((s) => <ScanRow key={s.id} when={historyWhen(s.at, s.zone, now)} words={s.words} color={TONE[s.tone]} />)}
         </Group>
+        {lines.some((s) => foundNothing(s.tone)) ? <Txt t="note" color={K.text2} style={styles.note}>{STATUS.nothingNote}</Txt> : null}
         {items.length > 0 ? <ActionTiles items={items} /> : null}
       </View>
     </>
@@ -145,5 +148,6 @@ const styles = StyleSheet.create({
   stacked: { flexDirection: 'column', alignItems: 'flex-start', gap: 2 },
   shrink: { flexShrink: 1 },
   right: { textAlign: 'right' },
+  note: { paddingHorizontal: 16 },
   actions: { paddingHorizontal: S.side, paddingTop: 2 },
 });

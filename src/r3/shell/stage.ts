@@ -9,7 +9,7 @@ import { gapsOf } from '../data/gaps.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { turnToFind } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { currentFinds, type FindShown, scansOf, shownAs } from '../data/verdict.ts';
+import { currentFinds, findWords, type FindShown, scansOf, shownAs } from '../data/verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { clamp } from '../springMath.ts';
 
@@ -19,6 +19,8 @@ export type StageMarker = {
   name: string;
   /** 'unseen': a part that was not turned past (data/gaps.ts) */
   state: FindShown | 'unseen';
+  /** what the person decided about it, in words: "No lens seen" would not be true of something they marked as theirs */
+  said?: string;
   /** degrees from 0 of the picture or map it is on, -180..180, positive to the right */
   rel: number;
   /** degrees above the horizon */
@@ -73,7 +75,7 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
     const rel = seen ? turnToFind(seen.direction, zero) : null;
     // Not comparable: the way it was facing is no longer known. Leave it out rather than point somewhere.
     if (rel === null) return [];
-    const mark: StageMarker = { id: f.id, name: f.label, state: shownAs(f), rel, elevation: seen.direction.elevation };
+    const mark: StageMarker = { id: f.id, name: f.label, state: shownAs(f), ...(f.userVerdict !== 'none' && { said: findWords(f) }), rel, elevation: seen.direction.elevation };
     const at: { rel: number; elevation: number; metres?: number } | undefined = picture ? seen.onPicture : undefined;
     const onPicture = at ? turnToFind({ rel: at.rel, heading: seen.direction.heading }, zero) : null;
     return [at && onPicture !== null ? { ...mark, rel: onPicture, elevation: at.elevation, seen: { rel, elevation: mark.elevation }, ...(far(at.metres) ? { metres: at.metres } : {}) } : mark];

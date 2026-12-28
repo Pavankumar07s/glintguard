@@ -12,7 +12,7 @@ import { fx } from '../../fx';
 import {
   type Action, ActionTiles, type Anchor, CompareSlider, FactStrip, Group, type IconName, type MenuItem, message, PanelHeader, PanelLow, Spinner, STATES, Txt, ValueRow,
 } from '../../parts';
-import { wayOf } from '../../scan/guide';
+import { canLead, goalOf } from '../../scan/guide';
 import { sayNotSaved } from '../../screens/common';
 import { links, openCamera } from '../../screens/links';
 import { K, R } from '../../tokens';
@@ -66,7 +66,9 @@ const TILE: Record<FindAction, { label: string; icon: IconName }> = {
 function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, onSteps, onCorrect, view }: FindPanelProps & { view: FindView }) {
   const { find, room, torchOn, torchOff } = view;
   const other = [...view.photos].sort((a, b) => b.at - a.at)[0]; // a close-up without a shine has only its own photo
-  const way = isComparable(wayOf(view.observations)?.direction.heading);
+  // Also with a direction that is over, when the room has a picture to know it by
+  const goal = goalOf(view.observations, room);
+  const way = canLead(goal, isComparable(goal?.direction.heading));
   const { twoLight } = useSettings();
   const { tiles, rows } = actionsOf(view, { way, readOnly, tests: twoLight ? ['lightsOff', 'twoLight'] : ['lightsOff'] });
 
@@ -115,7 +117,7 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
           {title}
           <View style={styles.body}>
             <ActionTiles items={items} />
-            {tiles[0] === 'take' && !way ? <Txt t="hint" color={K.text2}>{wayOf(view.observations) ? FIND.noDirection : FIND.neverHad}</Txt> : null}
+            {tiles[0] === 'take' && !way ? <Txt t="hint" color={K.text2}>{goal ? FIND.noDirection : FIND.neverHad}</Txt> : null}
           </View>
         </PanelLow>
       ) : <PanelLow short>{title}</PanelLow>}

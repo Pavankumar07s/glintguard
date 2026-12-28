@@ -12,7 +12,8 @@ import { type StageSpace, usePane } from '../shell';
 import { type Spring, useSpring } from '../springs';
 import { K, R } from '../tokens';
 
-export const TONE: Record<Tone, string> = { orange: K.orangeText, amber: K.amberText, green: K.mint, grey: K.text2 };
+/** `green`: only in a list that an older version stored (verdict.ts foundNothing). It is grey too. */
+export const TONE: Record<Tone | 'green', string> = { orange: K.orangeText, amber: K.amberText, nothing: K.text2, green: K.text2, grey: K.text2 };
 
 /** The time, read again whenever the page comes to the front: for "today" and "in the last 48 hours". */
 export function useNow(): number {

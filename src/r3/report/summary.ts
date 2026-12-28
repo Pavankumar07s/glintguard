@@ -55,7 +55,7 @@ export function summaryOfPlace(rec: PlaceRecord): Explained | null {
   const said = [
     rooms.length === 1 ? 'The room was scanned.' : `${fb.n(scanned.length)} of ${fb.n(rooms.length)} rooms ${were(scanned.length)} scanned.`,
     confirmed.length > 0 ? `The guest marked something as a camera in ${names(confirmed)}.` : '',
-    open.length > 0 ? `Something in ${names(open)} still needs a closer look.` : confirmed.length > 0 || weak.length > 0 || rooms.some(({ s }) => s.partOpen) ? '' : 'Nothing is left open in what was scanned.',
+    open.length > 0 ? `Something in ${names(open)} still needs a closer look.` : confirmed.length > 0 || weak.length > 0 || rooms.some(({ s }) => s.partOpen) ? '' : 'No mark is left to look at in what was scanned.',
     weak.length > 0 ? `The torch barely showed in ${names(weak)}, so a lens could have been missed there.` : '',
     cut.length > 0 ? `The last scan of ${names(cut)} was not finished.` : '',
     missing.length > 0 ? `${names(missing)} ${were(missing.length)} not scanned.` : '',

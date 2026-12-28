@@ -2,9 +2,9 @@
 // It says what was seen and what the guest said, never who did it, and leaves out what isn't known. Pure.
 import type { ReportSpec } from '@glint';
 
-import type { Case, Find, Photo, PlaceRecord, Report, Room } from './types';
+import type { Case, Find, Observation, Photo, PlaceRecord, Report, Room, Scan, Zone } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { BUILDING, REPORT, ROOM_NAMES, SPOT_BY_KEY } from './copy.ts';
+import { BUILDING, REPORT, ROOM_NAMES, SPOT_BY_KEY, STATUS } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { ROOM_PICTURE } from './db.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -12,7 +12,7 @@ import { clock, dateRange, fullMoment, longDate, zoneText } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { findView, sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { glowed, isDismissal, roomStatus } from './verdict.ts';
+import { findWords, foundNothing, glowed, isDismissal, roomStatus, type RoomStatus } from './verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { checkLines } from './checks.ts';
 
@@ -28,6 +28,8 @@ export type ReportPicture = {
 export type ReportView = {
   title: string;
   subtitle: string;
+  /** under the title: what this page is, and what it is not */
+  note: string;
   date: string;
   pictures: ReportPicture[];
   rows: [string, string][];
@@ -46,7 +48,21 @@ export type ReportOptions = {
   summary?: string;
   /** where the find is on the room picture, if the picture's maker knows */
   mark?: [number, number] | null;
+  /** which app and which phone make this page, and when */
+  made?: Made;
 };
+
+export type Made = { appVersion: string; phoneModel: string; at: number; zone: Zone };
+
+/** The small print at the end of every report. */
+const foot = (parts: (string | false)[], made: Made | undefined) =>
+  [...parts, REPORT.keep, made ? REPORT.madeWith(REPORT.app(made.appVersion, made.phoneModel), fullMoment(made.at, made.zone)) : ''].filter(Boolean).join(' ');
+
+/** With which app and phone the scan was made, when that was not this one. */
+function scannedWith(s: Scan | undefined, made: Made | undefined): [string, string][] {
+  if (!s || !made || !s.appVersion || (s.appVersion === made.appVersion && s.phoneModel === made.phoneModel)) return [];
+  return [[REPORT.scannedWith, REPORT.app(s.appVersion, s.phoneModel)]];
+}
 
 // ---- hiding the room number ----
 
@@ -73,6 +89,21 @@ function names(rec: PlaceRecord, hide: boolean) {
     room: (r: Room) => text(r.name) || ROOM_NAMES[r.kind],
     where: (unit: string) => [text(rec.place.name), hide ? '' : unit].filter(Boolean).join(', '),
   };
+}
+
+// ---- for other readers ----
+// "Camera confirmed" on the screen is for the person who confirmed it. In a file that others read, it is what the guest says.
+
+export const roomForOthers = (s: Pick<RoomStatus, 'words'>): string => s.words.replace(STATUS.confirmed, REPORT.marked);
+
+/** It glowed, and the torch never found a shine in it. */
+const onlyGlowed = (seen: readonly Observation[]) => glowed(seen) && !seen.some((x) => x.source !== 'dark' && x.band !== 'none');
+
+export function findForOthers(rec: PlaceRecord, f: Find): string {
+  if (f.userVerdict === 'confirmed') return REPORT.marked;
+  if (f.userVerdict !== 'none' || f.verdict === 'fine') return findWords(f);
+  if (f.verdict === 'likely') return REPORT.possible;
+  return onlyGlowed(rec.observations.filter((o) => o.findId === f.id)) ? REPORT.glowed : REPORT.unsure;
 }
 
 // ---- one find ----
@@ -116,18 +147,17 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
   const subtitle = n.where(room.unit || rec.place.unit);
   const where: [string, string] = [REPORT.where, [n.text(find.label), n.room(room)].filter(Boolean).join(', ')];
   const found: [string, string] = [REPORT.found, fullMoment(find.at, find.zone)];
-  if (closed) return corrected(rec, find, closed, { roomPicture, subtitle, where, found, hide });
+  if (closed) return corrected(rec, find, closed, { roomPicture, subtitle, where, found, hide, made: o.made });
 
   const photos = photosOf(rec, find);
   const confirmed = find.userVerdict === 'confirmed' && find.decidedAt !== null
     ? [REPORT.confirmedBy(fullMoment(find.decidedAt, c?.zone ?? find.zone)), ...(c?.steps[1] ? [REPORT.notTouched] : [])].join(' ')
     : REPORT.notConfirmed;
   const summary = n.text(o.summary?.trim() ?? '');
-  // It glowed, and the torch never found a shine in it
-  const onlyGlowed = glowed(v.observations) && !v.observations.some((x) => x.source !== 'dark' && x.band !== 'none');
+  const glow = onlyGlowed(v.observations);
   return {
-    title: find.verdict === 'likely' || find.userVerdict === 'confirmed' ? REPORT.possible : onlyGlowed ? REPORT.glowed : REPORT.unsure,
-    subtitle,
+    title: find.userVerdict === 'confirmed' ? REPORT.byTheGuest : find.verdict === 'likely' ? REPORT.possible : glow ? REPORT.glowed : REPORT.unsure,
+    subtitle, note: REPORT.about,
     date: longDate(find.at, find.zone),
     pictures: [
       ...roomPicture,
@@ -135,14 +165,15 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
     ],
     rows: [
       found, where,
-      [REPORT.why, { likely: REPORT.whyLikely, unsure: onlyGlowed ? REPORT.whyGlowed : REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
+      [REPORT.why, { likely: REPORT.whyLikely, unsure: glow ? REPORT.whyGlowed : REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
       [REPORT.checkedFrom, checkedFrom(rec, find)],
+      ...scannedWith(rec.scans.find((s) => s.id === find.firstSeenScanId), o.made),
       [REPORT.sinceThen, confirmed],
       ...(c?.policeRef ? [[REPORT.policeRef, c.policeRef] as [string, string]] : []),
       ...(summary ? [[REPORT.summary, summary] as [string, string]] : []),
     ],
     checks: [],
-    footnote: [...(photos.length > 0 ? [REPORT.photosNote] : []), REPORT.notProof].join(' '),
+    footnote: foot([photos.length > 0 && REPORT.photosNote, REPORT.notProof], o.made),
     hashes: photos.map(({ shown, original }) => ({
       pictureId: shown.pictureId, label: `${REPORT.photoKinds[original.kind]}, ${longDate(original.at, original.zone)}, ${clock(original.at, original.zone)}`, sha256: original.sha256,
     })),
@@ -151,13 +182,13 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
 }
 
 function corrected(rec: PlaceRecord, find: Find, c: Case & { closedAt: number; closedWhy: keyof typeof REPORT.reasons }, x: {
-  roomPicture: ReportPicture[]; subtitle: string; where: [string, string]; found: [string, string]; hide: boolean;
+  roomPicture: ReportPicture[]; subtitle: string; where: [string, string]; found: [string, string]; hide: boolean; made: Made | undefined;
 }): ReportView {
   const first = rec.reports.filter((r) => r.kind === 'find' && r.findId === find.id).sort((a, b) => a.createdAt - b.createdAt)[0];
   return {
     // "It's mine" and "I was told about it" don't say that it is no camera.
     title: c.closedWhy === 'notCamera' ? REPORT.notACamera : REPORT.notHidden,
-    subtitle: x.subtitle,
+    subtitle: x.subtitle, note: REPORT.about,
     date: longDate(c.closedAt, c.zone),
     pictures: x.roomPicture,
     rows: [
@@ -168,7 +199,7 @@ function corrected(rec: PlaceRecord, find: Find, c: Case & { closedAt: number; c
       ...(first ? [[REPORT.whatChanged, REPORT.replaces] as [string, string]] : []),
     ],
     checks: [],
-    footnote: first ? REPORT.sendToo : '',
+    footnote: foot([first ? REPORT.sendToo : ''], x.made),
     hashes: [],
     record: { kind: 'corrected', caseId: c.id, findId: find.id, hidesUnit: x.hide, replacesReportId: first?.id ?? null },
   };
@@ -177,7 +208,7 @@ function corrected(rec: PlaceRecord, find: Find, c: Case & { closedAt: number; c
 // ---- a whole place ----
 
 /** "What was checked": every room, also the ones that weren't. */
-export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit' | 'summary'> = {}): ReportView {
+export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit' | 'summary' | 'made'> = {}): ReportView {
   const hide = o.hideUnit === true;
   const n = names(rec, hide);
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
@@ -191,22 +222,23 @@ export function reportOfPlace(rec: PlaceRecord, o: Pick<ReportOptions, 'hideUnit
   const summary = n.text(o.summary?.trim() ?? '');
   const notes = [
     ...(rooms.some(({ s }) => s.confirmed + s.look + s.unsure > 0) ? [REPORT.notProof] : []),
-    ...(rooms.some(({ s }) => s.tone === 'green') ? [REPORT.notAPromise] : []),
+    ...(rooms.some(({ s }) => foundNothing(s.tone)) ? [REPORT.notAPromise] : []),
   ];
   return {
     title: REPORT.checked,
-    subtitle: n.where(rec.place.unit),
+    subtitle: n.where(rec.place.unit), note: REPORT.about,
     date: zone ? dateRange(from, to, zone, to, true) : '',
     pictures: [],
-    rows: [...(zone ? [[REPORT.timeZone, zoneText(zone)] as [string, string]] : []), ...(summary ? [[REPORT.summary, summary] as [string, string]] : [])],
+    rows: [...(zone ? [[REPORT.timeZone, zoneText(zone)] as [string, string]] : []), ...scannedWith(last, o.made), ...(summary ? [[REPORT.summary, summary] as [string, string]] : [])],
     checks: [...rooms.map(({ room, s }): [string, string] => [
       [n.room(room), room.floor, hide ? '' : room.unit].filter(Boolean).join(', '),
       s.tone === 'grey' ? REPORT.notScanned
         // "1 of 3 spots" already says how far it got
-        : s.spotsDone === 0 || (s.unfinished && s.confirmed + s.look + s.unsure === 0) ? s.words
+        // and what the guest says is not something that a spot has shown
+        : s.confirmed > 0 || s.spotsDone === 0 || (s.unfinished && s.look + s.unsure === 0) ? roomForOthers(s)
           : REPORT.from(s.words, s.spotsDone),
     ]), ...checkLines(rec, n.room)],
-    footnote: notes.join(' '),
+    footnote: foot(notes, o.made),
     hashes: [],
     record: { kind: 'checked', caseId: null, findId: null, hidesUnit: hide, replacesReportId: null },
   };
@@ -221,7 +253,7 @@ export function toSpec(v: ReportView, images: ReadonlyMap<string, string>): Repo
   const hashes = v.hashes.filter((h) => images.has(h.pictureId));
   const footnote = hashes.length > 0 ? v.footnote : v.footnote.replace(REPORT.photosNote, '').trim();
   return {
-    title: v.title, subtitle: text(v.subtitle), date: text(v.date),
+    title: v.title, subtitle: text(v.subtitle), note: text(v.note), date: text(v.date),
     images: v.pictures.flatMap((p) => {
       const uri = images.get(p.pictureId);
       return uri ? [{ uri, caption: text(p.caption), mark: p.mark ?? undefined, fit: p.what === 'room' ? 'contain' as const : 'cover' as const }] : [];

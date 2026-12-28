@@ -180,7 +180,7 @@ test('room view: the marks on the picture are those of Marker.tsx', () => {
     const size = sizes.match(new RegExp(`${state}: (\\d+)`))[1];
     assert.match(marks, new RegExp(`at\\(Look\\.${look}\\.ordinal\\) \\{ disc\\(c, ${size}f`), state);
   }
-  for (const [name, key] of [['ORANGE', 'orange'], ['ON_ORANGE', 'onOrange'], ['AMBER', 'amber'], ['ON_AMBER', 'onAmber'], ['GREEN', 'green']]) {
+  for (const [name, key] of [['ORANGE', 'orange'], ['ON_ORANGE', 'onOrange'], ['AMBER', 'amber'], ['ON_AMBER', 'onAmber'], ['GREEN', 'green'], ['GREY', 'text2']]) {
     const hex = marks.match(new RegExp(`val ${name} = 0xFF([0-9A-F]{6})`))[1];
     assert.match(tokens, new RegExp(`"${key}": "#${hex}"`), key);
   }

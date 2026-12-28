@@ -1,12 +1,16 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Linking, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import Glint from '@glint';
 
+import { settings } from '@/lib/settings';
+
 import { CAMERA, WIFI } from '../../data/copy';
-import { CameraPill, Glass, Press, Shutter, Txt } from '../../parts';
+import { WIFI_ASK } from '../../data/copyLegal';
+import { ActionTiles, CameraPill, Glass, Panel, PanelHeader, Press, Shutter, Txt } from '../../parts';
+import { beforeWifi } from '../../scan/gate';
 import { type WifiState, wifiNote, wifiPill } from '../../scan/wifi';
-import { usePermission } from '../../shell';
+import { useBack, usePermission } from '../../shell';
 import { K, S, Z } from '../../tokens';
 import { sayNotSaved } from '../common';
 import { CameraBottom, CameraTop, type ModeOptions } from './Frame';
@@ -36,7 +40,15 @@ export function WifiMode({ session, state, tabs, options, torch, onBack, onRoom 
     if (lost) sayNotSaved();
   }, [lost]);
 
+  // Before the first check, once: what it asks, and where it may be used. Nothing is sent before that
+  const [asking, setAsking] = useState(false);
+  const notNow = () => setAsking(false);
+  useBack('panel', asking, notNow);
+  useEffect(() => {
+    if (asking) AccessibilityInfo.announceForAccessibility(WIFI_ASK.title);
+  }, [asking]);
   const start = async () => {
+    if (beforeWifi(settings.get().wifiRead) === 'ask') return setAsking(true);
     if (!allowed && (await permission.ask()) !== 'granted') return wifi.refused();
     await wifi.start();
   };
@@ -45,35 +57,48 @@ export function WifiMode({ session, state, tabs, options, torch, onBack, onRoom 
 
   return (
     <>
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dim]} />
-      <CameraTop onBack={options.open ? null : onBack} right={running ? null : options.button}>
-        <CameraPill text={pill.text} warn={pill.warn} options={options.open} />
-      </CameraTop>
-      <CameraBottom
-        above={
-          <View>
-            {state.phase === 'off' ? (
-              <Card
-                title={WIFI.off} text={WIFI.offText} action={WIFI.turnOn}
-                onAction={permission.status === 'blocked' ? permission.openSettings : () => void start()}
-              />
-            ) : state.phase === 'noNetwork' ? (
-              <Card title={WIFI.noNetwork} text={WIFI.noNetworkText} action={WIFI.openWifi} onAction={() => void Linking.sendIntent('android.settings.WIFI_SETTINGS').catch(() => {})} />
-            ) : hints.length > 0 ? (
-              <Hints>
-                {hints.map((h) => <Card key={h.ip} title={h.name} text={h.why} spoken={WIFI.spoken(h.name, h.why)} action={WIFI.look} onAction={onRoom} />)}
-              </Hints>
-            ) : null}
-            <Txt t="pill" center color={K.textOnCamera} style={styles.note} accessibilityLiveRegion="polite">{wifiNote(state)}</Txt>
-            {running ? <View style={styles.noTabs} /> : tabs}
-          </View>
-        }
-        button={running
-          ? <Shutter mode="stop" label={WIFI.stop} progress={state.part ?? undefined} onPress={wifi.stop} />
-          : <Shutter mode="ready" label={CAMERA.check} onPress={() => void start()} />}
-        right={torch}
-        hint=""
-      />
+      <View pointerEvents="box-none" importantForAccessibility={asking ? 'no-hide-descendants' : 'auto'} style={StyleSheet.absoluteFill}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dim]} />
+        <CameraTop onBack={options.open ? null : onBack} right={running ? null : options.button}>
+          <CameraPill text={pill.text} warn={pill.warn} options={options.open} />
+        </CameraTop>
+        <CameraBottom
+          above={
+            <View>
+              {state.phase === 'off' ? (
+                <Card
+                  title={WIFI.off} text={WIFI.offText} action={WIFI.turnOn}
+                  onAction={permission.status === 'blocked' ? permission.openSettings : () => void start()}
+                />
+              ) : state.phase === 'noNetwork' ? (
+                <Card title={WIFI.noNetwork} text={WIFI.noNetworkText} action={WIFI.openWifi} onAction={() => void Linking.sendIntent('android.settings.WIFI_SETTINGS').catch(() => {})} />
+              ) : hints.length > 0 ? (
+                <Hints>
+                  {hints.map((h) => <Card key={h.ip} title={h.name} text={h.why} spoken={WIFI.spoken(h.name, h.why)} action={WIFI.look} onAction={onRoom} />)}
+                </Hints>
+              ) : null}
+              <Txt t="pill" center color={K.textOnCamera} style={styles.note} accessibilityLiveRegion="polite">{wifiNote(state)}</Txt>
+              {running ? <View style={styles.noTabs} /> : tabs}
+            </View>
+          }
+          button={running
+            ? <Shutter mode="stop" label={WIFI.stop} progress={state.part ?? undefined} onPress={wifi.stop} />
+            : <Shutter mode="ready" label={CAMERA.check} onPress={() => void start()} />}
+          right={torch}
+          hint=""
+        />
+      </View>
+      <Panel open={asking} id="wifiAsk" label={WIFI_ASK.title} dim onClose={asking ? notNow : undefined}>
+        <PanelHeader title={WIFI_ASK.title} onClose={notNow} />
+        <Txt t="detail" color={K.text2} style={styles.ask}>{WIFI_ASK.text}</Txt>
+        <ActionTiles
+          style={styles.tiles}
+          items={[
+            { key: 'yes', label: WIFI_ASK.yes, icon: 'wifi', onPress: () => { settings.set({ wifiRead: WIFI_ASK.version }); setAsking(false); void start(); } },
+            { key: 'no', label: WIFI_ASK.no, icon: 'close', onPress: notNow },
+          ]}
+        />
+      </Panel>
     </>
   );
 }
@@ -107,5 +132,7 @@ const styles = StyleSheet.create({
   why: { fontFamily: 'RedHatText-Medium' },
   white: { minHeight: 54, maxWidth: '50%', borderRadius: 27, paddingHorizontal: 21, paddingVertical: 8, justifyContent: 'center', backgroundColor: '#FFFFFF' },
   note: { fontFamily: 'RedHatText-Medium', marginHorizontal: 32, marginTop: 10, marginBottom: 10 },
+  ask: { paddingHorizontal: 24, lineHeight: 20 },
+  tiles: { paddingHorizontal: S.side, paddingTop: 16 },
   noTabs: { height: Z.minTouch + 20 },
 });

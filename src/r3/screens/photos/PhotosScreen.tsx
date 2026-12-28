@@ -1,19 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, FlatList, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint from '@glint';
 
-import { COMMON, PLACES } from '../../data/copy';
+import { COMMON, PLACES, REPORT } from '../../data/copy';
 import { PHOTOS } from '../../data/copySettings';
 import { db, usePlace } from '../../data';
 import type { PlaceRecord } from '../../data/types';
 import { fx } from '../../fx';
-import { type Anchor, Glass, MessageHost, Press, RoundButton, StateBadge, Txt, useAnchor } from '../../parts';
+import { ActionTiles, type Anchor, Glass, MessageHost, Panel, PanelHeader, Press, RoundButton, StateBadge, Txt, useAnchor } from '../../parts';
 import { sayFailed } from '../../panels/settings';
 import { useBack } from '../../shell';
-import { K } from '../../tokens';
+import { K, S } from '../../tokens';
 import { Notice, offerUndo, PlaceProblem, useSaveError } from '../common';
 import { links, up } from '../links';
 import { filterPhotos, GRID_GAP, type GridRow, gridRows, nextTo, type PhotoFilter, type PhotoItem, photoItems, photoWords } from './list';
@@ -66,6 +66,21 @@ function Photos({ rec }: { rec: PlaceRecord }) {
   const bottom = Math.max(28, insets.bottom + 8);
   const viewing = view !== null && items.some((x) => x.photo.id === view.id) ? view : null;
 
+  // "Who should get it?", as before a report: once for each visit, before the first photo goes
+  const [asked, setAsked] = useState(false);
+  const [asking, setAsking] = useState<PhotoItem | null>(null);
+  const notNow = () => setAsking(null);
+  useBack('photo', asking !== null, notNow); // over the photo, which is one too: the newest closes first
+  useEffect(() => {
+    if (asking) AccessibilityInfo.announceForAccessibility(REPORT.who.title);
+  }, [asking]);
+  const send = () => {
+    if (!asking) return;
+    setAsked(true);
+    setAsking(null);
+    void share(asking);
+  };
+
   const remove = (item: PhotoItem) => {
     const ids = items.map((x) => x.photo.id);
     if (!offerUndo(PHOTOS.name, db.deletePhoto(rec.place.id, item.photo.id))) return;
@@ -80,36 +95,46 @@ function Photos({ rec }: { rec: PlaceRecord }) {
 
   return (
     <View style={styles.root} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <View style={StyleSheet.absoluteFill} importantForAccessibility={viewing?.open ? 'no-hide-descendants' : 'auto'}>
-        <FlatList
-          data={rows} keyExtractor={(r) => `${r.kind}${r.from}`} showsVerticalScrollIndicator={false} overScrollMode="never"
-          initialNumToRender={4} windowSize={5} contentContainerStyle={{ paddingBottom: bottom + FILTER_BAR + 24, flexGrow: 1 }}
-          ItemSeparatorComponent={Between}
-          ListHeaderComponent={(
-            <View style={[styles.head, { paddingTop: insets.top + 64 }]}>
-              <Txt t="pageTitle" heading>{PHOTOS.title}</Txt>
-              <Txt t="subtitle" color={K.text2} style={styles.place}>{rec.place.name}</Txt>
-            </View>
-          )}
-          ListEmptyComponent={(
-            <View style={styles.empty}>
-              {all.length === 0 ? <Notice title={PHOTOS.none} text={PHOTOS.noneText} /> : <Notice title={filter === 'look' ? PHOTOS.noneLook : PHOTOS.noneFine} />}
-            </View>
-          )}
-          renderItem={({ item: row }) => <Tiles row={row} items={items} width={width} onOpen={(id, from) => { fx('open'); setView({ id, open: true, from }); }} />}
-        />
-        <View style={[styles.back, { top: insets.top + 12 }]}>
-          <RoundButton icon="back" label={COMMON.back} sound="tick" onPress={leave} size={44} />
+      <View style={StyleSheet.absoluteFill} importantForAccessibility={asking ? 'no-hide-descendants' : 'auto'}>
+        <View style={StyleSheet.absoluteFill} importantForAccessibility={viewing?.open ? 'no-hide-descendants' : 'auto'}>
+          <FlatList
+            data={rows} keyExtractor={(r) => `${r.kind}${r.from}`} showsVerticalScrollIndicator={false} overScrollMode="never"
+            initialNumToRender={4} windowSize={5} contentContainerStyle={{ paddingBottom: bottom + FILTER_BAR + 24, flexGrow: 1 }}
+            ItemSeparatorComponent={Between}
+            ListHeaderComponent={(
+              <View style={[styles.head, { paddingTop: insets.top + 64 }]}>
+                <Txt t="pageTitle" heading>{PHOTOS.title}</Txt>
+                <Txt t="subtitle" color={K.text2} style={styles.place}>{rec.place.name}</Txt>
+              </View>
+            )}
+            ListEmptyComponent={(
+              <View style={styles.empty}>
+                {all.length === 0 ? <Notice title={PHOTOS.none} text={PHOTOS.noneText} /> : <Notice title={filter === 'look' ? PHOTOS.noneLook : PHOTOS.noneFine} />}
+              </View>
+            )}
+            renderItem={({ item: row }) => <Tiles row={row} items={items} width={width} onOpen={(id, from) => { fx('open'); setView({ id, open: true, from }); }} />}
+          />
+          <View style={[styles.back, { top: insets.top + 12 }]}>
+            <RoundButton icon="back" label={COMMON.back} sound="tick" onPress={leave} size={44} />
+          </View>
+          {all.length > 0 ? <Filter value={filter} onChange={setFilter} bottom={bottom} /> : null}
         </View>
-        {all.length > 0 ? <Filter value={filter} onChange={setFilter} bottom={bottom} /> : null}
+        {viewing ? (
+          <Viewer
+            items={items} id={viewing.id} open={viewing.open} from={viewing.from}
+            onId={(id) => setView((v) => (v ? { ...v, id, from: null } : v))} onClose={() => setView((v) => (v ? { ...v, open: false } : v))} onGone={() => setView(null)}
+            onShare={(x) => (asked ? void share(x) : setAsking(x))} onDelete={remove} onOpen={openIn}
+          />
+        ) : null}
       </View>
-      {viewing ? (
-        <Viewer
-          items={items} id={viewing.id} open={viewing.open} from={viewing.from}
-          onId={(id) => setView((v) => (v ? { ...v, id, from: null } : v))} onClose={() => setView((v) => (v ? { ...v, open: false } : v))} onGone={() => setView(null)}
-          onShare={(x) => void share(x)} onDelete={remove} onOpen={openIn}
+      <Panel open={asking !== null} id="who" label={REPORT.who.title} dim onClose={asking ? notNow : undefined}>
+        <PanelHeader title={REPORT.who.title} onClose={notNow} />
+        <Txt t="detail" color={K.text2} style={styles.who}>{REPORT.who.text}</Txt>
+        <ActionTiles
+          style={styles.tiles}
+          items={[{ key: 'share', label: PHOTOS.share, icon: 'share', onPress: send }, { key: 'not', label: REPORT.who.notNow, icon: 'close', onPress: notNow }]}
         />
-      ) : null}
+      </Panel>
       <MessageHost />
     </View>
   );
@@ -166,6 +191,8 @@ const styles = StyleSheet.create({
   middle: { alignItems: 'center', justifyContent: 'center' },
   head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 16, paddingHorizontal: 20, paddingBottom: 10 },
   place: { flexShrink: 1 },
+  who: { paddingHorizontal: 24, lineHeight: 20 },
+  tiles: { paddingHorizontal: S.side, paddingTop: 16 },
   back: { position: 'absolute', left: 16 },
   row: { flexDirection: 'row', gap: GRID_GAP },
   column: { gap: GRID_GAP },

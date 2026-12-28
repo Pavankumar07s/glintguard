@@ -11,6 +11,7 @@ export type PanelStack = { base: string | null; over: readonly Entry[] };
  */
 export const PANEL_PARENTS: Readonly<Record<string, string>> = {
   permissions: 'settings', data: 'settings', help: 'settings', plus: 'settings', ai: 'settings',
+  privacyPage: 'settings', terms: 'settings', beforeScan: 'help',
   privacy: 'data', deleteAll: 'data', backup: 'data', restore: 'data', exportAll: 'data',
   cantFind: 'help', falseAlarms: 'help', howWell: 'help', foundCamera: 'help',
   leaveFirst: 'safe',
@@ -20,7 +21,7 @@ export const PANEL_PARENTS: Readonly<Record<string, string>> = {
 };
 
 /** Screens 64 to 74: nothing bounces. */
-export const SERIOUS_PANELS: ReadonlySet<string> = new Set(['safe', 'leaveFirst', 'steps', 'policeRef', 'call', 'tell', 'correct', 'report']);
+export const SERIOUS_PANELS: ReadonlySet<string> = new Set(['safe', 'leaveFirst', 'steps', 'policeRef', 'call', 'tell', 'correct', 'report', 'who']);
 
 export const topOf = (s: PanelStack): Entry | null => s.over.at(-1) ?? (s.base === null ? null : { id: s.base, params: undefined });
 

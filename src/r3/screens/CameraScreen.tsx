@@ -9,6 +9,7 @@ import { useRoomLight } from '@/lib/useRoomLight';
 
 import { db, isComparable, usePlace, usePlaces } from '../data';
 import { BEFORE, BUILDING, CAMERA, COMMON, HAND, LEAVE, NEW_PLACE, PLACES, ROUND, SCAN, SPOTS } from '../data/copy';
+import { SAFETY } from '../data/copyLegal';
 import { gapsOf } from '../data/gaps';
 import { roomView } from '../data/records';
 import { arrow, canAddPlace, canFinishNow, LIMITS, liveCoverage, type Machine, openPart, viewOf, waitsThere, wayToPlace, wordsFor } from '../data/scanMachine';
@@ -21,6 +22,7 @@ import { darkPlan, looksForGlow } from '../scan/dark';
 import { offersDepth } from '../scan/depth';
 import { depthNow } from '../scan/depthNow';
 import { optics, useDirection } from '../scan/direction';
+import { beforeLight } from '../scan/gate';
 import { endingScan, liquidCoverage, type PointMark, zeroOf } from '../scan/live';
 import type { RoomScanState } from '../scan/roomScan';
 import { useAwake, useCamera } from '../scan/useCamera';
@@ -35,6 +37,7 @@ import { CameraBottom, CameraTop, Fades, Grid, type ModeOptions, Notice, useLow 
 import { LabelSheet } from './camera/LabelSheet';
 import { Options } from './camera/Options';
 import { AnswerPanel, BeforePanel, LeavePanel } from './camera/Panels';
+import { SafetyPanel } from './camera/SafetyPanel';
 import { createSession, type Mode, type Session, type Start } from './camera/session';
 import { TalkButton, TalkChips, useTalk } from './camera/Talk';
 import { WifiMode } from './camera/WifiMode';
@@ -108,6 +111,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const [mode, setMode] = useState<Mode>(start.mode);
   const [options, setOptions] = useState(false);
   const [labelling, setLabelling] = useState(false);
+  const [putOff, setPutOff] = useState(false); // "Before your first scan" was closed without an answer: it comes back with the button
   const [device, setDevice] = useState<DeviceStateInfo>(() => Glint.deviceState());
 
   const scan = useSyncExternalStore(session.room.subscribe, session.room.get);
@@ -121,6 +125,10 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const isRoom = mode === 'room';
   /** Dark and Wi-Fi: the other ways to look. They bring their own buttons (camera/DarkMode, camera/WifiMode) */
   const other = mode === 'dark' || mode === 'wifi';
+  // Both scans with the light blink the torch. Once, and again when the text has changed; from every way that leads here
+  const gate = beforeLight({ mode, read: st.safetyRead, putOff });
+  const warning = gate === 'card';
+  const [first] = useState(() => st.safetyRead < SAFETY.version); // most visits never need the card
   const building = isRoom && (m.phase === 'building' || endingScan(m));
   const over = isRoom && m.outcome === 'finished';
   const idle = isRoom ? m.phase === 'ready' : close.phase === 'ready';
@@ -179,8 +187,9 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
         ended.current = null;
       },
       say: (text: string, about: 'find' | 'other', quiet?: string) => {
-        // The end of a scan is also the end of this page, which stops talking then: a message stays on the next one
-        if (text === SCAN.spotDone || text === SCAN.roundDone || text === BUILDING.without) message.show({ text, icon: 'ok' });
+        // The end of a scan is also the end of this page, which stops talking then: a message stays on the next one. No tick: that
+        // page is the result, and a green tick over "Nothing found" would read as if all was well
+        if (text === SCAN.spotDone || text === SCAN.roundDone || text === BUILDING.without) message.show({ text });
         else line(text, about, quiet);
       },
     });
@@ -236,8 +245,8 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   // Asked for as soon as the camera is opened: that is what Scan was pressed for (docs/02, "Android asks for the camera")
   const { ask, status } = permission;
   useEffect(() => {
-    if (status === 'ask' && inFront && mode !== 'wifi') void ask(); // Wi-Fi needs no camera
-  }, [ask, inFront, mode, status]);
+    if (status === 'ask' && inFront && !warning && mode !== 'wifi') void ask(); // Wi-Fi needs no camera
+  }, [ask, inFront, mode, status, warning]);
 
   // ---- from the camera ----
   const onProgress = (p: ProgressEvent) => {
@@ -251,6 +260,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const canStart = granted && camera.status === 'ready' && device.torch;
   const press = () => {
     setOptions(false);
+    if (gate !== 'start') return setPutOff(false);
     if (!isRoom) return closeUp.start();
     if (m.phase !== 'ready') return room.send({ type: 'shutter' });
     const now = Glint.deviceState();
@@ -285,6 +295,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   useBack('menu', options, () => setOptions(false));
   useBack('menu', talking, talk.talk.close);
   useBack('panel', !isRoom && close.phase === 'answer', doneChecking);
+  useBack('panel', warning, () => setPutOff(true));
   useBack('scan', true, back);
 
   // ---- what is on the screen ----
@@ -302,7 +313,11 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const rec = usePlace(session.target.get()?.placeId ?? null).rec;
   const find = rec?.finds.find((f) => f.id === close.answer?.findId) ?? null;
   const coverage = useStrip(session, scan, strip);
-  const toHand = () => router.navigate(links.hand(session.target.get() ?? {}));
+  /** The room, or what was said of a place that isn't made yet */
+  const here = () => session.target.get() ?? { placeId: start.placeId ?? undefined, kind: start.kind, type: start.type };
+  const toHand = () => router.navigate(links.hand(here()));
+  /** "Check by hand" as a list for the eyes: no camera, and no light */
+  const byEye = () => router.dismissTo(links.hand({ ...here(), eye: '1' }));
   const tabs = (
     <View style={styles.tabs}>
       <ModeTabs modes={MODES} value={mode} onChange={(k) => { setOptions(false); setMode(MODES.find((x) => x.key === k)?.key ?? 'room'); }} />
@@ -313,7 +328,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     button: options ? null : <RoundButton icon="options" label={CAMERA.options} size={44} onPress={() => setOptions(true)} />,
     open: options ? <Options onClose={() => setOptions(false)} /> : undefined,
   };
-  const torch = !sweeping && device.torch && granted ? (
+  const torch = gate === 'start' && !sweeping && device.torch && granted ? (
     <RoundButton
       icon="torch" label={st.previewTorch ? CAMERA.torchOff : CAMERA.torchOn} on={st.previewTorch} sound={st.previewTorch ? 'off' : 'on'}
       onPress={() => settings.set({ previewTorch: !st.previewTorch })}
@@ -328,119 +343,127 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
         setStage((s) => (s.w === w && s.h === h ? s : { w, h }));
       }}
     >
-      {granted ? (
-        <GlintCameraView
-          ref={view} style={StyleSheet.absoluteFill} active={camera.active} facing={lens} irDetect={mode === 'dark' && looksForGlow(dark.phase)}
-          // During a sweep the scan switches the torch itself; a phone that is too warm gets a rest
-          previewTorch={st.previewTorch && !sweeping && mode !== 'dark' && !(m.phase === 'paused' && m.paused?.why === 'hot')}
-          onState={(e) => {
-            const { state } = e.nativeEvent;
-            camera.onState(state);
-            if (isRoom) room.onState(state);
-            else if (mode === 'object') closeUp.onState(state);
-          }}
-          onProgress={(e) => onProgress(e.nativeEvent)}
-          onViewCaptured={(e) => (isRoom ? room.onView(e.nativeEvent, performance.now()) : closeUp.onView(e.nativeEvent))}
-          onScanComplete={(e) => (e.nativeEvent.room ? room.onComplete(e.nativeEvent) : closeUp.onComplete(e.nativeEvent))}
-          onCameraError={(e) => {
-            camera.onError(e.nativeEvent);
-            if (isRoom) room.onError();
-            else if (mode === 'object') closeUp.onError();
-            else if (mode === 'dark' && e.nativeEvent.closed) sweep.interrupt();
-          }}
-        />
-      ) : null}
-      {granted && isRoom && !over ? <Liquid scan={scan} paused={!inFront || building || m.phase === 'ready'} still={still} /> : null}
-      {st.grid && granted && !building && !over ? <Grid /> : null}
-      {paused || building || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: m.phase === 'lost' ? 'rgba(20,22,21,0.62)' : 'rgba(0,0,0,0.42)' }]} /> : null}
-      <Fades strong={building} />
-      {mode === 'object' && granted ? <ObjectFrame shown={close.phase !== 'answer'} style={[styles.frame, { top: stage.h * 0.292, height: Math.min(stage.h * 0.437, stage.h * 0.708 - 230) }]} /> : null}
-      {isRoom && m.phase === 'holdStill' ? <Candidate session={session} m={m} /> : null}
-      {isRoom && scan.sweep === 'running' && (m.phase === 'scanning' || m.phase === 'holdStill') ? <Points session={session} marks={scan.marks} /> : null}
-      {isRoom && m.phase === 'scanning' && scan.sweep === 'running' ? <WayOn session={session} /> : null}
+      {/* Not collapsable: the camera must not move to another native parent when the card comes or goes */}
+      <View collapsable={false} pointerEvents="box-none" importantForAccessibility={warning ? 'no-hide-descendants' : 'auto'} style={StyleSheet.absoluteFill}>
+        {granted ? (
+          <GlintCameraView
+            ref={view} style={StyleSheet.absoluteFill} active={camera.active} facing={lens} irDetect={mode === 'dark' && looksForGlow(dark.phase)}
+            // During a sweep the scan switches the torch itself; a phone that is too warm gets a rest. Before the card is understood: no light
+            previewTorch={st.previewTorch && gate === 'start' && !sweeping && mode !== 'dark' && !(m.phase === 'paused' && m.paused?.why === 'hot')}
+            onState={(e) => {
+              const { state } = e.nativeEvent;
+              camera.onState(state);
+              if (isRoom) room.onState(state);
+              else if (mode === 'object') closeUp.onState(state);
+            }}
+            onProgress={(e) => onProgress(e.nativeEvent)}
+            onViewCaptured={(e) => (isRoom ? room.onView(e.nativeEvent, performance.now()) : closeUp.onView(e.nativeEvent))}
+            onScanComplete={(e) => (e.nativeEvent.room ? room.onComplete(e.nativeEvent) : closeUp.onComplete(e.nativeEvent))}
+            onCameraError={(e) => {
+              camera.onError(e.nativeEvent);
+              if (isRoom) room.onError();
+              else if (mode === 'object') closeUp.onError();
+              else if (mode === 'dark' && e.nativeEvent.closed) sweep.interrupt();
+            }}
+          />
+        ) : null}
+        {granted && isRoom && !over ? <Liquid scan={scan} paused={!inFront || building || m.phase === 'ready'} still={still} /> : null}
+        {st.grid && granted && !building && !over ? <Grid /> : null}
+        {paused || building || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: m.phase === 'lost' ? 'rgba(20,22,21,0.62)' : 'rgba(0,0,0,0.42)' }]} /> : null}
+        <Fades strong={building} />
+        {mode === 'object' && granted ? <ObjectFrame shown={close.phase !== 'answer'} style={[styles.frame, { top: stage.h * 0.292, height: Math.min(stage.h * 0.437, stage.h * 0.708 - 230) }]} /> : null}
+        {isRoom && m.phase === 'holdStill' ? <Candidate session={session} m={m} /> : null}
+        {isRoom && scan.sweep === 'running' && (m.phase === 'scanning' || m.phase === 'holdStill') ? <Points session={session} marks={scan.marks} /> : null}
+        {isRoom && m.phase === 'scanning' && scan.sweep === 'running' ? <WayOn session={session} /> : null}
 
-      {mode === 'dark' ? (
-        <DarkMode session={session} state={dark} camera={camera.status} granted={granted} stage={stage} tabs={tabs} options={more} onBack={back} onRoom={() => setMode('room')} />
-      ) : mode === 'wifi' ? (
-        <WifiMode session={session} state={wifi} tabs={tabs} options={more} torch={torch} onBack={back} onRoom={() => setMode('room')} />
-      ) : !building && !over ? (
-        <>
-          <CameraTop
-            onBack={options ? null : back}
-            right={idle && granted ? more.button : null}
-          >
-            <ScanPill
-              session={session} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talk.pill && !pill.warn}
-              text={pill.text} warn={pill.warn} options={idle ? more.open : undefined}
-              coverage={coverage}
+        {mode === 'dark' ? (
+          <DarkMode session={session} state={dark} camera={camera.status} granted={granted} stage={stage} tabs={tabs} options={more} onBack={back} onRoom={() => setMode('room')} />
+        ) : mode === 'wifi' ? (
+          <WifiMode session={session} state={wifi} tabs={tabs} options={more} torch={torch} onBack={back} onRoom={() => setMode('room')} />
+        ) : !building && !over ? (
+          <>
+            <CameraTop
+              onBack={options ? null : back}
+              right={idle && granted ? more.button : null}
+            >
+              <ScanPill
+                session={session} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talk.pill && !pill.warn}
+                text={pill.text} warn={pill.warn} options={idle ? more.open : undefined}
+                coverage={coverage}
+              />
+            </CameraTop>
+            <CameraBottom
+              above={
+                <>
+                  {isRoom && v.visits[v.at] && !scan.leaving ? <NextSpot m={v} away={talking || there} onSkip={() => room.send({ type: 'skip' })} /> : null}
+                  {isRoom && !scan.leaving && !talking ? <RoundChips m={v} send={room.send} onSkip={there && scan.canSkip ? room.skipPicture : undefined} /> : null}
+                  <TalkChips link={talk} />
+                  <DepthCard idle={isRoom && idle && granted && !options && !start.findId && !start.hand} />
+                  {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talking} />}
+                </>
+              }
+              button={isRoom ? (
+                <Shutter
+                  mode={talk.shape && button.sign === 'paused' ? 'scan' : button.sign} label={button.label} onPress={press} voice={talk.shape ?? (scan.sweep === 'analysing' ? 'think' : 'quiet')} level={talk.shape === 'listen' ? talk.talk.level : undefined}
+                  progress={m.phase === 'scanning' && scan.work !== null ? scan.work : undefined}
+                  disabled={!!scan.leaving || there || (['ready', 'paused', 'moving'].includes(v.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
+                />
+              ) : (
+                <Shutter
+                  mode={checking ? 'stop' : 'ready'} label={checking ? SCAN.stop : CAMERA.check} disabled={!checking && !canStart}
+                  onPress={checking ? closeUp.stop : press}
+                />
+              )}
+              left={talk.on ? <TalkButton link={talk} /> : null}
+              right={torch}
+              hint={scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
             />
-          </CameraTop>
-          <CameraBottom
-            above={
-              <>
-                {isRoom && v.visits[v.at] && !scan.leaving ? <NextSpot m={v} away={talking || there} onSkip={() => room.send({ type: 'skip' })} /> : null}
-                {isRoom && !scan.leaving && !talking ? <RoundChips m={v} send={room.send} onSkip={there && scan.canSkip ? room.skipPicture : undefined} /> : null}
-                <TalkChips link={talk} />
-                <DepthCard idle={isRoom && idle && granted && !options && !start.findId && !start.hand} />
-                {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talking} />}
-              </>
-            }
-            button={isRoom ? (
-              <Shutter
-                mode={talk.shape && button.sign === 'paused' ? 'scan' : button.sign} label={button.label} onPress={press} voice={talk.shape ?? (scan.sweep === 'analysing' ? 'think' : 'quiet')} level={talk.shape === 'listen' ? talk.talk.level : undefined}
-                progress={m.phase === 'scanning' && scan.work !== null ? scan.work : undefined}
-                disabled={!!scan.leaving || there || (['ready', 'paused', 'moving'].includes(v.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
-              />
-            ) : (
-              <Shutter
-                mode={checking ? 'stop' : 'ready'} label={checking ? SCAN.stop : CAMERA.check} disabled={!checking && !canStart}
-                onPress={checking ? closeUp.stop : press}
-              />
-            )}
-            left={talk.on ? <TalkButton link={talk} /> : null}
-            right={torch}
-            hint={scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
-          />
-        </>
-      ) : null}
-      {building ? <Building scan={scan} onSkip={room.skipPicture} onAdd={canAddPlace(m) ? () => room.send({ type: 'addPlace' }) : undefined} /> : null}
-      {(isRoom && scan.leaving) || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.middle]}><Spinner /></View> : null}
+          </>
+        ) : null}
+        {building ? <Building scan={scan} onSkip={room.skipPicture} onAdd={canAddPlace(m) ? () => room.send({ type: 'addPlace' }) : undefined} /> : null}
+        {(isRoom && scan.leaving) || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.middle]}><Spinner /></View> : null}
 
-      {off && mode !== 'wifi' ? (
-        <Notice
-          title={CAMERA.offTitle} text={CAMERA.offText}
-          action={permission.status === 'blocked' ? COMMON.openSettings : COMMON.tryAgain}
-          onAction={permission.status === 'blocked' ? permission.openSettings : () => void permission.ask()}
-          other={start.hand ? undefined : HAND.title} onOther={toHand}
+        {off && mode !== 'wifi' ? (
+          <Notice
+            title={CAMERA.offTitle} text={CAMERA.offText}
+            action={permission.status === 'blocked' ? COMMON.openSettings : COMMON.tryAgain}
+            onAction={permission.status === 'blocked' ? permission.openSettings : () => void permission.ask()}
+            other={start.hand ? undefined : HAND.title} onOther={toHand}
+          />
+        ) : granted && noTorch && !other ? (
+          <Notice title={BEFORE.torchNone} action={COMMON.back} onAction={leave} />
+        ) : lost && mode !== 'wifi' ? (
+          <Notice title={CAMERA.lostTitle} text={CAMERA.lostText} action={CAMERA.restart} onAction={camera.restart} />
+        ) : storeFailed && isRoom && idle ? (
+          <Notice title={PLACES.failed} action={COMMON.tryAgain} onAction={() => void db.open()} />
+        ) : null}
+
+        <CameraPanel
+          now={isRoom
+            ? (m.phase === 'lowBattery' ? { id: 'before', m, answer: null, find: null } : m.phase === 'leaving' ? { id: 'leave', m, answer: null, find: null } : null)
+            : close.phase === 'answer' ? { id: 'answer', m, answer: close.answer, find } : null}
+          onClose={isRoom ? () => room.send({ type: m.phase === 'leaving' ? 'keepGoing' : 'closePanel' }) : doneChecking}
+          render={(x) => (x.id === 'before' ? (
+            <BeforePanel
+              machine={x.m} device={device} onOne={() => room.send({ type: 'scanOne' })} onAll={() => room.send({ type: 'scanAll' })}
+              onHand={() => { room.send({ type: 'closePanel' }); toHand(); }} onClose={() => room.send({ type: 'closePanel' })}
+            />
+          ) : x.id === 'leave' ? (
+            <LeavePanel
+              machine={x.m} onKeep={() => room.send({ type: 'keepGoing' })} onLater={() => room.send({ type: 'saveForLater' })}
+              onDiscard={() => room.send({ type: 'discard' })} asBefore={!!start.finish}
+            />
+          ) : x.answer ? (
+            <AnswerPanel answer={x.answer} find={x.find} onAgain={closeUp.again} onDone={doneChecking} onLabel={st.saveScans ? () => setLabelling(true) : undefined} />
+          ) : null)}
         />
-      ) : granted && noTorch && !other ? (
-        <Notice title={BEFORE.torchNone} action={COMMON.back} onAction={leave} />
-      ) : lost && mode !== 'wifi' ? (
-        <Notice title={CAMERA.lostTitle} text={CAMERA.lostText} action={CAMERA.restart} onAction={camera.restart} />
-      ) : storeFailed && isRoom && idle ? (
-        <Notice title={PLACES.failed} action={COMMON.tryAgain} onAction={() => void db.open()} />
+        {labelling && close.answer ? <LabelSheet scan={close.answer.analysis} host={find?.label ?? 'Object'} onClose={() => setLabelling(false)} /> : null}
+      </View>
+      {first ? (
+        <Panel open={warning} id="safety" label={SAFETY.title} dim onClose={warning ? () => setPutOff(true) : undefined}>
+          <SafetyPanel onYes={() => settings.set({ safetyRead: SAFETY.version })} onNoLight={byEye} onClose={() => setPutOff(true)} />
+        </Panel>
       ) : null}
-
-      <CameraPanel
-        now={isRoom
-          ? (m.phase === 'lowBattery' ? { id: 'before', m, answer: null, find: null } : m.phase === 'leaving' ? { id: 'leave', m, answer: null, find: null } : null)
-          : close.phase === 'answer' ? { id: 'answer', m, answer: close.answer, find } : null}
-        onClose={isRoom ? () => room.send({ type: m.phase === 'leaving' ? 'keepGoing' : 'closePanel' }) : doneChecking}
-        render={(x) => (x.id === 'before' ? (
-          <BeforePanel
-            machine={x.m} device={device} onOne={() => room.send({ type: 'scanOne' })} onAll={() => room.send({ type: 'scanAll' })}
-            onHand={() => { room.send({ type: 'closePanel' }); toHand(); }} onClose={() => room.send({ type: 'closePanel' })}
-          />
-        ) : x.id === 'leave' ? (
-          <LeavePanel
-            machine={x.m} onKeep={() => room.send({ type: 'keepGoing' })} onLater={() => room.send({ type: 'saveForLater' })}
-            onDiscard={() => room.send({ type: 'discard' })} asBefore={!!start.finish}
-          />
-        ) : x.answer ? (
-          <AnswerPanel answer={x.answer} find={x.find} onAgain={closeUp.again} onDone={doneChecking} onLabel={st.saveScans ? () => setLabelling(true) : undefined} />
-        ) : null)}
-      />
-      {labelling && close.answer ? <LabelSheet scan={close.answer.analysis} host={find?.label ?? 'Object'} onClose={() => setLabelling(false)} /> : null}
       <MessageHost top={insets.top + 104} />
     </View>
   );

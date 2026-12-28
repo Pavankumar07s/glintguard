@@ -6,24 +6,28 @@ import { K, Z } from '../tokens';
 import { Icon, type IconName } from './Icon';
 import { Press } from './Press';
 
-export type FindState = 'likely' | 'confirmed' | 'unsure' | 'fine' | 'unseen' | 'unfinished';
+export type FindState = 'likely' | 'confirmed' | 'unsure' | 'fine' | 'unseen' | 'unfinished' | 'nothing';
 
 /** Colour is never the only sign: every state also has its own icon and words. */
 export const STATES: Record<FindState, { words: string; color: string; ink: string; textColor: string; sign: IconName }> = {
   likely: { words: 'Likely a camera', color: K.orange, ink: K.onOrange, textColor: K.orangeText, sign: 'sign-likely' },
   confirmed: { words: 'Confirmed camera', color: K.orange, ink: K.onOrange, textColor: K.orangeText, sign: 'sign-likely' },
   unsure: { words: 'Not sure', color: K.amber, ink: K.onAmber, textColor: K.amberText, sign: 'sign-unsure' },
-  fine: { words: 'Looks fine', color: K.green, ink: K.onGreen, textColor: K.text2, sign: 'sign-fine' },
+  // Grey, not green: that nothing shone back says nothing about what it is
+  fine: { words: 'No lens seen', color: K.text2, ink: K.onGreen, textColor: K.text2, sign: 'sign-fine' },
   unseen: { words: 'Not seen yet', color: 'rgba(20,24,22,0.7)', ink: K.green, textColor: K.mint, sign: 'sign-unseen' },
   unfinished: { words: 'Unfinished scan', color: K.amber, ink: K.onAmber, textColor: K.amberText, sign: 'sign-unfinished' },
+  /** a room or a place: scanned, and nothing was found. An empty ring, no tick */
+  nothing: { words: 'Nothing found', color: 'rgba(255,255,255,0.16)', ink: K.text, textColor: K.text2, sign: 'sign-nothing' },
 };
 
-/** 32 dp for finds, 27 for the rest, a 13 dp dot for what looks fine: the sizes in the screen pictures. */
-const DISC: Record<FindState, number> = { likely: 32, confirmed: 32, unsure: 27, fine: 13, unseen: 27, unfinished: 27 };
+/** 32 dp for finds, 27 for the rest, a 13 dp dot where no lens was seen: the sizes in the screen pictures. */
+const DISC: Record<FindState, number> = { likely: 32, confirmed: 32, unsure: 27, fine: 13, unseen: 27, unfinished: 27, nothing: 27 };
 
 /** A marker on the room picture. (x, y) is its middle in its parent; leave them out to place it with a parent. */
-export function Marker({ state, name, onPress, selected, drawn = true, x, y }: {
-  state: FindState; name: string; onPress: () => void; selected?: boolean;
+export function Marker({ state, name, said, onPress, selected, drawn = true, x, y }: {
+  /** `said`: spoken in place of the words of the state, for what the person decided */
+  state: FindState; name: string; said?: string; onPress: () => void; selected?: boolean;
   /** false: the room picture draws the sign itself, and this is only what is touched and spoken */
   drawn?: boolean; x?: number; y?: number;
 }) {
@@ -31,7 +35,7 @@ export function Marker({ state, name, onPress, selected, drawn = true, x, y }: {
   const area = state === 'likely' || state === 'confirmed' ? 53 : Z.minTouch;
   return (
     <Press
-      label={`${name}, ${STATES[state].words}`}
+      label={`${name}, ${said ?? STATES[state].words}`}
       onPress={onPress}
       sound="detent"
       small={0.88}

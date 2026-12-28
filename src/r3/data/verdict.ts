@@ -48,7 +48,7 @@ export function closeUpVerdict(r: { spots: readonly Judged[]; enoughViews: boole
 
 /**
  * A find that is looked at again. A lens only shines back within a few degrees of the way it faces, so one look without a
- * shine doesn't clear something that looked like a lens before: it goes to "Not sure", not to "Looks fine".
+ * shine doesn't clear something that looked like a lens before: it goes to "Not sure", not to "No lens seen".
  */
 export function afterCloseUp(before: Verdict, now: Verdict | null): Verdict {
   if (now === null) return before;
@@ -85,8 +85,14 @@ export function sortFinds(finds: readonly Find[], scoreOf: (findId: string) => n
 
 // ---- a room ----
 
-/** Which list colour to use: orangeText, amberText, mint or text2 in tokens.ts. */
-export type Tone = 'orange' | 'amber' | 'green' | 'grey';
+/**
+ * Which list colour to use: orangeText, amberText or text2 in tokens.ts. 'nothing' = scanned, and nothing was found: grey, never
+ * green, because green reads as if the room was fine, and no scan can say that. 'grey' = not scanned yet.
+ */
+export type Tone = 'orange' | 'amber' | 'nothing' | 'grey';
+
+/** The list of places that an older version stored has 'green' for it, until that place is written again. */
+export const foundNothing = (tone: Tone | 'green'): boolean => tone === 'nothing' || tone === 'green';
 
 export type RoomStatus = {
   tone: Tone;
@@ -189,7 +195,7 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   if (half) return { ...s, tone: 'amber', words: half === base?.spots[0] ? STATUS.turned(degreesOf(half.coverage)) : STATUS.goOn(s.spotsDone) };
   // Something that was marked once and then looked fine, or was decided about, was still found
   const marked = new Set(rec.observations.filter((o) => o.band !== 'none').map((o) => o.findId));
-  return { ...s, tone: 'green', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };
+  return { ...s, tone: 'nothing', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };
 }
 
 function lastAtOf(rec: PlaceRecord, roomId: string, newest: Scan | undefined): number | null {
@@ -235,7 +241,7 @@ export function placeStatus(rooms: readonly RoomStatus[]): PlaceStatus {
   if (rooms.some((r) => r.torchWeak)) return { tone: 'amber', words: STATUS.torchWeak };
   const half = rooms.find((r) => r.partOpen);
   if (half) return { tone: 'amber', words: half.words };
-  return { tone: 'green', words: rooms.some((r) => r.words === STATUS.nothingLeft) ? STATUS.nothingLeft : STATUS.nothing };
+  return { tone: 'nothing', words: rooms.some((r) => r.words === STATUS.nothingLeft) ? STATUS.nothingLeft : STATUS.nothing };
 }
 
 /** Closing a case needs a reason; confirming is not one. */

@@ -1,4 +1,5 @@
-import { Animated, StyleSheet } from 'react-native';
+import { memo } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 
 import { clamp } from '../springMath';
@@ -53,5 +54,29 @@ function Ring({ box, radius, progress, color, here }: { box: number; radius: num
     </Svg>
   );
 }
+
+/** "About here": a wide dashed circle, as large as what isn't known. Never closes, unlike the ring. */
+export function ZoneRing({ x, y, radius }: { x: number; y: number; radius: number }) {
+  const half = radius + 4;
+  return (
+    <View pointerEvents="none" importantForAccessibility="no-hide-descendants" style={[styles.ring, { left: x - half, top: y - half }]}>
+      <Dashes radius={radius} />
+    </View>
+  );
+}
+
+/** Painted again only when its size changes, not when it moves. A small one has fewer dashes, or they would run together. */
+const Dashes = memo(function Dashes({ radius }: { radius: number }) {
+  const c = radius + 4;
+  const part = (2 * Math.PI * radius) / (radius < 50 ? 9 : radius < 100 ? 18 : 36);
+  return (
+    <Svg width={c * 2} height={c * 2}>
+      <Circle
+        cx={c} cy={c} r={radius} fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.6)" strokeWidth={3} strokeLinecap="round"
+        strokeDasharray={[part * 0.4, part * 0.6]}
+      />
+    </Svg>
+  );
+});
 
 const styles = StyleSheet.create({ ring: { position: 'absolute' } });

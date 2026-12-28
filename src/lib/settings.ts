@@ -34,6 +34,8 @@ export type Settings = {
   irBack: IrAnswer;
   twoLight: boolean; // offer the two-light test (Settings, Developer): it was never tried on a real camera
   appLock: boolean; // fingerprint, face or the phone's PIN to open the app (src/r3/lock)
+  safetyRead: number; // the version of "Before your first scan" that was understood (SAFETY in src/r3/data/copyLegal.ts); 0 = none
+  wifiRead: number; // the same for the question before the first Wi-Fi check (WIFI_ASK)
   askedNotes: boolean; // Android's question about notifications was asked: once, at the first paused scan
   askedDepth: boolean; // the 3D room was offered before a scan: once (src/r3/scan/depth.ts)
   updateLook: boolean; // once a day, ask GitHub for a new version of the app (src/r3/update)
@@ -73,6 +75,8 @@ const DEFAULTS: Settings = {
   irBack: 'unknown',
   twoLight: false,
   appLock: false,
+  safetyRead: 0,
+  wifiRead: 0,
   askedNotes: false,
   askedDepth: false,
   updateLook: true,
@@ -91,6 +95,8 @@ function load(): Settings {
     if (!IR.includes(s.irFront)) s.irFront = 'unknown';
     if (!IR.includes(s.irBack)) s.irBack = 'unknown';
     if (!KEEP.includes(s.keepFor)) s.keepFor = DEFAULTS.keepFor; // never delete because of a value nobody chose
+    if (typeof s.safetyRead !== 'number') s.safetyRead = 0; // then it is shown again
+    if (typeof s.wifiRead !== 'number') s.wifiRead = 0;
     if (s.aiModel !== null && !AI_MODEL_IDS.includes(s.aiModel)) s.aiModel = null; // stale id from an older catalog
     return s;
   } catch {
@@ -111,7 +117,7 @@ export const settings = {
     listeners.forEach((l) => l());
   },
   reset() {
-    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3, irFront: state.irFront, irBack: state.irBack, appLock: state.appLock, askedNotes: state.askedNotes, askedDepth: state.askedDepth, updateLook: state.updateLook, updateInstall: state.updateInstall };
+    state = { ...DEFAULTS, onboarded: true, onboarded3: state.onboarded3, irFront: state.irFront, irBack: state.irBack, appLock: state.appLock, safetyRead: state.safetyRead, wifiRead: state.wifiRead, askedNotes: state.askedNotes, askedDepth: state.askedDepth, updateLook: state.updateLook, updateInstall: state.updateInstall };
     this.set({});
   },
   subscribe(fn: () => void) {

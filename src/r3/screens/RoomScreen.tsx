@@ -22,6 +22,14 @@ import { ResultPanel, RoomPanel, SpotsPanel } from './RoomPanels';
 
 type Params = { placeId: string; roomId: string; from?: string; result?: string; find?: string };
 type Panels = { room: undefined; result: undefined; spots: undefined; rename: undefined; history: undefined; gap: { gapId: string } } & FindPanels & SettingsPanels;
+/** The room picture that still gets its distances */
+const laterNow = (): string | null => {
+  try {
+    return Glint.depthStatus().later ?? null;
+  } catch {
+    return null; // an older native part
+  }
+};
 const sharpNow = () => sharpOn({ get: (key) => Glint.getPref(key) });
 /** With these open a tap on the picture may hide everything else. The others ask for something, or say what to do now. */
 const MAY_HIDE = new Set(['room', 'result', 'find', 'gap']);
@@ -84,6 +92,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const goUp = () => (from && rooms.length < 2 ? up.toStay(from) : up.toPlace(placeId, from));
   const params = nav.current?.params as { findId?: string; gapId?: string } | undefined;
 
+  const byHand = () => router.navigate(links.hand({ placeId, roomId }));
   const scan = (id = roomId, fresh = false) => { if (rec) openCamera(scanOf(rec, id, fresh)); };
   const next = nextRoom(rooms, roomId);
   /** "Scan it now": that spot of the newest scan, or a new scan when that one is too old to add to. */
@@ -93,6 +102,14 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const { closeAll } = nav;
   const gapGone = params?.gapId !== undefined && !gap;
   useEffect(() => { if (gapGone) closeAll(); }, [closeAll, gapGone]);
+  // Too warm to be measured: is it still coming? With distances `flat` goes away by itself, without them the event says so
+  const waits = view?.scans[0]?.flat === 'hot' ? view.room.pictureId : null;
+  const [later, setLater] = useState<string | null>(null);
+  useEffect(() => {
+    setLater(waits === null ? null : laterNow());
+    const sub = Glint.addListener('onRoomShape', () => setLater(laterNow()));
+    return () => sub.remove();
+  }, [waits]);
 
   /** Spots belong to a kind of room, so a half-finished scan keeps the kind it was started with. */
   const rename = (name: string, floor?: string, kind: RoomKind | null = kindOfName(name)) => {
@@ -158,7 +175,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
       ...(rooms.length > 1 ? [{ key: 'all', label: PLACE.allRooms, onPress: () => up.toPlace(placeId, from) }] : []),
       ...(readOnly ? [] : [
         ...(view.openScan ? [{ key: 'again', label: ROOM.scanAgain, onPress: () => scan(roomId, true) }] : []),
-        { key: 'hand', label: HAND.title, onPress: () => router.navigate(links.hand({ placeId, roomId })) },
+        { key: 'hand', label: HAND.title, onPress: byHand },
         { key: 'rename', label: PLACE.rename, onPress: () => nav.open('rename') },
         // the next menu takes the place of this one
         { key: 'move', label: PLACE.move, onPress: () => { if (menu) setMenu({ anchor: menu.anchor, kind: 'place' }); } },
@@ -171,7 +188,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const sub = !rec ? undefined
     : layer === 'checked' && stage.coverage ? SHELL.checkedNote
       : readOnly && stay ? [unit, placeDates(stay, now)].filter(Boolean).join(', ') : placeLine(unit, rooms.length);
-  const result = view ? resultOf(view) : null;
+  const result = view ? resultOf(view, later) : null;
   const chosen = params?.findId;
   const hasPhoto = chosen !== undefined && !!rec?.photos.some((x) => x.findId === chosen);
 
@@ -207,6 +224,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
             <RoomPanel
               rec={rec} view={view} now={now} replay={replay} gaps={gaps} onGap={(g) => openGap(g.id)} onHistory={() => nav.open('history')}
               onMenu={(anchor) => setMenu({ anchor, kind: 'room' })} onScan={readOnly ? undefined : () => scan()}
+              onHand={readOnly ? undefined : byHand}
             />
           ) : null),
         },
@@ -234,7 +252,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
             <ResultPanel
               view={view} result={result} next={next !== null} low={sharp} onClose={() => void nav.back()}
               onRoom={(anchor) => setMenu({ anchor, kind: 'name' })} onPlace={(anchor) => setMenu({ anchor, kind: 'place' })}
-              onSpots={() => nav.open('spots')} onSee={() => { if (result.first) openFind(placeId, result.first.id); }}
+              onSpots={() => nav.open('spots')} onHand={byHand} onSee={() => { if (result.first) openFind(placeId, result.first.id); }}
               onCarryOn={() => scan()} onNext={() => { if (next) scan(next.id); }} onDone={() => (rooms.length > 1 ? up.toPlace(placeId, from) : nav.closeAll())}
             />
           ) : null),

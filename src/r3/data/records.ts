@@ -1,6 +1,11 @@
 // Pure functions over one place's record: reading it safely, taking things out of it, and what the screens show of it.
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { currentFinds, fainterFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
+// @ts-ignore TS5097
+import { addLayout } from '../scan/plan.ts';
+// @ts-ignore TS5097
+import { offsetOf, short } from './scanMachine.ts';
+import type { RoomShapeEvent } from '@glint';
 import type { Case, Find, KeepFor, Observation, OtherCheck, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
 
 /** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
@@ -159,6 +164,34 @@ export function withoutVisit(rec: PlaceRecord, was: Scan, findIds: readonly stri
   const gone = new Set(rec.finds.filter((f) => mine.has(f.id) && f.userVerdict === 'none' && !used.has(f.id)
     && rec.observations.filter((o) => o.findId === f.id).every((o) => o.scanId === was.id && o.spotKey !== null && open.has(o.spotKey))).map((f) => f.id));
   return { ...withoutFinds(rec, gone), scans: rec.scans.map((s) => (s.id === was.id ? scan : s)) };
+}
+
+/** See db.shapeRoom. Null = no room here has that picture. */
+export function withShape(rec: PlaceRecord, e: Pick<RoomShapeEvent, 'pictureId' | 'layout' | 'spots'>): PlaceRecord | null {
+  const from = rec.rooms.find((r) => r.pictureId === e.pictureId)?.pictureFrom;
+  const { layout } = e;
+  if (!from || !layout) return null;
+  const visit = rec.scans.find((s) => s.id === from.scanId)?.spots.find((v) => v.key === from.spotKey);
+  if (!visit) return null;
+  const offset = offsetOf(visit, from.heading);
+  const turn = offset ?? 0; // as glintsOfSweep: without a comparable heading the sweep's own start is the 0
+  const scans = rec.scans.map((s) => {
+    if (s.id !== from.scanId) return s;
+    const { flat: _, ...rest } = s;
+    // Only the first place has distances to plan with (scanMachine visitWith)
+    return { ...rest, spots: s.spots.map((v, i) => {
+      const all = i === 0 && v.key === from.spotKey ? addLayout(offset === null ? null : (v.layout ?? null), layout, turn) : null;
+      return all ? { ...v, layout: short(all) } : v;
+    }) };
+  });
+  const apart = (a: number, b: number) => Math.abs(((((a - b + 180) % 360) + 360) % 360) - 180);
+  const observations = rec.observations.map((o) => {
+    if (o.scanId !== from.scanId || o.spotKey !== from.spotKey || !o.onPicture) return o;
+    const { rel, elevation } = o.onPicture;
+    const s = e.spots.find((x) => apart(x.picRel + turn, rel) < 0.01 && Math.abs(x.picElevation - elevation) < 0.01);
+    return s && s.metres !== null && layout.sure !== false ? { ...o, onPicture: { rel, elevation, metres: s.metres } } : o;
+  });
+  return { ...rec, scans, observations };
 }
 
 function withoutFinds(rec: PlaceRecord, gone: ReadonlySet<string>): PlaceRecord {

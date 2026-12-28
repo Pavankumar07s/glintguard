@@ -86,6 +86,12 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
   // Of one picture and one try, so another picture starts afresh
   const source = `${stage.pictureId}#${tries}`;
   const [seen, setSeen] = useState<{ source: string; state: 'ready' | 'error' } | null>(null);
+  const { pictureId } = stage;
+  // Its distances came later than the picture: open it again
+  useEffect(() => {
+    const sub = Glint.addListener('onRoomShape', (e) => { if (e.layout && e.pictureId === pictureId) setTries((n) => n + 1); });
+    return () => sub.remove();
+  }, [pictureId]);
   const picture = stage.pictureId === null ? 'none' : seen?.source === source ? seen.state : 'loading';
 
   const chosenSpot = selectedId === null ? undefined : stage.map.find((m) => m.finds.some((f) => f.id === selectedId));
@@ -581,7 +587,7 @@ function PlacedMarker({ marker, place, shown, selected, drawn, touch, over, onPr
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       style={[styles.marker, { zIndex: over, opacity: shown ? 1 : 0, transform: place.getTranslateTransform() }]}
     >
-      <Marker state={marker.state} name={marker.name} selected={selected} drawn={drawn} onPress={() => onPress(marker.id)} />
+      <Marker state={marker.state} name={marker.name} said={marker.said} selected={selected} drawn={drawn} onPress={() => onPress(marker.id)} />
     </Animated.View>
   );
 }

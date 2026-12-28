@@ -1,4 +1,5 @@
 import { STEPS } from '../../data/copy';
+import { LEGAL, LIGHT, PRIVACY_PAGE, TERMS_PAGE } from '../../data/copyLegal';
 import { DATA, HELP, PRIVACY, SETTINGS, WIPE } from '../../data/copySettings';
 import { up } from '../../screens/links';
 import type { PanelDefs, PanelNav } from '../../shell';
@@ -6,8 +7,8 @@ import type { PanelMenu } from '../find/FindPanel';
 import { CallPanel } from '../safety/SafetyPanels';
 import { AiPanel, Room3dPanel } from './AiPanel';
 import { BackupPanel, RestorePanel } from './BackupPanels';
-import { DataPanel, ExportPanel, PrivacyPanel, WipePanel } from './DataPanels';
-import { CantFindPanel, FalseAlarmsPanel, FoundCameraPanel, HelpPanel, HowWellPanel } from './HelpPanels';
+import { DataPanel, ExportPanel, LegalPanel, PrivacyPanel, WipePanel } from './DataPanels';
+import { BeforeScanPanel, CantFindPanel, FalseAlarmsPanel, FoundCameraPanel, HelpPanel, HowWellPanel } from './HelpPanels';
 import { deleteEverything } from './jobs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { PlusPanel } from './PlusPanel';
@@ -19,7 +20,8 @@ export type SettingsPanels = {
   settings: undefined;
   permissions: undefined; data: undefined; help: undefined; ai: undefined; room3d: undefined; updates: undefined; plus: undefined;
   backup: undefined; restore: undefined; exportAll: undefined; privacy: undefined; deleteAll: undefined;
-  cantFind: undefined; falseAlarms: undefined; howWell: undefined; foundCamera: undefined;
+  privacyPage: undefined; terms: undefined;
+  beforeScan: undefined; cantFind: undefined; falseAlarms: undefined; howWell: undefined; foundCamera: undefined;
   call: { findId?: string; noDialler?: boolean };
 };
 type Nav = Pick<PanelNav<SettingsPanels>, 'open' | 'back' | 'closeAll'>;
@@ -41,7 +43,9 @@ export function settingsPanels({ nav, onMenu, dim, here }: {
     backup: { label: DATA.backup, dim, render: () => <BackupPanel onBack={back} /> },
     restore: { label: DATA.restore, dim, render: () => <RestorePanel onBack={back} onDone={nav.closeAll} /> },
     exportAll: { label: DATA.exportAll, dim, render: () => <ExportPanel onBack={back} /> },
-    privacy: { label: PRIVACY.title, dim, render: () => <PrivacyPanel onBack={back} /> },
+    privacy: { label: PRIVACY.title, dim, render: () => <PrivacyPanel onWhole={() => nav.open('privacyPage')} onBack={back} /> },
+    privacyPage: { label: LEGAL.privacy, dim, render: () => <LegalPanel title={LEGAL.privacy} list={PRIVACY_PAGE} onBack={back} /> },
+    terms: { label: LEGAL.terms, dim, render: () => <LegalPanel title={LEGAL.terms} list={TERMS_PAGE} onBack={back} /> },
     deleteAll: {
       label: WIPE.title, dim,
       render: () => (
@@ -55,6 +59,7 @@ export function settingsPanels({ nav, onMenu, dim, here }: {
         />
       ),
     },
+    beforeScan: { label: LIGHT.title, dim, render: () => <BeforeScanPanel onBack={back} /> },
     cantFind: { label: HELP.cantFind, dim, render: () => <CantFindPanel onBack={back} /> },
     falseAlarms: { label: HELP.falseAlarms, dim, render: () => <FalseAlarmsPanel onBack={back} /> },
     howWell: { label: HELP.howWell, dim, render: () => <HowWellPanel onBack={back} /> },

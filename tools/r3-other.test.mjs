@@ -480,7 +480,7 @@ test('report: every other check with what it can’t say, the newest of each, an
   assert.match(by['Lights-off test, experimental, Bedroom'], /Never tried on a real camera/);
   assert.match(by['Two-light test, experimental, Bedroom'], /Never tried on a real camera/);
   assert.equal(r.date, '25 December 2026');
-  assert.equal(r.footnote, '');
+  assert.equal(r.footnote, 'This is a note, not a certificate. Keep the phone and the original photos.');
   assert.doesNotMatch(JSON.stringify(r.checks), /\bsafe\b|clear of|no camera/i);
   assert.ok(checkLines(s.rec(), () => 'X').some(([k]) => k === 'Check by hand, X'));
 });

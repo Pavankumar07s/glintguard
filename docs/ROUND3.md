@@ -37,7 +37,7 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
 8. **On-device AI stays** (20 points at the Final): the existing `AiCard`/`useExplanation` text fills the "Marked because" part
    of a find and the summary of the report, with the template fallback. It still never sees the score or picks a verdict.
 9. Onboarding step 2 says "There's a camera in this practice room", so nobody thinks it means their own room.
-10. Emergency number: India first (112; 1091 women's helpline), country is a choice, guessed from SIM/network only.
+10. Emergency number: India first (112; 181 women’s helpline, corrected 29 Dec from ncw.gov.in), country is a choice, guessed from SIM/network only.
 
 11. **Dark** runs only with a camera of this phone that saw a TV remote (`irFront`, `irBack` in lib/settings.ts), the front one
    first. The sweep shows the live picture with a ring on each glow (white while it

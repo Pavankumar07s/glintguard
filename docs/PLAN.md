@@ -326,3 +326,16 @@ Pending, in order:
 - **Checked again in the code and repaired:** Android's question may stay open as long as it takes, nothing installs while a panel is open, an AI
   download goes first, and `tools/release.sh` ran through with a full-size APK and a throwaway key.
 - **Device test pending:** the update itself, on the A52s and on the iQOO 16.
+
+### 2026-12-29: what the app has to say, written, not built and not run on a phone yet
+
+- **Before the first scan**, once: the torch blinks about 4 times a second, and what else to know. "Look without the light" leads to a list for
+  the eyes. Before the first Wi-Fi check, once: what it asks. Both texts have a version in `src/r3/data/copyLegal.ts`: raise it when they change.
+- **"Nothing found"** is grey everywhere, with what that does not mean and "Check by hand". Reports say what they are, "not confirmed" until the
+  person confirms, and with which app and phone they were made. The message to show says "I think there is".
+- **India's women's helpline is 181.** Every number has its official page beside it in `copy.ts`.
+- **In files that others read** (the PDF, the export) a confirmed camera is "Marked as a camera by the guest". The end of a scan has no tick.
+- **Old links** such as `glintguard://scan`, `room`, `wifi`, `twolight` and `intro` open the Round 3 pages while Round 3 is on.
+- **Settings:** Privacy, Terms and limits, Open source licences. The list of licences is made by `node tools/licences.mjs [folder of the release
+  build]` after a release build: run it again whenever a dependency changes. `CONTACT` in `copyLegal.ts` is empty until Pavan decides.
+- **Open:** native speakers for the Hindi, Portuguese, Spanish and French message. Rules kept by `tools/r3-legal.test.mjs`.

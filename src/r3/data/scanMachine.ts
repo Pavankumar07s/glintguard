@@ -260,7 +260,7 @@ export function neededSlices(index: number, visit?: Pick<SpotVisit, 'asked'>): b
 }
 
 /** Is the direction a sweep started in comparable with the spot's 0? */
-const offsetOf = (visit: SpotVisit, sweep: Heading | null): number | null =>
+export const offsetOf = (visit: SpotVisit, sweep: Heading | null): number | null =>
   visit.heading === null || sweep === null || visit.heading.session !== sweep.session ? null : turnTo(visit.heading.bearing, sweep.bearing);
 
 /**
@@ -542,7 +542,7 @@ export function endVisits(visits: readonly SpotVisit[], session: string | null =
 function finish(m: Machine): Step {
   const last: Machine = { ...m, visits: endVisits(m.visits, m.session) };
   const saved = last.visits.flatMap((v, i) => (v === m.visits[i] ? [] : [saveSpot(last, i)]));
-  // Praise only when nothing is left open; the result says how many places it was.
+  // Said only when nothing is left open; the result says how many places it was.
   // Not after a scan whose distances are gone though they had sent somebody on: other parts may have been hidden too
   const all = last.visits.every((v) => v.state === 'done') && (last.layout !== null || !last.visits.some(isRound));
   const done = last.visits.length === 1 ? SCAN.roundDone : SCAN.spotDone;
@@ -679,7 +679,7 @@ function sweepDone(m: Machine, e: Extract<ScanEvent, { type: 'sweepDone' }>): St
 export type Swept = Pick<Extract<ScanEvent, { type: 'sweepDone' }>, 'bins' | 'heading' | 'torchWeak' | 'layout'>;
 
 /** Centimetres and hundredths are more than an estimate is worth, and it is stored with every scan. */
-function short(l: RoomLayout): RoomLayout {
+export function short(l: RoomLayout): RoomLayout {
   const r = <T extends number | null>(x: T) => (x === null ? x : Math.round(x * 100) / 100) as T;
   return { ...l, slices: l.slices.map((s) => ({ wall: r(s.wall), hidden: r(s.hidden), behind: r(s.behind), seen: r(s.seen) })) };
 }

@@ -9,6 +9,8 @@ export type GlintModuleEvents = {
   onAiDownload: (e: AiDownloadEvent) => void;
   /** the depth model's download (downloadDepth): same steps as onAiDownload */
   onDepthDownload: (e: Omit<AiDownloadEvent, 'modelId'> & { modelId: string }) => void;
+  /** a room whose depthWhy was "later": the phone has cooled and its picture has its distances now, or it won't get them */
+  onRoomShape: (e: RoomShapeEvent) => void;
   onDeviceState: (e: DeviceStateEvent) => void;
   onSpeech: (e: SpeechEvent) => void;
   onBackup: (e: BackupProgress) => void;
@@ -114,8 +116,18 @@ export type ProgressEvent = {
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
   ir?: IrMark[];
   irMean?: number;
-  /** Find it: where the saved spot crop matched in the preview (normalised, upright), or null */
-  lock?: { x: number; y: number; score: number; margin: number; scale: number } | null;
+  /**
+   * Find it: where the thing is in the preview, normalised to the upright frame; null or missing = not recognised. x and y may lie
+   * outside 0..1: its surroundings were recognised, but it isn't in the picture. `by`: 'scene' = by its surroundings, from the room
+   * picture (findScene), 'thing' = by its own photo (findTarget). `sure`: checked by geometry. Without it, or false: only a guess
+   */
+  lock?: { x: number; y: number; score: number; margin: number; scale: number; by?: 'thing' | 'scene'; sure?: boolean } | null;
+  /**
+   * Find it: where the camera looks, in the directions of the room picture (degrees, bearing 0 = its left edge), worked out from the
+   * picture alone; null or missing = the room was not recognised. `matches`: corners that agree
+   */
+  facing?: { bearing: number; elevation: number; matches: number } | null;
+  /** ms from the frame to this event, for `lock` and `facing` */
   lockMs?: number;
   frameW?: number;
   frameH?: number;
@@ -124,6 +136,13 @@ export type ProgressEvent = {
 };
 /** ProgressEvent.roomPlan. The fields are those of RoomResult */
 export type RoomPlan = { coverage: boolean[]; startBearing: number; epoch: number; views: number; layout: RoomLayout | null };
+/** With a layout the stored picture has its map: load it again. Without one the room stays as it is, and depthWhy says why. */
+export type RoomShapeEvent = RoomPlan & {
+  pictureId: string;
+  depthWhy: string | null;
+  /** of the result's spots, those with a place on the picture. metres null = not known, or the size of the room is a guess */
+  spots: { id: number; picRel: number; picElevation: number; metres: number | null }[];
+};
 export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number;
   /** room scan: direction of coverage bin 0 */ startBearing?: number };
 export type DiagnosticFrame = { i: number; phase: number; flash: number; luma: number; lit: boolean | null };
@@ -200,7 +219,7 @@ export type RoomResult = {
   layout?: RoomLayout | null;
   /** spots that were too many for the list */
   notListed?: number;
-  /** why there is no layout: hot, memory, failed, slow, absent, unsupported. null = there is one, or none was wanted. Missing = an older native part */
+  /** why there is no layout: hot, later (too hot now, onRoomShape follows), memory, failed, slow, absent, unsupported. null = there is one, or none was wanted. Missing = an older native part */
   depthWhy?: string | null;
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
   pictureId?: string;
@@ -296,6 +315,12 @@ export type GlintCameraViewProps = {
   /** Find it: room spot crop (data URI) to look for in the preview, and the glint inside it (px) */
   findTarget?: string | null;
   findTargetPos?: number[] | null;
+  /**
+   * Find it: the find in the directions of a stored room picture (degrees; bearing 0 = its left edge = the start of the scan). Its
+   * surroundings are looked for in the preview. Learning the room takes a few seconds, no `lock` comes before that. Pass it with
+   * findTarget, which stays the second way. No such picture = as without it
+   */
+  findScene?: { pictureId: string; bearing: number; elevation: number } | null;
   onState?: Ev<StateEvent>;
   onProgress?: Ev<ProgressEvent>;
   onViewCaptured?: Ev<ViewCapturedEvent>;
@@ -477,6 +502,8 @@ export type ReportImage = {
 export type ReportSpec = {
   title: string;
   subtitle?: string;
+  /** directly under the title: what this page is, and what it is not */
+  note?: string;
   date?: string;
   /** the first is large, the rest two to a row */
   images?: (string | ReportImage)[];

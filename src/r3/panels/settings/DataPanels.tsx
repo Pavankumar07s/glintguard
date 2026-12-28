@@ -2,12 +2,13 @@ import { StyleSheet, View } from 'react-native';
 
 import { useSettings } from '@/lib/settings';
 
+import { CONTACT, LEGAL } from '../../data/copyLegal';
 import { BACKUP, DATA, EXPORT, PRIVACY, SETTINGS, WIPE } from '../../data/copySettings';
 import type { KeepFor } from '../../data/types';
 import { ActionTiles, Group, MainButton, PanelHeader, Txt, ValueRow } from '../../parts';
 import { S } from '../../tokens';
 import type { PanelMenu } from '../find/FindPanel';
-import { Body, Foot, Para } from './bits';
+import { Body, Foot, Para, Points } from './bits';
 import { exportEverything, keepScansFor } from './jobs';
 
 const KEEP: readonly KeepFor[] = [7, 30, 'always'];
@@ -59,8 +60,8 @@ export function ExportPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
-/** 089. The short version; there is no longer one yet. */
-export function PrivacyPanel({ onBack }: { onBack: () => void }) {
+/** 089. The short version; PrivacyPagePanel is the whole one. */
+export function PrivacyPanel({ onWhole, onBack }: { onWhole: () => void; onBack: () => void }) {
   return (
     <>
       <PanelHeader title={PRIVACY.title} onBack={onBack} />
@@ -71,6 +72,18 @@ export function PrivacyPanel({ onBack }: { onBack: () => void }) {
           </Txt>
         ))}
       </View>
+      <Body><Group><ValueRow title={PRIVACY.whole} opens="page" onPress={onWhole} /></Group></Body>
+    </>
+  );
+}
+
+/** The whole privacy page and the terms: titles with a text, the date below. Who to write to only when there is an address. */
+export function LegalPanel({ title, list, onBack }: { title: string; list: readonly { title: string; text: string }[]; onBack: () => void }) {
+  return (
+    <>
+      <PanelHeader title={title} onBack={onBack} />
+      <Points list={list} />
+      <Body><Foot>{[LEGAL.changed, CONTACT && `${LEGAL.contact}: ${CONTACT}`].filter(Boolean).join('. ')}</Foot></Body>
     </>
   );
 }

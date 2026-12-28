@@ -242,7 +242,7 @@ export default function SettingsScreen() {
           trailing={value({ never: 'Never', headphones: 'In headphones', always: 'Always' }[st.sayFinds])}
         />
         <Divider />
-        {/* intro.tsx goes back here when it ends, because the user is already onboarded */}
+        {/* The Round 3 one while Round 3 is on (r3/shell/instead). Both come back here */}
         <Row icon="help" title="Show intro again" subtitle="How GlintGuard finds a lens, in 20 seconds" onPress={() => router.push('/intro')} trailing={<Icon name="open" color={C.muted} />} />
         <Divider />
 

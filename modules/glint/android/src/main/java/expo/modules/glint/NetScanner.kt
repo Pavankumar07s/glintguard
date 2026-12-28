@@ -31,6 +31,9 @@ object NetScanner {
   private val CAM_PORTS = mapOf(34567 to "XMEye / iCSee camera apps", 37777 to "Dahua cameras", 8000 to "Hikvision cameras", 8899 to "cheap IP cameras", 1935 to "RTMP video streaming")
   private val CAM_WORDS = Regex("(?i)(ip ?cam|camera|webcam|\\bdvr\\b|\\bnvr\\b|hikvision|dahua|onvif|reolink|tapo|imou|ezviz|xmeye|icsee|v380|yoosee|wansview|foscam|amcrest|wyze|vstarcam|hipcam|mjpe?g|netcam|uniview|eufy|\\bipc\\b)")
 
+  /** Sent with every request: what is asking, without the name of an app or a product. Without it Android would name the phone. */
+  private const val AGENT = "local-network-check"
+
   class Host(val ip: String) {
     val open = ConcurrentHashMap.newKeySet<Int>()
     @Volatile var alive = false
@@ -221,7 +224,7 @@ object NetScanner {
       runCatching {
         Socket().use { s ->
           s.connect(InetSocketAddress(host.ip, p), 800); s.soTimeout = 1500
-          s.getOutputStream().write("OPTIONS rtsp://${host.ip}:$p/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: GlintGuard\r\n\r\n".toByteArray())
+          s.getOutputStream().write("OPTIONS rtsp://${host.ip}:$p/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: $AGENT\r\n\r\n".toByteArray())
           val r = readSome(s.getInputStream(), 2048)
           if (r.startsWith("RTSP/1.0")) synchronized(host) {
             host.evidence.add(3 to "Offers a camera video stream (RTSP, port $p)")
@@ -238,7 +241,7 @@ object NetScanner {
       runCatching {
         Socket().use { s ->
           s.connect(InetSocketAddress(host.ip, p), 800); s.soTimeout = 1500
-          s.getOutputStream().write("GET / HTTP/1.0\r\nHost: ${host.ip}\r\nUser-Agent: GlintGuard\r\n\r\n".toByteArray())
+          s.getOutputStream().write("GET / HTTP/1.0\r\nHost: ${host.ip}\r\nUser-Agent: $AGENT\r\n\r\n".toByteArray())
           val r = readSome(s.getInputStream())
           val server = Regex("(?im)^Server:\\s*(.+)$").find(r)?.groupValues?.get(1)?.trim()
           val realm = Regex("(?i)realm=\"([^\"]+)\"").find(r)?.groupValues?.get(1)
@@ -258,6 +261,7 @@ object NetScanner {
       runCatching {
         val c = page.openConnection(Proxy.NO_PROXY).apply { connectTimeout = 1200; readTimeout = 1500 }
         (c as HttpURLConnection).instanceFollowRedirects = false // it could lead away again
+        c.setRequestProperty("User-Agent", AGENT)
         val x = readSome(c.getInputStream(), 16384)
         fun tag(n: String) = Regex("(?is)<$n>(.*?)</$n>").find(x)?.groupValues?.get(1)?.trim()
         synchronized(host) {

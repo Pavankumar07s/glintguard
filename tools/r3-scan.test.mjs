@@ -98,7 +98,7 @@ test('every kind of room begins with one turn, and nobody is told how many place
 test('one turn that saw everything is the whole scan', () => {
   for (const l of [layout(), null, undefined]) { // no layout: the depth could not be worked out
     const r = round({ layout: l });
-    assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state), r.said], ['building', ['done'], ['All the way round. Well done.']]);
+    assert.deepEqual([r.m.phase, r.m.visits.map((v) => v.state), r.said], ['building', ['done'], ['All the way round. The result comes next.']]);
     assert.ok(r.kinds.indexOf('saveScan') < r.kinds.indexOf('buildPicture'), 'saved before the picture');
     r.do({ type: 'buildProgress', progress: 0.6 }, { type: 'buildProgress', progress: 0.4 });
     assert.equal(r.m.buildProgress, 0.6, 'never runs backwards');

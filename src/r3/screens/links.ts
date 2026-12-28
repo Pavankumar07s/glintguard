@@ -44,8 +44,9 @@ export const links = {
   guide: (placeId: string, findId: string) => ({ pathname: '/r3/guide' as const, params: { placeId, findId } }),
   /** 'find': the first report of a find, or the corrected one once its case is closed. 'checked': every room of a place. */
   report: (p: ReportParams) => ({ pathname: '/r3/report' as const, params: { ...p } }),
-  /** "Check by hand". Without a room: its own page, and a new place once something is checked. */
-  hand: (o: { placeId?: string; roomId?: string } = {}) => ({ pathname: '/r3/hand' as const, params: clean(o) }),
+  /** "Check by hand". Without a room: its own page, and a new place once something is checked. `eye`: the list for the eyes, without the light.
+   *  `kind`, `type`: of that new place, as in CameraParams. */
+  hand: (o: { placeId?: string; roomId?: string; eye?: '1'; kind?: RoomKind; type?: PlaceType } = {}) => ({ pathname: '/r3/hand' as const, params: clean(o) }),
   /** The experimental tests. Without a place they make one, once there is a result. `findId`: opened from this find. */
   lightsOff: (o: TestParams = {}) => ({ pathname: '/r3/lights-off' as const, params: clean(o) }),
   twoLight: (o: TestParams = {}) => ({ pathname: '/r3/two-light' as const, params: clean(o) }),
@@ -55,6 +56,8 @@ export const links = {
    *  adb shell am start -a android.intent.action.VIEW -d "glintguard://r3/sweeps?build=newest"
    *  With &views=14&limit=40000 it tries other numbers. It does nothing unless "Save scans on this phone" is on. */
   sweeps: (o: { build?: string; views?: string; limit?: string } = {}) => ({ pathname: '/r3/sweeps' as const, params: clean(o) }),
+  /** The licences of what others made (tools/licences.mjs). */
+  licences: '/r3/licences',
   /** The bright page to hold up to someone. */
   message: '/r3/message',
 };

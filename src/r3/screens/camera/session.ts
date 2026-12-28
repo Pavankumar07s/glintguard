@@ -46,7 +46,7 @@ const after = (ms: number, run: () => void) => {
   return () => clearTimeout(t);
 };
 
-const phoneModel = () => (Platform.OS === 'android' ? `${Platform.constants.Manufacturer} ${Platform.constants.Model}` : Platform.OS);
+export const phoneModel = () => (Platform.OS === 'android' ? `${Platform.constants.Manufacturer} ${Platform.constants.Model}` : Platform.OS);
 
 /** Everything one visit to the camera needs that isn't drawing: both scans, over the one camera and the one room. */
 export function createSession(start: Start) {

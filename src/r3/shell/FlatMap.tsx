@@ -106,7 +106,7 @@ export function FlatMap({ spots, spot, onSpot, selectedId, onMarker, size, facin
           const half = markerArea(f.state) / 2;
           return (
             <View key={f.id} style={{ position: 'absolute', left: p.x - half, top: p.y - half }}>
-              <Marker state={f.state} name={f.name} selected={f.id === selectedId} onPress={() => onMarker(f.id)} />
+              <Marker state={f.state} name={f.name} said={f.said} selected={f.id === selectedId} onPress={() => onMarker(f.id)} />
             </View>
           );
         })}

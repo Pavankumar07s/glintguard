@@ -19,7 +19,7 @@ import { defaultFindName, ROOM_NAMES } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { zoneAt } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutVisit } from './records.ts';
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutVisit, withShape } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { afterCloseUp, glowed, shownAs } from './verdict.ts';
 
@@ -667,6 +667,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       return why ? { ...rest, flat: why } : rest;
     });
 
+  /** The distances of a room came after its scan (event onRoomShape). False = no open place has a room with that picture. */
+  const shapeRoom = (e: Parameters<typeof withShape>[1]): boolean =>
+    [...slots.entries()].some(([placeId, slot]) => !!slot.rec && withShape(slot.rec, e) !== null && change(placeId, (rec) => withShape(rec, e) ?? rec));
+
   const isTurned = (v: SpotVisit) => v.coverage.some((c) => c > 0);
 
   /** The machine's saveSpot effect. A spot added during the scan is added here too. */
@@ -1097,7 +1101,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     open, load, flush, retry, cleanUp, wipe, outside, getPlaces, getPlace,
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
     addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
-    startScan, setScanState, setFlat, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
+    startScan, setScanState, setFlat, shapeRoom, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
     addFinds, placeFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
     setStep, setPoliceRef, closeCase, addReport, addCheck, removeCheck,

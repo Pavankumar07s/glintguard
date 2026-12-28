@@ -224,7 +224,7 @@ test('export: a text and the photos for each place, no name twice, no scores', a
   assert.ok(names.includes('Sea View, Room 71/Bedroom/Glint 1, torch on') && names.includes('Sea View, Room 71/Bedroom/Glint 1, torch off'));
   assert.deepEqual(files.filter((f) => 'image' in f).map((f) => f.image).sort(), recs.flatMap(picturesOf).sort(), 'every picture, once');
   const { text } = files[0];
-  for (const x of ['Sea View, Room 71', 'Note: Near the lift', 'Glint 1: Confirmed camera', 'Police report number: AB 12', '1 of 2 spots, Middle of the room', 'SHA-256 sha-on-Sea View', 'UTC+05:30']) assert.ok(text.includes(x), `${x}\n${text}`);
+  for (const x of ['Sea View, Room 71', 'Note: Near the lift', 'Glint 1: Marked as a camera by the guest', 'Police report number: AB 12', '1 of 2 spots, Middle of the room', 'SHA-256 sha-on-Sea View', 'UTC+05:30']) assert.ok(text.includes(x), `${x}\n${text}`);
   assert.doesNotMatch(text, /0\.71|undefined|null|NaN/);
 });
 
@@ -388,7 +388,7 @@ test('photos: newest first, torch on before off, the blurred copy instead of its
   await db.addPhoto(p.placeId, { roomId: p.roomId, findId: null, kind: 'wide', uri: 'room', at: 1 });
   const items = L.photoItems(recOf(db, p.placeId));
   assert.deepEqual(items.map((x) => [x.name, L.photoWords(x)]), [
-    ['Clock', 'Looks fine, torch on'], ['Clock', 'Looks fine, torch off'], ['Glint 1', 'Not sure, torch on'], ['Glint 1', 'Not sure, torch off'], ['Bedroom', 'From further back'],
+    ['Clock', 'No lens seen, torch on'], ['Clock', 'No lens seen, torch off'], ['Glint 1', 'Not sure, torch on'], ['Glint 1', 'Not sure, torch off'], ['Bedroom', 'From further back'],
   ]);
   assert.ok(!items.some((x) => x.photo.id === on.id));
   const names = (f) => L.filterPhotos(items, f).map((x) => x.name);

@@ -122,7 +122,7 @@ export const EXPORT = {
   note: 'Note',
   stay: 'Stay',
   roomPicture: 'Picture of the room',
-  footer: 'A mark is a reason to look, not proof. Nothing found is a good sign, not a promise.',
+  footer: 'A mark is a reason to look, not proof. “Nothing found” does not show that there is no camera. A scan can miss tiny lenses, ones that face away and ones behind things, so look around by hand too.',
 };
 
 export const JOB = {
@@ -134,8 +134,9 @@ export const JOB = {
 
 export const PRIVACY = {
   title: 'Privacy policy',
+  whole: 'Read all of it',
   list: [
-    { title: 'What we collect.', text: 'Nothing. Photos, rooms and names stay on this phone.' },
+    { title: 'What we get.', text: 'Nothing from the app. Photos, rooms and names stay on this phone.' },
     { title: 'What leaves the phone.', text: 'Only what you choose to send or save: a report, a photo, a backup or an export.' },
     {
       title: 'When it goes online.',
@@ -171,12 +172,12 @@ export const HELP = {
     { title: 'Lenses facing away', text: 'They only shine back when they point at you. That’s why I ask you to move.' },
     { title: 'Behind dark glass', text: 'Tinted glass can hide the shine. Look closely by hand.' },
     { title: 'Microphones', text: 'They have no lens, so there’s nothing to see.' },
-    { title: 'Cameras off the Wi-Fi', text: 'They won’t be in the Wi-Fi list. The torch can still find them.' },
+    { title: 'Cameras off the Wi-Fi', text: 'They won’t be in the Wi-Fi list. The torch may still show them.' },
   ],
   alarms: {
     charger: { title: 'A light on a charger', text: 'It stays lit with the torch off.' },
     glass: { title: 'Glass in a picture', text: 'The shine slides as you move.' },
-    lens: { title: 'A real lens', text: 'One tiny point. It stays put, and goes dark with the torch.' },
+    lens: { title: 'A real lens', text: 'Often one tiny point that stays put and goes dark with the torch. A screw can look the same.' },
   },
 };
 
@@ -327,11 +328,11 @@ export const UPDATES = {
 export const PHOTOS = {
   title: 'Photos',
   filter: 'Filter',
-  filters: { all: 'All', look: 'To look at', fine: 'Fine' },
+  filters: { all: 'All', look: 'To look at', fine: 'The rest' },
   none: 'No photos yet',
   noneText: 'Photos of what a scan marks are kept here, on this phone.',
   noneLook: 'No photos of things to look at',
-  noneFine: 'No photos of things that look fine',
+  noneFine: 'No photos of anything else',
   back: 'Back to all photos',
   share: 'Share',
   remove: 'Delete',
@@ -411,7 +412,13 @@ export const REWORDED_SETTINGS: Record<string, string> = {
   'Note': 'new: the same',
   'Stay': 'new: the same',
   'Picture of the room': 'also in copy.ts',
-  'A mark is a reason to look, not proof. Nothing found is a good sign, not a promise.': 'the two sentences of the reports',
+  'A mark is a reason to look, not proof. “Nothing found” does not show that there is no camera. A scan can miss tiny lenses, ones that face away and ones behind things, so look around by hand too.': 'the two sentences of the reports, what was not looked at, and what to do next',
+  'The rest': 'new: "Fine" was a promise. What has no lens that was seen, and what the person decided about',
+  'They won’t be in the Wi-Fi list. The torch may still show them.': 'was "can still find them": it can also miss them',
+  'Often one tiny point that stays put and goes dark with the torch. A screw can look the same.': 'was "One tiny point. It stays put, and goes dark with the torch.": that is no proof',
+  'What we get.': 'was "What we collect.": a photo is taken, but we never get it',
+  'Nothing from the app. Photos, rooms and names stay on this phone.': 'the same',
+  'Read all of it': 'new: leads to the whole page (copyLegal.ts)',
   'That didn’t work': 'new: a job failed and the phone doesn’t say why',
   'This phone has no app to choose files': 'new',
   'Only what you choose to send or save: a report, a photo, a backup or an export.': 'was "Only a report you choose to send": there is more to send now',
@@ -510,7 +517,7 @@ export const REWORDED_SETTINGS: Record<string, string> = {
   'No photos yet': 'new: nothing is designed for it',
   'Photos of what a scan marks are kept here, on this phone.': 'new: the same',
   'No photos of things to look at': 'new: the same',
-  'No photos of things that look fine': 'new: the same',
+  'No photos of anything else': 'new: the same',
   'That didn’t work. Nothing was sent': 'also in copy.ts',
   'Photo': 'new: "Photo deleted" is made of it',
   'Zoom in': 'new: for TalkBack, which can’t pinch',

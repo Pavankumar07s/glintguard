@@ -4,8 +4,9 @@ import { Animated, BackHandler, Keyboard, SectionList, StyleSheet, View } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { COMMON, PLACES } from '../data/copy';
+import { COMMON, PLACES, STATUS } from '../data/copy';
 import { db, usePlaces } from '../data';
+import { foundNothing } from '../data/verdict';
 import type { PanelMenu } from '../panels/find';
 import { settingsPanels, type SettingsPanels } from '../panels/settings';
 import { EDGE, Field, Icon, Menu, Press, StateBadge, Txt } from '../parts';
@@ -113,6 +114,8 @@ function List({ space, places, query, onQuery, now, onNew, onUpdate, covered }: 
             ) : null}
           </>
         )}
+        ListFooterComponent={places.some((p) => !p.problem && p.rooms.some((r) => foundNothing(r.status.tone)))
+          ? <Txt t="note" color={K.text2} style={styles.note}>{STATUS.nothingNote}</Txt> : undefined}
         renderSectionHeader={({ section }) => (section.title
           ? <Txt t="section" heading style={styles.month}>{section.title}</Txt>
           : <View style={styles.noMonth} />)}
@@ -223,6 +226,7 @@ const styles = StyleSheet.create({
   title: { paddingHorizontal: 20, paddingBottom: 20 },
   month: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10 },
   noMonth: { height: 10 },
+  note: { paddingHorizontal: 32, paddingTop: 4 },
   empty: { alignItems: 'center', paddingTop: 90 },
   card: { marginHorizontal: S.side, marginBottom: 24, borderRadius: R.card, overflow: 'hidden', backgroundColor: K.night, boxShadow: EDGE.panel },
   pictures: { flexDirection: 'row', justifyContent: 'center' },

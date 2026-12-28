@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Image, StyleSheet, View } from 'react-native';
 
 import { CALL, SAFE, SHOW, STEPS } from '../../data/copy';
+import { LIGHT, SAFETY } from '../../data/copyLegal';
 import { HELP, HOW_WELL, SETTINGS } from '../../data/copySettings';
 import { ActionTiles, Group, Hairline, PanelHeader, Txt, useTextScale, ValueRow } from '../../parts';
 import { links } from '../../screens/links';
@@ -9,7 +10,7 @@ import { K, S } from '../../tokens';
 import { dial, useEmergency } from '../safety';
 import { Body, Para, Points } from './bits';
 
-export type HelpPage = 'cantFind' | 'falseAlarms' | 'howWell' | 'foundCamera' | 'call';
+export type HelpPage = 'beforeScan' | 'cantFind' | 'falseAlarms' | 'howWell' | 'foundCamera' | 'call';
 
 /** 091. "Write to us" is left out until there is an address. */
 export function HelpPanel({ here, onPage, onBack }: {
@@ -24,6 +25,7 @@ export function HelpPanel({ here, onPage, onBack }: {
       <Body>
         <Group>
           <ValueRow title={HELP.hand} opens="page" onPress={() => router.navigate(links.hand(here))} />
+          <ValueRow title={LIGHT.title} opens="page" onPress={() => onPage('beforeScan')} />
           <ValueRow title={HELP.cantFind} opens="page" onPress={() => onPage('cantFind')} />
           <ValueRow title={HELP.falseAlarms} opens="page" onPress={() => onPage('falseAlarms')} />
           <ValueRow title={HELP.howWell} opens="page" onPress={() => onPage('howWell')} />
@@ -33,6 +35,16 @@ export function HelpPanel({ here, onPage, onBack }: {
           <ValueRow title={HELP.tour} opens="page" onPress={() => router.navigate(links.intro({ again: '1' }))} />
         </Group>
       </Body>
+    </>
+  );
+}
+
+/** What is asked before the first scan, to read again, and more about the light. */
+export function BeforeScanPanel({ onBack }: { onBack: () => void }) {
+  return (
+    <>
+      <PanelHeader title={LIGHT.title} onBack={onBack} />
+      <Points list={[...SAFETY.points, ...LIGHT.more]} />
     </>
   );
 }

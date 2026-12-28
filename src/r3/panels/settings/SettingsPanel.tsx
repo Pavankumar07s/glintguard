@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { type Loud, settings, useSettings } from '@/lib/settings';
 
 import { LOCK } from '../../data/copyDevice';
+import { CONTACT, LEGAL } from '../../data/copyLegal';
 import { SETTINGS } from '../../data/copySettings';
 import { setAppLock } from '../../lock/lock';
 import { type Anchor, Group, PanelHeader, SwitchDisc, ValueRow } from '../../parts';
+import { links } from '../../screens/links';
 import { useUpdateView } from '../../update';
 import type { PanelMenu } from '../find/FindPanel';
 import { Body, Foot } from './bits';
@@ -16,7 +18,7 @@ import { useDepthModel } from './useDepthModel';
 const LEVELS = ['low', 'standard', 'high'] as const;
 const LOUD: readonly Loud[] = ['never', 'headphones', 'always'];
 
-export type SettingsPage = 'permissions' | 'data' | 'help' | 'ai' | 'room3d' | 'updates' | 'plus';
+export type SettingsPage = 'permissions' | 'data' | 'help' | 'ai' | 'room3d' | 'updates' | 'plus' | 'privacyPage' | 'terms';
 
 /**
  * 084 and 085. "Distance in" is left out, because nothing measures a distance.
@@ -66,6 +68,12 @@ export function SettingsPanel({ onPage, onMenu, onClose }: {
           <ValueRow title={SETTINGS.room3d} value={depth.view.short} opens="page" onPress={() => onPage('room3d')} />
           <ValueRow title={SETTINGS.updates} value={updates.short} opens="page" onPress={() => onPage('updates')} />
           <ValueRow title={SETTINGS.plus} value={SETTINGS.free} opens="page" onPress={() => onPage('plus')} />
+        </Group>
+        <Group>
+          <ValueRow title={LEGAL.privacy} opens="page" onPress={() => onPage('privacyPage')} />
+          <ValueRow title={LEGAL.terms} opens="page" onPress={() => onPage('terms')} />
+          <ValueRow title={LEGAL.licences} opens="page" onPress={() => router.navigate(links.licences)} />
+          {CONTACT ? <ValueRow title={LEGAL.contact} value={CONTACT} opens="page" onPress={() => void Linking.openURL(`mailto:${CONTACT}`).catch(() => {})} /> : null}
         </Group>
         <Group>
           <ValueRow title={SETTINGS.developer} opens="page" onPress={() => router.navigate('/settings?at=developer')} />

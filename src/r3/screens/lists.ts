@@ -13,7 +13,7 @@ import { cleanName, placeTime, sameName, searchPlaces, sortRooms, splitPlaces } 
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { degreesOf, nameOfPlace } from '../data/scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { roomStatus, scansOf, shownAs } from '../data/verdict.ts';
+import { foundNothing, roomStatus, scansOf, shownAs } from '../data/verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { unmeasured } from '../scan/plan.ts';
 
@@ -99,7 +99,7 @@ export const placeDates = (p: Pick<PlaceSummary, 'firstScanAt' | 'lastScanAt' | 
 export function badgeOf(tone: Tone, unsure: boolean): FindState {
   if (tone === 'orange') return 'likely';
   if (tone === 'amber') return unsure ? 'unsure' : 'unfinished';
-  return tone === 'green' ? 'fine' : 'unseen';
+  return foundNothing(tone) ? 'nothing' : 'unseen';
 }
 export const placeBadge = (p: Pick<PlaceSummary, 'status' | 'rooms'>): FindState => badgeOf(p.status.tone, p.rooms.some((r) => r.status.unsure > 0));
 
@@ -196,12 +196,12 @@ export type Result = {
 
 const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RESULT.degrees(degrees));
 
-/** What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
-export function resultOf(view: RoomView): Result {
+/** `later`: depthStatus().later, the picture that still gets its distances. What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
+export function resultOf(view: RoomView, later: string | null = null): Result {
   const r = resultWords(view);
   const scan = view.scans[0];
   const blind = scan?.state === 'done' ? unmeasured(scan.spots[0]) : 0;
-  const more = scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
+  const more = scan?.flat && later !== null && later === view.room.pictureId ? RESULT.later : scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
   // On a line of its own: it is about the distances, not about what was found
   return more ? { ...r, sub: [r.sub, more].filter(Boolean).join('\n') } : r;
 }
@@ -234,7 +234,7 @@ function resultWords(view: RoomView): Result {
   // Not a result: offer to scan again
   if (s.torchWeak) return { ...base, title: s.words, sub: RESULT.torchWeak, tone: 'amber', unfinished: true };
   if (s.partOpen) return { ...base, title: s.words, sub: RESULT.partOpen, tone: 'amber', unfinished: true };
-  return { ...base, title: s.words, sub: RESULT.goodSign, tone: 'green' };
+  return { ...base, title: s.words, sub: RESULT.nothingText, tone: 'nothing' };
 }
 
 /** A room can have more than fifty (three rounds of up to 20 each). The strongest are first, and nobody checks that many. */

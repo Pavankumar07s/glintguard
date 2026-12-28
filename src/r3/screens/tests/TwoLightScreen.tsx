@@ -1,4 +1,4 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
@@ -7,13 +7,16 @@ import { settings, useSettings } from '@/lib/settings';
 import { decideTest, traceJson, type TlDecision, type TlSpotDecision } from '@/lib/twolight';
 
 import { TESTS } from '../../data/copy';
+import { LIGHT, SAFETY } from '../../data/copyLegal';
 import { db } from '../../data';
 import { buzz } from '../../fx';
 import { MainButton, PanelHeader, Spinner, Txt } from '../../parts';
+import { beforeLight } from '../../scan/gate';
 import { useCamera } from '../../scan/useCamera';
 import { useBack, useInFront, usePermission } from '../../shell';
 import { K } from '../../tokens';
 import { sayAbout } from '../../voice';
+import { SafetyPanel } from '../camera/SafetyPanel';
 import { sayNotSaved } from '../common';
 import { links, type TestParams } from '../links';
 import { Again } from './LightsOffScreen';
@@ -21,7 +24,8 @@ import { curly, leaveTest, Steps, TestFrame, useTestTarget, Warning } from './Te
 
 const T = TESTS.two;
 const MAX_SHOWN = 6;
-const STEPS = ['intro', 'running', 'working', 'answer'] as const;
+/** card: "Before your first scan", as in the camera, when it was never understood */
+const STEPS = ['intro', 'card', 'running', 'working', 'answer'] as const;
 type Step = (typeof STEPS)[number];
 type Result = { r: TwoLightCompleteEvent; d: TlDecision };
 
@@ -64,6 +68,7 @@ function TwoLight() {
 
   const start = async () => {
     if (lateNow.current > 0) return;
+    if (beforeLight({ mode: 'twoLight', read: settings.get().safetyRead, putOff: false }) !== 'start') return setStep('card');
     told.current = { start: false, second: 0, end: false };
     setHint('');
     setStep('running');
@@ -123,7 +128,7 @@ function TwoLight() {
 
   return (
     <TestFrame
-      title={T.title} permission={permission} link={camera} step={step} steps={STEPS} onBack={busy ? cancel : leaveTest}
+      title={T.title} permission={permission} link={camera} step={step} steps={STEPS} onBack={busy ? cancel : step === 'card' ? () => setStep('intro') : leaveTest}
       camera={() => (
         <GlintCameraView
           ref={cam} style={StyleSheet.absoluteFill} active={camera.active} facing="front"
@@ -141,11 +146,17 @@ function TwoLight() {
           <Spinner />
           <Txt t="step" center accessibilityLiveRegion="polite">{step === 'working' ? T.working : T.aim}</Txt>
         </View>
+      ) : step === 'card' ? (
+        <SafetyPanel
+          onYes={() => { settings.set({ safetyRead: SAFETY.version }); setStep('intro'); }}
+          onNoLight={() => router.dismissTo(links.hand({ placeId: p.placeId, roomId: p.roomId, eye: '1' }))} onClose={() => setStep('intro')}
+        />
       ) : (
         <>
           <PanelHeader title={T.title} />
           <View style={styles.body}>
             <Warning />
+            <Txt t="detail" color={K.amberText}>{LIGHT.twoLight}</Txt>
             <Txt t="detail" color={K.text2}>{T.text}</Txt>
             <Steps items={T.steps} />
             {p.findId ? <Txt t="detail" color={K.text2}>{T.otherCamera}</Txt> : null}
@@ -160,7 +171,7 @@ function TwoLight() {
 
 type Shown = { d: TlSpotDecision; s: TwoLightSpot } | { d: null; s: TwoLightGlow };
 
-/** What came out, and where. The numbers behind it stay in the older Developer screen: a percentage would look like a probability. */
+/** What came out, and where. The numbers behind it stay in the older page (Round 3 off): a percentage would look like a probability. */
 function Answer({ r, d, onAgain }: Result & { onAgain: () => void }) {
   const failed = d.verdict === 'failed';
   const w = r.overviewW ?? 480;

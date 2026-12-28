@@ -269,7 +269,7 @@ export default function PartsPage() {
                 title="Bedroom" sub="1 not sure" subColor={K.amberText} titleSpoken="Bedroom, room options" onTitle={() => setPanel('rename')}
                 right={<ScanButton onPress={() => setPanel(null)} />}
               />
-              {Array.from({ length: 12 }, (_, i) => <Row key={i} first={i === 0} title={`Sample ${i + 1}`} sub="Looks fine" thumb={<Thumb icon="check" />} onPress={() => setPanel('find')} />)}
+              {Array.from({ length: 12 }, (_, i) => <Row key={i} first={i === 0} title={`Sample ${i + 1}`} sub="No lens seen" thumb={<Thumb icon="check" />} onPress={() => setPanel('find')} />)}
             </>
           ) : panel === 'rename' ? (
             <>

@@ -12,7 +12,9 @@ import { dateRange, fullMoment } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findWords, roomStatus, scansOf, stoodWords } from './verdict.ts';
+import { findForOthers, roomForOthers } from './report.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { roomStatus, scansOf, stoodWords } from './verdict.ts';
 
 /** `image`: a vault id. Its name has no ending: the native side adds the one of its file type. */
 export type ExportEntry = { name: string; text: string } | { name: string; image: string };
@@ -49,9 +51,9 @@ function findLines(rec: PlaceRecord, f: Find): string[] {
   const c = rec.cases.filter((x) => x.findId === f.id).sort((a, b) => b.openedAt - a.openedAt)[0];
   const photos = rec.photos.filter((p) => p.findId === f.id).sort((a, b) => a.at - b.at);
   return [
-    `${f.label}: ${findWords(f)}`,
+    `${f.label}: ${findForOthers(rec, f)}`,
     ...line(EXPORT.marked, fullMoment(f.at, f.zone)),
-    ...(f.decidedAt === null ? [] : line(REPORT.sinceThen, `${findWords(f)}, ${fullMoment(f.decidedAt, c?.zone ?? f.zone)}`)),
+    ...(f.decidedAt === null ? [] : line(REPORT.sinceThen, `${findForOthers(rec, f)}, ${fullMoment(f.decidedAt, c?.zone ?? f.zone)}`)),
     ...(c ? line(EXPORT.steps, STEPS.list.filter((_, i) => c.steps[i]).map((s) => s.title).join(', ')) : []),
     ...line(REPORT.policeRef, c?.policeRef ?? ''),
     ...photos.map((p) => `${EXPORT.photo}: ${REPORT.photoKinds[p.kind]}, ${fullMoment(p.at, p.zone)}, ${EXPORT.fingerprint} ${p.sha256}`),
@@ -63,13 +65,14 @@ function textOf(rec: PlaceRecord): string {
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
   const blocks = [
+    [REPORT.about],
     [
       [place.name, place.unit].filter(Boolean).join(', '),
       ...(last ? line(EXPORT.stay, dateRange(scans[0].startedAt, last.endedAt ?? last.startedAt, last.zone, last.startedAt, true)) : []),
       ...line(EXPORT.note, place.note),
     ],
     ...sortRooms(rec.rooms).flatMap((r) => [
-      [[r.name, r.floor, r.unit].filter(Boolean).join(', '), ...line(EXPORT.words, roomStatus(rec, r.id).words)],
+      [[r.name, r.floor, r.unit].filter(Boolean).join(', '), ...line(EXPORT.words, roomForOthers(roomStatus(rec, r.id)))],
       ...scansOf(rec, r.id).map(scanLines),
       ...rec.finds.filter((f) => f.roomId === r.id).sort((a, b) => a.at - b.at).map((f) => findLines(rec, f)),
     ]),

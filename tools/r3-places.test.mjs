@@ -129,7 +129,7 @@ test('names: a usual name says the kind, a free one is found, a bare number is a
   assert.deepEqual(['hotel', 'house', 'shop', 'other'].map((t) => L.firstTicks(t).filter(Boolean).length), [2, 2, 1, 1]);
 });
 
-test('result: nothing found only when a spot was finished, and always with "no scan is a promise"', async () => {
+test('result: nothing found only when a spot was finished, and always with what that does not mean', async () => {
   const { db, time } = await opened();
   const p = db.createPlace({ type: 'hotel', name: 'H', rooms: rooms2 });
   const [room, other] = p.roomIds;
@@ -137,7 +137,7 @@ test('result: nothing found only when a spot was finished, and always with "no s
 
   scan(db, p.placeId, room, three);
   let r = result(db, p.placeId, room);
-  assert.deepEqual([r.title, r.sub, r.tone, r.first, r.unfinished], ['Nothing found', Copy.RESULT.goodSign, 'green', null, false]);
+  assert.deepEqual([r.title, r.sub, r.tone, r.first, r.unfinished], ['Nothing found', Copy.RESULT.nothingText, 'nothing', null, false]);
   assert.deepEqual(r.facts, [{ label: 'Stood at', value: '3 spots' }, { label: 'Turned past', value: 'All the way round' }]);
 
   scan(db, p.placeId, other, ['skipped', 'skipped', 'skipped']);
@@ -204,7 +204,7 @@ test('result: no "Nothing found" while a part of a finished scan is open, in the
   assert.deepEqual([x.r.title, x.r.tone, x.place], ['1 spot done, not finished', 'amber', { tone: 'amber', words: '1 spot done, not finished' }], 'not "20° turned past" of a room that was turned past all round');
   // 10 degrees were in the pictures beside them
   x = add([visit('middle', 'todo', 70), visit('place2', 'done', 72, hidden)]);
-  assert.deepEqual([x.r.title, x.r.tone], ['Nothing found', 'green']);
+  assert.deepEqual([x.r.title, x.r.tone], ['Nothing found', 'nothing']);
 });
 
 test('fainter glints: behind one row, then the strongest few, then all of them', () => {
@@ -227,7 +227,7 @@ test('result: what was turned past without a distance is said', async () => {
     db.setScanState(p.placeId, db.startScan(p.placeId, p.roomIds[0], { spots, appVersion: '1', phoneModel: 't' }), 'done', null);
     return result(db, p.placeId, p.roomIds[0]).sub.split('\n');
   };
-  assert.deepEqual(add(300, 330), [Copy.RESULT.goodSign, 'I couldn’t measure 30° of this room, so something may be hidden there.']);
+  assert.deepEqual(add(300, 330), [Copy.RESULT.nothingText, 'I couldn’t measure 30° of this room, so something may be hidden there.']);
   assert.deepEqual([add(300, 310).length, add(0, 0).length, add(0, 360, { layout: undefined }).length], [1, 1, 1]);
   assert.equal(add(300, 330, { coverage: new Array(72).fill(1).fill(0, 60, 66), state: 'todo' }).length, 1, 'that part is called open already');
 });
@@ -254,7 +254,7 @@ test('result: skipped spots are said, finds come first, and only a likely one is
   assert.deepEqual([result(db, p.placeId, room).title, result(db, p.placeId, room).sub], ['Camera confirmed', 'Glint 2']);
   for (const id of findIds) db.decide(p.placeId, id, 'mine');
   r = result(db, p.placeId, room);
-  assert.deepEqual([r.title, r.first, r.sub], ['Nothing to look at', null, Copy.RESULT.goodSign]);
+  assert.deepEqual([r.title, r.first, r.sub], ['Nothing to look at', null, Copy.RESULT.nothingText]);
 });
 
 test('a room where only one thing was checked close up is where the app opens, and is not drawn as unseen', async () => {
@@ -281,8 +281,9 @@ test('result: with a torch that barely showed there is no good sign, only anothe
   assert.deepEqual(r.spots.map(L.spotWords), ['Checked from here', 'The torch barely showed']);
 });
 
-test('signs: orange, amber for not sure or unfinished, a tick only for green', () => {
-  assert.deepEqual([['orange', true], ['amber', true], ['amber', false], ['green', false], ['grey', false]].map((x) => L.badgeOf(...x)), ['likely', 'unsure', 'unfinished', 'fine', 'unseen']);
+test('signs: orange, amber for not sure or unfinished, an empty ring for nothing found, never a tick', () => {
+  assert.deepEqual([['orange', true], ['amber', true], ['amber', false], ['nothing', false], ['grey', false]].map((x) => L.badgeOf(...x)), ['likely', 'unsure', 'unfinished', 'nothing', 'unseen']);
+  assert.equal(L.badgeOf('green', false), 'nothing', 'a list that an older version stored');
 });
 
 test('openFind: the newest page that has the find shows it, a page that is gone does not', () => {
@@ -392,4 +393,34 @@ test('a room without distances: one line under the result, and it changes nothin
   db.setFlat(placeId, id, null);
   assert.deepEqual(result(db, placeId, roomId), plain);
   assert.equal(Copy.RESULT.flat.hot, 'Your phone was too warm to measure the room.');
+});
+
+test('a room that was too warm to be measured gets its shape later: its place, the metres of its finds, and no excuse any more', async () => {
+  const { db } = await opened();
+  const { placeId, roomIds: [roomId] } = db.createPlace({ type: 'hotel', name: 'A', rooms: rooms2 });
+  const heading = { bearing: 90, session: 's' };
+  const full = { key: 'middle', state: 'done', startedAt: null, endedAt: null, coverage: FULL, heading };
+  const id = db.startScan(placeId, roomId, { spots: [full], appVersion: '1', phoneModel: 'x' });
+  db.setScanState(placeId, id, 'done', null);
+  db.setFlat(placeId, id, 'hot');
+  // This sweep began 10 degrees further to the right than the place's 0
+  const from = { scanId: id, spotKey: 'middle', heading: { bearing: 100, session: 's' } };
+  db.addFinds(placeId, roomId, { scanId: id, spotKey: 'middle' }, [{ ...glint('look_closer'), onPicture: { rel: -175, elevation: -20 } }]);
+  await db.linkRoomPicture(placeId, roomId, 'roompic.a', from);
+  const slices = Array.from({ length: 72 }, (_, i) => ({ wall: i === 0 ? 3 : 2, hidden: 0, behind: null, seen: 1 }));
+  const e = { pictureId: 'roompic.a', layout: { slices, floor: -1.5, ceiling: null, sure: true }, spots: [{ id: 1, picRel: 175, picElevation: -20, metres: 2.4 }] };
+
+  const words = (later) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId), later).sub.split('\n').at(-1);
+  assert.equal(words('roompic.a'), Copy.RESULT.later);
+  assert.equal(words('roompic.b'), Copy.RESULT.flat.hot);
+  assert.equal(words(null), Copy.RESULT.flat.hot);
+
+  assert.equal(db.shapeRoom({ ...e, pictureId: 'roompic.b' }), false);
+  assert.equal(db.shapeRoom({ ...e, layout: null }), false);
+  assert.equal(db.shapeRoom(e), true);
+  const { rec } = db.getPlace(placeId);
+  assert.equal(rec.scans[0].flat, undefined);
+  assert.equal(rec.scans[0].spots[0].layout.slices[2].wall, 3); // turned by 10 degrees, as the coverage is
+  assert.equal(rec.observations[0].onPicture.metres, 2.4);
+  assert.notEqual(words('roompic.a'), Copy.RESULT.later);
 });

@@ -64,7 +64,7 @@ object ReportPdf {
   private class Picture(val uri: String, val cover: Boolean, val caption: String, val markX: Double, val markY: Double)
 
   private class Spec(
-    val title: String, val subtitle: String, val date: String,
+    val title: String, val subtitle: String, val note: String, val date: String,
     val pictures: List<Picture>, val rows: List<Pair<String, String>>, val checks: List<Pair<String, String>>,
     val footnote: String, val hashes: List<Pair<String, String>>,
   )
@@ -112,6 +112,7 @@ object ReportPdf {
     return Spec(
       title = title,
       subtitle = text(o, "subtitle"),
+      note = text(o, "note"),
       date = text(o, "date"),
       rows = items(o, "rows") { a, i -> pair(a, i) },
       checks = items(o, "checks") { a, i -> pair(a, i) },
@@ -161,6 +162,10 @@ object ReportPdf {
       if (s.subtitle.isNotEmpty()) {
         y += 3f
         block(layout(s.subtitle, medium, 15f, 20f, INK2, CONTENT))
+      }
+      if (s.note.isNotEmpty()) {
+        y += 8f
+        block(layout(s.note, medium, 13f, 18f, INK, CONTENT))
       }
       y += 14f
       pictures(s.pictures)

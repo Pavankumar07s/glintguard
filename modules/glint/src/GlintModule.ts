@@ -71,6 +71,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
     supported: boolean; installed: boolean;
     /** null = the next room scan uses it */
     whyNot: null | 'absent' | 'unsupported' | 'failed' | 'slow' | 'hot' | 'memory';
+    /** the room picture that gets its distances when the phone has cooled. null = none, missing = an older native part */
+    later?: string | null;
     name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
     downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
   };

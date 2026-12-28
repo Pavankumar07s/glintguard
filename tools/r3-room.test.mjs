@@ -202,6 +202,9 @@ test('directions in words, and the picture as one sentence', () => {
   assert.equal(L.pictureWords('inside', [], null), 'Picture of the room, from where you stood.');
   assert.equal(L.pictureWords('above', g, LOOK), 'Picture of the room. 3 marks.');
   assert.equal(L.markWords(g[2]), 'c, not seen yet');
+  // what the person decided is said, not what the scan saw
+  assert.equal(L.markWords({ name: 'Webcam', state: 'fine', said: 'Yours' }), 'Webcam, yours');
+  assert.equal(L.markWords({ name: 'Clock', state: 'fine' }), 'Clock, no lens seen');
 });
 
 test('one line of words at a time, the most pressing one', () => {

@@ -40,7 +40,8 @@ function normalise(v: Vec3): Vec3 {
   return [v[0] / n, v[1] / n, v[2] / n];
 }
 
-function fillScale(frame: Frame, stage: Stage): number {
+/** Stage px per frame px. */
+export function fillScale(frame: Frame, stage: Stage): number {
   return Math.max(stage.w / frame.frameW, stage.h / frame.frameH);
 }
 
@@ -48,13 +49,29 @@ function camReady(m: number[], cam: Cam, stage: Stage): cam is Required<Cam> {
   return m.length === 9 && !!cam.focalPx && !!cam.frameW && !!cam.frameH && !!stage.w && !!stage.h;
 }
 
+/** A world direction as the camera sees it: to the right, up, forward (negative = behind it). */
+export function inCamera(m: number[], w: Vec3): Vec3 {
+  const d = [0, 1, 2].map((i) => m[i] * w[0] + m[3 + i] * w[1] + m[6 + i] * w[2]); // R^T w
+  return [d[0], d[1], -d[2]];
+}
+
+/** Where the camera looks, for the phone orientation [m]. */
+export function facingOf(m: number[]): { bearing: number; elevation: number } {
+  return bearingOf([-m[2], -m[5], -m[8]]);
+}
+
+/** The opposite of dirFromBearing. */
+export function bearingOf(w: Vec3): { bearing: number; elevation: number } {
+  return { bearing: (Math.atan2(w[0], w[1]) / RAD + 360) % 360, elevation: Math.asin(Math.max(-1, Math.min(1, w[2]))) / RAD };
+}
+
 /** Where a world direction lands on the stage, or null when it is behind the camera or off the stage. */
 export function projectDir(m: number[], w: Vec3, cam: Cam, stage: Stage, margin = EDGE_MARGIN): Point | null {
   if (!camReady(m, cam, stage)) return null;
-  const d = [0, 1, 2].map((i) => m[i] * w[0] + m[3 + i] * w[1] + m[6 + i] * w[2]); // R^T w
-  if (-d[2] < MIN_FORWARD) return null;
-  const u = cam.frameW / 2 + (cam.focalPx * d[0]) / -d[2];
-  const v = cam.frameH / 2 + (cam.focalPx * d[1]) / d[2];
+  const [right, up, forward] = inCamera(m, w);
+  if (forward < MIN_FORWARD) return null;
+  const u = cam.frameW / 2 + (cam.focalPx * right) / forward;
+  const v = cam.frameH / 2 - (cam.focalPx * up) / forward;
   const k = fillScale(cam, stage);
   const x = stage.w / 2 + (u - cam.frameW / 2) * k;
   const y = stage.h / 2 + (v - cam.frameH / 2) * k;

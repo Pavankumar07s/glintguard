@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { PLACE, PLACES } from '../data/copy';
 import { db, shortWhen, usePlace, usePlaces } from '../data';
 import type { PlaceRecord, RoomKind } from '../data/types';
-import { placeStatus, scansOf } from '../data/verdict';
+import { foundNothing, placeStatus, scansOf } from '../data/verdict';
 import type { PanelMenu } from '../panels/find';
 import { settingsPanels, type SettingsPanels } from '../panels/settings';
 import { type Anchor, Menu, type MenuItem, PanelHeader, Row, ScanButton, Thumb } from '../parts';
@@ -13,6 +13,7 @@ import { InSpace, offerUndo, PlaceProblem, RoomThumb, sayNotSaved, TONE, useNow,
 import { links, openCamera, up } from './links';
 import { groupRooms, type ListedPlace, nextRoom, placeDates, type RoomItem, roomsOf, scanOf, unitName } from './lists';
 import { AddRoomPanel, NamePanel, saved } from './NamePanel';
+import { NothingRow } from './RoomPanels';
 import { RoomTiles } from './RoomTiles';
 
 type Params = { placeId: string; from?: string };
@@ -141,6 +142,7 @@ function PlacePanel({ rec, rooms, units, earlier, now, from, onMenu, onAdd }: {
   const { place } = rec;
   const status = placeStatus(rooms.map((r) => r.status));
   const next = nextRoom(rooms);
+  const nothing = rooms.some((r) => foundNothing(r.status.tone));
   const openEarlier = (p: ListedPlace) => {
     const only = p.rooms.length === 1 && !p.problem ? p.rooms[0] : null;
     // On top of this page, so that back leads here again
@@ -154,12 +156,13 @@ function PlacePanel({ rec, rooms, units, earlier, now, from, onMenu, onAdd }: {
           ? <ScanButton label={PLACE.scanNext} spoken={`${PLACE.scanNext}, ${next.name}`} logo={false} onPress={() => openCamera(scanOf(rec, next.id))} />
           : <ScanButton label={PLACE.addRoom} logo={false} onPress={onAdd} />}
       />
+      {nothing ? <NothingRow onHand={onAdd ? () => router.navigate(links.hand({ placeId: place.id })) : undefined} /> : null}
       {rooms.map((r, i) => {
         const last = scansOf(rec, r.id)[0];
         const when = last ? shortWhen(last.endedAt ?? last.startedAt, last.zone, now) : undefined;
         return (
           <Row
-            key={r.id} first={i === 0} title={r.name} sub={r.status.words} subColor={TONE[r.status.tone]} value={when}
+            key={r.id} first={i === 0 && !nothing} title={r.name} sub={r.status.words} subColor={TONE[r.status.tone]} value={when}
             thumb={<RoomThumb thumbId={r.thumbId} add={!last && r.status.tone === 'grey'} />}
             spoken={[r.name, units ? r.unit || place.unit || r.floor : '', r.status.words, when].filter(Boolean).join(', ')}
             onPress={() => router.navigate(links.room(place.id, r.id, { from }))}

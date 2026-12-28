@@ -79,7 +79,7 @@ test('every scan is listed with what it found on its own', () => {
   const lines = scanLines(record([
     scan('a', 1, [visit('middle')]), scan('b', 100, [visit('middle')]), scan('c', 200, [visit('middle'), visit('bed', { state: 'todo', coverage: NO })], { state: 'paused' }),
   ], [['b', 'middle', 40], ['b', 'middle', 90]]), 'r');
-  assert.deepEqual(lines.map((l) => [l.id, l.words, l.tone]), [['c', '1 of 2 spots', 'amber'], ['b', '2 not sure', 'amber'], ['a', 'Nothing found', 'green']]);
+  assert.deepEqual(lines.map((l) => [l.id, l.words, l.tone]), [['c', '1 of 2 spots', 'amber'], ['b', '2 not sure', 'amber'], ['a', 'Nothing found', 'nothing']]);
 });
 
 test('the words never say that something is new, gone, or not there', () => {

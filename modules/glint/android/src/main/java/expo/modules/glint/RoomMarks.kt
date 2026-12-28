@@ -107,7 +107,7 @@ internal class RoomMarks(private val density: Double) {
     val badge = BADGE_AT * k
     at(Look.LIKELY.ordinal) { disc(c, 32f, ORANGE, k); sign(c, likely(), 0f, 0f, 32f * 2 / 3 * k, ON_ORANGE) }
     at(Look.UNSURE.ordinal) { disc(c, 27f, AMBER, k); sign(c, unsure(), 0f, 0f, 27f * 2 / 3 * k, ON_AMBER) }
-    at(Look.FINE.ordinal) { disc(c, 13f, GREEN, k) }
+    at(Look.FINE.ordinal) { disc(c, 13f, GREY, k) }
     at(Look.UNSEEN.ordinal) { unseenDisc(c, k); sign(c, unseen(), 0f, 0f, 18f * k, GREEN) }
     at(RING + Look.LIKELY.ordinal) { ring(c, ORANGE, k); sign(c, likely(), badge, -badge, BADGE * 2 / 3 * k, ON_ORANGE) }
     at(RING + Look.UNSURE.ordinal) { ring(c, AMBER, k); sign(c, unsure(), badge, -badge, BADGE * 2 / 3 * k, ON_AMBER) }
@@ -176,6 +176,8 @@ internal class RoomMarks(private val density: Double) {
     private const val AMBER = 0xFFFFC24A.toInt()
     private const val ON_AMBER = 0xFF2E1D00.toInt()
     private const val GREEN = 0xFF2EE592.toInt()
+    /** text2 of the tokens: what looks fine is grey, as in Marker.tsx */
+    private const val GREY = 0xFF9BABA3.toInt()
     /** rgba(20,24,22,0.7) */
     private const val DIM = 0xB3141816.toInt()
     private const val SHADOW = 0x59000000

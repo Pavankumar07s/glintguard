@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
@@ -7,9 +8,11 @@ import { useExplanation } from '@/lib/explain';
 
 import { COMMON, PLACES, REPORT } from '../data/copy';
 import { db, readPicture, reportOfFind, reportOfPlace, type ReportView, toSpec, usePlace } from '../data';
+import { zoneAt } from '../data/dates';
+import type { Made } from '../data/report';
 import type { PlaceRecord } from '../data/types';
 import { fx } from '../fx';
-import { MainButton, message, Press, Icon, Txt } from '../parts';
+import { ActionTiles, MainButton, message, PanelHeader, Press, Icon, Txt } from '../parts';
 import { AiLine, aiNote } from '../panels/find';
 import { markOf } from '../report/mark';
 import { ReportPage } from '../report/ReportPage';
@@ -17,10 +20,17 @@ import { summaryOfFind, summaryOfPlace, summaryText } from '../report/summary';
 import { PanelScreen, ToggleRow, usePanels } from '../shell';
 import { K, S } from '../tokens';
 import { InSpace, PlaceProblem, useSaveError } from './common';
+import { phoneModel } from './camera/session';
 import { links, up } from './links';
 
 type Params = { kind: 'find' | 'checked'; placeId: string; findId?: string };
-type Panels = { report: undefined };
+type Panels = { report: undefined; who: undefined };
+
+/** This app, this phone, and the time with its zone: for the end of the page. */
+const madeNow = (): Made => {
+  const at = Date.now();
+  return { appVersion: Constants.expoConfig?.version ?? '', phoneModel: phoneModel(), at, zone: zoneAt(at) };
+};
 
 const leave = () => (router.canGoBack() ? router.back() : router.replace(links.home));
 
@@ -47,13 +57,15 @@ function Report({ rec, findId }: { rec: PlaceRecord; findId: string | null }) {
   const inFront = useIsFocused();
   useSaveError();
   const [hideUnit, setHideUnit] = useState(false);
+  const [asked, setAsked] = useState(false); // "Who should get it?", once for each report
+  const [made] = useState(madeNow);
   const bare = useMemo(() => (findId === null ? null : reportOfFind(rec, findId)), [rec, findId]);
   // A corrected report only says what changed
   const ai = useExplanation(() => (findId === null ? summaryOfPlace(rec) : bare?.record.kind === 'corrected' ? null : summaryOfFind(rec, findId)), 'r3-report');
   const { text: summary, byAi } = summaryText(ai);
   const view = useMemo(
-    () => (findId === null ? reportOfPlace(rec, { hideUnit, summary }) : reportOfFind(rec, findId, { hideUnit, summary, mark: markOf(rec, findId) })),
-    [rec, findId, hideUnit, summary],
+    () => (findId === null ? reportOfPlace(rec, { hideUnit, summary, made }) : reportOfFind(rec, findId, { hideUnit, summary, mark: markOf(rec, findId), made })),
+    [rec, findId, hideUnit, summary, made],
   );
   const note = !ai.template || (ai.source === 'model' && !byAi) ? null : aiNote(ai);
   const { busy, send } = useSend(rec.place.id, view, inFront);
@@ -90,8 +102,24 @@ function Report({ rec, findId }: { rec: PlaceRecord; findId: string | null }) {
           render: () => (
             <View style={styles.card}>
               <ToggleRow title={REPORT.hideUnit} on={hideUnit} onChange={setHideUnit} disabled={busy} />
-              <MainButton label={REPORT.send} onPress={send} busy={busy} style={styles.send} />
+              <MainButton label={REPORT.send} onPress={asked ? send : () => nav.open('who')} busy={busy} style={styles.send} />
             </View>
+          ),
+        },
+        who: {
+          label: REPORT.who.title,
+          render: () => (
+            <>
+              <PanelHeader title={REPORT.who.title} onClose={() => void nav.back()} />
+              <Txt t="detail" color={K.text2} style={styles.text}>{REPORT.who.text}</Txt>
+              <ActionTiles
+                style={styles.tiles}
+                items={[
+                  { key: 'send', label: REPORT.send, icon: 'share', sound: null, onPress: () => { setAsked(true); nav.back(); send(); } },
+                  { key: 'not', label: REPORT.who.notNow, icon: 'close', onPress: () => void nav.back() },
+                ]}
+              />
+            </>
           ),
         },
       }}
@@ -159,5 +187,7 @@ const styles = StyleSheet.create({
   title: { flex: 1 },
   under: { position: 'absolute', left: 0, right: 0, top: 0, backgroundColor: K.night },
   card: { paddingTop: 10 },
+  text: { paddingHorizontal: 24, lineHeight: 20 },
+  tiles: { paddingHorizontal: S.side, paddingTop: 16 },
   send: { marginHorizontal: S.side, marginTop: 8, minHeight: 52 },
 });

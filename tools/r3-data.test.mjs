@@ -30,6 +30,8 @@ async function opened(memory, time) {
 }
 
 const visit = (key, state = 'todo') => ({ key, state, startedAt: null, endedAt: null, coverage: new Array(72).fill(state === 'done' ? 1 : 0), heading: null });
+/** Ends every report. */
+const KEEP = 'This is a note, not a certificate. Keep the phone and the original photos.';
 const META = { appVersion: '1', phoneModel: 'test' };
 const glint = (verdict = 'unsure', score = 0.5, photos = []) => ({
   verdict, score, band: verdict === 'likely' ? 'look_closer' : verdict === 'unsure' ? 'uncertain' : 'none', direction: null, reasons: ['r'], features: null, windows: null, photos,
@@ -112,7 +114,7 @@ test('the user always wins, in words and in the marker', () => {
 test('room status: words and colours in the order of docs/08', async () => {
   const { db } = await opened();
   const s = (o) => { const r = statusOf(db, scanned(db, o)); return [r.tone, r.words]; };
-  assert.deepEqual(s({}), ['green', 'Nothing found']);
+  assert.deepEqual(s({}), ['nothing', 'Nothing found']);
   assert.deepEqual(s({ finds: [glint('unsure'), glint('unsure')] }), ['amber', '2 not sure']);
   assert.deepEqual(s({ finds: [glint('likely', 0.9), glint('unsure')] }), ['orange', '1 to look at, 1 not sure']);
   assert.deepEqual(s({ spots: ['done', 'todo', 'todo'], state: 'paused' }), ['amber', 'Paused by a call, 1 of 3 spots']);
@@ -124,7 +126,7 @@ test('room status: words and colours in the order of docs/08', async () => {
   db.decide(p.placeId, p.findIds[0], 'confirmed');
   assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['orange', 'Camera confirmed']);
   db.decide(p.placeId, p.findIds[0], 'mine');
-  assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['green', 'Nothing to look at']);
+  assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['nothing', 'Nothing to look at']);
   const empty = db.addRoom(p.placeId, { kind: 'kitchen' });
   assert.equal(V.roomStatus(recOf(db, p.placeId), empty).words, 'Not scanned yet');
 });
@@ -145,7 +147,7 @@ test('"Nothing found" is not said where something was marked once, or where the 
   const { db } = await opened();
   const p = scanned(db, { finds: [glint('unsure')] });
   db.addCloseUp(p.placeId, p.findIds[0], glint('fine'));
-  assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['green', 'Nothing to look at']);
+  assert.deepEqual([statusOf(db, p).tone, statusOf(db, p).words], ['nothing', 'Nothing to look at']);
   const rec = recOf(db, p.placeId);
   assert.equal(Rec.summarise(rec).status.words, 'Nothing to look at');
   assert.deepEqual(reportOfPlace(rec).checks[0][1], 'Nothing to look at, from 3 spots');
@@ -155,7 +157,7 @@ test('"Nothing found" is not said where something was marked once, or where the 
   assert.deepEqual([statusOf(db, q).tone, statusOf(db, q).words], ['amber', 'The torch barely showed']);
   assert.deepEqual(Rec.summarise(recOf(db, q.placeId)).status, { tone: 'amber', words: 'The torch barely showed' });
   const report = reportOfPlace(recOf(db, q.placeId));
-  assert.deepEqual([report.checks[0][1], report.footnote], ['The torch barely showed, from 3 spots', '']);
+  assert.deepEqual([report.checks[0][1], report.footnote], ['The torch barely showed, from 3 spots', KEEP]);
   const dim = recOf(db, q.placeId);
   const skipped = { ...dim, scans: dim.scans.map((s) => ({ ...s, spots: s.spots.map((v) => (v.key === 'bed' ? { ...visit('bed', 'skipped'), torchWeak: true } : v)) })) };
   assert.equal(V.roomStatus(skipped, q.roomId).words, 'Nothing found', 'a skipped spot is not counted anyway');
@@ -849,17 +851,19 @@ async function reported(verdict = 'likely') {
   return { ...s, ...p, findId: a.findIds[0] };
 }
 const rows = (r) => Object.fromEntries(r.rows);
+const MADE = { appVersion: '2.1.0', phoneModel: 'vivo X', at: Date.UTC(2026, 11, 25, 17, 11), zone: { name: 'Asia/Kolkata', offsetMin: 330 } };
 
 test('report of a find: only what is known', async () => {
   const s = await reported();
   const r = reportOfFind(recOf(s.db, s.placeId), s.findId);
-  assert.equal(r.title, 'Possible hidden camera');
+  assert.equal(r.title, 'Possible hidden camera, not confirmed');
+  assert.equal(r.note, Copy.REPORT.about);
   assert.equal(r.subtitle, 'Sea View, Room 71');
   assert.equal(r.date, '25 December 2026');
   assert.deepEqual(rows(r), {
     Found: '25 December 2026, 22:41 (Asia/Kolkata, UTC+05:30)',
     Where: 'Desk clock, Bedroom',
-    Why: 'One small, bright point, only with the torch on',
+    Why: 'One small, bright point, only with the torch on. Glass, metal or a screw can do that too.',
     'Checked from': 'Middle, beside the bed',
     'Since then': 'Not confirmed by the guest',
   });
@@ -870,9 +874,16 @@ test('report of a find: only what is known', async () => {
   const spec = toSpec(r, images);
   assert.deepEqual([spec.images.length, spec.sha256s.length], [2, 1], 'no fingerprint of a photo that isn’t shown');
   assert.deepEqual(JSON.parse(JSON.stringify(spec)).images[1].fit, 'cover');
-  assert.equal(toSpec(r, new Map()).footnote, 'A mark is a reason to look, not proof.');
+  assert.equal(toSpec(r, new Map()).footnote, `A mark is a reason to look, not proof. ${KEEP}`);
+  assert.equal(spec.note, Copy.REPORT.about);
+  // Which app, which phone, and the time with its zone; and with what it was scanned, when that was something else
+  const signed = reportOfFind(recOf(s.db, s.placeId), s.findId, { made: MADE });
+  assert.ok(signed.footnote.endsWith('Made with GlintGuard 2.1.0 on vivo X, 25 December 2026, 22:41 (Asia/Kolkata, UTC+05:30).'));
+  assert.equal(rows(signed)['Scanned with'], `GlintGuard ${META.appVersion} on ${META.phoneModel}`);
+  assert.ok(!('Scanned with' in rows(reportOfFind(recOf(s.db, s.placeId), s.findId, { made: { ...MADE, ...META } }))));
 
   const caseId = s.db.decide(s.placeId, s.findId, 'confirmed');
+  assert.equal(reportOfFind(recOf(s.db, s.placeId), s.findId).title, 'Possible hidden camera, reported by the guest');
   assert.equal(rows(reportOfFind(recOf(s.db, s.placeId), s.findId))['Since then'], 'Confirmed by the guest, 25 December 2026, 22:41 (Asia/Kolkata, UTC+05:30).');
   s.db.setStep(s.placeId, caseId, 1, true);
   s.db.setPoliceRef(s.placeId, caseId, 'KA-1');
@@ -884,7 +895,7 @@ test('report of a find: only what is known', async () => {
 
 test('report: a "Not sure" is not called a possible camera; a blurred copy hides its original', async () => {
   const s = await reported('unsure');
-  assert.equal(reportOfFind(recOf(s.db, s.placeId), s.findId).title, 'Something that shone back');
+  assert.equal(reportOfFind(recOf(s.db, s.placeId), s.findId).title, 'Something that shone back, not confirmed');
   const on = recOf(s.db, s.placeId).photos.find((p) => p.kind === 'torchOn');
   await s.db.addPhoto(s.placeId, { roomId: s.roomId, findId: s.findId, kind: 'torchOn', uri: 'blurred', blurredFrom: on.id });
   const r = reportOfFind(recOf(s.db, s.placeId), s.findId);
@@ -908,15 +919,15 @@ test('corrected report: replaces the first, and never says "not a camera" about 
       'First report': '25 December 2026, 22:41 (Asia/Kolkata, UTC+05:30)', Where: 'Desk clock, Bedroom',
       Closed: '25 December 2026, 23:10 (Asia/Kolkata, UTC+05:30), by the guest', Reason: reason, 'What changed': 'This page replaces the first report.',
     });
-    assert.deepEqual([r.record.kind, r.record.replacesReportId, r.footnote], ['corrected', firstId, 'If you sent the first report, send this one too.']);
+    assert.deepEqual([r.record.kind, r.record.replacesReportId, r.footnote], ['corrected', firstId, `If you sent the first report, send this one too. ${KEEP}`]);
     s.db.decide(s.placeId, s.findId, 'confirmed');
-    assert.equal(reportOfFind(recOf(s.db, s.placeId), s.findId).title, 'Possible hidden camera', 'confirmed again: a new case');
+    assert.equal(reportOfFind(recOf(s.db, s.placeId), s.findId).title, 'Possible hidden camera, reported by the guest', 'confirmed again: a new case');
     assert.equal(recOf(s.db, s.placeId).cases.length, 2);
   }
   const s = await reported();
   s.db.closeCase(s.placeId, s.db.decide(s.placeId, s.findId, 'confirmed'), 'notCamera');
   const r = reportOfFind(recOf(s.db, s.placeId), s.findId);
-  assert.ok(!('First report' in rows(r)) && !('What changed' in rows(r)) && r.footnote === '', 'nothing was sent before');
+  assert.ok(!('First report' in rows(r)) && !('What changed' in rows(r)) && r.footnote === KEEP, 'nothing was sent before');
 });
 
 test('report of a place: every room, also the ones not scanned', async () => {
@@ -931,10 +942,11 @@ test('report of a place: every room, also the ones not scanned', async () => {
   assert.deepEqual(r.checks, [['Bedroom, Room 71', 'Nothing found, from 3 spots'], ['Bedroom, Room 95', '1 of 2 spots'], ['Bathroom, Room 95', 'Not scanned']]);
   assert.equal(r.date, '25 to 27 December 2026');
   assert.deepEqual(r.rows, [['Time zone', 'Asia/Kolkata, UTC+05:30']]);
-  assert.equal(r.footnote, 'Nothing found is a good sign, not a promise.');
+  assert.equal(r.footnote, `“Nothing found” does not show that there is no camera. ${KEEP}`);
+  assert.equal(r.note, Copy.REPORT.about);
   const f = db.addFinds(p.placeId, p.roomId, { scanId: null, spotKey: null }, [glint('unsure')]);
   assert.ok(f);
-  assert.equal(reportOfPlace(recOf(db, p.placeId)).footnote, 'A mark is a reason to look, not proof.');
+  assert.equal(reportOfPlace(recOf(db, p.placeId)).footnote, `A mark is a reason to look, not proof. ${KEEP}`);
   assert.equal(reportOfPlace(Rec.emptyRecord({ id: 'e', type: 'hotel', name: 'E', unit: '', previousStayId: null, createdAt: 0, note: '' })).date, '');
 });
 
@@ -1004,11 +1016,12 @@ test('wording is the handoff’s, or listed with a reason', { skip: !existsSync(
     const ok = s === '' || official.has(s) || (s.endsWith('.') && [...official].some((o) => o.endsWith(s))) || s in REWORDED || lowerSpots.has(s) || s === 'Shape is approximate' || prototype.includes(`'${s}'`) || /^[a-z]+$/.test(s);
     assert.ok(ok, `not in the handoff and not in REWORDED: ${s}`);
   }
-  assert.deepEqual(MESSAGES.map((m) => [m.language, m.text]), w.showMessage);
+  // The languages of the handoff, with a softer sentence: a mark is no proof (tools/r3-legal.test.mjs)
+  assert.deepEqual(MESSAGES.map((m) => m.language), w.showMessage.map(([language]) => language));
 });
 
 test('emergency numbers: India first, the network before the SIM, never another country’s name', () => {
-  assert.deepEqual([Copy.COUNTRIES[0].code, Copy.COUNTRIES[0].number, Copy.COUNTRIES[0].helpline], ['IN', '112', '1091']);
+  assert.deepEqual([Copy.COUNTRIES[0].code, Copy.COUNTRIES[0].number, Copy.COUNTRIES[0].helpline], ['IN', '112', '181']);
   assert.equal(Copy.guessCountry('', '').code, 'IN');
   assert.equal(Copy.guessCountry('jp', 'IN').number, '110');
   assert.equal(Copy.guessCountry('', 'gb').number, '999');

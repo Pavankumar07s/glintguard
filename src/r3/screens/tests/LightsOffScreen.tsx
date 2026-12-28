@@ -7,6 +7,7 @@ import type { Phase } from '@/lib/darkTrigger';
 import { settings, useSettings } from '@/lib/settings';
 
 import { COMMON, FIND, SCAN, TESTS } from '../../data/copy';
+import { LIGHT } from '../../data/copyLegal';
 import { db } from '../../data';
 import { ActionTiles, HoldRing, MainButton, PanelHeader, Spinner, Txt } from '../../parts';
 import { onStage } from '../../scan/dark';
@@ -80,6 +81,7 @@ export function LightsOffScreen() {
           <PanelHeader title={T.title} />
           <View style={styles.body}>
             <Warning />
+            <Txt t="detail" color={K.amberText}>{LIGHT.lightsOff}</Txt>
             <Txt t="detail" color={K.text2}>{T.text}</Txt>
             <Steps items={T.steps} />
             <MainButton label={COMMON.cont} disabled={permission.status !== 'granted'} onPress={() => setAim(true)} />

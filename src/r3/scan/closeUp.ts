@@ -120,7 +120,7 @@ export function createCloseUp(deps: CloseUpDeps) {
       const analysis = await deps.analyse(scanId);
       if (mine !== turn || over) return;
       const seen = glintOfCloseUp(analysis);
-      // Without a torch that shows, no lens could have shone back: that is not "Looks fine"
+      // Without a torch that shows, no lens could have shone back: that is not "No lens seen"
       const glint = weak && seen?.verdict === 'fine' ? null : seen;
       const seenBefore = about ? db.getPlace(target.get()?.placeId ?? '').rec?.observations.filter((o) => o.findId === about) : undefined;
       put({ phase: 'answer', answer: { scanId, glint, analysis, torchWeak: weak, glowed: !!seenBefore && glowed(seenBefore), ...store(glint) } });

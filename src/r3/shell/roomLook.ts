@@ -204,7 +204,7 @@ export function directionWords(turn: number): string {
 
 const STATE_WORDS: Record<StageMarker['state'], string> = { ...FIND_WORDS, confirmed: DECIDED_WORDS.confirmed, unseen: GAP.notSeen };
 /** "Glint 1, not sure" */
-export const markWords = (m: Pick<StageMarker, 'name' | 'state'>) => `${m.name}, ${STATE_WORDS[m.state].toLowerCase()}`;
+export const markWords = (m: Pick<StageMarker, 'name' | 'state' | 'said'>) => `${m.name}, ${(m.said ?? STATE_WORDS[m.state]).toLowerCase()}`;
 
 /** How far a mark is, never as if it had been measured: half metres when it is close, whole ones after that. */
 export function farWords(metres: number): string {

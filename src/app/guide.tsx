@@ -5,11 +5,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Divider, IconButton, PrimaryButton, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C } from '@/ui/theme';
 
+// 112 and 181: National Commission for Women, https://www.ncw.gov.in/other-useful-helplines/, read on 29 December 2026
 const STEPS: [string, string][] = [
   ['Leave the private area', 'Move to a common area or step outside. Your safety comes first.'],
   ['Don’t take it apart', 'Opening or moving the object can destroy evidence. Photograph it from a distance instead.'],
   ['Report it to the host or platform', 'Tell the hotel, PG owner or booking platform and ask for another room.'],
-  ['Contact the police if needed', 'Voyeurism is a crime in India (BNS §77). Dial 112, or 1091 for the women’s helpline.'],
+  ['Contact the police if needed', 'Voyeurism is a crime in India (BNS §77). Dial 112, or 181 for the women’s helpline.'],
 ];
 
 export default function Guide() {
@@ -32,7 +33,7 @@ export default function Guide() {
           </View>
         ))}
         <PrimaryButton label="Call 112" onPress={() => Linking.openURL('tel:112')} style={{ marginTop: 24 }} />
-        <TextButton label="Women’s helpline 1091" icon="phone" onPress={() => Linking.openURL('tel:1091')} style={{ alignSelf: 'center', marginTop: 8 }} />
+        <TextButton label="Women’s helpline 181" icon="phone" onPress={() => Linking.openURL('tel:181')} style={{ alignSelf: 'center', marginTop: 8 }} />
         <Txt v="caption" style={{ marginTop: 24 }}>
           GlintGuard ranks spots worth checking. It never says a room is safe: a lens facing away, or hidden behind a two-way mirror or dark cover, may not reflect.
         </Txt>

@@ -21,6 +21,7 @@ export function ReportPage({ view }: { view: ReportView }) {
       </View>
       <Txt t="cardTitle" color={K.ink} heading style={styles.title}>{view.title}</Txt>
       {view.subtitle ? <Txt t="subtitle" color={K.ink2} style={styles.subtitle}>{view.subtitle}</Txt> : null}
+      <Txt t="rowText" color={K.ink} style={styles.about}>{view.note}</Txt>
       {first ? (
         <View style={styles.pictures}>
           <Picture picture={first} large />
@@ -86,6 +87,7 @@ const styles = StyleSheet.create({
   date: { flex: 1, textAlign: 'right' },
   title: { fontSize: 24, lineHeight: 29, letterSpacing: -0.6, marginTop: 16 },
   subtitle: { marginTop: 3 },
+  about: { marginTop: 8 },
   pictures: { marginTop: 14, gap: 8 },
   pair: { flexDirection: 'row', gap: 8 },
   half: { flex: 1 },

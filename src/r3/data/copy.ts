@@ -30,7 +30,7 @@ export const ONBOARDING = {
   label: 'Setup',
   find: { title: 'There’s a camera in this practice room', text: 'Move the light to find it.', show: 'Show me' },
   found: { title: 'There it is', text: 'In the alarm clock.' },
-  lens: { title: 'Every lens shines back', text: 'Even one this small. GlintGuard looks for that shine.' },
+  lens: { title: 'A lens can shine back', text: 'If it points at you. GlintGuard looks for that shine.' },
   spots: { title: 'Turn once, all the way round', text: 'If something is in the way, it can ask you to look from one more place.' },
   phone: { title: 'It stays on this phone', text: 'No account. No uploads. Delete it any time.' },
   tell: {
@@ -227,11 +227,13 @@ export const STATUS = {
   pausedByCall: 'Paused by a call',
   paused: 'Paused',
   roomsLeft: (n: number) => count(n, 'room left', 'rooms left'),
+  /** in lists, beside "Nothing found" and "Nothing to look at" */
+  nothingNote: 'A scan that finds nothing doesn’t mean there is no camera. It can’t look behind or inside things.',
   /** instead of "Nothing found": without a torch that shows, nothing was really looked for */
   torchWeak: 'The torch barely showed',
 };
 
-export const FIND_WORDS: Record<Verdict, string> = { likely: 'Likely a camera', unsure: 'Not sure', fine: 'Looks fine' };
+export const FIND_WORDS: Record<Verdict, string> = { likely: 'Likely a camera', unsure: 'Not sure', fine: 'No lens seen' };
 export const DECIDED_WORDS: Record<Exclude<UserVerdict, 'none'>, string> = {
   confirmed: 'Confirmed camera', notCamera: 'Not a camera', mine: 'Yours', declared: 'Declared camera',
 };
@@ -438,7 +440,7 @@ export const WIFI = {
   turnOn: 'Turn on',
   without: 'You can still scan the room without it.',
   noNetwork: 'You’re not on Wi-Fi',
-  noNetworkText: 'Join the Wi-Fi of the place first',
+  noNetworkText: 'Join the Wi-Fi of the place first, if you’re allowed to use it',
   openWifi: 'Open Wi-Fi',
   failed: 'That check didn’t work. Try it again',
   stop: 'Stop',
@@ -452,6 +454,10 @@ export const HAND = {
   text: 'Tap one, point the phone at it, and I’ll check it for glass.',
   /** the camera is refused: look yourself */
   eyeSub: 'The camera is off, so use your eyes',
+  /** chosen: no camera, so no blinking light */
+  eyeChosen: 'With your eyes, without the light',
+  useEyes: 'Look without the light',
+  useLight: 'Check with the camera',
   eyeText: 'Tap one when you’ve looked at it. Don’t open or unplug anything.',
   tickDone: 'done',
   tickEye: 'looked at',
@@ -549,6 +555,23 @@ export const GUIDE = {
   sayHigher: 'It’s a little higher.',
   sayLower: 'It’s a little lower.',
   finding: 'Finding which way it is',
+  /** only the direction from the scan is known. Never "there": from another place it can be 30 degrees beside that */
+  about: 'About here',
+  sayAbout: 'It’s about here. Look around slowly.',
+  compare: 'Compare what you see with the photo',
+  /** the place was recognised in the picture of the camera; WAY.walk is said with it */
+  seen: 'In the green ring',
+  /** it was, a moment ago: a dashed circle that grows */
+  held: 'It was just here',
+  sayHeld: 'It was just here. Go slowly.',
+  /** the direction is lost, but the room has a picture to know it by */
+  look: 'Turn slowly',
+  sayLook: 'Turn slowly all the way round, until I know the room again.',
+  notKnown: 'I don’t know the room again yet',
+  notKnownText: 'Stand where you scanned from and turn slowly. More light can help.',
+  photo: (label: string) => `Photo of ${label}`,
+  larger: 'Makes it larger',
+  smaller: 'Makes it small again',
   noGyro: 'This phone can’t tell which way it is turning, so it can’t lead you there.',
 };
 
@@ -589,8 +612,9 @@ export const SCAN = {
   almost: 'Nearly ready. I’ll start by myself',
   /** the last turn is still being analysed, and more is needed from here */
   stay: 'Stay where you are',
-  roundDone: 'All the way round. Well done.',
-  spotDone: 'That’s every spot. Well done.',
+  /** both stand over the result that follows, so they praise nothing: it may be "Nothing found" */
+  roundDone: 'All the way round. The result comes next.',
+  spotDone: 'That’s every spot. The result comes next.',
   hold: 'Hold still',
   /** shown when it stays quiet about a find */
   foundQuiet: 'Something shines back. I’m staying quiet, in case it can hear.',
@@ -642,7 +666,8 @@ export const RESULT = {
     look > 0 ? `${count(look, 'thing', 'things')} to look at` : unsure > 0 ? `${count(unsure, 'thing', 'things')} I’m not sure about` : 'Nothing found',
   first: (label: string) => `${label}. I’d check that first.`,
   unsureText: 'Look closer, and I can tell you more.',
-  goodSign: 'A good sign, though no scan is a promise.',
+  /** Under "Nothing found": what that does not mean, what nobody looked at, and what comes next. Nothing that sounds like "all is well" */
+  nothingText: 'That doesn’t mean there is no camera. I can miss tiny ones, ones that face away and ones behind dark glass. I can’t look behind or inside things, so look around by hand too.',
   torchWeak: 'A lens is easy to miss like that. Scan again when it’s darker.',
   /** the depth model is on the phone, and gave this room no distances (Scan.flat) */
   flat: {
@@ -651,9 +676,11 @@ export const RESULT = {
     failed: 'I couldn’t measure the room this time.',
     slow: 'Your phone was too slow to measure the room.',
   },
+  /** instead of flat.hot, while the app still means to do it (depthStatus().later) */
+  later: 'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.',
   /** some directions were turned past without a distance, so nobody was sent to what may be hidden there */
   unmeasured: (degrees: number) => `I couldn’t measure ${degrees}° of this room, so something may be hidden there.`,
-  /** instead of "A good sign": the first turn, or a later place, was left halfway */
+  /** instead of nothingText: the first turn, or a later place, was left halfway */
   partOpen: 'One part was never turned past, so I can’t say anything about it.',
   stoodAt: 'Stood at',
   notStoodAt: 'Not stood at',
@@ -756,9 +783,9 @@ export const FIND = {
   sides: (n: number) => count(n, 'side', 'sides'),
   because: 'Marked because a point this small and bright, seen only with the torch, can be a lens. Glass and metal can do it too.',
   unsureText: 'It could be a screw or a bit of glass. A closer look usually settles it.',
-  fineText: 'Nothing in it caught the light. Covering it is still fine if it bothers you.',
+  fineText: 'Nothing in it caught the light. A lens that faces away doesn’t either. Covering it is still fine if it bothers you.',
   /** something did shine back */
-  otherShine: 'What shone back didn’t look like a lens. Covering it is still fine if it bothers you.',
+  otherShine: 'What shone back didn’t look like a lens, but I can be wrong. Covering it is still fine if it bothers you.',
   fineWhy: {
     notCamera: { title: 'Not a camera', sub: 'It’s just the object', toast: 'Marked as fine' },
     mine: { title: 'It’s mine', sub: 'I’ll skip it for this stay', toast: 'Yours' },
@@ -848,18 +875,29 @@ export const CALL = {
 
 export type Country = { code: string; name: string; number: string; helpline?: string };
 /**
- * India first (docs/ROUND3.md, decision 10), then the design's sample countries. Before a release each needs a source and
- * a date (handoff docs/13-release.md). `number` is the one for the police in an emergency.
+ * India first (docs/ROUND3.md, decision 10), then the design's sample countries. `number` is the one for the police in an
+ * emergency. Each was read on the official page beside it on 29 December 2026: look again before a release (handoff
+ * docs/13-release.md). A country without such a page stays out of the list; then ANY_COUNTRY_NUMBER is shown.
  */
 export const COUNTRIES: readonly Country[] = [
-  { code: 'IN', name: 'India', number: '112', helpline: '1091' },
+  // 112 and 181 (National Women Helpline): National Commission for Women, https://www.ncw.gov.in/other-useful-helplines/
+  // The number that stood here before is not in that list.
+  { code: 'IN', name: 'India', number: '112', helpline: '181' },
+  // https://www.gov.pt/linhas-uteis (112, the one emergency number in Europe, day and night)
   { code: 'PT', name: 'Portugal', number: '112' },
+  // https://www.gov.uk/guidance/999-and-112-the-uks-national-emergency-numbers
   { code: 'GB', name: 'United Kingdom', number: '999' },
+  // https://www.usa.gov/report-crime
   { code: 'US', name: 'United States', number: '911' },
+  // Tokyo Metropolitan Police, https://www.keishicho.metro.tokyo.lg.jp/multilingual/english/ (110: a crime or an accident)
   { code: 'JP', name: 'Japan', number: '110' },
+  // Government of South Australia, https://www.sa.gov.au/topics/emergencies-and-safety/emergency-phone-numbers (police, fire, ambulance)
   { code: 'AU', name: 'Australia', number: '000' },
 ];
-/** Mobile networks treat 112 as an emergency number everywhere (GSM standard). */
+/**
+ * Mobile networks treat 112 as an emergency number (GSM standard). European Commission, read on 29 December 2026:
+ * https://digital-strategy.ec.europa.eu/en/policies/112
+ */
 export const ANY_COUNTRY_NUMBER = '112';
 
 /**
@@ -878,13 +916,16 @@ export const SHOW = {
   hint: 'Hold it up to someone at reception, or to the police.',
   language: 'Language',
 };
-/** Reference wording. A native speaker must check each language before a release (handoff docs/03-screens.md, 68). */
+/**
+ * Reference wording, changed on 29 December 2026 from "I’ve found" to "I think there is": a mark is no proof.
+ * TO BE CHECKED BY A NATIVE SPEAKER before a release, each language but English (handoff docs/03-screens.md, 68).
+ */
 export const MESSAGES: readonly { language: string; tag: string; text: string }[] = [
-  { language: 'English', tag: 'en', text: 'I’ve found a hidden camera in my room. Please call the police.' },
-  { language: 'Português', tag: 'pt', text: 'Encontrei uma câmara escondida no meu quarto. Por favor, chame a polícia.' },
-  { language: 'हिन्दी', tag: 'hi', text: 'मुझे अपने कमरे में छिपा हुआ कैमरा मिला है। कृपया पुलिस को बुलाइए।' },
-  { language: 'Español', tag: 'es', text: 'He encontrado una cámara oculta en mi habitación. Por favor, llame a la policía.' },
-  { language: 'Français', tag: 'fr', text: 'J’ai trouvé une caméra cachée dans ma chambre. Appelez la police, s’il vous plaît.' },
+  { language: 'English', tag: 'en', text: 'I think there is a hidden camera in my room. Please call the police.' },
+  { language: 'Português', tag: 'pt', text: 'Acho que há uma câmara escondida no meu quarto. Por favor, chame a polícia.' },
+  { language: 'हिन्दी', tag: 'hi', text: 'मुझे लगता है कि मेरे कमरे में छिपा हुआ कैमरा है। कृपया पुलिस को बुलाइए।' },
+  { language: 'Español', tag: 'es', text: 'Creo que hay una cámara oculta en mi habitación. Por favor, llame a la policía.' },
+  { language: 'Français', tag: 'fr', text: 'Je crois qu’il y a une caméra cachée dans ma chambre. Appelez la police, s’il vous plaît.' },
 ];
 
 export const TELL = {
@@ -912,18 +953,30 @@ export const REPORT = {
   failed: 'That didn’t work. Nothing was sent',
   gone: 'What this report is about isn’t here any more.',
   fingerprints: 'Fingerprints of the original photos (SHA-256)',
-  possible: 'Possible hidden camera',
-  unsure: 'Something that shone back',
+  /** the app says "Likely", and nobody has confirmed it */
+  possible: 'Possible hidden camera, not confirmed',
+  byTheGuest: 'Possible hidden camera, reported by the guest',
+  unsure: 'Something that shone back, not confirmed',
+  /** a room or a find that the guest confirmed, in a file that others read: what the guest says, not what is known */
+  marked: 'Marked as a camera by the guest',
+  /** on top of every report: what it is, and what it is not */
+  about: 'Made with a phone app, which can be wrong: glass, metal and screws can shine like a lens. This report accuses nobody.',
+  /** before it is sent, once for each report. A hint, never a barrier */
+  who: {
+    title: 'Who should get it?',
+    text: 'The police, the place, or the site where you booked. Think before you post a name in public: if this is wrong, it can harm someone, and you may have to answer for it. Look at the photos first. Is a person in them?',
+    notNow: 'Not now',
+  },
   notACamera: 'Not a camera',
   notHidden: 'Not a hidden camera',
   checked: 'What was checked',
   found: 'Found',
   where: 'Where',
   why: 'Why',
-  whyLikely: 'One small, bright point, only with the torch on',
+  whyLikely: 'One small, bright point, only with the torch on. Glass, metal or a screw can do that too.',
   whyUnsure: 'It shone back in the torch light. That can also be glass or a screw.',
   whyFine: 'The guest marked it.',
-  glowed: 'Something that glowed in the dark',
+  glowed: 'Something that glowed in the dark, not confirmed',
   whyGlowed: 'It gave off light in the dark. A remote, a charger or a sensor can do that too.',
   darkOnly: 'A sweep in the dark',
   checkedFrom: 'Checked from',
@@ -952,7 +1005,13 @@ export const REPORT = {
   photoKinds: { torchOn: 'Torch on', torchOff: 'Torch off', closeUp: 'Close up', wide: 'From further back', dark: 'In the dark' } satisfies Record<PhotoKind, string>,
   photosNote: 'The fingerprints are of the photos as the app saved them.',
   notProof: 'A mark is a reason to look, not proof.',
-  notAPromise: 'Nothing found is a good sign, not a promise.',
+  notAPromise: '“Nothing found” does not show that there is no camera.',
+  keep: 'This is a note, not a certificate. Keep the phone and the original photos.',
+  /** the time with its zone, as everywhere in a report */
+  madeWith: (app: string, when: string) => `Made with ${app}, ${when}.`,
+  /** only when the scan was made by another version, or on another phone (a copy that was put back) */
+  scannedWith: 'Scanned with',
+  app: (version: string, phone: string) => `GlintGuard ${version} on ${phone}`,
 };
 
 /**
@@ -960,6 +1019,7 @@ export const REPORT = {
  * design's owner should read them.
  */
 export const REWORDED: Record<string, string> = {
+  'No lens seen': 'was "Looks fine": that nothing shone back does not say that a thing is fine',
   'There’s a camera in this practice room': 'ROUND3 decision 9',
   'Tap one to try it. Your own choice stays as it is.': 'new: the tour changes no settings',
   'Turn with your phone, or drag': 'new: practice room',
@@ -1002,7 +1062,8 @@ export const REWORDED: Record<string, string> = {
   'Face the arrow, then tap': 'new: the same',
   'I missed a part. Stay where you are, and follow the green arrow.': 'new: the same',
   'Follow the green arrow': 'new: the same',
-  'All the way round. Well done.': 'new: the same',
+  'All the way round. The result comes next.': 'new: the same',
+  'That’s every spot. The result comes next.': '"Well done" over "Nothing found" read like good news',
   'Not finished': 'new: the same',
   'I couldn’t see this part from where you stood. Something was in the way. It’s worth a look.': 'new: the same',
   'This part was too far for the torch from where you stood. It’s worth a look.': 'new: the same',
@@ -1036,8 +1097,25 @@ export const REWORDED: Record<string, string> = {
   'What this report is about isn’t here any more.': 'new',
   'Fingerprints of the original photos (SHA-256)': 'new: the same words as in the PDF',
   'The guest marked it.': 'new',
+  'Possible hidden camera, not confirmed': 'was "Possible hidden camera": the title says it as long as the guest has not confirmed it',
+  'Possible hidden camera, reported by the guest': 'the same, once the guest has',
+  'Marked as a camera by the guest': 'for "Camera confirmed" and "Confirmed camera" in the files that others read: it is what the guest says',
+  'Something that glowed in the dark, not confirmed': 'the same',
+  'Made with a phone app, which can be wrong: glass, metal and screws can shine like a lens. This report accuses nobody.': 'new: on top of every report',
+  'With your eyes, without the light': 'new: for who can’t stand a blinking light',
+  'Look without the light': 'new: the same',
+  'Check with the camera': 'new: the same',
+  'Who should get it?': 'new: before a report is sent',
+  'The police, the place, or the site where you booked. Think before you post a name in public: if this is wrong, it can harm someone, and you may have to answer for it. Look at the photos first. Is a person in them?': 'new: the same',
+  'One small, bright point, only with the torch on. Glass, metal or a screw can do that too.': 'the second sentence is new: a mark is no proof',
+  '“Nothing found” does not show that there is no camera.': 'was "Nothing found is a good sign, not a promise."',
+  'This is a note, not a certificate. Keep the phone and the original photos.': 'new: the same',
+  'Scanned with': 'new: which app and which phone',
+  'A lens can shine back': 'was "Every lens shines back": one that faces away does not',
+  'If it points at you. GlintGuard looks for that shine.': 'the same',
+  'Join the Wi-Fi of the place first, if you’re allowed to use it': 'the second half is new',
   'It shone back in the torch light. That can also be glass or a screw.': 'new: report of a "Not sure"',
-  'Something that shone back': 'docs/01-product.md, what a find is',
+  'Something that shone back, not confirmed': 'docs/01-product.md, what a find is',
   'Not a hidden camera': 'new: closed as "It’s mine" or "A camera I was told about"',
   'It belongs to the guest.': 'new: the same',
   'The guest had been told about it.': 'new: the same',
@@ -1053,7 +1131,11 @@ export const REWORDED: Record<string, string> = {
   'The torch barely showed': 'new: then "Nothing found" would be wrong',
   'A lens is easy to miss like that. Scan again when it’s darker.': 'new: the same',
   'It’s bright in here. Darker is better.': 'was "Very bright. Close the curtains if you can": a lamp is enough for it, also at night',
-  'What shone back didn’t look like a lens. Covering it is still fine if it bothers you.': 'new: "Nothing in it caught the light" would be wrong',
+  'That doesn’t mean there is no camera. I can miss tiny ones, ones that face away and ones behind dark glass. I can’t look behind or inside things, so look around by hand too.':
+    'was "A good sign, though no scan is a promise.": nobody may think that a room is checked for good',
+  'A scan that finds nothing doesn’t mean there is no camera. It can’t look behind or inside things.': 'new: the same, in lists',
+  'Nothing in it caught the light. A lens that faces away doesn’t either. Covering it is still fine if it bothers you.': 'the same',
+  'What shone back didn’t look like a lens, but I can be wrong. Covering it is still fine if it bothers you.': 'new: "Nothing in it caught the light" would be wrong',
   'Finds quiet': 'new: "Say finds out loud" in the camera options',
   'Finds in headphones': 'new: the same',
   'Finds out loud': 'new: the same',
@@ -1087,6 +1169,18 @@ export const REWORDED: Record<string, string> = {
   'It’s a little higher.': 'new: the same',
   'It’s a little lower.': 'new: the same',
   'Finding which way it is': 'new',
+  'About here': 'new: the direction from the scan can be 30 degrees wrong once the person has moved, so it never says "there"',
+  'It’s about here. Look around slowly.': 'new: the same, said',
+  'Compare what you see with the photo': 'new: the same, with the photo of the find beside it',
+  'In the green ring': 'new: the camera recognised the place',
+  'It was just here': 'new: it was recognised a moment ago',
+  'It was just here. Go slowly.': 'new: the same, said',
+  'Turn slowly': 'new: the direction is lost, and the room is looked for by its picture',
+  'Turn slowly all the way round, until I know the room again.': 'new: the same, said',
+  'I don’t know the room again yet': 'new: the same, after a while',
+  'Stand where you scanned from and turn slowly. More light can help.': 'new: the same',
+  'Makes it larger': 'new: for TalkBack, on the photo',
+  'Makes it small again': 'new: the same',
   'This phone can’t tell which way it is turning, so it can’t lead you there.': 'new',
   'Look closer, and I can tell you more.': 'new: only "Not sure" finds, which is what a room scan gives (decision 2)',
   'Look closer': 'ROUND3 decision 2',
@@ -1279,6 +1373,7 @@ export const REWORDED: Record<string, string> = {
   'Something that glowed in the dark': 'new: a find of the dark sweep',
   'It gave off light in the dark. A remote, a charger or a sensor can do that too.': 'new: the same',
   'A sweep in the dark': 'new: the same',
+  'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.': 'new: docs/ROOM3D.md, a room that is measured later',
   'Your phone was too warm to measure the room.': 'new: docs/ROOM3D.md, a room without distances',
   'Your phone was short of memory, so the room wasn’t measured.': 'new: the same',
   'I couldn’t measure the room this time.': 'new: the same',

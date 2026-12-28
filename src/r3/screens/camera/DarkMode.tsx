@@ -143,7 +143,7 @@ function Answer({ state, onClose, onRoom, onAgain }: { state: DarkState; onClose
     ? links.room(glowed.placeId, glowed.roomId, { find: glowed.findIds[0] }) : null;
   return (
     <>
-      <PanelHeader title={title} sub={sub} subColor={a.kind === 'nothing' ? K.mint : K.amberText} onClose={onClose} />
+      <PanelHeader title={title} sub={sub} subColor={a.kind === 'nothing' ? K.text2 : K.amberText} onClose={onClose} />
       {glowed && glowed.photos.length > 0 ? (
         <View style={styles.photos}>
           {glowed.photos.map((p, i) => <GlowPhoto key={i} {...p} />)}

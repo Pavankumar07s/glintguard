@@ -10,6 +10,7 @@ import { replayOf } from '../src/r3/data/replay.ts';
 import { newScan, next, viewOf, wayToPlace } from '../src/r3/data/scanMachine.ts';
 import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
+import { bearingOf, dirFromBearing, inCamera, projectDir, stageToDir } from '../src/lib/findRing.ts';
 import { offersDepth } from '../src/r3/scan/depth.ts';
 import * as L from '../src/r3/scan/live.ts';
 import { createRoomScan, LEAVE_PLAN } from '../src/r3/scan/roomScan.ts';
@@ -1266,7 +1267,7 @@ test('close-up: only the strongest spot over 0.85 is "Likely a camera", and it i
   assert.equal(answerWords(weak.scan.get().answer, null).title, 'Not sure');
   const none = await closeUp(analysis([]));
   await none.go();
-  assert.equal(answerWords(none.scan.get().answer, null).title, 'Looks fine');
+  assert.equal(answerWords(none.scan.get().answer, null).title, 'No lens seen');
 });
 
 test('close-up: couldn’t tell, too few views, a failed analysis: nothing is stored and there is a way on', async () => {
@@ -1371,44 +1372,440 @@ function matrix(bearing, elevation) {
   const y = [x[1] * -f[2] - x[2] * -f[1], x[2] * -f[0] - x[0] * -f[2], x[0] * -f[1] - x[1] * -f[0]].map((v) => -v);
   return [x[0], y[0], -f[0], x[1], y[1], -f[1], x[2], y[2], -f[2]];
 }
-const optics = { focalPx: 1000, frameW: 960, frameH: 1280 };
+const optics = { focalPx: 905, frameW: 960, frameH: 1280 };
 const stage = { w: 393, h: 852 };
+const shown = { optics, stage };
 const way = { rel: 30, elevation: 0, heading: { bearing: 100, session: 's:1' } };
-const phone = (bearing, elevation = 0, session = 's:1') => ({ bearing, elevation, matrix: matrix(bearing, elevation), heading: { bearing, session } });
+const look = (over = {}) => ({ id: 'o', findId: 'f', scanId: 'scan1', spotKey: 'middle', at: 1, direction: way, torchOnPhotoId: null, ...over });
+/** The picture's 0 is 10 degrees to the left of the find's: the find is at 40 on it */
+const ROOM_PICTURE = { pictureId: 'pic', pictureFrom: { scanId: 'scan1', spotKey: 'middle', heading: { bearing: 90, session: 's:1' } } };
+const NO_PICTURE = { pictureId: null };
+const goal = (room = ROOM_PICTURE, over) => G.goalOf([look(over)], room);
 
-test('guide: left, right, behind, ahead, and nothing at all when the direction is gone', () => {
-  const at = (b, e, was = null) => G.guideView(way, phone(b, e), null, { optics, stage }, was);
-  assert.deepEqual([at(60).words, at(60).arrow, at(200).words, at(320).words], [WAY.right, true, WAY.left, WAY.behind]);
-  const on = at(130);
-  assert.deepEqual([on.words, on.centred, on.arrow, on.locked], [WAY.ahead, true, false, false]);
+/** Take me there, with a clock: at(ms, bearing, elevation) moves the phone there, 20 readings a second. */
+function guiding({ to = goal(), session = 's:1', by = shown } = {}) {
+  let [t, lead, pose, s] = [0, G.newLead(), null, session];
+  const step = (b, e) => {
+    t += 50;
+    pose = [b, e];
+    lead = G.moved(lead, { t, bearing: ((b % 360) + 360) % 360, elevation: e, matrix: matrix(b, e), heading: s === null ? null : { bearing: ((b % 360) + 360) % 360, session: s } }, to, by);
+    return lead.view;
+  };
+  const g = {
+    get t() { return t; }, get lead() { return lead; }, get view() { return lead.view; },
+    session: (next) => { s = next; },
+    /** holds the phone there for this long */
+    at: (b, e = 0, ms = 50) => {
+      for (let i = 0; i < ms / 50; i++) step(b, e);
+      return lead.view;
+    },
+    /** an answer about the frame of 100 ms ago; the phone was still */
+    answer: (p) => { lead = G.answered(lead, { lockMs: 40, frameW: 960, frameH: 1280, ...p }, t, to, by); },
+    /** recognised in a world direction */
+    lock: (b, e = 0, over = {}) => {
+      const [r, u, f] = inCamera(matrix(...pose), dirFromBearing(b, e));
+      g.answer({ lock: { x: 0.5 + (905 * r) / f / 960, y: 0.5 - (905 * u) / f / 1280, score: 0.9, margin: 0.3, scale: 1, by: 'scene', sure: true, ...over } });
+    },
+    /** the picture says the camera looks this way, in the picture's directions */
+    facing: (bearing, elevation = pose[1]) => g.answer({ lock: null, facing: { bearing, elevation, matches: 60 } }),
+  };
+  return g;
+}
+const CLAIMS = [WAY.walk, WAY.ahead, WAY.here, GUIDE.seen];
+
+test('guide: only a direction. It leads there, and then says "about here" with a wide circle, never "there"', () => {
+  const g = guiding({ to: goal(NO_PICTURE) });
+  assert.deepEqual([g.at(60).words, g.view.arrow, g.at(200).words, g.at(320).words], [WAY.right, true, WAY.left, WAY.behind]);
+  const on = g.at(130);
+  assert.deepEqual([on.state, on.words, on.say, on.reached, on.arrow], ['rough', GUIDE.about, GUIDE.sayAbout, true, false]);
   near(on.mark.x, 196.5, 0.5);
   near(on.mark.y, 426, 0.5);
-  assert.deepEqual([at(122).words, at(122).centred], [WAY.ahead, false]);
-  assert.equal(at(118).words, WAY.right);
-  assert.equal(at(118, 0, at(122)).words, WAY.ahead, 'words don’t flicker at the edge');
-  assert.equal(G.guideView(way, phone(130, 0, 's:2'), null, { optics, stage }, null), null);
-  assert.equal(G.guideView({ ...way, heading: null }, phone(130), null, { optics, stage }, null), null);
-  assert.deepEqual([at(130, -40).words, at(130, 40).words, at(130, -40).centred], [GUIDE.higher, GUIDE.lower, false]);
-  assert.ok(at(130).aim > at(100).aim && at(320).aim >= 0);
+  // the circle is as large as 15 degrees are in this picture
+  near(on.mark.radius, projectDir(matrix(130, 0), dirFromBearing(145, 0), optics, stage, -400).x - 196.5, 0.5);
+  // its edges don't flicker
+  assert.equal(guiding({ to: goal(NO_PICTURE) }).at(113).words, WAY.right);
+  assert.equal(g.at(113).words, GUIDE.about);
+  assert.equal(g.at(109).words, WAY.right);
+  for (let b = 0; b < 360; b += 3) for (const e of [-40, -10, 20]) assert.ok(!CLAIMS.some((w) => g.at(b, e).words === w || g.view.say === w));
 });
 
-test('guide: the ring follows the picture lock, and only a good match near the direction counts', () => {
-  const history = [{ t: 1000, m: matrix(125, 0) }];
-  const o = { off: 5, history, optics, stage };
-  const p = (x, y, over = {}) => ({ lock: { x, y, score: 0.8, margin: 0.2, scale: 1, ...over }, lockMs: 0, frameW: 960, frameH: 1280 });
-  const l = G.nextLock(null, p(0.5, 0.5), 1060, o);
-  const v = G.guideView(way, phone(125), l, { optics, stage }, null);
-  assert.deepEqual([v.locked, v.centred], [true, true]);
-  // the phone turns on: the ring stays on the thing
-  assert.ok(G.guideView(way, phone(128), l, { optics, stage }, null).mark.x < v.mark.x - 20);
-  for (const bad of [p(0.5, 0.5, { score: 0.5 }), p(0.5, 0.5, { margin: 0.01 }), { lock: null }]) assert.equal(G.nextLock(null, bad, 1060, o), null);
-  assert.equal(G.nextLock(null, p(0.5, 0.5), 1060, { ...o, off: 40 }), null);
-  assert.equal(G.nextLock(l, { lock: null }, 1500, o), l, 'kept over one bad frame');
-  assert.equal(G.nextLock(l, { lock: null }, 2000, o), null);
-  // no focal length yet: the place in the frame is used
-  const plain = G.nextLock(null, p(0.5, 0.5), 1060, { ...o, optics: null });
-  assert.equal(plain.dir, null);
-  assert.equal(G.guideView(way, phone(125), plain, { optics: null, stage }, null).centred, true);
+test('guide: up and down from the scan only beyond what a metre of walking explains, from a lock at once', () => {
+  const g = guiding();
+  assert.deepEqual([g.at(130, -24).words, g.at(130, 24).words], [GUIDE.about, GUIDE.about]);
+  assert.deepEqual([g.at(130, -40).words, g.view.reached, g.at(130, 40).words], [GUIDE.higher, false, GUIDE.lower]);
+  // seen, and below the picture
+  g.at(130, 0, 200);
+  g.lock(132, -45);
+  g.at(130, 0, 400);
+  g.lock(132, -45);
+  const v = g.at(130, 0);
+  assert.deepEqual([v.state, v.words, v.mark, v.arrow], ['seen', GUIDE.lower, null, false]);
+  assert.ok(v.point > 150, 'the small arrow points down');
+});
+
+test('guide: recognised, tight ring and "Walk towards it"; the ring stays on the thing, then it is kept, then rough again', () => {
+  const g = guiding();
+  g.at(125, 0, 300);
+  g.lock(135, -5);
+  let v = g.at(125);
+  assert.deepEqual([v.state, v.words, v.say, v.mark.radius < 40, v.reached], ['seen', GUIDE.seen, WAY.walk, true, true]);
+  const x = v.mark.x;
+  assert.ok(g.at(130).mark.x < x - 40, 'the phone turns on, the ring stays on the thing');
+  near(g.at(135, -5).mark.x, 196.5, 1);
+  // then a circle that grows until it is the rough one: walking, the place is soon beside the thing
+  let last = 0;
+  const states = [];
+  for (let i = 0; i < 160; i++) {
+    v = g.at(135, -5);
+    if (states.at(-1) !== v.state) states.push(v.state);
+    assert.ok(v.mark.radius >= last && (v.state !== 'seen' || v.mark.radius === 30), `${v.state} ${v.mark.radius}`);
+    if (v.state !== 'seen') assert.notEqual(v.say, WAY.walk);
+    if (v.state === 'held') assert.ok(v.words === GUIDE.held ? v.say === GUIDE.sayHeld : v.say === null);
+    last = v.mark.radius;
+  }
+  assert.deepEqual(states, ['seen', 'held', 'rough']);
+  assert.deepEqual([v.words, v.mark.radius > 100], [GUIDE.about, true]);
+});
+
+test('guide: an answer is as old as its frame, not as its arrival', () => {
+  for (const [lockMs, seenMs] of [[40, 1400], [940, 500]]) {
+    const g = guiding();
+    g.at(130, 0, 2000);
+    g.lock(132);
+    g.answer({ lockMs, lock: { x: 0.5, y: 0.5, score: 1, margin: 1, scale: 1, by: 'scene', sure: true } });
+    const f = guiding();
+    f.at(130, 0, 2000);
+    f.answer({ lockMs, lock: { x: 0.5, y: 0.5, score: 1, margin: 1, scale: 1, by: 'scene', sure: true } });
+    let ms = 0;
+    while (f.at(130).state === 'seen') ms += 50;
+    near(ms, seenMs, 60);
+  }
+  // so old that it is only a memory: never "there"
+  const g = guiding();
+  g.at(130, 0, 3000);
+  g.answer({ lockMs: 2000, lock: { x: 0.5, y: 0.5, score: 1, margin: 1, scale: 1, by: 'scene', sure: true } });
+  assert.deepEqual([g.at(130).state, g.view.say], ['held', GUIDE.sayHeld]);
+});
+
+test('guide: slow answers that agree keep the ring a little longer, answers that move do not', () => {
+  const lasts = (step) => {
+    const g = guiding();
+    g.at(130, 0, 500);
+    for (let i = 0; i < 5; i++) { g.lock(130 + i * step); g.at(130, 0, 1200); }
+    g.lock(130 + 5 * step);
+    let ms = 0;
+    while (g.at(130).state === 'seen') ms += 50;
+    return ms;
+  };
+  near(lasts(0), 2400, 60);
+  near(lasts(7), 1400, 60);
+});
+
+test('guide: after it was recognised twice the place it had then leads, not the one from the scan', () => {
+  const g = guiding();
+  g.at(150, 0, 300);
+  for (let i = 0; i < 3; i++) { g.lock(165); g.at(150, 0, 400); }
+  assert.deepEqual([g.at(130, 0, 8000).state, g.view.words], ['rough', WAY.right]);
+  assert.equal(g.at(165).words, GUIDE.about);
+});
+
+test('guide: recognised outside the picture, the arrow points there and beats the direction from the scan', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  assert.equal(g.view.words, GUIDE.about);
+  g.lock(95);
+  g.at(130, 0, 400);
+  assert.equal(g.view.state, 'rough', 'far from where it should be: one answer is not enough');
+  g.lock(95);
+  const v = g.at(130);
+  assert.deepEqual([v.state, v.words, v.arrow, v.mark, v.reached], ['seen', WAY.left, true, null, false]);
+  near(v.turn, -35, 1);
+});
+
+test('guide: what is not checked by geometry, or is broken, changes nothing', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  for (const over of [{ sure: false }, { sure: undefined }, { by: 'thing', sure: undefined, score: 0.99 }, { x: NaN }]) {
+    for (let i = 0; i < 4; i++) { g.lock(130, 0, over); g.at(130, 0, 400); }
+    assert.equal(g.view.state, 'rough');
+  }
+  g.lock(130, 0, { by: 'thing' });
+  assert.equal(g.at(130).state, 'seen');
+  // a frame from before the readings that are kept: nobody knows how the phone was held
+  const late = guiding();
+  late.at(130, 0, 300);
+  late.answer({ lockMs: 3000, lock: { x: 0.5, y: 0.5, score: 1, margin: 1, scale: 1, by: 'scene', sure: true } });
+  assert.equal(late.at(130).state, 'rough');
+  // the picture was made from another place than the find was seen from: the scene can't say where it is
+  const other = goal(ROOM_PICTURE, { spotKey: 'place2' });
+  assert.equal(other.scene.own, false);
+  const o = guiding({ to: other });
+  o.at(130, 0, 300);
+  for (let i = 0; i < 4; i++) { o.lock(130); o.at(130, 0, 400); }
+  assert.equal(o.view.state, 'rough');
+});
+
+test('guide: one wrong lock moves nothing, also between right ones', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  g.lock(132);
+  g.at(130, 0, 400);
+  for (let i = 0; i < 6; i++) {
+    g.lock(i % 2 ? 132 : 110 + i);
+    const v = g.at(130, 0, 400);
+    near(v.turn, 2, 1);
+    // while the newest answer says somewhere else the ring opens, and the words wait
+    assert.deepEqual([v.state, v.words, v.mark.radius > 100], i % 2 ? ['seen', GUIDE.seen, false] : ['held', GUIDE.seen, true]);
+  }
+});
+
+test('guide: standing still and well aimed, the title is steady, also with slow answers', () => {
+  // ms from one answer to the next, how old each is, and every how many-th is missed: title changes allowed in the minute
+  for (const [every, lockMs, miss, most] of [[350, 300, 3, 0], [800, 700, 5, 0], [800, 700, 2, 0], [1300, 1200, 99, 0], [1300, 1200, 4, 24]]) {
+    const g = guiding();
+    g.at(130, 0, 2000);
+    let changes = -1;
+    let words;
+    let since = -Infinity;
+    for (let t = 0; t < 60_000; t += 50) {
+      if (t % every === 0 && (t / every) % miss !== miss - 1) g.answer({ lockMs, lock: { x: 0.52, y: 0.5, score: 1, margin: 1, scale: 1, by: 'scene', sure: true } });
+      const v = g.at(130);
+      if (v.words === words) continue;
+      if (words === GUIDE.held) assert.ok(g.t - since >= 1950, 'it can be read before it changes');
+      if (t > 8000 || changes < 0) changes++; // it learns first how often they come
+      [words, since] = [v.words, g.t];
+    }
+    assert.ok(changes <= most, `an answer every ${every} ms, one in ${miss} missed: ${changes} changes a minute`);
+  }
+});
+
+test('guide: an answer now and then doesn’t make the words flicker or be said again and again', () => {
+  const g = guiding();
+  const say = G.createSpeaker();
+  const said = [];
+  const words = [];
+  g.at(130, 0, 300);
+  for (let i = 0; i < 400; i++) { // 20 s, recognised every 1.9 s
+    if (i % 38 === 0) g.lock(133);
+    const v = g.at(130 + Math.sin(i / 3));
+    if (words.at(-1) !== v.words) words.push(v.words);
+    const line = say(v.say, g.t);
+    if (line) said.push([g.t, line]);
+  }
+  assert.ok(said.length <= 6, `${said.length} lines in 20 s`);
+  for (const [t, line] of said) assert.equal(said.filter(([u, l]) => l === line && Math.abs(u - t) < 8000).length, 1);
+  assert.ok(words.every((w) => w === GUIDE.seen || w === GUIDE.held));
+  // words that are there for a moment only are not said
+  const quick = G.createSpeaker();
+  assert.deepEqual([quick('a', 0), quick('b', 200), quick('a', 400), quick('a', 700), quick('a', 800), quick('a', 9000)], [null, null, null, null, 'a', null]);
+});
+
+test('guide: what the camera recognises corrects the gyro, smoothly and only after two answers that agree', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  near(g.view.turn, 0, 0.1);
+  // the gyro is 12 degrees off: the picture says 28 where the gyro says 40
+  g.facing(28);
+  near(g.at(130, 0, 400).turn, 0, 0.1);
+  g.facing(28.5);
+  let last = g.view.turn;
+  for (let i = 0; i < 60; i++) {
+    const { turn } = g.at(130);
+    assert.ok(turn >= last - 0.01 && turn - last <= 2.01, 'no jump');
+    last = turn;
+  }
+  near(last, 11.75, 0.5);
+});
+
+test('guide: the gyro drifts after the place was recognised: the place turns with the correction, smoothly', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  for (let i = 0; i < 4; i++) { g.lock(135); g.facing(40); g.at(130, 0, 400); }
+  near(g.view.turn, 5, 0.5);
+  // the gyro says 142 now where it said 130
+  g.at(142, 0, 5000);
+  near(g.view.turn, -7, 0.5);
+  let last = g.view.turn;
+  for (let i = 0; i < 5; i++) {
+    g.facing(40);
+    for (let k = 0; k < 8; k++) {
+      const { turn } = g.at(142);
+      assert.ok(turn >= last - 0.01 && turn - last <= 2.01, 'no jump');
+      last = turn;
+    }
+  }
+  near(g.at(142, 0, 2000).turn, 5, 0.5);
+  // the 0 was wrong before it was recognised, and nothing had checked it: the place was seen where it is, and stays
+  const n = guiding();
+  n.at(130, 0, 300);
+  for (let i = 0; i < 3; i++) { n.lock(135); n.at(130, 0, 400); }
+  for (let i = 0; i < 5; i++) { n.facing(30); n.at(130, 0, 400); }
+  near(n.at(130, 0, 5000).turn, 5, 0.5);
+});
+
+test('guide: where the camera looks corrects a gyro that still holds only near the find; after a restart from anywhere', () => {
+  // from another place the shift from walking is in it: 18 degrees, looking away from the find
+  const g = guiding();
+  g.at(220, 0, 300);
+  for (let i = 0; i < 6; i++) { g.facing(112); g.at(220, 0, 400); }
+  near(g.at(220).turn, -90, 0.1);
+  g.at(150, 0, 300);
+  for (let i = 0; i < 3; i++) { g.facing(50); g.at(150, 0, 400); }
+  near(g.at(150, 0, 3000).turn, -10, 0.5);
+  const again = guiding({ session: 'new:1' });
+  again.at(220, 0, 300);
+  for (let i = 0; i < 2; i++) { again.facing(130); again.at(220, 0, 400); }
+  near(again.at(220).turn, -90, 1);
+});
+
+test('guide: one wrong answer about where the camera looks turns nothing, two wrong ones not to the other side', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  for (const wrong of [220, 100, -60, 220]) { g.facing(wrong); near(g.at(130, 0, 500).turn, 0, 0.1); }
+  g.facing(221);
+  near(g.at(130, 0, 500).turn, 0, 0.1);
+  // steeply down, or another elevation than gravity says
+  for (let i = 0; i < 4; i++) { g.facing(20, 25); g.at(130, 0, 500); }
+  near(g.view.turn, 0, 0.1);
+  g.at(130, -75);
+  for (let i = 0; i < 4; i++) { g.facing(20); g.at(130, -75, 500); }
+  near(g.at(130).turn, 0, 0.1);
+  // a big one that stays: three answers over a second
+  for (let i = 0; i < 4; i++) { g.facing(0); g.at(130, 0, 500); }
+  near(g.at(130, 0, 4000).turn, 40, 1);
+});
+
+test('guide: the app was started again. It asks to turn slowly, knows the room by its picture, and leads', () => {
+  const g = guiding({ session: 'new:1', by: { optics: null, stage } });
+  let v = g.at(10, 0, 1000);
+  assert.deepEqual([v.state, v.words, v.say, v.arrow, v.mark, v.stuck], ['look', GUIDE.look, GUIDE.sayLook, false, null, false]);
+  g.facing(200);
+  assert.equal(g.at(10, 0, 400).state, 'look');
+  g.facing(-130);
+  assert.equal(g.at(10, 0, 400).state, 'look', 'two that don’t agree');
+  g.facing(-131);
+  v = g.at(10);
+  assert.equal(v.state, 'rough');
+  near(v.turn, 170.5, 1); // 40 on the picture, seen from -130.5
+  // or by the place itself, before anything else is known
+  const l = guiding({ session: 'new:1' });
+  l.at(10, 0, 300);
+  l.lock(15);
+  assert.equal(l.at(10, 0, 400).state, 'look');
+  l.lock(15);
+  assert.equal(l.at(10).state, 'seen');
+  // it never knows the room: say so after a while, and go on looking
+  const s = guiding({ session: 'new:1' });
+  assert.deepEqual([s.at(0, 0, 24000).stuck, s.at(0, 0, 2000).stuck], [false, true]);
+  s.facing(40); s.at(0, 0, 400); s.facing(40);
+  assert.deepEqual([s.at(0).state, s.view.stuck], ['rough', false]);
+});
+
+test('guide: the sensor’s session ends on the way: nothing old is used', () => {
+  const g = guiding();
+  g.at(130, 0, 300);
+  for (let i = 0; i < 3; i++) { g.lock(130); g.at(130, 0, 400); }
+  assert.equal(g.view.state, 'seen');
+  g.session('s:2');
+  assert.deepEqual([g.at(130).state, g.view.mark], ['look', null]);
+  assert.equal(g.lead.sight, null);
+  // without a picture that is the end
+  const n = guiding({ to: goal(NO_PICTURE) });
+  assert.equal(n.at(130).state, 'rough');
+  n.session('s:2');
+  assert.equal(n.at(130), null);
+});
+
+test('guide: the dead ends: no picture and no direction, or no sensor', () => {
+  assert.equal(guiding({ to: goal(NO_PICTURE), session: 'new:1' }).at(130), null);
+  assert.equal(guiding({ session: null }).at(130), null);
+  assert.deepEqual([G.canLead(goal(), false), G.canLead(goal(NO_PICTURE), false), G.canLead(goal(NO_PICTURE), true), G.canLead(null, true)], [true, false, true, false]);
+  const end = (goal, known, noGyro) => G.deadEnd({ goal, known, noGyro });
+  assert.deepEqual([end(goal(), true, false), end(goal(), false, false), end(null, true, false), end(goal(), true, true)], [null, 'noDirection', 'noDirection', 'noGyro']);
+});
+
+test('guide: what to look for in the room picture: its place there if there is one, in the picture’s own directions', () => {
+  assert.deepEqual(goal().scene, { find: { pictureId: 'pic', bearing: 40, elevation: 0 }, shift: 10, own: true });
+  assert.deepEqual(goal(ROOM_PICTURE, { onPicture: { rel: 33, elevation: -4 } }).scene.find, { pictureId: 'pic', bearing: 43, elevation: -4 });
+  // still the direction the phone saw it in
+  assert.equal(goal(ROOM_PICTURE, { onPicture: { rel: 33, elevation: -4 } }).direction.rel, 30);
+  for (const room of [NO_PICTURE, { pictureId: 'pic' }, { pictureId: 'pic', pictureFrom: { scanId: 'scan1', spotKey: 'middle', heading: { bearing: 0, session: 's:9' } } }]) {
+    assert.equal(goal(room).scene, null);
+  }
+  // the look from where the picture was made is used, also when there is a newer one from elsewhere
+  assert.equal(G.goalOf([look(), look({ id: 'n', at: 5, spotKey: 'place2' })], ROOM_PICTURE).observation.id, 'o');
+  assert.equal(goal(NO_PICTURE, { direction: null }), null);
+});
+
+// 28 December 2026, 22:48: the person stood 0.8 m nearer to the bed than during the scan, the find 1.6 m from there, and the app
+// said "There. Walk towards it." with the green ring beside it.
+const EYE = 1.45;
+const from = (p, q) => {
+  const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+  const n = Math.hypot(...d);
+  return bearingOf(d.map((v) => v / n));
+};
+const apart = (a, b) => (Math.acos(Math.min(1, dirFromBearing(a.bearing, a.elevation).reduce((s, v, i) => s + v * dirFromBearing(b.bearing, b.elevation)[i], 0))) * 180) / Math.PI;
+
+test('guide, the real case: 0.8 m from where the scan was, a find at 1.6 m, no lock: it never says that it is there', () => {
+  // measured on the screenshot of 22:48:59, 300 wide: the ring and the thing itself
+  const seen = (x, y) => stageToDir(matrix(0, 0), { x, y }, optics, { w: 300, h: 667 });
+  const beside = apart(bearingOf(seen(163, 300)), bearingOf(seen(15, 443)));
+  assert.ok(beside > 20 && beside < 30, `${beside} degrees`);
+  const find = [0, 1.6 * Math.cos(0.58), EYE - 1.6 * Math.sin(0.58)];
+  const scan = from([0, 0, EYE], find);
+  near(scan.elevation, -33.2, 0.1);
+  let worst = 0;
+  for (let way = 0; way < 360; way += 45) {
+    const here = [0.8 * Math.sin((way * Math.PI) / 180), 0.8 * Math.cos((way * Math.PI) / 180), EYE];
+    const really = from(here, find);
+    worst = Math.max(worst, apart(scan, really));
+    const to = goal(ROOM_PICTURE, { direction: { rel: scan.bearing - 100, elevation: scan.elevation, heading: { bearing: 100, session: 's:1' } } });
+    const g = guiding({ to });
+    for (let b = -180; b < 180; b += 6) for (const e of [-60, -45, -33, -15, 0]) {
+      const v = g.at(b, e);
+      if (b % 12 === 0) g.answer({ lock: null, facing: null });
+      if (b % 18 === 0) g.lock(b + 5, e, { by: 'thing', sure: false }); // the cut-out matches something, unchecked
+      assert.equal(v.state, 'rough');
+      assert.ok(!CLAIMS.includes(v.words) && !CLAIMS.includes(v.say));
+      assert.ok(!v.mark || v.mark.radius > 100, 'never the tight ring');
+    }
+    // facing where the scan saw it
+    assert.equal(g.at(scan.bearing, scan.elevation).words, GUIDE.about);
+    // once the room is recognised the ring is on the thing, wherever they went
+    const start = [really.bearing + 8, Math.max(-60, really.elevation + 10)];
+    g.at(...start, 300);
+    for (let i = 0; i < 2; i++) { g.lock(really.bearing, really.elevation); g.at(...start, 400); }
+    assert.deepEqual([g.view.state, g.view.say], ['seen', WAY.walk]);
+    const on = projectDir(matrix(...start), dirFromBearing(really.bearing, really.elevation), optics, stage);
+    assert.ok(Math.hypot(g.view.mark.x - on.x, g.view.mark.y - on.y) < 2);
+  }
+  assert.ok(worst > 25, `the direction of the scan was ${worst} degrees wrong at most`);
+});
+
+test('guide: the large photo leaves room for the words and the buttons, also with large text', () => {
+  for (const [width, height] of [[360, 640], [360, 800], [393, 852], [412, 915]]) for (const scale of [1, 1.3, 2]) {
+    const size = G.photoSize({ width, height }, scale);
+    assert.ok(size >= 96 && size <= width - 72, `${size}`);
+    assert.ok(size + 52 + 42 * scale + 150 + 122 * scale <= height || size === 96, `${width}x${height} at ${scale}: ${size}`);
+  }
+});
+
+test('guide: the room picture is asked for only where it can say the right thing', () => {
+  const own = goal();
+  const other = goal(ROOM_PICTURE, { spotKey: 'place2' });
+  assert.deepEqual([null, true, false].map((same) => G.sceneFor(own, same)), [own.scene.find, own.scene.find, own.scene.find]);
+  // seen from elsewhere: its direction there would be wrong, so its own photo is used alone, as long as the gyro still leads
+  assert.deepEqual([null, true, false].map((same) => G.sceneFor(other, same)), [null, null, other.scene.find]);
+  assert.deepEqual([G.sceneFor(goal(NO_PICTURE), false), G.sceneFor(null, false)], [null, null]);
+  const g = guiding({ to: other });
+  g.at(130);
+  assert.equal(g.lead.sameSession, true);
+  g.session('s:2');
+  assert.deepEqual([g.at(130).state, g.lead.sameSession], ['look', false]);
+  // it stays asked for once it leads again
+  g.facing(40); g.at(130, 0, 400); g.facing(40);
+  assert.deepEqual([g.at(130).state, g.lead.sameSession], ['rough', false]);
 });
 
 test('guide: the way comes from the newest look that has one', () => {
