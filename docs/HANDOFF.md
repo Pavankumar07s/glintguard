@@ -7,6 +7,26 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
+## 0. Where we are now (2026-12-28, 07:55): read this first, it replaces sections 4 and 5
+
+- **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
+- **Round 3 app** (branch `round3-ui`, contract in `docs/ROUND3.md`): every part of the design is written, 457 tests pass, and
+  version 7 runs on the A52s as a separate app, "GlintGuard R3". The main path was tried on the phone. Settings, help, photos,
+  backup, Wi-Fi, check by hand, voice questions, app lock, notification, tile, widgets, history and replay have **hardly been tried**.
+- **v1.4.1** (branch `final-fixes`) is installed next to it. It goes into `master` once voice prompts are heard on a phone set to silent.
+- **New website** (branch `website-v2`, newest state on `website-v2-wip`): being built as one long scroll story. The live site
+  (`gh-pages`) is unchanged until Pavan has seen the new one and says so.
+
+**Next, in order**
+1. Dark on version 7 with a TV remote: does the ring sit on the light, and what else gets one in a room that isn't fully dark?
+2. Save scans on, then 5 close-ups of a webcam and 5 of other things, labelled. "Likely a camera" once pointed at a cable.
+3. Go through every page that was hardly tried. Back must never close the app in a scan.
+4. Pinhole test by 30 Dec: 6 scans with a hidden lens, 6 without.
+5. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
+6. On the iQOO 16: README, "First on the iQOO 16", before anything else.
+
+---
+
 ## 1. The project in one minute
 
 - **What:** GlintGuard is an Android app that helps you find hidden camera lenses with only a phone.

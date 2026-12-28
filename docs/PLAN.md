@@ -288,3 +288,17 @@ Pending, in order:
   Nothing of Round 3 has run on a phone yet. It will be tested as a separate app, "GlintGuard R3".
 - **Next:** 1) voice on silent; 2) merge `final-fixes` into `master`; 3) build GlintGuard R3 and test the main path;
   4) pinhole test, by 30 Dec (6 scans with a hidden lens, 6 without, labelled); 5) the remaining Round 3 screens.
+
+### 2026-12-28, 07:55: Round 3 complete in code, version 7 on the phone, new website started
+
+- **Round 3 (`round3-ui`):** all remaining parts written, reviewed and fixed (5 findings; the worst: back closed the app on Android 13
+  to 15). 457 tests pass and tsc is clean. Versions 5 to 7 were built and installed as "GlintGuard R3" on the A52s, with no crash so far.
+- **New icon and splash:** the Round 3 logo in green on Night.
+- **From phone tests:** a full circle now counts as done, at most 5 "not sure" marks, marks stay on the picture, the same buttons in every
+  find. Dark shows the live camera with a ring on each glow (white, then amber once steady) in place of the design's black page, and its
+  photos have a ring too. **The live rings were not yet tried on a phone.**
+- **A page-by-page check over adb** was cut short because the phone was in use: most of the new pages are still untested.
+- **Known:** in a room that isn't fully dark, Dark may mark a reflection (two of three sweeps in a dim room did). Always "Not sure".
+- **Idle load:** 5 to 17% of one core on a still page. Not the motion sensor (same with it off). React Native's animation tick is part of it.
+- **Website v2:** opening and walk scenes done; how, scan, room, try, features and found being built; then results, questions, end, review.
+- **Next:** see `docs/HANDOFF.md`, section 0.
