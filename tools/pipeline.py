@@ -55,6 +55,7 @@ PARAMS = {
     "min_line_region": 0,       # work-scale px: a region up to this size is a pinpoint whatever its isolation says
     "max_aspect": 0.0,          # longer than this many times its width = a line, not a pinpoint
     "crowd_same_view": False,   # only glints that were seen in the same view are a crowd
+    "crowd_drops": True,        # False: one of a crowd is "uncertain" with the reason, not dropped
 }
 
 
@@ -64,7 +65,10 @@ PARAMS = {
 # The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
 # track_radius: it became one track per view, and those counted each other as a crowd and were dropped. A real crowd (sequins,
 # keys) is in the same view.
-ROOM = {**PARAMS, "persistence_in_frame": True, "own_region": True, "min_line_region": 12, "max_aspect": 3.5, "crowd_same_view": True}
+# With its own region measured, more small shiny things around a lens stay candidates, and on public pictures that made a crowd
+# around lens-like points that version 8 had listed. A doubt about the neighbours must not take a lens away without a word.
+ROOM = {**PARAMS, "persistence_in_frame": True, "own_region": True, "min_line_region": 12, "max_aspect": 3.5, "crowd_same_view": True,
+        "crowd_drops": False}
 
 
 @dataclass
@@ -467,6 +471,10 @@ def judge(views: list[Seen], Hs: list[np.ndarray | None], p=PARAMS) -> Result:
         t.features["crowd"] = crowd
         if crowd > p["max_crowd"] and t.band != "ordinary":
             # keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+            if not p["crowd_drops"]:
+                t.band, t.score = "uncertain", round(0.9 * t.score, 3)
+                t.reasons.append(f"One of {crowd + 1} similar reflections close together")
+                continue
             t.band = "ordinary"
             t.dropped = f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
     tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))

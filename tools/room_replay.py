@@ -211,7 +211,7 @@ def explain(r: Recording, view: int | None, x: float, y: float, to, old: bool) -
     mine = [q for q in sweep.spots if alive & set(q.joined)]
     listed, end = sweep.listed(), "?"
     for q in sorted(mine, key=lambda q: listed.index(q) if q in listed else 999):
-        away = min((math.hypot(q.px - at[k][0], q.py - at[k][1]) for k in at if k == q.view), default=None)
+        away = min((math.hypot(q.at[k][0] / (2 * s) - at[k][0], q.at[k][1] / (2 * s) - at[k][1]) for k in at if k in q.at), default=None)
         if q in listed:
             i = listed.index(q) + 1
             step = f"in the list, number {i} of {len(listed)}" + (" (look closer)" if q in sweep.strong() else "")

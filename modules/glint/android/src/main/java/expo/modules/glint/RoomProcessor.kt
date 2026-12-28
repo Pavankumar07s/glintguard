@@ -329,7 +329,8 @@ class RoomProcessor(
   private fun direction(view: Int, x: Double, y: Double): Pair<Double, Double>? =
     matrices[view]?.let { OrientationTracker.pixelToAngles(it, x, y, frameW, frameH, focalPx) }
 
-  private fun ahead(view: Int): Pair<Double, Double>? = matrices[view]?.let { OrientationTracker.forward(it) }
+  /** 1 = the phone pointed the same way in both views (cosine of the angle between them). */
+  private fun alike(a: FloatArray, b: FloatArray): Float = a[2] * b[2] + a[5] * b[5] + a[8] * b[8]
 
   /**
    * Which spot is this? A near thing changes its direction while the arm turns (up to a degree per view), and a shine beside a
@@ -344,12 +345,10 @@ class RoomProcessor(
         if (both[0] < SAME_PX) both[0] / SAME_PX * 0.5
         else 0.5 + 0.5 * (both[(both.size - 1) / 2] + both[both.size / 2]) / 2 / APART_PX
       } else {
-        var turn = Double.MAX_VALUE; var i = -1; var j = -1
+        var most = -2f; var i = -1; var j = -1 // no angles here: a room can have 150 spots
         for (a in q.at.keys) for (b in at.keys) {
-          val (b1, e1) = ahead(a) ?: continue
-          val (b2, e2) = ahead(b) ?: continue
-          val s = angularSep(b1, e1, b2, e2)
-          if (s < turn) { turn = s; i = a; j = b }
+          val s = alike(matrices[a] ?: continue, matrices[b] ?: continue)
+          if (s > most) { most = s; i = a; j = b }
         }
         val one = q.at[i]?.let { direction(i, it[0], it[1]) } ?: continue
         val two = at[j]?.let { direction(j, it[0], it[1]) } ?: continue
