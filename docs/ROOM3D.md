@@ -45,6 +45,13 @@ deflated little endian; the header has `depth: {w, h, bytes, floor, ceil, eye}` 
 ### 4.2 The layout (A writes, B reads): `RoomResult.layout?: RoomLayout | null`
 See `Glint.types.ts`. 72 slices of 5 degrees from the start of the sweep, clockwise, like `SpotVisit.coverage`.
 
+`sure: false` = no floor was found and the size is only a guess: no metres in any sentence and no "far" rounds then.
+
+**Order of events in one sweep:** `analysing` → `roomFinds` (the result without layout and picture, before the depth model is loaded:
+JS stores the finds at once, because a graphics driver that crashes ends the app) → `roomPlan` (coverage and layout, before the
+picture is joined) → `onScanComplete`. The spots keep their ids from `roomFinds` to the end. `roomResult.depthWhy` says why there are no
+distances (`hot`, `memory`, `failed`, `slow`, `absent`, `unsupported`), null = they were measured.
+
 ### 4.3 A mark in the room
 A find sits on the surface: direction as today (`picRel`, `picElevation`), distance from the map (median of 5 x 5 around it),
 `metres` on the spot, null = not known. x, y, z follow from it.
