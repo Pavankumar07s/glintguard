@@ -88,6 +88,13 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.setFindTarget(findTarget, p?.getOrNull(0)?.toInt() ?: 120, p?.getOrNull(1)?.toInt() ?: 120)
   }
 
+  private var findScene: SceneLock.Scene? = null
+
+  internal fun setFindScene(scene: SceneLock.Scene?) {
+    findScene = scene
+    camera?.setFindScene(scene)
+  }
+
   fun setFacing(value: String) {
     val f = if (value == "front") "front" else "back"
     if (f == facing) return
@@ -140,6 +147,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     cam.setPreviewTorch(previewTorch)
     cam.setIrDetect(irDetect)
     if (findTarget != null) cam.setFindTarget(findTarget, findPos?.getOrNull(0)?.toInt() ?: 120, findPos?.getOrNull(1)?.toInt() ?: 120)
+    if (findScene != null) cam.setFindScene(findScene)
     cam.setZoom(zoom)
     cam.open(texture.surfaceTexture!!)
     main.post { fitPreview() }

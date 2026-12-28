@@ -339,3 +339,14 @@ Pending, in order:
 - **Settings:** Privacy, Terms and limits, Open source licences. The list of licences is made by `node tools/licences.mjs [folder of the release
   build]` after a release build: run it again whenever a dependency changes. `CONTACT` in `copyLegal.ts` is empty until Pavan decides.
 - **Open:** native speakers for the Hindi, Portuguese, Spanish and French message. Rules kept by `tools/r3-legal.test.mjs`.
+
+### 2026-12-29, night: everything for the next test version is in (device test pending)
+
+- **"Take me there"** recognises the room picture again while you walk (`SceneLock.kt`, twin `tools/scene_lock.py`). The tight ring and "There"
+  come only when the place itself was recognised. Until then: a wide dashed circle and "It's about here". Laptop, two real sweeps of one room:
+  57 of 72 and 61 of 69 frames recognised, at most 1.4 degrees off. In made-up rooms wrong sure answers are rare, not gone (7 of 145).
+- **Webcam** 7th -> 3rd place in the recording of 28 Dec 22:45, 1st in the other. **Room:** no black, square walls. **Hot phone:** shape comes later.
+- **Safety and honest words:** card before the first scan, grey empty results, "not confirmed" in the report, a question before the Wi-Fi check,
+  licences, privacy and terms (a draft; a lawyer has to read them; `CONTACT` in `copyLegal.ts` is empty).
+- **Next:** build, install as the test app, rebuild both kept sweeps, look at time and memory of the recognition (`GLINT_SCENE`, `lockMs`).
+

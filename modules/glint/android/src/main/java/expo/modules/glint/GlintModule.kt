@@ -38,6 +38,17 @@ class ScanOptionsRecord : Record {
   )
 }
 
+/** GlintCameraView.findScene */
+class FindSceneRecord : Record {
+  @Field val pictureId: String = ""
+  @Field val bearing: Double = Double.NaN
+  @Field val elevation: Double = Double.NaN
+
+  /** Null = nothing to look for. */
+  internal fun toScene() = if (pictureId.isEmpty() || !bearing.isFinite() || !elevation.isFinite()) null
+  else SceneLock.Scene(pictureId, bearing, elevation.coerceIn(-90.0, 90.0))
+}
+
 /** docs/DARK_TRIGGER.md §5 DarkOptions */
 class DarkOptionsRecord : Record {
   @Field val stimulus: String = "torch"
@@ -108,7 +119,7 @@ class RoomRebuildRecord : Record {
   @Field val store: Boolean = true
   @Field val debug: Boolean = false
   @Field val ignoreHeat: Boolean = true
-  @Field val limitMs: Double = 20000.0
+  @Field val limitMs: Double = DepthModel.LIMIT_MS.toDouble() // as a real scan
   @Field val views: Int = 0
   @Field val cpu: Boolean = false
   @Field val fp32: Boolean = false
@@ -132,6 +143,7 @@ class GlintModule : Module() {
   private val aiStateListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiState", it) }
   private val aiDownloadListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiDownload", it) }
   private val depthDownloadListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onDepthDownload", it) }
+  private val roomShapeListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onRoomShape", it) }
   // Last "active" prop per camera view, so the LLM reacts only to false -> true transitions (minor 9).
   private val cameraActive = java.util.WeakHashMap<GlintView, Boolean>()
 
@@ -167,7 +179,7 @@ class GlintModule : Module() {
 
     Events(
       "onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload", "onDeviceState",
-      "onSpeech", "onBackup", "onScanNotice", "onDepthDownload",
+      "onSpeech", "onBackup", "onScanNotice", "onDepthDownload", "onRoomShape",
     )
 
     RegisterActivityContracts {
@@ -180,6 +192,7 @@ class GlintModule : Module() {
       LlmEngine.listener = aiStateListener
       ModelStore.listener = aiDownloadListener
       ModelStore.depthListener = depthDownloadListener
+      RoomLater.listener = roomShapeListener
       ScanNotice.listener = noticeListener
       runCatching { fx() } // decode the sounds before the first button press
       runCatching { ShareFiles.sweep(context) }
@@ -189,6 +202,7 @@ class GlintModule : Module() {
       if (ours) LlmEngine.listener = null
       if (ModelStore.listener === aiDownloadListener) ModelStore.listener = null
       if (ModelStore.depthListener === depthDownloadListener) ModelStore.depthListener = null
+      if (RoomLater.listener === roomShapeListener) { RoomLater.listener = null; RoomLater.drop() }
       // A newer module (JS reload) may already be using the engine: only unload if nobody took over.
       if (ours) LlmEngine.unloadAsync("destroy")
       synchronized(this@GlintModule) { fxPlayer?.release(); fxPlayer = null }
@@ -527,6 +541,7 @@ class GlintModule : Module() {
       Prop("irDetect") { view: GlintView, value: Boolean -> view.setIrDetect(value) }
       Prop("findTarget") { view: GlintView, value: String? -> view.setFindTarget(value) }
       Prop("findTargetPos") { view: GlintView, value: List<Double>? -> view.setFindTargetPos(value) }
+      Prop("findScene") { view: GlintView, value: FindSceneRecord? -> view.setFindScene(value?.toScene()) }
 
       AsyncFunction("startScan") { view: GlintView, options: ScanOptionsRecord ->
         view.startScan(options.toOptions())

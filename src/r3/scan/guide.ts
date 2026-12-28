@@ -193,6 +193,8 @@ export function answered(lead: Lead, p: Answer, now: number, goal: Goal, o: { op
 
 function withFacing(lead: Lead, f: NonNullable<Answer['facing']> | null, m: number[], at: number, goal: Goal): Lead {
   if (!f || !goal.scene || !isNumber(f.bearing) || !isNumber(f.elevation)) return lead;
+  // Where the person stands was not worked out, so what walking shifted is in it: the gyro of the same session knows better
+  if (f.placed === false && lead.sameSession) return lead;
   const held = facingOf(m);
   if (Math.abs(held.elevation) > KNOW.steep || Math.abs(held.elevation - f.elevation) > KNOW.tilt) return lead;
   const should = lead.sameSession ? roughDir(lead, goal.direction) : null;

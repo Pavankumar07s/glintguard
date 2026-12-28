@@ -201,8 +201,10 @@ class GlintCamera(
   @Volatile private var irDetect = false
   private val ir = IrDetector()
   private var lastIrMs = 0L
-  /** Find it: the saved crop of a room spot, matched against the preview. */
-  @Volatile private var lock: TargetLock? = null
+  /** Find it: recognises the surroundings of a find, or its own photo, in the preview. Null = nothing to find. */
+  private var finder: SceneLock? = null
+  private var findThing: SceneLock.Thing? = null
+  private var findScene: SceneLock.Scene? = null
   private var lastLockMs = 0L
   /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
   @Volatile private var previewZoom = 1f
@@ -326,6 +328,8 @@ class GlintCamera(
     handler.post {
       released = true
       wanted = null
+      finder?.release()
+      finder = null
       teardown(null)
       runCatching { reader?.close() }
       reader = null
@@ -391,10 +395,32 @@ class GlintCamera(
 
   fun setFindTarget(dataUri: String?, gx: Int, gy: Int) {
     handler.post {
-      lock?.release()
-      lock = dataUri?.let { TargetLock(it, gx, gy) }?.takeIf { it.valid }
-      if (mode == "preview") startPreview()
+      findThing = dataUri?.let { SceneLock.Thing(it, gx, gy) }
+      aimFinder()
     }
+  }
+
+  /** The find in the directions of a stored room picture. Null = don't look for its surroundings. */
+  internal fun setFindScene(scene: SceneLock.Scene?) {
+    handler.post {
+      findScene = scene
+      aimFinder()
+    }
+  }
+
+  /** Camera thread. The learning and the looking are on the finder's own thread. */
+  private fun aimFinder() {
+    val wanted = !released && (findThing != null || findScene != null)
+    val had = finder != null
+    if (wanted) {
+      val f = finder ?: SceneLock(context) { listener.camProgress(it) }.also { finder = it }
+      f.setThing(findThing)
+      f.setScene(findScene)
+    } else {
+      finder?.release()
+      finder = null
+    }
+    if (had != wanted && mode == "preview") startPreview() // frames are only read when somebody wants them
   }
 
   fun setIrDetect(on: Boolean) {
@@ -469,7 +495,7 @@ class GlintCamera(
   private fun startPreview() {
     val s = session ?: return
     guard("startPreview") {
-      val b = baseRequest(withReader = irDetect || lock != null) ?: return
+      val b = baseRequest(withReader = irDetect || finder != null) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
       b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
       b.set(CaptureRequest.FLASH_MODE,
@@ -746,7 +772,7 @@ class GlintCamera(
       if (mode.startsWith("tl_")) { onTwoLightFrame(img); return }
       if (mode == "dark") { onDarkFrame(img); return }
       if (mode == "dark-arming") { onDarkProbeFrame(img); return }
-      if (mode == "preview" && lock != null) { onLockFrame(img); return }
+      if (mode == "preview" && finder != null) { onLockFrame(img); return }
       if (mode == "preview" && irDetect) { onIrFrame(img); return }
       if (mode != "scanning") return
       val ts = img.timestamp
@@ -763,21 +789,12 @@ class GlintCamera(
     }
   }
 
-  /** Find it: ~8 matches a second; reports where the saved spot is in the preview, or a low score. */
+  /** Find it: at most ~8 looks a second, each reported as progress with `lock` and `facing`; the finder skips what it can't keep up with. */
   private fun onLockFrame(img: Image) {
     val now = android.os.SystemClock.elapsedRealtime()
     if (now - lastLockMs < LOCK_EVERY_MS) return
     lastLockMs = now
-    val l = lock ?: return
-    val w = img.width; val h = img.height
-    YuvUtil.copyY(img, scratch)
-    val hit = runCatching { l.process(scratch, w, h, sensorOrientation) }.getOrNull()
-    listener.camProgress(mapOf(
-      "lock" to hit?.let { mapOf("x" to it.x, "y" to it.y, "score" to it.score, "margin" to it.margin, "scale" to it.scale) },
-      "lockMs" to (android.os.SystemClock.elapsedRealtime() - now),
-      "frameW" to (if (sensorOrientation % 180 != 0) h else w),
-      "frameH" to (if (sensorOrientation % 180 != 0) w else h),
-    ))
+    finder?.onFrame(img, sensorOrientation, focalPx, previewZoom.toDouble())
   }
 
   /** ~10 analyses a second are plenty for a person panning; the rest of the frames are skipped. */
@@ -1019,6 +1036,7 @@ class GlintCamera(
           val wanted = pic != null && sharpOn()
           val whyNot = if (!good) "failed" else runCatching { DepthModel.whyNot(context) }.getOrDefault("failed")
           if (whyNot == null && sharp != null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNot")
+          if (whyNot == "hot") sharp?.keepForLater = true // it is measured when the phone has cooled (RoomLater)
           // Where to go next, as soon as it is known: before the picture, which takes a few seconds more. Once, and the result says the same.
           var told = !good
           var layout: Map<String, Any?>? = null
@@ -1035,8 +1053,13 @@ class GlintCamera(
           if (sharp?.deep != true) tell(null)
           val whole = withPicture(result, pic, sharp, ::tell)
           tell(null) // no band, so nothing was told yet
+          val id = whole["pictureId"] as? String
+          val late = if (layout == null && id != null && whole["pictureSharp"] == true) sharp?.later else null
+          if (late != null && id != null) RoomLater.hold(context, late, id, mapOf(
+            "coverage" to result["coverage"], "startBearing" to result["startBearing"], "epoch" to epoch, "views" to result["views"]),
+            (whole["spots"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>())
           listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
-            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
+            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
         }
       }.onFailure {

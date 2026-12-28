@@ -119,14 +119,17 @@ export type ProgressEvent = {
   /**
    * Find it: where the thing is in the preview, normalised to the upright frame; null or missing = not recognised. x and y may lie
    * outside 0..1: its surroundings were recognised, but it isn't in the picture. `by`: 'scene' = by its surroundings, from the room
-   * picture (findScene), 'thing' = by its own photo (findTarget). `sure`: checked by geometry. Without it, or false: only a guess
+   * picture (findScene), 'thing' = by its own photo (findTarget). `sure`: checked by geometry. Without it, or false: only a guess, it
+   * can be the wall behind the thing
    */
   lock?: { x: number; y: number; score: number; margin: number; scale: number; by?: 'thing' | 'scene'; sure?: boolean } | null;
   /**
    * Find it: where the camera looks, in the directions of the room picture (degrees, bearing 0 = its left edge), worked out from the
-   * picture alone; null or missing = the room was not recognised. `matches`: corners that agree
+   * picture alone; null or missing = the room was not recognised. `matches`: corners that agree. `placed`: where the person stands was
+   * worked out too, from the room's distances. False = the room has no distances: then the bearing also contains what walking shifted,
+   * after 1 m often 10 degrees and more, so it is no reason to change a gyro direction that is still valid
    */
-  facing?: { bearing: number; elevation: number; matches: number } | null;
+  facing?: { bearing: number; elevation: number; matches: number; placed?: boolean } | null;
   /** ms from the frame to this event, for `lock` and `facing` */
   lockMs?: number;
   frameW?: number;
@@ -318,7 +321,7 @@ export type GlintCameraViewProps = {
   /**
    * Find it: the find in the directions of a stored room picture (degrees; bearing 0 = its left edge = the start of the scan). Its
    * surroundings are looked for in the preview. Learning the room takes a few seconds, no `lock` comes before that. Pass it with
-   * findTarget, which stays the second way. No such picture = as without it
+   * findTarget, which stays the second way. No such picture, or it can't be read (tried three times) = as without it
    */
   findScene?: { pictureId: string; bearing: number; elevation: number } | null;
   onState?: Ev<StateEvent>;

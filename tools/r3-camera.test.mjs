@@ -1407,7 +1407,7 @@ function guiding({ to = goal(), session = 's:1', by = shown } = {}) {
       g.answer({ lock: { x: 0.5 + (905 * r) / f / 960, y: 0.5 - (905 * u) / f / 1280, score: 0.9, margin: 0.3, scale: 1, by: 'scene', sure: true, ...over } });
     },
     /** the picture says the camera looks this way, in the picture's directions */
-    facing: (bearing, elevation = pose[1]) => g.answer({ lock: null, facing: { bearing, elevation, matches: 60 } }),
+    facing: (bearing, elevation = pose[1], over = {}) => g.answer({ lock: null, facing: { bearing, elevation, matches: 60, ...over } }),
   };
   return g;
 }
@@ -1652,6 +1652,15 @@ test('guide: where the camera looks corrects a gyro that still holds only near t
   g.at(150, 0, 300);
   for (let i = 0; i < 3; i++) { g.facing(50); g.at(150, 0, 400); }
   near(g.at(150, 0, 3000).turn, -10, 0.5);
+  // the camera doesn't know where the person stands: no reason to move a gyro that still holds, but after a restart better than nothing
+  const weak = guiding();
+  weak.at(150, 0, 300);
+  for (let i = 0; i < 6; i++) { weak.facing(50, 0, { placed: false }); weak.at(150, 0, 400); }
+  near(weak.at(150, 0, 3000).turn, -20, 0.5);
+  const lost = guiding({ session: 'new:1' });
+  lost.at(220, 0, 300);
+  for (let i = 0; i < 2; i++) { lost.facing(130, 0, { placed: false }); lost.at(220, 0, 400); }
+  near(lost.at(220).turn, -90, 1);
   const again = guiding({ session: 'new:1' });
   again.at(220, 0, 300);
   for (let i = 0; i < 2; i++) { again.facing(130); again.at(220, 0, 400); }
