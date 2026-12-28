@@ -22,9 +22,10 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
    - every other `look_closer` or `uncertain` spot, and **every** room-sweep spot = `unsure` ("Not sure").
    - `fine` = a close-up scan of that thing ended with no flagged spot.
    A room find becomes `likely` only after "Look closer" runs a close-up scan. One constant, one function, unit-tested.
-3. **Spots.** One spot = one native room sweep. Spot 1 = full circle. Spots 2 and 3 = 124 degrees centred on where the person
-   faces when they press "I'm there" (JS calls `finishScan()` when those bins are covered). No arrow or distance to the next
-   spot: the card says where to stand and the shutter means "I'm there".
+3. **Spots.** One spot = one native room sweep. Spot 1 = full circle. **Changed 2026-12-28 (version 9):** there is no
+   fixed number of spots. After the full circle the app asks for another place only where something was missed, hidden or too far
+   for the torch, at most three times, with an arrow and a number of steps (`src/r3/scan/plan.ts`, `docs/ROOM3D.md`). Without
+   distances it ends after one full circle. Such a place = 124 degrees; "I'm there" still starts it.
    A spot where the native side measured that the torch barely shows (`SpotVisit.torchWeak`) never counts as "Nothing found",
    and a close-up like that has no answer.
 4. **Coverage** is the native 36 bins of 10 degrees, drawn as 72 bars. It is direction coverage; say "turned past", not "every surface".
@@ -43,8 +44,8 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
    dark picture while the phone turns by at least 60 degrees and is not lying down (without a direction sensor that can't be checked, and
    no wording claims a side of the room); otherwise the app says that nothing was checked. **Wi-Fi** names are hints: amber, never a find, and not stored.
 12. **History.** Two scans are compared only spot by spot, while the phone kept its sense of direction, and the app says "only marked
-   this time", never "new": a lens shines back only within a few degrees. "Not seen yet" is a spot that was skipped or left before it was
-   all round, never "behind the curtain". **Replay** shows when each direction was turned past (`SpotVisit.trail`, kept since this step);
+   this time", never "new": a lens shines back only within a few degrees. "Not seen yet" is a place that was asked for and skipped,
+   or left before it was all round, never "behind the curtain". **Replay** shows when each direction was turned past (`SpotVisit.trail`, kept since this step);
    older scans have no trail and get no wave bar. Nothing can notice or blur people: the app doesn't say it does (a test looks).
 
 ## Layout

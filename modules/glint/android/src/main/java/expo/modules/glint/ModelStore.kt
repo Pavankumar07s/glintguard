@@ -53,6 +53,9 @@ object ModelStore {
   /** GlintModule -> onAiDownload. Set in OnCreate, cleared in OnDestroy only if still ours (minor 8). */
   @Volatile var listener: ((Map<String, Any?>) -> Unit)? = null
 
+  /** The same for the depth model: its news never reaches the pages about language models. */
+  @Volatile var depthListener: ((Map<String, Any?>) -> Unit)? = null
+
   /** {modelId, bytes, total} while downloading, else null. */
   @Volatile var current: Map<String, Any?>? = null
     private set
@@ -94,7 +97,9 @@ object ModelStore {
 
   fun partialBytes(ctx: Context, s: ModelSpec): Long = part(ctx, s).let { if (it.isFile) it.length() else 0L }
 
-  fun storageBytes(ctx: Context): Long = dir(ctx).walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+  /** Of the language models. */
+  fun storageBytes(ctx: Context): Long =
+    dir(ctx).walkBottomUp().filter { it.isFile && !it.name.startsWith(ModelCatalog.depth.file) }.sumOf { it.length() }
 
   fun freeBytes(ctx: Context): Long = runCatching { StatFs(dir(ctx).path).availableBytes }.getOrDefault(0L)
 
@@ -127,7 +132,7 @@ object ModelStore {
       !anyInstalled -> "absent"
       else -> LlmEngine.state
     }
-    val cur = current
+    val cur = current?.takeIf { it["modelId"] != ModelCatalog.depth.id }
     return mapOf(
       "supported" to supported,
       "state" to state,
@@ -174,9 +179,14 @@ object ModelStore {
     }
   }
 
-  /** Stops the running download; the .part file stays so the next download resumes. */
-  fun cancel() {
-    val r = synchronized(lock) { running?.also { if (it.job.isActive) it.cancelRequested = true } }
+  /** Stops the running download, of a language model or ([depth]) of the depth model; the .part file stays so the next one resumes. */
+  fun cancel(depth: Boolean = false) {
+    val r = synchronized(lock) {
+      running?.also {
+        if (it.job.isActive && (it.id == ModelCatalog.depth.id) != depth) return
+        if (it.job.isActive) it.cancelRequested = true
+      }
+    }
     if (current == null && r?.job?.isActive != true) return
     cancelled = true
     LlmEngine.log("download.cancel")
@@ -188,7 +198,7 @@ object ModelStore {
   suspend fun delete(ctx: Context, s: ModelSpec): Boolean {
     val r = synchronized(lock) { running }
     if (r != null && r.job.isActive && r.id == s.id) {
-      cancel()
+      cancel(s.id == ModelCatalog.depth.id)
       withTimeoutOrNull(5_000L) { r.job.join() }
     }
     LlmEngine.unloadIf(s.id, "delete")
@@ -220,7 +230,7 @@ object ModelStore {
 
   private fun emit(s: ModelSpec, state: String, bytes: Long, extra: Map<String, Any?> = emptyMap()) {
     val m = mapOf("modelId" to s.id, "state" to state, "bytes" to bytes.toDouble(), "total" to s.bytes.toDouble()) + extra
-    runCatching { listener?.invoke(m) }
+    runCatching { (if (s.id == ModelCatalog.depth.id) depthListener else listener)?.invoke(m) }
   }
 
   private suspend fun downloadInternal(ctx: Context, s: ModelSpec, url: String): Map<String, Any?> {

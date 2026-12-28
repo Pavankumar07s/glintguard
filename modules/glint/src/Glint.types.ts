@@ -7,6 +7,8 @@ export type GlintModuleEvents = {
   onAiState: (e: AiStateEvent) => void;
   onAiToken: (e: AiTokenEvent) => void;
   onAiDownload: (e: AiDownloadEvent) => void;
+  /** the depth model's download (downloadDepth): same steps as onAiDownload */
+  onDepthDownload: (e: Omit<AiDownloadEvent, 'modelId'> & { modelId: string }) => void;
   onDeviceState: (e: DeviceStateEvent) => void;
   onSpeech: (e: SpeechEvent) => void;
   onBackup: (e: BackupProgress) => void;

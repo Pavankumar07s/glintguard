@@ -990,6 +990,12 @@ class GlintCamera(
     if (pic != null) making = pic
     if (rp != null) {
       orientation.stop()
+      // The depth model starts now, beside the detector's last windows: nobody has to wait twice.
+      if (sharp != null) {
+        val whyNot = runCatching { DepthModel.whyNot(context) }.getOrDefault("failed")
+        if (whyNot == null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNot")
+      }
+      val epoch = orientation.epoch // the same in the plan and in the result
       val base = mapOf<String, Any?>("scanId" to s.id, "views" to roomViews, "reason" to reason, "room" to true, "frames" to frameIdx)
       listener.camState("analysing", "Finishing the room map…")
       // windows still queued are analysed off the camera thread
@@ -1000,10 +1006,27 @@ class GlintCamera(
               "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
           }
           raw?.finish(JSONObject().put("skewNs", skewNs).put("reason", reason).put("room", RoomRecorder.plain(result)).put("spots", rp.everySpot()))
-          listener.camComplete(base + ("roomResult" to (withPicture(result, pic, sharp) + mapOf(
+          // Where to go next, as soon as it is known: before the picture, which takes a few seconds more. Once, and the result says the same.
+          var told = result["error"] != null
+          var layout: Map<String, Any?>? = null
+          val plan = Any()
+          fun tell(l: Map<String, Any?>?) {
+            synchronized(plan) {
+              if (told) return
+              told = true
+              layout = l
+            }
+            listener.camProgress(mapOf("roomPlan" to mapOf(
+              "coverage" to result["coverage"], "startBearing" to result["startBearing"], "epoch" to epoch, "views" to result["views"], "layout" to l)))
+          }
+          if (sharp?.deep != true) tell(null)
+          val whole = withPicture(result, pic, sharp, ::tell)
+          tell(null) // no band, so nothing was told yet
+          listener.camComplete(base + ("roomResult" to (whole + mapOf(
+            "layout" to layout,
             "absoluteBearing" to orientation.absolute,
             // what Find it needs to project a spot onto the live preview
-            "epoch" to orientation.epoch,
+            "epoch" to epoch,
             "focalPx" to focalPx, // at 1x, as the Find it preview runs
             "frameW" to frameSize.height, "frameH" to frameSize.width,
           ))))
@@ -1055,7 +1078,9 @@ class GlintCamera(
   }
 
   /** Adds the room picture and each spot's place in it. The finds are the same with or without it. Export thread. */
-  private fun withPicture(result: Map<String, Any?>, pic: RoomPicture?, sharp: RoomPano?): Map<String, Any?> {
+  private fun withPicture(
+    result: Map<String, Any?>, pic: RoomPicture?, sharp: RoomPano?, onPlan: (Map<String, Any?>?) -> Unit,
+  ): Map<String, Any?> {
     val without = result + mapOf("pictureSharp" to false)
     if (pic == null || result["error"] != null) {
       pic?.cancel()
@@ -1064,15 +1089,15 @@ class GlintCamera(
       return without
     }
     val began = SystemClock.elapsedRealtime()
-    val before = if (sharp != null) RoomPano.STEPS else 0
+    val before = sharp?.steps ?: 0
     fun told(done: Int) = listener.camProgress(mapOf("roomBuild" to listOf(done, before + RoomPicture.STEPS)))
     val band = sharp?.let { s ->
       runCatching { s.freeBytes = memory().second.availMem }
-      s.finish(began + RoomPicture.BAND_MS) { told(it) }
+      s.finish(RoomPicture.BAND_MS, { told(it) }, onPlan)
     }
     // A band that took long must not cost the room its picture: storing it always gets its own time
     val now = SystemClock.elapsedRealtime()
-    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, if (band != null) now + RoomPicture.STORE_MS else 0L)) { told(before + it) }
+    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS)) { told(before + it) }
     made(pic, sharp)
     if (p == null) return without
     val spots = (result["spots"] as? List<*>).orEmpty().map { s ->
@@ -1082,9 +1107,13 @@ class GlintCamera(
       val px = (m["px"] as? Number)?.toDouble()
       val py = (m["py"] as? Number)?.toDouble()
       val on = if (p.sharp && view != null && px != null && py != null) sharp?.direction(view, px, py) else null
-      val at = if (on != null) RoomPicture.place(on[0], on[1])
-        else RoomPicture.place((m["relBearing"] as Number).toDouble(), (m["elevation"] as Number).toDouble())
+      val rel = on?.get(0) ?: (m["relBearing"] as Number).toDouble()
+      val up = on?.get(1) ?: (m["elevation"] as Number).toDouble()
+      // about how far it is, where the map of distances knows
+      val metres = band?.source?.let { it.depth?.metres(rel, up, it.topDeg.toDouble(), it.heightDeg.toDouble()) }
+      val at = if (p.sharp && metres != null) RoomPicture.place(rel, up, metres) else RoomPicture.place(rel, up)
       m + mapOf("x" to at[0], "y" to at[1], "z" to at[2]) +
+        (if (metres != null) mapOf("metres" to Math.round(metres * 10) / 10.0) else emptyMap()) +
         (if (on != null) mapOf("picRel" to on[0], "picElevation" to on[1]) else emptyMap())
     }
     return result + mapOf(

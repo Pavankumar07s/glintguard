@@ -21,6 +21,8 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.Inflater
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -52,6 +54,8 @@ class PanoSource(
   val seen: ByteArray,
   /** JPEG, left to right, each 1024 wide */
   val tiles: List<ByteArray>,
+  /** how far everything is, an estimate. Null = no depth model, it didn't work that time, or a picture from before it */
+  val depth: RoomDepth? = null,
 )
 
 /**
@@ -98,6 +102,8 @@ object RoomFiles {
   private const val MAX_DISCS = 130_000
   /** First bytes of an entry with a sharp picture; one without starts with "{". */
   private const val MAGIC = "GRM2"
+  /** The same with a map of distances as its last part (docs/ROOM3D.md 4.1). */
+  private const val MAGIC_DEPTH = "GRM3"
   /** An entry never gets bigger than this: the sharp picture is left out then. */
   private const val MAX_ENTRY = 8_000_000
   private const val TILE_W = 1024
@@ -130,7 +136,8 @@ object RoomFiles {
     require(id.startsWith(PREFIX)) { "Not a room picture" }
     fresh?.let { if (it.id == id) return model(it.header, it.discs, it.pano) }
     val plain = onVault { Vault.plainDoc(ctx, id) } ?: throw IllegalStateException("This room picture is gone")
-    if (!starts(plain, MAGIC)) {
+    val deep = starts(plain, MAGIC_DEPTH)
+    if (!deep && !starts(plain, MAGIC)) {
       val o = JSONObject(plain.toString(Charsets.UTF_8))
       if (o.getInt("v") != 1) throw IllegalStateException("Made by a newer version of the app")
       return model(o, Base64.decode(o.getString("png"), Base64.DEFAULT), null)
@@ -138,10 +145,11 @@ object RoomFiles {
     val size = if (plain.size < 8) -1 else ByteBuffer.wrap(plain, 4, 4).int // big endian
     if (size !in 2..plain.size - 8) throw IllegalStateException("The room picture is damaged")
     val o = JSONObject(String(plain, 8, size, Charsets.UTF_8))
-    if (o.getInt("v") != 2) throw IllegalStateException("Made by a newer version of the app")
+    if (o.getInt("v") != if (deep) 3 else 2) throw IllegalStateException("Made by a newer version of the app")
     var discs: ByteArray? = null
     var preview: ByteArray? = null
     var seen: ByteArray? = null
+    var far: ByteArray? = null
     val tiles = ArrayList<ByteArray>()
     var at = 8 + size
     val parts = o.getJSONArray("parts")
@@ -155,28 +163,60 @@ object RoomFiles {
         "preview" -> preview = part()
         "seen" -> seen = part()
         "tile" -> tiles.add(part())
+        "depth" -> far = part()
       }
       at += len
     }
     val b = o.optJSONObject("pano")
     // Without a complete band the discs are still a room.
-    val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles)
+    val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles, runCatching { depth(o.optJSONObject("depth"), far) }.getOrNull())
     return model(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
   }
 
-  private fun band(o: JSONObject, preview: ByteArray, seen: ByteArray, tiles: List<ByteArray>): PanoSource? {
+  /** Null = there is none, or it is damaged: the band is a room without it. */
+  private fun depth(o: JSONObject?, packed: ByteArray?): RoomDepth? {
+    if (o == null || packed == null) return null
+    val w = o.getInt("w")
+    val h = o.getInt("h")
+    if (w !in 1..DepthMath.MAP_W || h !in 1..DepthMath.MAP_W) return null
+    val raw = ByteArray(w * h * 2)
+    val from = Inflater()
+    try {
+      from.setInput(packed)
+      var n = 0
+      while (n < raw.size) {
+        val k = from.inflate(raw, n, raw.size - n)
+        if (k <= 0) return null
+        n += k
+      }
+    } finally {
+      from.end()
+    }
+    val mm = ShortArray(w * h)
+    ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(mm)
+    val ceil = if (o.isNull("ceil")) null else o.getDouble("ceil").toFloat()
+    return RoomDepth(w, h, mm, o.getDouble("floor").toFloat(), ceil, o.getDouble("eye").toFloat(), o.optString("by", "floor"))
+  }
+
+  private fun packed(d: RoomDepth): ByteArray {
+    val raw = ByteBuffer.allocate(d.mm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+    raw.asShortBuffer().put(d.mm)
+    return ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(raw.array()) } }.toByteArray()
+  }
+
+  private fun band(o: JSONObject, preview: ByteArray, seen: ByteArray, tiles: List<ByteArray>, depth: RoomDepth?): PanoSource? {
     val w = o.optInt("width")
     val h = o.optInt("height")
     val top = o.optDouble("topDeg").toFloat()
     val high = o.optDouble("heightDeg").toFloat()
     val ppd = o.optDouble("ppd").toFloat()
     val fine = w > 0 && w == tiles.size * TILE_W && h in 16..4096 && h % 16 == 0 && top > -90f && top <= 90f && high > 0f && high <= 180f && ppd > 0f
-    return if (fine) PanoSource(w, h, top, high, ppd, preview, seen, tiles) else null // NaN is not fine either
+    return if (fine) PanoSource(w, h, top, high, ppd, preview, seen, tiles, depth) else null // NaN is not fine either
   }
 
   private fun starts(a: ByteArray, with: String) = a.size >= with.length && with.indices.all { a[it] == with[it].code.toByte() }
 
-  /** [o] has n, lo, hi, eye and lift, the same in both versions. */
+  /** [o] has n, lo, hi, eye and lift, the same in all versions. */
   private fun model(o: JSONObject, png: ByteArray, pano: PanoSource?): RoomModel {
     val n = o.getInt("n")
     val lo = floats(o.getJSONArray("lo"))
@@ -221,17 +261,27 @@ object RoomFiles {
       .put("v", v).put("n", count).put("lo", array(lo)).put("hi", array(hi)).put("eye", array(eye)).put("lift", lift)
     if (pano != null) {
       val discs = png.toByteArray()
-      val head = header(2)
-      val entry = try {
-        pack(head, discs, pano)
+      var head = header(if (pano.source.depth != null) 3 else 2)
+      var entry = try {
+        pack(head, discs, pano, pano.source.depth)
       } catch (e: OutOfMemoryError) {
         null
       }
-      if (entry != null) {
+      if (entry == null && pano.source.depth != null) { // a sharp picture without distances is still better than none
+        head = header(2)
+        entry = try {
+          pack(head, discs, pano, null)
+        } catch (e: OutOfMemoryError) {
+          null
+        }
+      }
+      val whole = entry
+      val headed = head
+      if (whole != null) {
         val kept = onVault {
-          Vault.writeBytes(ctx, id, entry)
+          Vault.writeBytes(ctx, id, whole)
           // on the vault's thread: "delete everything" can't come between the two
-          if (keep()) { fresh = Fresh(id, head, discs, pano.source); true } else { Vault.delete(ctx, id); false }
+          if (keep()) { fresh = Fresh(id, headed, discs, pano.source); true } else { Vault.delete(ctx, id); false }
         }
         return if (kept) Stored(id, true) else null
       }
@@ -245,10 +295,16 @@ object RoomFiles {
     return if (kept) Stored(id, false) else null
   }
 
-  /** "GRM2", length of the header (4, big endian), header, the parts one after the other. Null = too big. */
-  private fun pack(head: JSONObject, discs: ByteArray, pano: RoomPano.Result): ByteArray? {
+  /** "GRM2" or, with [depth], "GRM3"; length of the header (4, big endian), header, the parts one after the other. Null = too big. */
+  private fun pack(head: JSONObject, discs: ByteArray, pano: RoomPano.Result, depth: RoomDepth?): ByteArray? {
     val s = pano.source
-    val parts = listOf("discs" to discs, "preview" to s.preview, "seen" to s.seen) + s.tiles.map { "tile" to it }
+    val far = depth?.let { packed(it) }
+    val parts = listOf("discs" to discs, "preview" to s.preview, "seen" to s.seen) + s.tiles.map { "tile" to it } +
+      (if (far == null) emptyList() else listOf("depth" to far))
+    if (depth != null && far != null) {
+      head.put("depth", JSONObject().put("w", depth.w).put("h", depth.h).put("bytes", far.size).put("floor", depth.floor.toDouble())
+        .put("ceil", depth.ceil?.toDouble() ?: JSONObject.NULL).put("eye", depth.eye.toDouble()).put("by", depth.by))
+    }
     head.put("pano", JSONObject()
       .put("width", s.width).put("height", s.height).put("topDeg", s.topDeg.toDouble()).put("heightDeg", s.heightDeg.toDouble())
       .put("ppd", s.ppd.toDouble()).put("views", pano.views).put("rhoMedian", pano.rhoMedian))
@@ -257,7 +313,7 @@ object RoomFiles {
     val h = head.toString().toByteArray(Charsets.UTF_8)
     val size = 8 + h.size + parts.sumOf { it.second.size }
     if (size > MAX_ENTRY) return null
-    val out = ByteBuffer.allocate(size).put(MAGIC.toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h)
+    val out = ByteBuffer.allocate(size).put((if (depth != null) MAGIC_DEPTH else MAGIC).toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h)
     parts.forEach { out.put(it.second) }
     return out.array()
   }
@@ -316,6 +372,9 @@ class RoomPicture(private val focalPx: Double) {
   private var box: Box? = null
   private var views = 0
   private var broken = false
+
+  /** Views that are not painted yet. */
+  val waiting get() = queued.get()
 
   /** From the camera thread; returns at once. [nv21] is upright and must not change afterwards. */
   fun offer(nv21: ByteArray, w: Int, h: Int, matrix: FloatArray, startBearing: Double) {
@@ -714,7 +773,7 @@ class RoomPicture(private val focalPx: Double) {
     private const val MAX_QUEUED = 2
     private const val MIN_VIEWS = 4
     private const val MIN_DISCS = 4000
-    /** From the end of the analysis: the sharp picture may take this long, everything together this long. */
+    /** From the end of the analysis, and of the depth model where there is one: the sharp picture may take this long, everything together this long. */
     const val BAND_MS = 8_000L
     const val ALL_MS = 12_000L
     /** A room with a sharp picture has at least this long for the rest: discs, small picture, and sealing a few MB. */
@@ -735,6 +794,13 @@ class RoomPicture(private val focalPx: Double) {
       fun reach(v: Double, room: Double) = if (abs(v) < 1e-9) Double.MAX_VALUE else room / abs(v)
       val t = min(min(reach(d[0], HALF), reach(d[1], HALF)), reach(d[2], if (d[2] > 0) HEIGHT - EYE else EYE))
       return doubleArrayOf(d[0] * t, d[1] * t, EYE + d[2] * t)
+    }
+
+    /** The same with a distance from the map (docs/ROOM3D.md 4.3): on the surface that is really there. */
+    fun place(relBearing: Double, elevation: Double, metres: Double): DoubleArray {
+      val b = Math.toRadians(relBearing)
+      val e = Math.toRadians(elevation)
+      return doubleArrayOf(metres * cos(e) * sin(b), metres * cos(e) * cos(b), EYE + metres * sin(e))
     }
   }
 }

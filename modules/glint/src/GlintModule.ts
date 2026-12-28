@@ -66,6 +66,27 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   aiBudget(): AiBudget;
   aiTrace(step: string, data: string): void;
 
+  // ---- The depth model: a room's real shape (docs/ROOM3D.md). Estimates only. Errors reject with AiErrorCode. ----
+  depthStatus(): {
+    supported: boolean; installed: boolean;
+    /** null = the next room scan uses it */
+    whyNot: null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory';
+    name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
+    downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
+  };
+  /** progress: onDepthDownload. Only one download at a time, language models included (E_AI_BUSY). sourceUrl as in aiDownload */
+  downloadDepth(sourceUrl: string | null): Promise<{ path: string; bytes: number }>;
+  /** what is there stays, and the next downloadDepth goes on from it */
+  cancelDepthDownload(): void;
+  deleteDepth(): Promise<boolean>;
+  /** Dev: raw sweeps on this phone, the newest first ("Save scans on this phone") */
+  roomRawList(): string[];
+  /** Dev: makes the picture and the distances of such a sweep again. JSON with times, seams, layout, spots and the vault picture's id */
+  roomRebuild(id: string, options: {
+    depth?: boolean; store?: boolean; /** files next to the sweep, in out/ */ debug?: boolean; ignoreHeat?: boolean; limitMs?: number;
+    /** 0 = as many as there is time for */ views?: number; cpu?: boolean; fp32?: boolean; /** metres, assumed */ eye?: number;
+  }): Promise<string>;
+
   // ---- Lights-off test (docs/DARK_TRIGGER.md §5) ----
   /** SystemClock.elapsedRealtimeNanos() / 1e6: the clock every Dark Trigger timestamp uses */
   clockMs(): number;

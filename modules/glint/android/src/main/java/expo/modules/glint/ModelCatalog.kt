@@ -83,6 +83,24 @@ object ModelCatalog {
     // ),
   )
 
+  /**
+   * Not a language model, so not in [all]: how far things are in a view ([DepthModel]). JS sees it only through depthStatus().
+   * bytes and sha256 as Hugging Face states them for this commit; the phone checks both.
+   */
+  val depth = ModelSpec(
+    id = "depth-anything-3-small",
+    name = "Depth Anything 3 Small",
+    maker = "ByteDance",
+    file = "da3_small_gpu_fp16.tflite",
+    url = "https://huggingface.co/litert-community/Depth-Anything-3-Small/resolve/73843a93dbbb9fc054358d8307f7d493ee3fd82c/da3_small_gpu_fp16.tflite",
+    bytes = 55_035_456L,
+    sha256 = "e170369a72ba1bba7486a4d2de555639fccd0595a9bb5b5349f7733ed4aebd1f",
+    license = "Apache-2.0",
+    licenseUrl = "https://huggingface.co/litert-community/Depth-Anything-3-Small",
+    fewShot = false,
+    gpu = true,
+  )
+
   fun get(id: String): ModelSpec =
     all.firstOrNull { it.id == id } ?: throw CodedException("E_AI_MODEL_ID", "Unknown model $id", null)
 

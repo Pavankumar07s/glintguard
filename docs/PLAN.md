@@ -302,3 +302,16 @@ Pending, in order:
 - **Idle load:** 5 to 17% of one core on a still page. Not the motion sensor (same with it off). React Native's animation tick is part of it.
 - **Website v2:** opening and walk scenes done; how, scan, room, try, features and found being built; then results, questions, end, review.
 - **Next:** see `docs/HANDOFF.md`, section 0.
+
+### 2026-12-28, 18:45: version 8 failed its test, version 9 in work
+
+- **Version 8 on the A52s:** webcam not found, room picture fell back to the old blurry view ("no band: seams 59 px", limit 20), always
+  three rounds, up to 77 spots of which the list showed 12. The phone reached thermal level 3, so the AI explanations were skipped.
+- **Recorder:** with "Save scans on this phone" on, each room sweep keeps its raw pictures, so rules can be tested on the laptop.
+- **What a real sweep showed:** the webcam lens shines back red inside a dark ring, while most false marks are white shine. The old
+  detector looked at brightness only.
+- **Rounds as needed** (`src/r3/scan/plan.ts`): one full turn, then at most three more places, only for parts that were missed, hidden or
+  too far for the torch. The next place can be shown while the picture is still being made. 544 tests: 543 pass, 1 skipped.
+- **3D viewer** (`RoomMesh.kt`): the picture on a surface with the room's real shape. Tested on made-up rooms on the laptop only.
+- **In work:** distance map and layout, detector port, tests on public pictures of real rooms, website.
+- **Not run on a phone yet:** all of version 9.

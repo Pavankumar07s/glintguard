@@ -7,24 +7,29 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-28, 07:55): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-28, 18:45): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
-- **Round 3 app** (branch `round3-ui`, contract in `docs/ROUND3.md`): every part of the design is written, 457 tests pass, and
-  version 7 runs on the A52s as a separate app, "GlintGuard R3". The main path was tried on the phone. Settings, help, photos,
-  backup, Wi-Fi, check by hand, voice questions, app lock, notification, tile, widgets, history and replay have **hardly been tried**.
-- **v1.4.1** (branch `final-fixes`) is installed next to it. It goes into `master` once voice prompts are heard on a phone set to silent.
-- **New website** (branch `website-v2`, b4ea511): built, reviewed and fixed. Checked in headless Chrome with software 3D only; speed on a real
-  graphics chip and touch on a real phone are not checked. The live site (`gh-pages`) stays as it is until Pavan has seen the new one and says so.
+- **Round 3 app, version 8** (branch `room-view`, "GlintGuard R3" on the A52s) was tested by Pavan today and is not good enough:
+  the webcam was missed, the "3D room" was a flat picture on an assumed box, there were always three rounds, and shiny things were
+  marked at random.
+- **Version 9 is in work** on the same branch. Plan, rules and contracts: `docs/ROOM3D.md`.
+  - **Rounds as needed:** written and tested in code. One full turn, then another place only where something was not seen.
+  - **3D room with real distances:** the viewer is written. The distance map (Depth Anything 3 Small, downloaded by the app on the
+    phone) and the joining of the pictures are in work.
+  - **Detector:** new rules put the webcam first on the one real recorded sweep they were tuned on. The Kotlin port is in work.
+  - **None of version 9 has run on a phone yet.** Its speed and heat with the depth model are unknown.
+- **v1.4.1** (branch `final-fixes`) is installed next to it.
+- **New website** (branch `website-v2`): code finished, last visible fixes in work, then a final render of about 1.5 hours. The live
+  site (`gh-pages`) stays as it is until Pavan has seen the new one and says so.
 
 **Next, in order**
-1. Dark on version 7 with a TV remote: does the ring sit on the light, and what else gets one in a room that isn't fully dark?
-2. Save scans on, then 5 close-ups of a webcam and 5 of other things, labelled. "Likely a camera" once pointed at a cable.
-3. Go through every page that was hardly tried. Back must never close the app in a scan.
-4. Pinhole test by 30 Dec: 6 scans with a hidden lens, 6 without.
-5. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
-6. On the iQOO 16: README, "First on the iQOO 16", before anything else. Then `docs/IQOO16.md`: its torch is much further from the
-   lenses than on the A52s, so do the torch distance test on the A52s before 2 January.
+1. Build version 9, install it, download the depth model on the phone, and rebuild the kept room scans on it.
+2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
+3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
+4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
+   Dark with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
+5. On the iQOO 16: README, "First on the iQOO 16", before anything else.
 
 ---
 

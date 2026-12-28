@@ -11,7 +11,9 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ScanOptionsRecord : Record {
   @Field val views: Int = 5
@@ -100,6 +102,21 @@ class AiGenerateRecord : Record {
   )
 }
 
+/** Dev: how roomRebuild goes about it (RoomRebuild.kt; shape = TS RoomRebuildOptions). */
+class RoomRebuildRecord : Record {
+  @Field val depth: Boolean = true
+  @Field val store: Boolean = true
+  @Field val debug: Boolean = false
+  @Field val ignoreHeat: Boolean = true
+  @Field val limitMs: Double = 20000.0
+  @Field val views: Int = 0
+  @Field val cpu: Boolean = false
+  @Field val fp32: Boolean = false
+  @Field val eye: Double = 1.5
+
+  internal fun toOptions() = RoomRebuild.Options(depth, store, debug, ignoreHeat, limitMs.toLong(), views, cpu, fp32, eye)
+}
+
 /** What restoreBackup does with the backup that is open (shape = TS RestoreOptions). */
 class RestoreRecord : Record {
   @Field val mode: String = "merge"
@@ -114,6 +131,7 @@ class GlintModule : Module() {
   // Process-wide AI singletons outlive this module (JS reload): only clear a listener if it is still ours (minor 8).
   private val aiStateListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiState", it) }
   private val aiDownloadListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onAiDownload", it) }
+  private val depthDownloadListener: (Map<String, Any?>) -> Unit = { this@GlintModule.sendEvent("onDepthDownload", it) }
   // Last "active" prop per camera view, so the LLM reacts only to false -> true transitions (minor 9).
   private val cameraActive = java.util.WeakHashMap<GlintView, Boolean>()
 
@@ -149,7 +167,7 @@ class GlintModule : Module() {
 
     Events(
       "onNetProgress", "onOrientation", "onAiState", "onAiToken", "onAiDownload", "onDeviceState",
-      "onSpeech", "onBackup", "onScanNotice",
+      "onSpeech", "onBackup", "onScanNotice", "onDepthDownload",
     )
 
     RegisterActivityContracts {
@@ -161,6 +179,7 @@ class GlintModule : Module() {
     OnCreate {
       LlmEngine.listener = aiStateListener
       ModelStore.listener = aiDownloadListener
+      ModelStore.depthListener = depthDownloadListener
       ScanNotice.listener = noticeListener
       runCatching { fx() } // decode the sounds before the first button press
       runCatching { ShareFiles.sweep(context) }
@@ -169,6 +188,7 @@ class GlintModule : Module() {
       val ours = LlmEngine.listener === aiStateListener
       if (ours) LlmEngine.listener = null
       if (ModelStore.listener === aiDownloadListener) ModelStore.listener = null
+      if (ModelStore.depthListener === depthDownloadListener) ModelStore.depthListener = null
       // A newer module (JS reload) may already be using the engine: only unload if nobody took over.
       if (ours) LlmEngine.unloadAsync("destroy")
       synchronized(this@GlintModule) { fxPlayer?.release(); fxPlayer = null }
@@ -225,6 +245,17 @@ class GlintModule : Module() {
     AsyncFunction("aiUnload") Coroutine { reason: String -> LlmEngine.unload(reason) }
     Function("aiBudget") { DeviceBudget.read(context) }
     Function("aiTrace") { step: String, data: String -> android.util.Log.i(LlmEngine.TAG, "step=$step $data"); Unit }
+
+    // ---- The depth model: the real shape of a room (docs/ROOM3D.md, DepthModel.kt). Errors as for aiDownload.
+    Function("depthStatus") { DepthModel.status(context) }
+    // sourceUrl as in aiDownload; progress: onDepthDownload
+    AsyncFunction("downloadDepth") Coroutine { sourceUrl: String? ->
+      val done = ModelStore.download(context, ModelCatalog.depth, sourceUrl)
+      DepthModel.forgive(context) // a new file, a new chance
+      done
+    }
+    Function("cancelDepthDownload") { ModelStore.cancel(depth = true) }
+    AsyncFunction("deleteDepth") Coroutine { -> ModelStore.delete(context, ModelCatalog.depth) }
 
     // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2, §5)
     Function("clockMs") { android.os.SystemClock.elapsedRealtimeNanos() / 1e6 }
@@ -335,6 +366,12 @@ class GlintModule : Module() {
 
     // Dev/QA: old and new room analysis side by side over every saved scan, as JSON (RoomProcessor.kt).
     AsyncFunction("roomParity") { RoomProcessor.parity(context) }
+
+    // Dev: the room picture and its distances again, from the raw views of a sweep (RoomRebuild.kt). JSON.
+    Function("roomRawList") { RoomRebuild.list(context) }
+    AsyncFunction("roomRebuild") Coroutine { id: String, options: RoomRebuildRecord ->
+      withContext(Dispatchers.IO) { RoomRebuild.run(context, id, options.toOptions()) }
+    }
 
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
