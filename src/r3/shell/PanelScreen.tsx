@@ -1,14 +1,16 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MessageHost } from '../parts/Message';
 import { Panel } from '../parts/Panel';
+import type { Heights } from '../parts/panelHeights';
 import { K, S } from '../tokens';
 import { usePane } from './pane';
 import { contentId, createPanels, type Entry, SERIOUS_PANELS, topOf } from './panelStack';
 import type { StageSpace } from './stage';
 import { useBack } from './useBack';
+import { useFade } from './useFade';
 
 /** Names of the panels of a screen and what each needs, for example `{ room: undefined; find: { findId: string } }`. */
 export type PanelMap = Record<string, unknown>;
@@ -50,8 +52,10 @@ export type PanelDef<P> = {
   /** Name for TalkBack. */
   label: string;
   render: (params: P) => ReactNode;
-  /** 'room': three heights that can be dragged. Default 'fit'. */
-  heights?: 'fit' | 'room';
+  /** 'room' and 'tiles': three heights that can be dragged (parts/Panel.tsx). Default 'fit'. */
+  heights?: Heights;
+  /** With three heights, the one it opens at: 0 low, 1 middle. Default: 'tiles' low, 'room' middle. */
+  opens?: 0 | 1;
   /** false: it can't be dragged away or closed by a tap beside it. The base panel never can. */
   closable?: boolean;
   /** Darken what is behind. */
@@ -65,18 +69,27 @@ export type PanelDef<P> = {
   /** Runs instead of nav.back for back, the drag and the tap beside it, for example to keep a scan going. */
   onDismiss?: () => void;
 };
+/** What the stage may do with the panel in front of it. */
+export type PanelInFront = {
+  /** over its middle height: a tap on the picture then lowers it, and does nothing else */
+  tall: boolean;
+  /** 0 low, 1 middle, 2 tall */
+  to: (stop: 0 | 1 | 2) => void;
+};
 export type PanelDefs<M> = { [N in Name<M>]: PanelDef<M[N]> };
 
 /**
  * A whole screen: stage, top bar, the one panel, messages, in the right order. It measures the free space for the stage,
  * and does back for its panels. What opens over the panel goes into `children`, a Menu into `menu`.
  */
-export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, children, menu, onBack }: {
+export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, bare = false, children, menu, onBack }: {
   nav: PanelNav<M>;
   panels: PanelDefs<M>;
   /** Usually a TopBar. */
   top?: ReactNode;
-  stage?: (space: StageSpace) => ReactNode;
+  stage?: (space: StageSpace, panel: PanelInFront) => ReactNode;
+  /** Only the stage: the bar and the panel fade away and can't be touched. They keep their place, so the picture doesn't move. */
+  bare?: boolean;
   /** Over the panel, under messages: photos, Show message. */
   children?: ReactNode;
   /** Over everything. */
@@ -90,7 +103,9 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, child
   const [size, setSize] = useState({ width: win.width, height: win.height });
   const [barHeight, setBarHeight] = useState(46);
   const [panelHeight, setPanelHeight] = useState(0);
+  const [tall, setTall] = useState(false);
   const [stops, setStops] = useState<Record<string, number>>({});
+  const bars = useFade(!bare);
 
   // While the panel slides away it keeps what was in it
   const open = nav.current as Entry | null;
@@ -98,7 +113,18 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, child
   if (open && open !== last && (last === null || contentId(open) !== contentId(last))) setLast(open);
   const shown = open ?? last;
   const name = shown?.id ?? '';
+  const key = shown ? contentId(shown) : ''; // another find is another panel: it opens at its own height
   const def = shown ? (panels as Record<string, PanelDef<unknown>>)[shown.id] : null;
+
+  // The base panel keeps the height it was given. The others open at their own again, once everything over the base was closed
+  const level = open === null ? 'none' : nav.atBase ? 'base' : 'over';
+  const [was, setWas] = useState(level);
+  if (level !== was) {
+    setWas(level);
+    if (level === 'base') setStops((s) => (key in s ? { [key]: s[key] } : {}));
+    else if (was === 'none') setStops({});
+  }
+  const setStop = (stop: number) => setStops((s) => ({ ...s, [key]: stop }));
 
   const dismiss = useCallback(() => (def?.onDismiss ? def.onDismiss() : void nav.back()), [def, nav]);
   useBack('panel', !nav.atBase, dismiss);
@@ -117,25 +143,31 @@ export function PanelScreen<M extends PanelMap>({ nav, panels, top, stage, child
         setSize((s) => (s.width === width && s.height === height ? s : { width, height }));
       }}
     >
-      {stage?.(space)}
+      {stage?.(space, { tall, to: setStop })}
       {top ? (
-        <View
-          pointerEvents="box-none" style={[styles.top, { top: barTop }]}
+        <Animated.View
+          pointerEvents={bare ? 'none' : 'box-none'} importantForAccessibility={bare ? 'no-hide-descendants' : 'auto'}
+          style={[styles.top, { top: barTop, opacity: bars }]}
           onLayout={(e) => setBarHeight(Math.round(e.nativeEvent.layout.height))}
         >
           {top}
-        </View>
+        </Animated.View>
       ) : null}
       {/* Always here, also before the first one opens: a Panel that appears already open doesn't slide in */}
-      <Panel
-        open={open !== null && !!def} id={shown ? contentId(shown) : ''} label={def?.label} heights={def?.heights} dim={def?.dim} sounds={def?.sounds}
-        serious={def?.serious ?? SERIOUS_PANELS.has(name)} padBottom={def?.padBottom}
-        stop={stops[name] ?? 1} onStop={(i) => setStops((s) => ({ ...s, [name]: i }))}
-        onClose={nav.atBase || def?.closable === false ? undefined : dismiss}
-        onHeight={setPanelHeight}
+      <Animated.View
+        pointerEvents={bare ? 'none' : 'box-none'} importantForAccessibility={bare ? 'no-hide-descendants' : 'auto'} needsOffscreenAlphaCompositing
+        style={[StyleSheet.absoluteFill, { opacity: bars }]}
       >
-        {shown && def ? def.render(shown.params) : null}
-      </Panel>
+        <Panel
+          open={open !== null && !!def} id={key} label={def?.label} heights={def?.heights} dim={def?.dim} sounds={def?.sounds}
+          serious={def?.serious ?? SERIOUS_PANELS.has(name)} padBottom={def?.padBottom}
+          stop={stops[key] ?? def?.opens ?? (def?.heights === 'tiles' ? 0 : 1)} onStop={setStop}
+          onClose={nav.atBase || def?.closable === false ? undefined : dismiss}
+          onHeight={(height, over) => { setPanelHeight(height); setTall(over); }}
+        >
+          {shown && def ? def.render(shown.params) : null}
+        </Panel>
+      </Animated.View>
       {children}
       {/* One message, one place: the page that was opened has it */}
       {pane === 'list' ? null : <MessageHost top={barTop + (top ? barHeight : 46) + 10} />}

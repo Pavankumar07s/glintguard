@@ -10,7 +10,7 @@ import type { FindView } from '../../data/records';
 import type { CloseWhy, UserVerdict } from '../../data/types';
 import { fx } from '../../fx';
 import {
-  type Action, ActionTiles, type Anchor, CompareSlider, FactStrip, Group, type IconName, type MenuItem, message, PanelHeader, Spinner, STATES, Txt, ValueRow,
+  type Action, ActionTiles, type Anchor, CompareSlider, FactStrip, Group, type IconName, type MenuItem, message, PanelHeader, PanelLow, Spinner, STATES, Txt, ValueRow,
 } from '../../parts';
 import { wayOf } from '../../scan/guide';
 import { sayNotSaved } from '../../screens/common';
@@ -106,13 +106,20 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
     twoLight: () => router.navigate(links.twoLight({ placeId, roomId: room.id, findId })),
   };
   const items = tiles.map((key): Action => ({ key, ...TILE[key], disabled: key === 'take' && !way, ...(key === 'fine' ? { onMenu: whyFine } : { onPress: run[key] }) }));
+  const title = <PanelHeader title={find.label} sub={findWords(find)} subColor={STATES[shownAs(find)].textColor} onClose={onClose} />;
 
   return (
     <>
-      <PanelHeader title={find.label} sub={findWords(find)} subColor={STATES[shownAs(find)].textColor} onClose={onClose} />
+      {items.length > 0 ? (
+        <PanelLow padBottom={14}>
+          {title}
+          <View style={styles.body}>
+            <ActionTiles items={items} />
+            {tiles[0] === 'take' && !way ? <Txt t="hint" color={K.text2}>{wayOf(view.observations) ? FIND.noDirection : FIND.neverHad}</Txt> : null}
+          </View>
+        </PanelLow>
+      ) : <PanelLow short>{title}</PanelLow>}
       <View style={styles.body}>
-        {items.length > 0 ? <ActionTiles items={items} /> : null}
-        {tiles[0] === 'take' && !way ? <Txt t="hint" color={K.text2}>{wayOf(view.observations) ? FIND.noDirection : FIND.neverHad}</Txt> : null}
         {torchOn || torchOff || !other
           ? <TorchPhotos on={torchOn?.pictureId ?? null} off={torchOff?.pictureId ?? null} name={find.label} />
           : <OnePhoto pictureId={other.pictureId} name={find.label} words={REPORT.photoKinds[other.kind]} />}

@@ -33,6 +33,7 @@ function driver() {
     start: async () => { log.push(`start${name}`); if (fail) throw new Error('E_NOT_READY'); },
     finish: async () => { log.push('finish'); },
     cancel: async () => { log.push('cancel'); },
+    skipPicture: async (all) => { log.push(all ? 'no picture' : 'not sharp'); },
   });
   return { d, log, time, cam };
 }
@@ -100,6 +101,31 @@ test('driver: every way a sweep can die ends in one "lost"', async () => {
   x = driver();
   x.d.finish();
   assert.deepEqual(lost(x.log), ['lost failed']);
+});
+
+test('driver: a picture that nobody waits for doesn’t hold up the result', () => {
+  const { d, log, cam } = driver();
+  d.skipPicture(); // nothing there
+  d.start(cam(1));
+  d.state('scanning');
+  d.skipPicture(); // it still runs: the picture is only made after it
+  assert.deepEqual(log, ['start1', 'started']);
+  d.state('analysing');
+  d.skipPicture();
+  assert.equal(log.at(-1), 'no picture');
+  // the next sweep is asked for: the room keeps its picture, but not the part that takes long
+  d.start(cam(2));
+  assert.equal(log.at(-1), 'not sharp');
+  assert.equal(d.complete(), true);
+  d.next();
+  assert.equal(log.at(-1), 'start2');
+  // asked for before the first one has really ended
+  d.state('scanning');
+  d.finish();
+  d.start(cam(3));
+  assert.equal(log.at(-1), 'finish');
+  d.state('analysing');
+  assert.equal(log.at(-1), 'not sharp');
 });
 
 // ---- small helpers ----
@@ -191,7 +217,7 @@ async function room(o = {}) {
   const heading = (bearing) => ({ bearing, session: o.session ?? 's:1' });
   const scan = createRoomScan({
     db, target, heading, after: time.after, facing: () => facing,
-    camera: (picture) => ({ start: async () => { log.push(picture ? 'start+picture' : 'start'); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); } }),
+    camera: (picture) => ({ start: async () => { log.push(picture ? 'start+picture' : 'start'); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); }, skipPicture: async (all) => { log.push(all ? 'no picture' : 'not sharp'); } }),
     fx: (name) => log.push(`fx ${name}`), say: (text, about, quiet) => said.push(about === 'find' ? quiet : text),
     dropPicture: async (id) => { dropped.push(id); }, left: (how) => log.push(`left ${how}`), notSaved: () => log.push('not saved'),
     about: { appVersion: '1', phoneModel: 'test' },
@@ -272,6 +298,7 @@ test('"Scan one spot" and "Skip the picture" while it is made: finds stay, the p
   assert.equal(r.scan.get().canSkip, true);
   r.scan.skipPicture();
   assert.equal(r.scan.get().canSkip, false);
+  assert.equal(r.log.at(-1), 'no picture', 'the phone stops making it');
   r.result(ALL, { spots: [spot(0, 10)], pictureId: 'roompic.a' });
   await r.db.flush(); await tick(); await tick();
   assert.deepEqual([r.m().phase, r.m().picture, r.dropped, r.rec().rooms[0].pictureId], ['done', false, ['roompic.a'], null]);

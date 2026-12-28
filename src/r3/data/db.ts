@@ -851,6 +851,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       id: newId(), findId, scanId, spotKey, source: g.glow ? 'dark' : spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
       reasons: g.reasons, features: g.features, windows: g.windows, torchOnPhotoId: null, torchOffPhotoId: null,
       ...(g.cropAt ? { cropAt: g.cropAt } : {}), ...(g.otherShine ? { otherShine: true } : {}),
+      ...(g.onPicture ? { onPicture: g.onPicture } : {}),
     };
   }
 

@@ -14,6 +14,8 @@ export type SweepCamera = {
   start: () => Promise<unknown>;
   finish: () => Promise<unknown>;
   cancel: () => Promise<unknown>;
+  /** While the result is worked out: without the room picture (`all`), or only without the sharp part of it, which takes longest. */
+  skipPicture?: (all: boolean) => Promise<unknown>;
 };
 
 export type DriverEvents = {
@@ -72,6 +74,9 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
   function tell() {
     if (untold) lose(untold);
   }
+  function hurry(all: boolean) {
+    if (phase === 'analysing') void camera?.skipPicture?.(all).catch(() => undefined);
+  }
   function stopLate() {
     void camera?.cancel().catch(() => undefined);
     lose('failed');
@@ -90,9 +95,12 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
     phase: () => phase,
     /** Starts when the one before has really ended. */
     start(c: SweepCamera) {
-      if (phase === 'idle') begin(c);
-      else queued = c;
+      if (phase === 'idle') return begin(c);
+      queued = c;
+      hurry(false); // somebody stands there with the phone up
     },
+    /** Nobody wants the picture of the sweep that is being analysed: its result comes at once then. */
+    skipPicture: () => hurry(true),
     /** End it now, with a result. */
     finish() {
       if (untold) return tell();
@@ -117,7 +125,10 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
         go('running');
         events.started();
       }
-      if (s === 'analysing' && phase !== 'idle' && phase !== 'opening') go('analysing', WAIT.analyse, () => lose('failed'));
+      if (s === 'analysing' && phase !== 'idle' && phase !== 'opening') {
+        go('analysing', WAIT.analyse, () => lose('failed'));
+        if (queued) hurry(false);
+      }
       if (s === 'cancelled') {
         if (phase === 'cancelling') idle();
         else if (phase === 'opening' || phase === 'running' || phase === 'finishing') {

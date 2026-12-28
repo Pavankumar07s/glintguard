@@ -175,6 +175,28 @@ export type Live<V> = V | (() => V);
 export const read = <V,>(x: Live<V>): V => (typeof x === 'function' ? (x as () => V)() : x);
 
 /**
+ * Calls `step` about `fps` times a second until the answer is called. requestAnimationFrame runs on every refresh of the
+ * screen, up to 120 times a second, so below 30 a timer does it: JS then wakes only when there is something to do.
+ */
+export function repeat(fps: number, step: () => void): () => void {
+  if (fps < 30) {
+    let timer = setTimeout(function next() {
+      timer = setTimeout(next, 1000 / fps);
+      step();
+    }, 1000 / fps);
+    return () => clearTimeout(timer);
+  }
+  let last = 0;
+  let id = requestAnimationFrame(function next(at: number) {
+    id = requestAnimationFrame(next);
+    if (at - last < 1000 / fps - 4) return; // 4 ms: don't skip a frame that is only just early
+    last = at;
+    step();
+  });
+  return () => cancelAnimationFrame(id);
+}
+
+/**
  * Seconds since the component appeared, re-rendering it `fps` times a second while `running`. Keep the component that
  * calls this small. It keeps ticking with "Remove animations", because live values (which way, how far) must stay right;
  * hold decorative movement still with useReducedMotion.
@@ -185,15 +207,10 @@ export function useFrames(running: boolean, fps = 30): number {
   useEffect(() => {
     if (!running) return;
     const start = performance.now() - base.current * 1000;
-    let last = 0;
-    let id = requestAnimationFrame(function step(at: number) {
-      id = requestAnimationFrame(step);
-      if (at - last < 1000 / fps - 4) return; // 4 ms: don't skip a frame that is only just early
-      last = at;
+    return repeat(fps, () => {
       base.current = (performance.now() - start) / 1000;
       setT(base.current);
     });
-    return () => cancelAnimationFrame(id);
   }, [running, fps]);
   return t;
 }

@@ -1,32 +1,18 @@
-import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { View } from 'react-native';
 
 import { LockGate } from '@/r3/lock/LockGate';
 import { startOutside } from '@/r3/outside';
 import { startStore } from '@/r3/shell/start';
 import { C } from '@/ui/theme';
 
+// The fonts are in the app itself: app.json, plugin expo-font. The name of the file is the name of the family.
 export default function RootLayout() {
-  const [loaded] = useFonts({
-    'Geist-Regular': require('../../assets/fonts/Geist-Regular.ttf'),
-    'Geist-Medium': require('../../assets/fonts/Geist-Medium.ttf'),
-    'Geist-SemiBold': require('../../assets/fonts/Geist-SemiBold.ttf'),
-    'IBMPlexMono-Regular': require('../../assets/fonts/IBMPlexMono-Regular.ttf'),
-    'IBMPlexMono-Medium': require('../../assets/fonts/IBMPlexMono-Medium.ttf'),
-    'RedHatDisplay-Bold': require('../../assets/r3/fonts/RedHatDisplay-Bold.ttf'),
-    'RedHatText-Regular': require('../../assets/r3/fonts/RedHatText-Regular.ttf'),
-    'RedHatText-Medium': require('../../assets/r3/fonts/RedHatText-Medium.ttf'),
-    'RedHatText-SemiBold': require('../../assets/r3/fonts/RedHatText-SemiBold.ttf'),
-    'RedHatText-Bold': require('../../assets/r3/fonts/RedHatText-Bold.ttf'),
-  });
   useEffect(() => {
     startStore();
     startOutside();
   }, []);
-  if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
   const dev = { headerShown: false };
   return (
     <LockGate>

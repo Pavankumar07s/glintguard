@@ -5,6 +5,7 @@ export * from './Glass';
 export * from './Press';
 export * from './Buttons';
 export * from './Panel';
+export type { Heights } from './panelHeights';
 export * from './PanelHeader';
 export * from './Menu';
 export * from './Message';

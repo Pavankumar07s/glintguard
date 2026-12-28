@@ -24,6 +24,9 @@
  *     menu={<Menu ... />}
  *   />
  *
+ * A room's own page also gives RoomStage `inside` (RoomScreen does): then a sharp picture is stood in, with the strip, the zoom steps
+ * and "Look around", and PanelScreen gets `bare` while only the picture is shown. Everywhere else the room is seen from above.
+ *
  * Panels: use the names in PANEL_PARENTS where one fits, then back goes where docs/08 says. nav.open puts a panel on top,
  * nav.back goes one step back, nav.closeAll goes to the base. There is one Panel; its content swaps by itself.
  *
@@ -43,10 +46,11 @@
  */
 export { TopBar, type TopBarProps } from './TopBar';
 export { type Layer, LayerSwitch } from './LayerSwitch';
-export { RoomStage, type RoomStageProps, useStage } from './RoomStage';
+export { type RoomInside, RoomStage, type RoomStageProps, useStage } from './RoomStage';
+export { type Bare, CACHE, SHARP, sharpOn } from './roomLook';
 export { FlatMap } from './FlatMap';
 export { type MapSpot, placeInRoom, type StageData, type StageMarker, stageOf, replayStage, type StageSpace } from './stage';
-export { type PanelDef, type PanelDefs, type PanelMap, type PanelNav, PanelScreen, usePanels } from './PanelScreen';
+export { type PanelDef, type PanelDefs, type PanelInFront, type PanelMap, type PanelNav, PanelScreen, usePanels } from './PanelScreen';
 export { PANEL_PARENTS, SERIOUS_PANELS } from './panelStack';
 export { BACK_ORDER, type BackLayer } from './backOrder';
 export { useBack } from './useBack';

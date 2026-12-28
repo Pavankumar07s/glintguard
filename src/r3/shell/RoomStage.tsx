@@ -1,19 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Animated, ScrollView, StyleSheet, View } from 'react-native';
+import { Gyroscope } from 'expo-sensors';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type AccessibilityActionEvent, AccessibilityInfo, Animated, AppState, ScrollView, StyleSheet, View } from 'react-native';
 
-import { GlintRoomView, type RoomProjectEvent } from '@glint';
+import Glint, { GlintRoomView, type GlintRoomViewRef, type RoomProjectEvent } from '@glint';
 
-import { BUILDING, COMMON, SHELL } from '../data/copy';
+import { BUILDING, COMMON, INSIDE, SHELL } from '../data/copy';
 import { usePlace } from '../data';
-import { MainButton } from '../parts/Buttons';
+import { fx } from '../fx';
+import { MainButton, RoundButton } from '../parts/Buttons';
+import { ZoomSteps } from '../parts/CameraControls';
+import { Glass } from '../parts/Glass';
 import { Marker } from '../parts/Marker';
 import { Spinner } from '../parts/Message';
+import { Press } from '../parts/Press';
 import { Txt, useTextScale } from '../parts/Txt';
+import { turnTo } from '../springMath';
 import { useReducedMotion, useSpringTo } from '../springs';
-import { K, S } from '../tokens';
+import { K, S, Z } from '../tokens';
 import { FlatMap } from './FlatMap';
 import { type Layer, LayerSwitch } from './LayerSwitch';
+import { LookAround } from './LookAround';
+import {
+  type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, firstLook, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
+  markAt, markOrder, markWords, nextMark, pictureWords, type RoomMode, roomFor, START, TURN_STEP, zoomSteps,
+} from './roomLook';
+import { RoomStrip } from './RoomStrip';
 import { EMPTY_STAGE, markerArea, placeInRoom, roomPose, type StageData, type StageMarker, stageOf, type StageSpace } from './stage';
+import { useFade, useScreenReader } from './useFade';
+import { useInFront } from './useInFront';
+import { ViewSwitch } from './ViewSwitch';
 
 /** What a stored room can show. `state` is that of the place: loading, ready, missing, damaged or newer. */
 export function useStage(placeId: string | null, roomId: string | null): { state: ReturnType<typeof usePlace>['state']; stage: StageData } {
@@ -21,6 +36,23 @@ export function useStage(placeId: string | null, roomId: string | null): { state
   const stage = useMemo(() => (rec && roomId ? stageOf(rec, roomId) : EMPTY_STAGE), [rec, roomId]);
   return { state, stage };
 }
+
+/** What a room's own page adds: standing inside, the strip of directions, the zoom steps and looking around with the phone. */
+export type RoomInside = {
+  roomId: string;
+  /** straight from a scan: look where it started, then turn to the first find. Else that find is in the middle at once */
+  fresh: boolean;
+  bare: Bare;
+  /** Hide everything but the picture, or bring it back (null). Left out of what may hide: a panel that asks something. */
+  onBare: (bare: Bare) => void;
+  mayHide: boolean;
+  /** a tall panel: a tap on the picture lowers it, and does nothing else */
+  onLower?: () => void;
+  /** the photo of the chosen find; left out when it has none */
+  onPhoto?: () => void;
+  /** it can be scanned again */
+  canScan: boolean;
+};
 
 export type RoomStageProps = {
   /** From useStage. */
@@ -38,13 +70,15 @@ export type RoomStageProps = {
   empty?: string;
   /** "Replay the scan": `stage` is then that of replayStage() too. `yaw` null = the flat map, turned past up to `facing`. */
   replay?: { yaw: number | null; facing: number } | null;
+  /** Left out: the room from above, with nothing over it but its finds. */
+  inside?: RoomInside;
 };
 
 /**
  * The user's own room: the 3D picture with its finds as buttons, or the flat map of directions when there is no picture,
  * when it can't be opened, or when the chosen find is not on it. Fills its parent.
  */
-export function RoomStage({ stage, space, selectedId = null, onMarker, layer = 'room', onLayer, dim = 0, empty = SHELL.noDirections, replay = null }: RoomStageProps) {
+export function RoomStage({ stage, space, selectedId = null, onMarker, layer = 'room', onLayer, dim = 0, empty = SHELL.noDirections, replay = null, inside }: RoomStageProps) {
   const [tries, setTries] = useState(0);
   // Of one picture and one try, so another picture starts afresh
   const source = `${stage.pictureId}#${tries}`;
@@ -54,6 +88,10 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
   const chosenSpot = selectedId === null ? undefined : stage.map.find((m) => m.finds.some((f) => f.id === selectedId));
   const onPicture = selectedId === null || stage.markers.some((m) => m.id === selectedId) || !chosenSpot;
   const flat = picture === 'none' || picture === 'error' || !onPicture || (replay !== null && replay.yaw === null);
+  // Nothing on the flat map brings the bars back
+  const lost = flat && !!inside?.bare;
+  const onBare = inside?.onBare;
+  useEffect(() => { if (lost) onBare?.(null); }, [lost, onBare]);
 
   return (
     // Its own layer: Android flattens a plain view away, and the markers' zIndex then put them over the panel
@@ -65,11 +103,9 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
         >
           <Picture
             key={source} pictureId={stage.pictureId} stage={stage} space={space} selectedId={selectedId} onMarker={onMarker} layer={replay ? 'room' : layer} dim={dim} turn={replay?.yaw ?? null}
-            ready={picture === 'ready'} onState={(state) => setSeen({ source, state })}
+            ready={picture === 'ready'} onState={(state) => setSeen({ source, state })} onLayer={onLayer && !replay && stage.coverage ? onLayer : undefined}
+            inside={inside} replaying={replay !== null} hidden={flat}
           />
-          {onLayer && !replay && stage.coverage && picture === 'ready' ? (
-            <View style={[styles.layers, { top: space.top + 10 }]}><LayerSwitch value={layer} onChange={onLayer} /></View>
-          ) : null}
         </View>
       ) : null}
       {flat ? (
@@ -88,54 +124,329 @@ const MARKER_CLEAR = 14;
 /** Where the markers are, moved without rendering anything: this comes 30 times a second. */
 function createPlaces() {
   const places = new Map<string, Animated.ValueXY>();
-  return (id: string) => {
+  const middles = new Map<string, { x: number; y: number }>();
+  const placeOf = (id: string) => {
     let p = places.get(id);
     if (!p) places.set(id, (p = new Animated.ValueXY({ x: 0, y: 0 })));
     return p;
   };
+  return {
+    placeOf,
+    /** its middle, dp; `half`: half of its touch area */
+    put(id: string, x: number, y: number, half: number) {
+      middles.set(id, { x, y });
+      placeOf(id).setValue({ x: x - half, y: y - half });
+    },
+    middleOf: (id: string) => middles.get(id) ?? null,
+  };
 }
 
-function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, turn, ready, onState }: {
+type Sharp = 'none' | 'preview' | 'full' | 'failed';
+const NO_INSETS = { top: 0, bottom: 0 };
+
+/** dp of the dark behind the controls */
+const FADE = 80;
+
+const hints = createHints({ get: (key) => Glint.getPref(key), set: (key, value) => Glint.setPref(key, value) });
+/** The first time someone stands in a room, and why a room has no sharp picture: long enough to read. */
+const SWIPE_MS = 6000;
+const OLD_MS = 12_000;
+/** After a scan the picture is where the scan started for this long, and then turns to the first find. */
+const FRESH_MS = 600;
+/** The sensor stopped by itself: this long "off" starts it again. */
+const REST_MS = 60;
+/** The first look is waited for this long at most, before the picture is shown. */
+const PLACE_MS = 300;
+/** The view gets there under a fade of 90 ms, which begins with its next frame: the picture is shown when that is over. */
+const CUT_MS = 120;
+
+const GL_LOOK = { likely: 'likely', confirmed: 'likely', unsure: 'unsure', fine: 'fine', unseen: 'unseen' } as const;
+
+/** The phone can tell how it turns. Asked once. */
+let canTurn: Promise<boolean> | null = null;
+function useTurning(): boolean {
+  const [can, setCan] = useState(false);
+  useEffect(() => {
+    let live = true;
+    canTurn ??= Gyroscope.isAvailableAsync().catch(() => false);
+    void canTurn.then((x) => { if (live) setCan(x); });
+    return () => { live = false; };
+  }, []);
+  return can;
+}
+
+function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer, dim, turn, ready, onState, inside, replaying, hidden }: {
   pictureId: string; stage: StageData; space: StageSpace; selectedId: string | null; onMarker: (id: string) => void; layer: Layer; dim: number;
+  /** left out: no switch */
+  onLayer?: (layer: Layer) => void;
   /** Replay: look this way */
   turn: number | null;
   ready: boolean; onState: (state: 'ready' | 'error') => void;
+  inside?: RoomInside; replaying: boolean;
+  /** the flat map is shown instead */
+  hidden: boolean;
 }) {
   const still = useReducedMotion();
-  const [placeOf] = useState(createPlaces);
+  const reader = useScreenReader();
+  const inFront = useInFront();
+  const canLook = useTurning();
+  const view = useRef<GlintRoomViewRef>(null);
+  const [look] = useState(createLook);
+  const [ticks] = useState(() => createTicker<StageMarker>());
+  const [{ placeOf, put, middleOf }] = useState(createPlaces);
   const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
-  const markers = useMemo(() => stage.markers.map((m) => ({ id: m.id, ...placeInRoom(m.rel, m.elevation) })), [stage.markers]);
+  const [sharp, setSharp] = useState<Sharp>('none');
+  const [mode, setMode] = useState<RoomMode>('inside');
+  /** the first look is there: until then the picture would be seen jumping to it */
+  const [placed, setPlaced] = useState(false);
+  const [hint, setHint] = useState<{ swipe: boolean; old: boolean; phone: boolean }>({ swipe: false, old: false, phone: false });
+  const [resting, setResting] = useState(false);
+  const [wake, setWake] = useState(0);
+
   const selected = stage.markers.find((m) => m.id === selectedId);
-  const pose = roomPose(space, !!selected);
+  /** A sharp picture on the room's own page: to stand in. Everything new hangs on this */
+  const own = !!inside && !replaying;
+  const usable = own && sharp !== 'none' && placed;
+  const bare = inside?.bare ?? null;
+  const looking = usable && bare === 'look';
+  const seesOld = sharp === 'none';
+  const markers = useMemo(() => stage.markers.map((m) => {
+    const at = seesOld ? (m.seen ?? m) : m;
+    return { id: m.id, ...placeInRoom(at.rel, at.elevation), ...(own ? { look: GL_LOOK[m.state] } : {}) };
+  }), [own, seesOld, stage.markers]);
+
+  const finds = useMemo(() => stage.markers.filter((m) => m.state !== 'unseen'), [stage.markers]);
+
   /** Between the top bar and the panel. With less than this there is no picture to speak of, so it isn't shown at all. */
   const free = space.height - space.bottom - space.top;
-  const shown = free > 40;
+  const fits = roomFor(free);
+  const shown = fits.picture;
+  const controls = usable && fits.controls && bare === null;
+  const pose = roomPose(usable && fits.controls ? { ...space, bottom: space.bottom + LOW_HEIGHT } : space, !!selected);
+
+  // ---- turning it ----
+
+  const how = still ? 'cut' : 'spring';
+  const ask = async (run: (v: GlintRoomViewRef) => Promise<void>) => {
+    try {
+      if (view.current) await run(view.current);
+    } catch {
+      // the page is going, or the view couldn't: nothing to say about it
+    }
+  };
+  /** How often it was told where to look, so that a turn that waits can see that another one came first */
+  const turns = useRef(0);
+  const goTo = (to: Aim, zoom: number | null, by: 'spring' | 'cut' | 'drag' = how) => {
+    turns.current++;
+    return ask((v) => v.lookAt(to.rel, to.elevation, mode === 'inside' ? zoom : null, by));
+  };
+  const home = () => void goTo(firstLook(stage.markers), 1);
+  /** Under a finger a cut would be a fade at every step, with the old picture trailing behind */
+  const turnTowards = (to: { rel: number; elevation?: number }, dragging = false) =>
+    void goTo({ rel: to.rel, elevation: to.elevation ?? look.get()?.elevation ?? 0 }, null, dragging && still ? 'drag' : how);
+
+  const now = useRef({ own, selectedId, bare, goTo });
+  useEffect(() => {
+    now.current = { own, selectedId, bare, goTo };
+  });
+  const later = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  useEffect(() => {
+    const all = later.current;
+    return () => all.forEach(clearTimeout);
+  }, []);
+  const after = useCallback((ms: number, run: () => void) => {
+    const t = setTimeout(() => {
+      later.current.delete(t);
+      run();
+    }, ms);
+    later.current.add(t);
+  }, []);
+
+  /** The mark it was turned to last, so that each choice turns it once. `begun`: it has had its first look. */
+  const turned = useRef<{ begun: boolean; to: string | null }>({ begun: false, to: null });
+  const begin = () => {
+    turned.current = { begun: true, to: selectedId };
+    const target = selected ?? firstLook(stage.markers);
+    const from = inside?.fresh && !selected ? START : target;
+    const show = () => setPlaced(true);
+    void goTo(from, selected ? MARK_ZOOM : 1, 'cut').then(() => after(CUT_MS, show));
+    after(PLACE_MS, show);
+    if (from !== target) {
+      const turn = turns.current;
+      after(FRESH_MS, () => {
+        // Not when they turned it themselves, or chose something, in the meantime
+        const n = now.current;
+        if (n.own && n.selectedId === null && n.bare === null && turns.current === turn && !look.get()?.byHand) void n.goTo(target, 1);
+      });
+    }
+  };
+  const tell = (state: 'loading' | 'ready' | 'error', s: Sharp) => {
+    setSharp(s);
+    if (state !== 'loading') onState(state);
+    if (state !== 'ready') return;
+    if (inside && s !== 'none') {
+      if (!turned.current.begun) begin();
+      return;
+    }
+    setPlaced(true);
+  };
+
+  // Words that come only once: not before they can be read
+  const clear = own && ready && placed && !hidden && shown && fits.note && bare === null;
+  const swipeDue = clear && sharp !== 'none' && mode === 'inside';
+  useEffect(() => {
+    if (!swipeDue || !hints.swipe()) return;
+    after(0, () => setHint((h) => ({ ...h, swipe: true })));
+    after(SWIPE_MS, () => setHint((h) => ({ ...h, swipe: false })));
+  }, [after, swipeDue]);
+  const oldRoom = clear && sharp === 'none' && inside?.canScan ? inside.roomId : null;
+  useEffect(() => {
+    if (oldRoom === null || !hints.old(oldRoom)) return;
+    after(0, () => setHint((h) => ({ ...h, old: true })));
+    after(OLD_MS, () => setHint((h) => ({ ...h, old: false })));
+  }, [after, oldRoom]);
+
+  const face = useRef((_: StageMarker) => {});
+  useEffect(() => {
+    face.current = (m) => void goTo(m, MARK_ZOOM);
+  });
+  useEffect(() => {
+    if (!usable || turned.current.to === selectedId) return;
+    turned.current.to = selectedId;
+    const m = stage.markers.find((x) => x.id === selectedId);
+    // While the phone is the window, only the phone and the finger turn it
+    if (m && !looking) face.current(m);
+  }, [looking, selectedId, stage.markers, usable]);
+
+  // Replay turns the room to where the scan was looking. After it: back to where the person was looking
+  const before = useRef<Aim | null>(null);
+  useEffect(() => {
+    if (!own) {
+      const l = look.get();
+      before.current = turned.current.begun && l ? { rel: l.rel, elevation: l.elevation } : null;
+    } else if (before.current) {
+      void now.current.goTo(before.current, null, 'cut');
+      before.current = null;
+    }
+  }, [look, own]);
+
+  /** A mark was chosen on the picture or with the arrows. Chosen already: turn to it again. */
+  const choose = (m: StageMarker) => {
+    if (bare === 'tap') inside?.onBare(null);
+    if (m.id !== selectedId) onMarker(m.id);
+    else if (!looking) face.current(m);
+  };
+  const seenNow = (id: string) => shown && (placed || !inside) && inView.has(id);
+  const press = (id: string) => {
+    const m = stage.markers.find((x) => x.id === id);
+    if (m && usable) choose(m);
+    else onMarker(id);
+  };
+
+  // ---- only the picture ----
+
+  const onBare = inside?.onBare;
+  /** Looking around ends when this isn't what is seen any more, and nothing stays hidden from TalkBack */
+  const over = (bare === 'look' && (!inFront || hidden || !usable || mode !== 'inside' || still)) || (bare === 'tap' && reader);
+  useEffect(() => { if (over) onBare?.(null); }, [onBare, over]);
+  useEffect(() => {
+    if (!looking) return;
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') onBare?.(null); });
+    return () => sub.remove();
+  }, [looking, onBare]);
+
+  const lookAround = () => {
+    setHint((h) => ({ ...h, phone: hints.phone(), swipe: false }));
+    setResting(false);
+    onBare?.('look');
+  };
+  const goOn = () => {
+    setResting(true);
+    after(REST_MS, () => setResting(false));
+    setWake((n) => n + 1);
+  };
+  const centre = () => void ask(async (v) => {
+    await v.centre();
+    // Level: only its direction, not its height
+    await v.lookAt((selected ?? firstLook(stage.markers)).rel, 0, null, 'cut');
+  });
+  const tapped = (x: number, y: number) => {
+    if (!inside || replaying) return;
+    if (looking && look.get()?.motion === 'paused') return goOn();
+    // The picture draws the marks and takes the finger, so that a swipe can begin on one. TalkBack has its own buttons for them
+    const mark = usable && !reader ? markAt(stage.markers.flatMap((m) => {
+      const at = seenNow(m.id) ? middleOf(m.id) : null;
+      return at ? [{ id: m.id, ...at, half: markerArea(m.state) / 2 }] : [];
+    }), x, y) : null;
+    if (mark !== null) {
+      fx('detent');
+      press(mark);
+    } else if (looking) setWake((n) => n + 1);
+    else if (bare === 'tap') inside.onBare(null);
+    else if (inside.onLower) inside.onLower();
+    else if (usable && inside.mayHide && !reader) inside.onBare('tap');
+  };
+
+  // ---- without seeing it ----
+
+  const words = useSyncExternalStore(look.subscribe, () => pictureWords(mode, stage.markers, look.get()));
+  const act = (e: AccessibilityActionEvent) => {
+    const { actionName } = e.nativeEvent;
+    const at = look.get();
+    const step = actionName === 'increment' ? 1 : actionName === 'decrement' ? -1 : 0;
+    if (step !== 0) {
+      const m = nextMark(markOrder(stage.markers), selectedId, step);
+      if (!m) return turnTowards({ rel: turnTo(0, (at?.rel ?? 0) + step * TURN_STEP) });
+      AccessibilityInfo.announceForAccessibility(`${markWords(m)}, ${directionWords(turnTo(at?.rel ?? 0, m.rel))}`);
+      return choose(m);
+    }
+    if (actionName === 'zoomIn' || actionName === 'zoomOut') {
+      const zoom = (at?.zoom ?? 1) * (actionName === 'zoomIn' ? 1.5 : 1 / 1.5);
+      void ask((v) => v.zoomTo(Math.max(1, Math.min(at?.maxZoom ?? MARK_ZOOM, zoom))));
+    } else if (actionName === 'left' || actionName === 'right') turnTowards({ rel: turnTo(0, (at?.rel ?? 0) + (actionName === 'left' ? -TURN_STEP : TURN_STEP)) });
+    else if (actionName === 'view') setMode(mode === 'inside' ? 'above' : 'inside');
+    else if (actionName === 'start') home();
+  };
 
   const project = ({ points }: RoomProjectEvent) => {
-    const now = new Set<string>();
+    const seen = new Set<string>();
+    const [top, bottom] = bare ? [0, space.height] : [space.top, space.height - space.bottom - MARKER_CLEAR];
     for (const p of points) {
       const m = stage.markers.find((x) => x.id === p.id);
       if (!m) continue;
-      const half = markerArea(m.state) / 2;
-      placeOf(p.id).setValue({ x: p.x - half, y: p.y - half });
+      put(p.id, p.x, p.y, markerArea(m.state) / 2);
       // Only over the picture itself: not under the top bar, and not where the panel is
-      if (p.visible && p.y > space.top && p.y < space.height - space.bottom - MARKER_CLEAR) now.add(p.id);
+      if (p.visible && p.y > top && p.y < bottom) seen.add(p.id);
     }
-    setInView((was) => (was.size === now.size && [...now].every((id) => was.has(id)) ? was : now));
+    setInView((was) => (was.size === seen.size && [...seen].every((id) => was.has(id)) ? was : seen));
   };
 
+  // Turned so that the chosen find is on the far wall, facing us. One that can be stood in is turned with lookAt instead, and
+  // these stay what they were, or it would be turned twice
+  const [held, setHeld] = useState<{ yaw: number; pitch: number } | null>(null);
+  const aim = { yaw: selected ? (seesOld ? (selected.seen ?? selected) : selected).rel : -34, pitch: selected ? 24 : 33 };
+  if (own && sharp !== 'none' && !held) setHeld(aim);
+  const base = own && held ? held : aim;
+  const bars = useFade(bare === null);
   return (
     <>
       <View
-        style={[StyleSheet.absoluteFill, !shown && styles.hidden]} accessible accessibilityRole="image" accessibilityLabel={`${SHELL.picture}. ${BUILDING.approximate}`}
+        style={[StyleSheet.absoluteFill, !shown && styles.hidden]} accessible accessibilityRole={usable ? 'adjustable' : 'image'}
+        accessibilityLabel={usable ? (mode === 'above' ? `${words} ${BUILDING.approximate}` : words) : `${SHELL.picture}. ${BUILDING.approximate}`}
+        accessibilityActions={usable ? ACTIONS[mode] : undefined} onAccessibilityAction={usable ? act : undefined}
         importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       >
         <GlintRoomView
+          ref={view}
           style={StyleSheet.absoluteFill}
           source={{ kind: 'vault', id: pictureId }}
-          // Turned so that the chosen find is on the far wall, facing us
-          yaw={turn ?? (selected ? selected.rel : -34)}
-          pitch={selected ? 24 : 33}
+          mode={inside ? (replaying ? 'above' : mode) : undefined}
+          // With the phone as the window nothing covers the picture, and a panel that changes behind it must not move it
+          insets={inside ? (looking ? NO_INSETS : { top: space.top, bottom: space.bottom }) : undefined}
+          motion={looking && !resting}
+          selected={own ? selectedId : null}
+          yaw={turn ?? base.yaw}
+          pitch={base.pitch}
           distance={pose.distance}
           centreY={pose.centreY}
           layer={layer === 'checked' && stage.coverage ? 2 : 0}
@@ -144,50 +455,159 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, dim, tu
           dim={dim}
           still={still}
           onProject={(e) => project(e.nativeEvent)}
-          onRoomState={(e) => {
-            const { state } = e.nativeEvent;
-            if (state !== 'loading') onState(state);
+          onRoomState={(e) => tell(e.nativeEvent.state, e.nativeEvent.sharp ?? 'none')}
+          onLook={(e) => {
+            const l = e.nativeEvent;
+            look.put(l);
+            // Quiet unless finds may be heard: the click would tell that there is one
+            if (ticks(finds, l.rel) && usable) fx('tick', { about: 'find' });
           }}
+          onTap={(e) => tapped(e.nativeEvent.x, e.nativeEvent.y)}
         />
       </View>
+      {inside && !placed ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.cover]} /> : null}
       {ready ? (
         <>
+          {usable && mode === 'inside' ? <Animated.View pointerEvents="none" style={[styles.fadeTop, { opacity: bars }]} /> : null}
           {stage.markers.map((m, i) => (
             <PlacedMarker
-              key={m.id} marker={m} place={placeOf(m.id)} shown={shown && inView.has(m.id)} selected={m.id === selectedId} onPress={onMarker}
-              over={stage.markers.length - i}
+              key={m.id} marker={m} place={placeOf(m.id)} shown={seenNow(m.id)} selected={m.id === selectedId} onPress={press} drawn={!usable}
+              touch={!usable || reader} over={stage.markers.length - i}
             />
           ))}
-          <Note bottom={space.bottom} shown={shown} more={free > 170 ? stage.elsewhere : 0} />
+          {usable && inside ? (
+            <Controls
+              look={look} stage={stage} space={space} chosen={selectedId} mode={mode} shown={controls} canLook={canLook && !still} onHome={home} onLook={lookAround}
+              onMode={setMode} onTurn={turnTowards} onMark={choose} onZoom={(z) => void ask((v) => v.zoomTo(z))}
+            />
+          ) : null}
+          {looking ? null : (
+            <Animated.View pointerEvents={bare ? 'none' : 'box-none'} style={[StyleSheet.absoluteFill, styles.top, { opacity: bars }]}>
+              <Note
+                look={look} bottom={space.bottom + (usable && fits.controls ? LOW_HEIGHT : 0)} shown={shown && (!usable || fits.note)} more={fits.note ? stage.elsewhere : 0}
+                mode={usable ? mode : 'above'} sharp={usable ? sharp : 'none'} chosen={!!selected && selected.state !== 'unseen'} swipe={hint.swipe} old={hint.old}
+                onRetry={() => void ask((v) => v.reload())} onPhoto={inside?.onPhoto}
+              />
+            </Animated.View>
+          )}
+          {onLayer ? (
+            <Animated.View pointerEvents={bare ? 'none' : 'auto'} importantForAccessibility={bare ? 'no-hide-descendants' : 'auto'} style={[styles.layers, { top: space.top + 10, opacity: bars }]}>
+              <LayerSwitch value={layer} onChange={onLayer} />
+            </Animated.View>
+          ) : null}
+          {looking ? (
+            <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.top]}>
+              <LookAround look={look} chosen={selected ?? null} size={space} hint={hint.phone} wake={wake} onCentre={centre} onResume={goOn} onClose={() => inside?.onBare(null)} />
+            </View>
+          ) : null}
         </>
       ) : <Opening centreY={pose.centreY} />}
     </>
   );
 }
 
-function PlacedMarker({ marker, place, shown, selected, over, onPress }: {
-  marker: StageMarker; place: Animated.ValueXY; shown: boolean; selected: boolean; over: number; onPress: (id: string) => void;
+const MOVES = [
+  { name: 'increment', label: INSIDE.next }, { name: 'decrement', label: INSIDE.before },
+  { name: 'left', label: INSIDE.turnLeft }, { name: 'right', label: INSIDE.turnRight }, { name: 'start', label: INSIDE.start },
+];
+/** What TalkBack offers for the picture. There is nothing to zoom from above. */
+const ACTIONS: Record<RoomMode, { name: string; label: string }[]> = {
+  inside: [...MOVES, { name: 'zoomIn', label: INSIDE.zoomIn }, { name: 'zoomOut', label: INSIDE.zoomOut }, { name: 'view', label: INSIDE.lookAbove }],
+  above: [...MOVES, { name: 'view', label: INSIDE.lookInside }],
+};
+
+/** Over the panel, and moving with it: the switch between the two views, the zoom steps, "Look around", and the strip. */
+function Controls({ look, stage, space, chosen, mode, shown, canLook, onMode, onHome, onLook, onZoom, onTurn, onMark }: {
+  look: LookStore; stage: StageData; space: StageSpace; chosen: string | null; mode: RoomMode; shown: boolean; canLook: boolean;
+  onMode: (mode: RoomMode) => void; onHome: () => void; onLook: () => void; onZoom: (zoom: number) => void;
+  onTurn: (to: { rel: number; elevation?: number }, dragging?: boolean) => void; onMark: (mark: StageMarker) => void;
 }) {
+  const y = useSpringTo(-space.bottom, 'pnH');
+  const opacity = useFade(shown);
+  const under = LOW_HEIGHT + space.height; // down to the end of the screen, also beside and below the panel
   return (
     <Animated.View
-      pointerEvents={shown ? 'box-none' : 'none'}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={[styles.marker, { zIndex: over, opacity: shown ? 1 : 0, transform: place.getTranslateTransform() }]}
+      pointerEvents={shown ? 'box-none' : 'none'} importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[StyleSheet.absoluteFill, styles.top, { opacity, transform: [{ translateY: y.value }] }]}
     >
-      <Marker state={marker.state} name={marker.name} selected={selected} onPress={() => onPress(marker.id)} />
+      {mode === 'inside' ? (
+        <View pointerEvents="none" style={[styles.fadeLow, { height: under, bottom: LOW_HEIGHT - under, backgroundImage: `linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) ${((FADE / under) * 100).toFixed(2)}%, rgba(0,0,0,0.45) 100%)` }]} />
+      ) : null}
+      <View pointerEvents="box-none" style={styles.row}>
+        <ViewSwitch value={mode} onChange={onMode} onHome={onHome} />
+        {mode === 'inside' ? <Zoom look={look} onZoom={onZoom} /> : null}
+        <View pointerEvents="box-none" style={styles.right}>
+          {mode === 'inside' && canLook ? <RoundButton icon="look-around" label={INSIDE.lookAround} sound="on" onPress={onLook} /> : null}
+        </View>
+      </View>
+      <View pointerEvents="box-none" style={styles.strip}>
+        <RoomStrip look={look} marks={stage.markers} coverage={stage.coverage} chosen={chosen} width={Math.max(0, space.width - 2 * S.side)} shown={shown} onTurn={onTurn} onMark={onMark} />
+      </View>
     </Animated.View>
   );
 }
 
-/** Under the picture, just above the panel. Always there with the picture: the walls are of an assumed size (ROUND3 decision 6). */
-function Note({ bottom, shown, more }: { bottom: number; shown: boolean; more: number }) {
-  const y = useSpringTo(-bottom, 'pnH');
-  if (!shown) return null;
+function Zoom({ look, onZoom }: { look: LookStore; onZoom: (zoom: number) => void }) {
+  // Tenths are all it shows
+  const zoom = useSyncExternalStore(look.subscribe, () => Math.round((look.get()?.zoom ?? 1) * 20) / 20);
+  const most = useSyncExternalStore(look.subscribe, () => look.get()?.maxZoom ?? MARK_ZOOM);
+  const steps = useMemo(() => zoomSteps(most), [most]);
+  return <ZoomSteps zoom={zoom} steps={steps} onStep={onZoom} />;
+}
+
+function PlacedMarker({ marker, place, shown, selected, drawn, touch, over, onPress }: {
+  marker: StageMarker; place: Animated.ValueXY; shown: boolean; selected: boolean; over: number; onPress: (id: string) => void;
+  /** false: the picture draws it, and this is only its name for TalkBack */
+  drawn: boolean;
+  /** false: a finger goes through to the picture, which finds out itself what was tapped */
+  touch: boolean;
+}) {
   return (
-    <Animated.View pointerEvents="none" style={[styles.note, { transform: [{ translateY: y.value }] }]}>
-      <Txt t="hint" center color={K.textOnCamera} style={styles.shadow}>
-        {more > 0 ? `${BUILDING.approximate}. ${SHELL.notMarked(more)}` : BUILDING.approximate}
-      </Txt>
+    <Animated.View
+      pointerEvents={shown && touch ? 'box-none' : 'none'}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[styles.marker, { zIndex: over, opacity: shown ? 1 : 0, transform: place.getTranslateTransform() }]}
+    >
+      <Marker state={marker.state} name={marker.name} selected={selected} drawn={drawn} onPress={() => onPress(marker.id)} />
+    </Animated.View>
+  );
+}
+
+const LINES: Record<NonNullable<Line>, string> = {
+  dark: INSIDE.dark, limit: INSIDE.limit, failed: INSIDE.failed, swipe: INSIDE.swipe, old: INSIDE.old,
+};
+
+/**
+ * The words under the picture, just above the panel or the controls. From above it always says that the walls are of an assumed
+ * size (ROUND3 decision 6).
+ */
+function Note({ look, bottom, shown, more, mode, sharp, chosen, swipe, old, onRetry, onPhoto }: {
+  look: LookStore; bottom: number; shown: boolean; more: number; mode: RoomMode; sharp: Sharp;
+  /** a find, not a part that nobody saw */
+  chosen: boolean; swipe: boolean; old: boolean; onRetry: () => void; onPhoto?: () => void;
+}) {
+  const y = useSpringTo(-bottom, 'pnH');
+  const line = useSyncExternalStore(look.subscribe, () => {
+    const l = look.get();
+    return lineOf({ mode, sharp, dark: look.dark(), limit: chosen && l !== null && atLimit(l), swipe: swipe && !l?.byHand, old });
+  });
+  if (!shown) return null;
+  const fixed = [...(mode === 'above' ? [BUILDING.approximate] : []), ...(more > 0 ? [SHELL.notMarked(more)] : [])].join('. ');
+  const action = line === 'failed' ? { label: COMMON.tryAgain, run: onRetry } : line === 'limit' && onPhoto ? { label: INSIDE.seePhoto, run: onPhoto } : null;
+  return (
+    <Animated.View pointerEvents="box-none" style={[styles.note, { transform: [{ translateY: y.value }] }]}>
+      {line ? (
+        <View pointerEvents="none"><Txt t="hint" center color={K.textOnCamera} accessibilityLiveRegion="polite" style={styles.shadow}>{LINES[line]}</Txt></View>
+      ) : null}
+      {action ? (
+        <Press label={action.label} onPress={action.run} style={styles.action}>
+          <Glass radius={20} style={styles.actionGlass} />
+          <Txt t="tileLabel" color={K.mint}>{action.label}</Txt>
+        </Press>
+      ) : null}
+      {fixed && (mode === 'above' || !line) ? (
+        <View pointerEvents="none"><Txt t="hint" center color={K.textOnCamera} style={styles.shadow}>{fixed}</Txt></View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -243,7 +663,19 @@ const styles = StyleSheet.create({
   hidden: { opacity: 0 },
   layers: { position: 'absolute', right: S.side - 1, zIndex: 1000 }, // over the markers, which have their own order
   marker: { position: 'absolute', left: 0, top: 0 },
-  note: { position: 'absolute', left: 24, right: 24, bottom: 10 },
+  top: { zIndex: 1000 },
+  cover: { backgroundColor: K.night },
+  fadeTop: { position: 'absolute', left: 0, right: 0, top: 0, height: 120, backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))' },
+  fadeLow: { position: 'absolute', left: 0, right: 0 },
+  row: {
+    position: 'absolute', left: S.side, right: S.side, bottom: LOW.gap + LOW.strip + LOW.between, height: LOW.row, flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  right: { width: 2 * Z.minTouch, alignItems: 'flex-end' }, // as wide as the switch on the left, so that the zoom steps are in the middle
+  strip: { position: 'absolute', left: S.side, right: S.side, bottom: LOW.gap },
+  note: { position: 'absolute', left: 24, right: 24, bottom: 10, alignItems: 'center' },
+  action: { minHeight: Z.minTouch, minWidth: Z.minTouch, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
+  actionGlass: { position: 'absolute', left: 0, right: 0, top: 4, bottom: 4 },
   shadow: { textShadowColor: 'rgba(0,0,0,0.7)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6 },
   opening: { position: 'absolute', left: 24, right: 24, alignItems: 'center', gap: 8 },
   flat: { position: 'absolute', left: 0, right: 0 },

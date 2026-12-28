@@ -1,5 +1,5 @@
-import { type ReactNode } from 'react';
-import { ActivityIndicator, Image, type ImageSourcePropType, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
+import { type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Image, type ImageSourcePropType, type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { useSpring } from '../springs';
 import { type FxName, K, R, S, Z } from '../tokens';
@@ -110,7 +110,7 @@ export function ScanButton({ label = 'Scan', spoken, onPress, logo = true, disab
 }
 
 /** 44 to 48 dp to look at, never less than 48 to touch. White when on. */
-export function RoundButton({ icon, label, onPress, size = Z.cameraButton, on, toggles, plain, image, disabled, sound, iconSize, children }: {
+export function RoundButton({ icon, label, onPress, size = Z.cameraButton, on, toggles, plain, image, disabled, sound, iconSize, turn, children }: {
   icon?: IconName; label: string; onPress: () => void; size?: number;
   /** White, with dark ink. */
   on?: boolean;
@@ -120,10 +120,14 @@ export function RoundButton({ icon, label, onPress, size = Z.cameraButton, on, t
   plain?: boolean;
   /** The last photo, in a white ring. */
   image?: ImageSourcePropType;
-  disabled?: boolean; sound?: FxName | null; iconSize?: number; children?: ReactNode;
+  disabled?: boolean; sound?: FxName | null; iconSize?: number;
+  /** A rotation for the icon alone, while the phone is held sideways. */
+  turn?: ComponentProps<typeof Animated.View>['style'];
+  children?: ReactNode;
 }) {
   const area = Math.max(size, Z.minTouch);
   const disc = { width: size, height: size, borderRadius: size / 2 };
+  const inside = children ?? (icon ? <Icon name={icon} size={iconSize ?? 22} color={on ? INK_ON_WHITE : K.text} stroke={icon === 'back' ? 2.1 : undefined} /> : null);
   return (
     <Press
       label={label}
@@ -145,7 +149,7 @@ export function RoundButton({ icon, label, onPress, size = Z.cameraButton, on, t
             plain && !on ? { backgroundColor: 'rgba(255,255,255,0.12)' } : { backgroundColor: on ? '#FFFFFF' : SOLID.button, boxShadow: EDGE.button },
           ]}
         >
-          {children ?? (icon ? <Icon name={icon} size={iconSize ?? 22} color={on ? INK_ON_WHITE : K.text} stroke={icon === 'back' ? 2.1 : undefined} /> : null)}
+          {turn ? <Animated.View style={turn}>{inside}</Animated.View> : inside}
         </View>
       )}
     </Press>

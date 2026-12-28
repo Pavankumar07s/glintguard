@@ -7,7 +7,7 @@ import { type Gap } from '../data/gaps';
 import { findView } from '../data/records';
 import type { Find, PlaceRecord } from '../data/types';
 import { fx } from '../fx';
-import { type Action, ActionTiles, type Anchor, FactStrip, Group, PanelHeader, Row, ScanButton, STATES, Thumb, ValueRow } from '../parts';
+import { type Action, ActionTiles, type Anchor, FactStrip, Group, PanelHeader, PanelLow, Row, ScanButton, STATES, Thumb, ValueRow } from '../parts';
 import { openFind } from '../panels/find';
 import { K } from '../tokens';
 import { PhotoThumb, TONE } from './common';
@@ -34,10 +34,12 @@ export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMe
   const before = scans[1];
   return (
     <>
-      <PanelHeader
-        title={room.name} sub={status.words} subColor={TONE[status.tone]} onTitle={onMenu} titleSpoken={`${ROOM.options(room.name)}. ${status.words}`}
-        right={onScan ? <ScanButton label={openScan ? SCAN.carryOn : COMMON.scan} onPress={onScan} /> : undefined}
-      />
+      <PanelLow>
+        <PanelHeader
+          title={room.name} sub={status.words} subColor={TONE[status.tone]} onTitle={onMenu} titleSpoken={`${ROOM.options(room.name)}. ${status.words}`}
+          right={onScan ? <ScanButton label={openScan ? SCAN.carryOn : COMMON.scan} onPress={onScan} /> : undefined}
+        />
+      </PanelLow>
       {replay ? <ReplayBar control={replay} /> : null}
       {rows.map((f, i) => {
         if ('spot' in f) {
@@ -68,11 +70,12 @@ export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMe
   );
 }
 
-/** 050 and 051: what the scan that just ended gives, and where it is kept. */
-export function ResultPanel({ view, result, next, onClose, onRoom, onPlace, onSpots, onSee, onCarryOn, onNext, onDone }: {
+/** 050 and 051: what the scan that just ended gives, and where it is kept. `low`: the tiles come first, for a panel that opens low. */
+export function ResultPanel({ view, result, next, low = false, onClose, onRoom, onPlace, onSpots, onSee, onCarryOn, onNext, onDone }: {
   view: RoomView; result: Result;
   /** there is another room to scan */
   next: boolean;
+  low?: boolean;
   onClose: () => void; onRoom: (from: Anchor) => void; onPlace: (from: Anchor) => void; onSpots: () => void;
   onSee: () => void; onCarryOn: () => void; onNext: () => void; onDone: () => void;
 }) {
@@ -84,9 +87,16 @@ export function ResultPanel({ view, result, next, onClose, onRoom, onPlace, onSp
     ...(next && !goOn ? [{ key: 'next', label: result.first ? RESULT.next : RESULT.scanNext, icon: 'scan' as const, onPress: onNext }] : []),
     { key: 'done', label: RESULT.done, icon: 'check' as const, sound: null, onPress: () => { fx('done'); onDone(); } },
   ];
+  const title = <PanelHeader title={result.title} sub={result.sub} subColor={TONE[result.tone]} onClose={onClose} />;
+  const tiles = <ActionTiles items={items} />;
   return (
     <>
-      <PanelHeader title={result.title} sub={result.sub} subColor={TONE[result.tone]} onClose={onClose} />
+      {low ? (
+        <PanelLow padBottom={14}>
+          {title}
+          <View style={styles.body}>{tiles}</View>
+        </PanelLow>
+      ) : title}
       <View style={styles.body}>
         <FactStrip facts={result.facts} />
         <Group>
@@ -96,7 +106,7 @@ export function ResultPanel({ view, result, next, onClose, onRoom, onPlace, onSp
             <ValueRow title={RESULT.stoodAt} value={STATUS.spots(done, result.spots.length)} opens="page" onPress={onSpots} />
           ) : null}
         </Group>
-        <ActionTiles items={items} />
+        {low ? null : tiles}
       </View>
     </>
   );

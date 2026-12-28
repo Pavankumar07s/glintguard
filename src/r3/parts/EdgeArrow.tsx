@@ -8,12 +8,14 @@ import { fadeOf, type Live, read, useFrames, usePresence, useReducedMotion } fro
 import { K } from '../tokens';
 import { Txt, useTextScale } from './Txt';
 
+const TONES = { green: [K.green, K.onGreen], orange: [K.orange, K.onOrange], amber: [K.amber, K.onAmber] } as const;
+
 type EdgeArrowProps = {
   shown: boolean;
   /** Degrees to turn to face it: positive is to the right, 180 is behind you. */
   turn: Live<number>;
-  /** green: the next spot, or "Take me there". orange: a find during a scan. */
-  tone?: 'green' | 'orange';
+  /** green: the next spot, or "Take me there". orange: a find. amber: one that isn't sure. */
+  tone?: keyof typeof TONES;
   /** Only a measured distance, such as "3.4 m". Left out, the drop shows the arrow alone. */
   distance?: string;
   /** Corners of the screen, dp. */
@@ -60,8 +62,7 @@ function Drop({ shown, turn, tone = 'green', distance, corner = 48, w, h }: Edge
 
   const size = clamp(swell.now().x, 0, 1.15);
   const t = still ? 0 : time;
-  const color = tone === 'green' ? K.green : K.orange;
-  const ink = tone === 'green' ? K.onGreen : K.onOrange;
+  const [color, ink] = TONES[tone];
   const grow = distance ? Math.min(scale, 1.4) : 1;
   const p = rimPoint(edge, slid);
   const pointing = (Math.atan2(-p.ny, -p.nx) * 180) / Math.PI;

@@ -68,6 +68,11 @@ const P = {
   bright: { d: 'M11 7.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM11 2.5v1.7M11 17.8v1.7M2.5 11h1.7M17.8 11h1.7M5 5l1.2 1.2M15.8 15.8l1.2 1.2M17 5l-1.2 1.2M6.2 15.8L5 17' },
   // An infrared light (an LED on its two legs) and its waves
   infrared: { d: 'M7.3 14.6v-2.4a3.7 3.7 0 0 1 7.4 0v2.4zM9.2 14.6v4.6M12.8 14.6v4.6M7.7 6.3a5.6 5.6 0 0 1 6.6 0M5 3.5a9.8 9.8 0 0 1 12 0' },
+  // The walls of a room round the one who stands in it, and a floor with an arrow coming down on it
+  'view-inside': { d: 'M7.8 7.8h6.4v6.4H7.8zM3.3 3.3l4.5 4.5M18.7 3.3l-4.5 4.5M3.3 18.7l4.5-4.5M18.7 18.7l-4.5-4.5' },
+  'view-above': { d: 'M11 2.5v6.3M8.3 6.3L11 9l2.7-2.7M7.2 11.6L2.8 14.3 11 19l8.2-4.7-4.4-2.7' },
+  // A phone that is turned to both sides
+  'look-around': { d: 'M9.3 5.5h3.4a1.3 1.3 0 0 1 1.3 1.3v8.4a1.3 1.3 0 0 1-1.3 1.3H9.3A1.3 1.3 0 0 1 8 15.2V6.8a1.3 1.3 0 0 1 1.3-1.3zM5.2 7.8L2 11l3.2 3.2M16.8 7.8L20 11l-3.2 3.2' },
   dark: { d: 'M18.2 12.9A7.7 7.7 0 1 1 9.1 3.8a6 6 0 0 0 9.1 9.1z' },
 } satisfies Record<string, IconShape>;
 

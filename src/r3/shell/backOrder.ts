@@ -1,8 +1,11 @@
 // What the back button and the back gesture close first (handoff docs/08-behaviour.md, "Panel and back"). Pure: Node runs
 // it directly (tools/r3-shell.test.mjs). useBack.ts connects it to Android.
 
-/** First in the list is closed first. `scan` asks "Leave this scan?"; `screen` goes one level up. */
-export const BACK_ORDER = ['menu', 'showMessage', 'report', 'photo', 'photos', 'panel', 'scan', 'screen'] as const;
+/**
+ * First in the list is closed first. `look`: only the room picture is on the screen, and back brings the rest again. `scan` asks
+ * "Leave this scan?"; `screen` goes one level up.
+ */
+export const BACK_ORDER = ['menu', 'showMessage', 'report', 'photo', 'photos', 'look', 'panel', 'scan', 'screen'] as const;
 export type BackLayer = (typeof BACK_ORDER)[number];
 
 export type BackStack = {

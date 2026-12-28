@@ -236,6 +236,14 @@ export type GlintRoomViewRef = {
 `RoomProcessor.parity(ctx: Context): String` (D) returns JSON `[{id, windows, equal, firstDiff}]`; B exposes it as `AsyncFunction("roomParity")`, typed
 `roomParity(): Promise<string>`; D shows it on the parity page.
 
+### 5.9 Added while building (28 December; this wins over the lines above)
+- Camera view: `skipPicture(all: boolean)`, so that Skip and Discard really end the work on the picture.
+- `lookAt` has a third way, `'drag'` (at once, no fade). It resolves when the view was told, not when it is there.
+- `onLook.elevation` from above is that of the view inside.
+- Storing has its own 7 s (`STORE_MS`), so the total can pass 12 s. Tiles are packed again at q80 from 4 MB if time is short, always over 7.5 MB.
+- `RoomPano.freeBytes` is set just before `finish`.
+- Fonts come only from the native folder now: run `expo prebuild` before a build, or the text falls back to the phone's font.
+
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
 C adds both to the Developer part of `settings.tsx`.

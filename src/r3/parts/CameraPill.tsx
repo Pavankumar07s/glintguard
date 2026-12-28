@@ -146,7 +146,7 @@ const FADE = [[0, 0], [0.125, 0.47], [0.25, 0.78], [0.5, 1], [0.75, 0.78], [0.87
  */
 export function CoverageStrip({ bins, heading, finds = [] }: Coverage) {
   const still = useReducedMotion();
-  const t = useFrames(true, 20);
+  const t = useFrames(true, 10); // on screen for the whole scan: more would only warm the phone
   const face = Math.round(read(heading));
   const on = stripBars(read(bins), face);
   let green = '';

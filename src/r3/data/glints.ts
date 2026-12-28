@@ -11,6 +11,7 @@ export type NewGlint = Pick<Observation, 'score' | 'band' | 'direction' | 'reaso
   photos: { kind: PhotoKind; uri: string }[];
   cropAt?: Observation['cropAt'];
   otherShine?: Observation['otherShine'];
+  onPicture?: Observation['onPicture'];
   /** it gave off light by itself, in the dark sweep */
   glow?: true;
 };
@@ -32,11 +33,15 @@ export function glintsOfSweep(r: RoomResult, heading: Heading | null, spot0: Hea
     const verdict = verdicts.get(s.id);
     if (!verdict) return [];
     const direction: Direction = { rel: wrap(s.relBearing + shift), elevation: s.elevation, heading: base };
+    // The picture's 0 is where this sweep started, so it shifts in the same way
+    const onPicture = known(s.picRel) && known(s.picElevation) ? { rel: wrap(s.picRel + shift), elevation: s.picElevation } : null;
     return [{ verdict, score: s.score, band: s.band, direction, reasons: s.reasons, features: s.features, windows: s.windows, photos: crops(s),
-      ...(s.cropGx !== undefined && s.cropGy !== undefined ? { cropAt: [s.cropGx, s.cropGy] as [number, number] } : {}) }];
+      ...(s.cropGx !== undefined && s.cropGy !== undefined ? { cropAt: [s.cropGx, s.cropGy] as [number, number] } : {}),
+      ...(onPicture ? { onPicture } : {}) }];
   });
 }
 
+const known = (x: number | null | undefined): x is number => typeof x === 'number' && Number.isFinite(x);
 const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
 /** The answer of a close-up of one thing. Null = it could not be judged: say so (FIND.couldNotTell), store nothing. */

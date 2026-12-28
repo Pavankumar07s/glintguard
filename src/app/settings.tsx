@@ -9,6 +9,7 @@ import { aiActions, aiAvailable, DEV_SIDELOAD_PORT, errorText, formatMB, useAiSt
 import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { db } from '@/r3/data';
+import { CACHE, SHARP } from '@/r3/shell/roomLook';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, Row, SectionHead, Switch, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -44,6 +45,15 @@ function meteredNow(fallback: boolean): boolean {
   try { return Glint.aiStatus().metered; } catch { return fallback; }
 }
 
+/** The two switches of the room picture and the room scan are prefs of the native side (docs/ROOMVIEW.md, 5.8). */
+function prefOf(key: string): string | null {
+  try { return Glint.getPref(key); } catch { return null; }
+}
+function setPref(key: string, value: string): string | null {
+  try { Glint.setPref(key, value); } catch { /* it shows what is kept */ }
+  return prefOf(key);
+}
+
 /** 12 Settings: only switches that change something real. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -59,6 +69,8 @@ export default function SettingsScreen() {
   const [starting, setStarting] = useState<AiModelId | null>(null); // tapped Download, no progress event yet
   const [aiErr, setAiErr] = useState<{ modelId: AiModelId; e: unknown } | null>(null);
   const [selfTest, setSelfTest] = useState<string | null>(null);
+  const [sharp, setSharp] = useState(() => prefOf(SHARP));
+  const [cache, setCache] = useState(() => prefOf(CACHE));
   const testing = useRef(false);
   const startingRef = useRef(false); // guards a fast double tap before `starting` re-renders
   const value = (v: string) => <Text style={[T.body, { color: C.muted, marginLeft: 16 }]}>{v}</Text>;
@@ -312,6 +324,16 @@ export default function SettingsScreen() {
         <Row
           title="Two-light test (experimental)" subtitle="Never tried on a real camera. On: it is offered in Dark and on a find"
           trailing={<Switch label="Two-light test" value={st.twoLight} onChange={(v) => settings.set({ twoLight: v })} />}
+        />
+        <Divider />
+        <Row
+          title="Sharp room pictures" subtitle="Off: rooms are scanned and shown the old way. Open the room again after a change"
+          trailing={<Switch label="Sharp room pictures" value={sharp !== 'off'} onChange={(v) => setSharp(setPref(SHARP, v ? 'on' : 'off'))} />}
+        />
+        <Divider />
+        <Row
+          title="Room scan cache (experimental)" subtitle="Analyses each view once. Off unless Pipeline parity finds every number equal"
+          trailing={<Switch label="Room scan cache" value={cache === 'on'} onChange={(v) => setCache(setPref(CACHE, v ? 'on' : 'off'))} />}
         />
         <Divider />
         {[['Round 3 parts', '/r3-parts'], ['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (

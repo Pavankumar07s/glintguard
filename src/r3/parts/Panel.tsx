@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type AccessibilityActionEvent, Animated, Keyboard, PanResponder, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, useWindowDimensions, View,
 } from 'react-native';
@@ -7,8 +7,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fx } from '../fx';
 import { clamp, nearestIndex, rubber } from '../springMath';
 import { SeriousContext, useSpring } from '../springs';
-import { K, R, S } from '../tokens';
+import { R, S } from '../tokens';
 import { EDGE, SOLID } from './Glass';
+import { type Heights, lowOf, nextStop, panelStops } from './panelHeights';
 import { useTextScale } from './Txt';
 
 /** Panel content on its way out: gone in about 60 ms, so the next can arrive. */
@@ -24,9 +25,13 @@ export type PanelProps = {
   /** Name of what is inside ("room", "find"...). A new id swaps the content: old out fast, new in, height by spring. */
   id: string;
   children: ReactNode;
-  /** 'fit': as tall as its content. 'room': three heights, 88, 306 and as tall as needed; drag between them. */
-  heights?: 'fit' | 'room';
-  /** With 'room': 0 low, 1 middle, 2 tall. */
+  /**
+   * 'fit': as tall as its content. Three heights to drag between, or to tap through on the bar: 'room' 88, 306 and as tall as
+   * needed; 'tiles' 188, 408 and as tall as needed. Put what the low one must always show into a PanelLow. When it shows
+   * everything, there is only one height.
+   */
+  heights?: Heights;
+  /** With 'room' and 'tiles': 0 low, 1 middle, 2 tall. */
   stop?: number;
   onStop?: (stop: number) => void;
   /** Close button, drag down, or a tap on the dimmed screen behind. Without it the panel can't be dragged away. */
@@ -38,8 +43,8 @@ export type PanelProps = {
   label?: string;
   /** Click when it opens, changes and closes. false when the screen plays its own. */
   sounds?: boolean;
-  /** Told how tall the panel is heading to be, 0 when closed: the room picture moves out of its way. */
-  onHeight?: (height: number) => void;
+  /** Told how tall the panel is heading to be, 0 when closed: the room picture moves out of its way. `tall`: over its middle height. */
+  onHeight?: (height: number, tall: boolean) => void;
   /** Space under the content. */
   padBottom?: number;
 };
@@ -54,6 +59,21 @@ export function Panel(props: PanelProps) {
       <PanelBody {...props} />
     </SeriousContext>
   );
+}
+
+type First = { height: number; short: boolean };
+const LowContext = createContext<{ least: number; report: (first: First) => void } | null>(null);
+
+/** The first part of a panel's content: what its low height shows. The rest starts below it, so nothing is cut in half there. */
+export function PanelLow({ children, padBottom = 0, short = false }: {
+  children: ReactNode;
+  /** between its content and the edge of the panel */
+  padBottom?: number;
+  /** less than the low height has room for: the panel is then as low as this part */
+  short?: boolean;
+}) {
+  const low = useContext(LowContext); // `least` 0: a panel with one height
+  return <View onLayout={(e) => low?.report({ height: e.nativeEvent.layout.height, short })} style={{ minHeight: short ? 0 : low?.least, paddingBottom: padBottom }}>{children}</View>;
 }
 
 function PanelBody({
@@ -76,22 +96,30 @@ function PanelBody({
   if (open && !alive) setAlive(true);
 
   // ---- Content: the current one, and the one on its way out ----
-  const [layers, setLayers] = useState<{ id: string; out: { id: string; node: ReactNode } | null }>({ id, out: null });
+  const [layers, setLayers] = useState<{ id: string; out: { id: string; node: ReactNode; least: number } | null }>({ id, out: null });
+  const least = lowOf(heights, scale);
   const lastNode = useRef<ReactNode>(children);
-  if (layers.id !== id) setLayers({ id, out: open ? { id: layers.id, node: lastNode.current } : null });
+  const lastLeast = useRef(least);
+  if (layers.id !== id) setLayers({ id, out: open ? { id: layers.id, node: lastNode.current, least: lastLeast.current } : null });
   useEffect(() => {
     lastNode.current = children;
+    lastLeast.current = least;
   });
   const [sizes, setSizes] = useState<Record<string, number>>({});
   const measured = sizes[id];
   const onSize = useCallback((key: string, height: number) => {
     setSizes((s) => (Math.abs((s[key] ?? 0) - height) < 0.5 ? s : { ...s, [key]: height }));
   }, []);
+  const [firsts, setFirsts] = useState<Record<string, First>>({});
+  const onFirst = useCallback((key: string, first: First) => {
+    setFirsts((s) => (s[key]?.short === first.short && Math.abs(s[key].height - first.height) < 0.5 ? s : { ...s, [key]: first }));
+  }, []);
 
   // ---- Heights ----
-  const full = Math.min(tallest, measured ?? 306);
-  const stops = heights === 'room' ? [Math.min(full, 88 * scale), Math.min(full, 306 * scale), full] : [full];
-  const target = heights === 'room' ? stops[stop] : full;
+  const stops = panelStops(heights, { content: measured ?? 306, tallest, scale, first: firsts[id]?.height, short: firsts[id]?.short, pad: padBottom });
+  const full = stops[stops.length - 1];
+  const target = stops[Math.min(stop, stops.length - 1)];
+  const tall = stops.length > 1 && target > stops[1] + 0.5;
   const atTop = target >= full - 0.5;
   const scrolls = atTop && (measured ?? 0) > tallest + 1;
 
@@ -111,7 +139,7 @@ function PanelBody({
       } else setAlive(false);
       wasOpen.current = false;
       wasId.current = id;
-      onHeight?.(0);
+      onHeight?.(0, false);
       return;
     }
     if (!ready) return; // wait for the first layout, so it comes in at its own height
@@ -134,10 +162,10 @@ function PanelBody({
     }
     wasOpen.current = true;
     wasId.current = id;
-    onHeight?.(target);
+    onHeight?.(target, tall);
     // onHeight and sounds are read when something moves, they don't move it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ready, id, target, h, y]);
+  }, [open, ready, id, target, tall, h, y]);
 
   // ---- Keyboard ----
   useEffect(() => {
@@ -154,10 +182,10 @@ function PanelBody({
   }, [bottom, h, insets.bottom, insets.top, lift, win.height]);
 
   // ---- Drag from anywhere on it. The finger is in charge: follow exactly, then carry the speed on. ----
-  const live = useRef({ heights, stops, full, bottom, onClose, scrolls, stop, setStop: (_: number) => {} });
+  const live = useRef({ stops, bottom, onClose, scrolls, stop, setStop: (_: number) => {} });
   useEffect(() => {
     live.current = {
-      heights, stops, full, bottom, onClose, scrolls, stop,
+      stops, bottom, onClose, scrolls, stop,
       setStop: (i) => {
         setInnerStop(i);
         onStop?.(i);
@@ -165,22 +193,17 @@ function PanelBody({
     };
   });
   const [pan] = useState(() => {
-    const away = (p: { full: number; bottom: number }) => p.full + p.bottom + 30; // the slide from in place to gone
+    // Below its lowest height it slides down, if it can be closed; above that, its height follows the finger
+    const away = (height: number, p: { bottom: number }) => height + p.bottom + 30; // the slide from in place to gone
     const finish = (dy: number, vy: number) => {
       const p = live.current;
       const start = drag.current;
       drag.current = null;
       if (!start) return;
-      if (p.heights === 'room') {
-        const height = h.now().x;
-        const i = nearestIndex(p.stops, height - vy * THROW_MS);
-        h.to(p.stops[i], { velocity: -vy * 1000 });
-        fx('detent');
-        if (i !== p.stop) p.setStop(i);
-        return;
-      }
-      if (p.onClose && dy > 0 && (y.now().x > 0.24 || vy > 0.5)) {
-        y.to(1, { velocity: (vy * 1000) / away(p) }); // keep the finger's speed; closing for real takes it from here
+      const low = p.stops[0];
+      const down = p.onClose ? y.now().x : 0;
+      if (p.onClose && down > 0 && dy > 0 && (down > 0.24 || vy > 0.5)) {
+        y.to(1, { velocity: (vy * 1000) / away(low, p) }); // keep the finger's speed; closing for real takes it from here
         p.onClose();
         // The screen may answer with other content instead of closing: then come back up.
         setTimeout(() => {
@@ -188,8 +211,15 @@ function PanelBody({
         }, 60);
         return;
       }
-      h.to(p.full);
-      y.to(0, { velocity: (vy * 1000) / away(p) });
+      if (p.onClose) y.to(0, { velocity: down > 0 ? (vy * 1000) / away(low, p) : 0 });
+      if (p.stops.length === 1) {
+        h.to(low);
+        return;
+      }
+      const i = down > 0 ? 0 : nearestIndex(p.stops, h.now().x - vy * THROW_MS);
+      h.to(p.stops[i], { velocity: down > 0 ? 0 : -vy * 1000 });
+      fx('detent');
+      if (i !== p.stop) p.setStop(i);
     };
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, g) => {
@@ -198,22 +228,23 @@ function PanelBody({
       },
       onPanResponderGrant: () => {
         const p = live.current;
-        // Three heights: only the height is dragged, and a slide in progress goes on
-        drag.current = { h: h.stop(), down: p.heights === 'room' ? 0 : y.stop() * away(p) };
+        const height = h.stop();
+        // One that can't be closed: only the height is dragged, and a slide in progress goes on
+        drag.current = { h: height, down: p.onClose ? y.stop() * away(height, p) : 0 };
         Keyboard.dismiss();
       },
       onPanResponderMove: (_, g) => {
         const d = drag.current;
         const p = live.current;
         if (!d) return;
-        const down = d.down + g.dy;
-        if (p.heights === 'room') h.jump(rubber(d.h - g.dy, p.stops[0], p.stops[2]));
-        else if (down > 0 && p.onClose) {
-          h.jump(p.full);
-          y.jump(down / away(p));
+        const [low, top] = [p.stops[0], p.stops[p.stops.length - 1]];
+        const height = d.h - d.down - g.dy;
+        if (height < low && p.onClose) {
+          h.jump(low);
+          y.jump((low - height) / away(low, p));
         } else {
-          y.jump(0);
-          h.jump(rubber(p.full - down, p.full, p.full));
+          if (p.onClose) y.jump(0);
+          h.jump(rubber(height, low, top));
         }
       },
       onPanResponderRelease: (_, g) => finish(g.dy, g.vy),
@@ -222,12 +253,16 @@ function PanelBody({
     });
   });
 
-  const step = (e: AccessibilityActionEvent) => {
-    const i = clamp(stop + (e.nativeEvent.actionName === 'increment' ? 1 : -1), 0, 2);
-    if (i === stop) return;
+  const stepTo = (i: number | null) => {
+    if (i === null) return;
     fx('detent');
     setInnerStop(i);
     onStop?.(i);
+  };
+  const step = (e: AccessibilityActionEvent) => {
+    const { actionName } = e.nativeEvent;
+    if (actionName !== 'increment' && actionName !== 'decrement') return;
+    stepTo(nextStop(stops, stop, actionName === 'increment' ? 1 : -1));
   };
 
   const frame = tallest + HEADROOM;
@@ -263,7 +298,7 @@ function PanelBody({
           aria-label={label}
           style={[styles.sheet, { height: frame + HEADROOM, transform: [{ translateY: move.rise }] }]}
         >
-          {[layers.out, { id, node: children }].map((l) =>
+          {[layers.out, { id, node: children, least }].map((l) =>
             l && (l.id === id) === (l !== layers.out) ? (
               <Layer
                 key={l.id}
@@ -279,27 +314,36 @@ function PanelBody({
                   if (l !== layers.out) scrollY.current = top;
                 }}
               >
-                {l.node}
+                <Low id={l.id} least={l.least} onFirst={onFirst}>{l.node}</Low>
               </Layer>
             ) : null,
           )}
-          <View
+          {/* The bar: a tap goes to the next height, from the tallest to the lowest */}
+          <Pressable
             style={styles.barArea}
-            pointerEvents={heights === 'room' ? 'auto' : 'none'}
-            accessible={heights === 'room'}
+            pointerEvents={stops.length > 1 ? 'auto' : 'none'}
+            onPress={() => stepTo(nextStop(stops, stop, 1, true))}
+            accessible={stops.length > 1}
+            importantForAccessibility={stops.length > 1 ? 'auto' : 'no-hide-descendants'}
             accessibilityRole="adjustable"
             accessibilityLabel="Panel size"
-            accessibilityValue={{ text: ['Small', 'Medium', 'Large'][stop] }}
+            accessibilityValue={{ text: ['Small', 'Medium', 'Large'][Math.min(stop, stops.length - 1)] }}
             accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
             onAccessibilityAction={step}
           >
             <View style={styles.bar} />
-          </View>
+          </Pressable>
         </Animated.View>
         <View pointerEvents="none" style={styles.bottomEdge} />
       </Animated.View>
     </View>
   );
+}
+
+/** Tells PanelLow how tall it has to be at least, and the panel how tall it got. */
+function Low({ id, least, onFirst, children }: { id: string; least: number; onFirst: (id: string, first: First) => void; children: ReactNode }) {
+  const value = useMemo(() => ({ least, report: (first: First) => onFirst(id, first) }), [id, least, onFirst]);
+  return <LowContext value={value}>{children}</LowContext>;
 }
 
 /** One panel content, fading in or out. It is keyed by id, so coming back halfway just turns the spring round. */
@@ -359,7 +403,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: R.panel, borderTopRightRadius: R.panel,
   },
   layer: { position: 'absolute', left: 0, right: 0, top: 0 },
-  barArea: { position: 'absolute', alignSelf: 'center', top: 0, width: 96, height: 16, alignItems: 'center', paddingTop: 6 },
+  barArea: { position: 'absolute', alignSelf: 'center', top: 0, width: 96, height: 24, alignItems: 'center', paddingTop: 6 },
   bar: { width: 34, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.28)' },
   bottomEdge: {
     position: 'absolute', left: 0, right: 0, bottom: 0, height: R.panel, borderBottomLeftRadius: R.panel, borderBottomRightRadius: R.panel,

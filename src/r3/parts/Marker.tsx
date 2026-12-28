@@ -22,8 +22,10 @@ export const STATES: Record<FindState, { words: string; color: string; ink: stri
 const DISC: Record<FindState, number> = { likely: 32, confirmed: 32, unsure: 27, fine: 13, unseen: 27, unfinished: 27 };
 
 /** A marker on the room picture. (x, y) is its middle in its parent; leave them out to place it with a parent. */
-export function Marker({ state, name, onPress, selected, x, y }: {
-  state: FindState; name: string; onPress: () => void; selected?: boolean; x?: number; y?: number;
+export function Marker({ state, name, onPress, selected, drawn = true, x, y }: {
+  state: FindState; name: string; onPress: () => void; selected?: boolean;
+  /** false: the room picture draws the sign itself, and this is only what is touched and spoken */
+  drawn?: boolean; x?: number; y?: number;
 }) {
   const grow = useSpringTo(selected ? 1.3 : 1, 'mnu');
   const area = state === 'likely' || state === 'confirmed' ? 53 : Z.minTouch;
@@ -36,9 +38,11 @@ export function Marker({ state, name, onPress, selected, x, y }: {
       state={{ selected: !!selected }}
       style={[styles.area, { width: area, height: area }, x !== undefined && y !== undefined && { position: 'absolute', left: x - area / 2, top: y - area / 2 }]}
     >
-      <Animated.View style={{ transform: [{ scale: grow.value }] }}>
-        <MarkerDisc state={state} />
-      </Animated.View>
+      {drawn ? (
+        <Animated.View style={{ transform: [{ scale: grow.value }] }}>
+          <MarkerDisc state={state} />
+        </Animated.View>
+      ) : null}
     </Press>
   );
 }

@@ -23,6 +23,11 @@ export type StageMarker = {
   rel: number;
   /** degrees above the horizon */
   elevation: number;
+  /**
+   * Only on a picture, when `rel` and `elevation` are its place on the sharp one: the direction the phone saw it in. The discs of
+   * the older picture are drawn from there.
+   */
+  seen?: { rel: number; elevation: number };
 };
 
 export type MapSpot = {
@@ -57,19 +62,23 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
   const finds = currentFinds(rec, roomId);
   const scans = scansOf(rec, roomId);
 
-  /** The finds seen from one spot of one scan, as directions from `zero`. */
-  const seenFrom = (scanId: string, spotKey: SpotKey, zero: Heading | null): StageMarker[] => finds.flatMap((f) => {
+  /** The finds seen from one spot of one scan, as directions from `zero`. `picture`: where they are on the room picture. */
+  const seenFrom = (scanId: string, spotKey: SpotKey, zero: Heading | null, picture = false): StageMarker[] => finds.flatMap((f) => {
     const seen = rec.observations
       .filter((o): o is Observation & { direction: NonNullable<Observation['direction']> } =>
         o.findId === f.id && o.scanId === scanId && o.spotKey === spotKey && o.direction !== null)
       .sort((a, b) => b.at - a.at)[0];
     const rel = seen ? turnToFind(seen.direction, zero) : null;
     // Not comparable: the way it was facing is no longer known. Leave it out rather than point somewhere.
-    return rel === null ? [] : [{ id: f.id, name: f.label, state: shownAs(f), rel, elevation: seen.direction.elevation }];
+    if (rel === null) return [];
+    const mark: StageMarker = { id: f.id, name: f.label, state: shownAs(f), rel, elevation: seen.direction.elevation };
+    const at = picture ? seen.onPicture : undefined;
+    const onPicture = at ? turnToFind({ rel: at.rel, heading: seen.direction.heading }, zero) : null;
+    return [at && onPicture !== null ? { ...mark, rel: onPicture, elevation: at.elevation, seen: { rel, elevation: mark.elevation } } : mark];
   });
 
   const from = room.pictureId ? (room.pictureFrom ?? null) : null;
-  const markers = from ? seenFrom(from.scanId, from.spotKey, from.heading) : [];
+  const markers = from ? seenFrom(from.scanId, from.spotKey, from.heading, true) : [];
   const visit = from ? scans.find((s) => s.id === from.scanId)?.spots.find((v) => v.key === from.spotKey) : undefined;
   const turn = from && visit?.heading ? turnToFind({ rel: 0, heading: from.heading }, visit.heading) : null;
 
