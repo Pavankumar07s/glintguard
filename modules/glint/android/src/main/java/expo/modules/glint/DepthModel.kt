@@ -26,7 +26,6 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -48,13 +47,18 @@ internal object DepthModel {
   /** Kept at half that: 252 x 448, a third of a degree a cell. */
   private const val LESS = 2
 
-  /** From the end of the turn until it is over or given up. */
-  const val LIMIT_MS = 20_000L
+  /** From the end of the turn until it is over or given up. Measured on the A52s: 4.3 s to load, then 1.1 s a view. */
+  const val LIMIT_MS = 24_000L
   /** Free memory it needs: the file is 55 MB, the graphics chip's copy and its work several times that. An estimate. */
   private const val NEEDS_BYTES = 800_000_000L
-  /** Degrees from one view to the next with the middle of the picture (43 degrees wide), the best first, and with all of it (56). */
-  private val STEPS_MIDDLE = doubleArrayOf(26.0, 30.0, 36.0)
-  private const val STEP_WHOLE = 45.0
+  /**
+   * At most so many degrees from one view to the next, by where they really look, with the middle of the picture (43 degrees wide),
+   * the best first, and with all of it (56). Neighbours that share nothing have no common size: a wall gets two distances there.
+   */
+  private val STEPS_MIDDLE = doubleArrayOf(28.0, 31.0, 34.0)
+  private const val STEP_WHOLE = 44.0
+  /** How finely [choose] looks for the most even row. */
+  private const val EVEN_DEG = 0.5
   /** The part of a full turn that may be missing between two views before it counts as not turned. */
   private const val OPEN_DEG = 36.0
   /**
@@ -62,12 +66,10 @@ internal object DepthModel {
    * one where it has never yet ended well: a crash in a graphics driver takes the whole app with it.
    */
   private const val TRIES = 2
-  /** So often in a row its views may not fit each other before the way of running it gets the blame, not the room. */
-  private const val DOUBTS = 2
   /** The ways of running it, the best first: the chip's own (half) precision, then the full one. */
   private const val WAYS = 2
   /** The part of the time left that is planned with: views get slower as the phone gets warm. */
-  private const val RESERVE = 0.8
+  private const val RESERVE = 0.85
   /** Too slow stays true this long; on a warm phone it says little. */
   private const val SLOW_MS = 7 * 24 * 3600_000L
   private const val SLOW_WARM_MS = 3600_000L
@@ -87,7 +89,7 @@ internal object DepthModel {
   /** A run that was stopped still helps with so many views in a row. The others are a direction that is not known. */
   private const val PART_VIEWS = 4
   /** Neighbours this part of a view apart, or less, see enough of the same. */
-  private const val LINKED = 0.95
+  private const val LINKED = 0.85
   /** So many views that are the same everywhere, and more than half of them: not flat walls but a chip that can't do it. */
   private const val FLAT_VIEWS = 3
   /** Before a way that has never yet ended well: JS needs a moment to store the finds, and a crash would take the app with it. */
@@ -122,11 +124,11 @@ internal object DepthModel {
     var began = 0L
     /** This way has ended well before. */
     var well = false
-    var doubts = 0
     /** Wall clock: until then it counts as too slow. */
     var slowUntil = 0L
 
-    fun worse() { way++; tried = 0; began = 0; well = false; doubts = 0 }
+    /** After an error, a crash or nonsense in the numbers. Never because its views don't fit each other: that is the room, or our sums. */
+    fun worse() { way++; tried = 0; began = 0; well = false }
     fun spent() = tried >= (if (well) TRIES else 1)
   }
 
@@ -139,7 +141,6 @@ internal object DepthModel {
     k.way = j.optInt("way")
     k.tried = j.optInt("tried")
     k.well = j.optBoolean("well")
-    k.doubts = j.optInt("doubts")
     k.slowUntil = j.optLong("slowUntil")
     k.began = j.optLong("began")
     if (k.began > 0 && (!gate.isLocked || gate.isHeldByCurrentThread)) { // nothing is at work, so the app ended with it
@@ -166,7 +167,7 @@ internal object DepthModel {
 
   /** On the disk before it goes on: a crash in a graphics driver takes the app with it. */
   private fun keep(ctx: Context, k: Known) {
-    val j = JSONObject().put("key", k.key).put("way", k.way).put("tried", k.tried).put("well", k.well).put("doubts", k.doubts).put("slowUntil", k.slowUntil)
+    val j = JSONObject().put("key", k.key).put("way", k.way).put("tried", k.tried).put("well", k.well).put("slowUntil", k.slowUntil)
       .put("began", k.began)
     prefs(ctx).edit().putString(KNOWN, j.toString()).commit()
   }
@@ -312,28 +313,6 @@ internal object DepthModel {
       return if (cancelled) null else out
     }
 
-    /** The views fitted each other, or they did not: some chips give pictures that look like something and are wrong. */
-    fun fitted(yes: Boolean) {
-      if (byHand) return
-      Thread({ // the run may still be letting go of the chip, and nobody waits for this
-        gate.lock()
-        try {
-          val k = known(ctx)
-          val doubts = if (yes) 0 else k.doubts + 1
-          if (doubts != k.doubts) {
-            k.doubts = doubts
-            // When the last way is doubted too it is the room, not the chip.
-            if (doubts >= DOUBTS) { if (k.way + 1 < WAYS) k.worse() else k.doubts = 0 }
-            keep(ctx, k)
-          }
-        } catch (e: Exception) {
-          Log.w(TAG, "not kept: ${e.javaClass.simpleName}")
-        } finally {
-          gate.unlock()
-        }
-      }, "glint-depth-note").start()
-    }
-
     private inner class Stop(val kind: String, message: String = kind) : Exception(message)
 
     private fun check() {
@@ -464,34 +443,33 @@ internal object DepthModel {
       }
       val order = round(shots)
       if (hurried) return row(order, ::view)
-      plan = 14
-      view(order[0], false)
-      // The second one tells how fast it is: in the first there is work that comes only once. It is one that every plan below has.
+      // One after the other round the room, never one here and one there: should it have to stop, what it has hangs together.
+      val best = choose(order, STEPS_MIDDLE[0])
+      plan = best.size
+      view(order[best[0]], false)
+      // The second one tells how fast it is: in the first there is work that comes only once.
       val t = SystemClock.elapsedRealtime()
-      if (order.size > 1) view(order[opposite(order)], false)
+      if (best.size > 1) view(order[best[1]], false)
       val each = max(1L, SystemClock.elapsedRealtime() - t)
-      val fits = if (o.views > 0) o.views else done.size + (RESERVE * leftMs() / each).toInt()
-      val had = done.map { it.view }.toSet()
-      fun more(p: List<Int>) = p.map { order[it] }.filter { it.view !in had }
-      var whole = false
-      val picks = STEPS_MIDDLE.map { more(choose(order, it)) }.firstOrNull { it.size + done.size <= fits }
-        ?: more(choose(order, STEP_WHOLE)).also { whole = true }.takeIf { it.size + done.size <= fits }
-      if (picks == null) {
-        if (hurried) return row(order, ::view)
-        throw Stop(late(), "too slow, $each ms a view")
-      }
-      plan = done.size + picks.size
+      if (hurried) return row(order, ::view)
+      val had = best.take(2)
+      val fits = if (o.views > 0) o.views else had.size + (RESERVE * leftMs() / each).toInt()
+      var picks = STEPS_MIDDLE.map { choose(order, it, had) }.firstOrNull { it.size <= fits }
+      val whole = picks == null
+      if (picks == null) picks = choose(order, STEP_WHOLE, had)
+      // Not even that all the way round: then a part of the room, but one that hangs together.
+      if (picks.size > fits && fits < PART_VIEWS) throw Stop(late(), "too slow, $each ms a view")
+      plan = picks.size
       synchronized(log) { log.put("whole", whole) }
-      // One after the other round the room: should it have to stop, the views it has still hang together.
-      for (s in picks) view(s, whole)
+      for (k in picks.drop(had.size)) view(order[k], whole)
     }
 
-    /** No time for all of the room: one view after the other from where it began, until the time is up. [part] takes what is there. */
+    /** No time for all of the room: one view after the other from where it is, until the time is up. [part] takes what is there. */
     private fun row(order: List<Shot>, view: (Shot, Boolean) -> Unit) {
-      val had = done.map { it.view }.toSet()
-      val picks = choose(order, STEP_WHOLE).map { order[it] }.filter { it.view !in had }
-      plan = done.size + picks.size
-      for (s in picks) view(s, true)
+      val had = done.map { d -> order.indexOfFirst { it.view == d.view } }
+      val picks = choose(order, STEP_WHOLE, had)
+      plan = picks.size
+      for (k in picks.drop(had.size)) view(order[k], true)
     }
 
     /** Red, green, blue, one after the other, as the model wants them; and the part of the frame it sees. */
@@ -563,19 +541,30 @@ internal object DepthModel {
 
   private fun turn(d: Double) = (d % 360 + 360) % 360
 
-  /** The one of [s] (from [round]) that every step of [choose] takes, besides the first: the last one, or half way round. */
-  private fun opposite(s: List<Shot>): Int {
+  /**
+   * Which of [s] (from [round]) to take so that none is more than [most] degrees from the next, if there are such views: as few as
+   * possible, and with that many as evenly as possible. It goes on after [had], the first ones of [s] that are already taken.
+   */
+  private fun choose(s: List<Shot>, most: Double, had: List<Int> = emptyList()): List<Int> {
     val at = s.map { turn(it.bearing - s[0].bearing) }
-    return if (360 - at.last() <= OPEN_DEG) at.indices.minByOrNull { abs(at[it] - 180) } ?: 0 else at.lastIndex
-  }
-
-  /** Which of [s] (from [round]) to take so that they are about [step] degrees apart and reach from end to end. */
-  private fun choose(s: List<Shot>, step: Double): List<Int> {
-    val at = s.map { turn(it.bearing - s[0].bearing) }
-    val last = at.last()
-    val closed = 360 - last <= OPEN_DEG
-    val n = if (closed) ceil(360 / step - 1e-9).toInt() else max(1, ceil(last / step - 1e-9).toInt()) + 1
-    val every = if (closed) 360.0 / n else last / (n - 1)
-    return List(n) { k -> at.indices.minByOrNull { abs(PanoMath.wrap(at[it] - k * every)) } ?: 0 }.distinct()
+    val closed = 360 - at.last() <= OPEN_DEG
+    fun walk(gap: Double): List<Int> {
+      val out = (had.ifEmpty { listOf(0) }).toMutableList()
+      while (out.last() < at.lastIndex && !(closed && 360 - at[out.last()] <= gap)) {
+        val k = out.last()
+        // the last one that is near enough; over a hole in the turn, the first one behind it
+        out.add(max(k + 1, at.indexOfLast { it - at[k] <= gap }))
+      }
+      return out
+    }
+    var best = walk(most)
+    var gap = most - EVEN_DEG
+    while (gap > 0) {
+      val t = walk(gap)
+      if (t.size > best.size) break
+      best = t
+      gap -= EVEN_DEG
+    }
+    return best
   }
 }

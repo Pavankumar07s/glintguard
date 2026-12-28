@@ -233,7 +233,7 @@ internal object DepthMath {
         j[0] = 1.0
         add(1, u[k], SHIFT_SAY / (SHIFT_SD * s[k]).pow(2))
         at[0] = 2 * k
-        add(1, s[k] - usual, 1 / (usual * usual))
+        add(1, s[k] - first[k], 1 / (STAY * first[k]).pow(2))
         val share = min(1.0, CORNERS_SAY / max(fixed[k].size, 1))
         at[1] = 2 * k + 1
         for (f in fixed[k]) {
@@ -602,6 +602,7 @@ internal object DepthMath {
   /** The model gives depth up to a scale; a shift is a fault of it, usually below this share of the middle distance. */
   private const val SHIFT_SD = 0.15
   private const val SHIFT_SAY = 30.0
+  /** Cells between two that are looked at. */
   private const val FIT_STEP = 16
   private const val FIT_ROUNDS = 8
   private const val FIT_FIRST = 0.3
@@ -614,6 +615,11 @@ internal object DepthMath {
   /** With corners in fewer views than this the overlaps would shrink all views together, to nothing: the common size is held then. */
   private const val FIRST_LEAST = 3
   private const val HELD = 1e6
+  /**
+   * How far a view's size may go from the first guess, a share. On the A52s' own depth of a room, 12 and 14 views, the sizes ran
+   * away without it (4 became 0.4) and the map was refused; at 0.05 some sets still did, at 0.03 and 0.02 none.
+   */
+  private const val STAY = 0.03
   /**
    * Two views that look the same way must find this share of what they could have in common, and agree this well. Things hide each
    * other, so in a furnished room some pairs fail (a tenth, on made-up rooms); more than [LOST_MOST] of them = not to be trusted.

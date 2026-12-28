@@ -43,7 +43,11 @@ internal object RoomRebuild {
     try {
       pano.eye = o.eye
       val files = File(dir, "out")
-      if (o.debug) { files.mkdirs(); pano.debug = files }
+      if (o.debug) {
+        files.listFiles()?.forEach { it.delete() } // only what belongs to this run
+        files.mkdirs()
+        pano.debug = files
+      }
       val views = meta.getJSONArray("views")
       for (k in 0 until views.length()) {
         val v = views.getJSONObject(k)

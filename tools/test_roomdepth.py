@@ -122,7 +122,7 @@ def fit(views, p):
             add(list(range(0, 2 * n, 2)), 1 / first[None] / n, np.array([np.mean(s / first) - 1]), np.array([D["HELD"]]))
         for k, v in enumerate(views):
             add([2 * k + 1], np.ones((1, 1)), u[k:k + 1], np.array([D["SHIFT_SAY"] / (D["SHIFT_SD"] * s[k]) ** 2]))
-            add([2 * k], np.ones((1, 1)), s[k:k + 1] - usual, np.array([1 / usual ** 2]))
+            add([2 * k], np.ones((1, 1)), s[k:k + 1] - first[k], np.array([1 / (D["STAY"] * first[k]) ** 2]))
             f, z, sd = fixed[k]
             if len(f):
                 e = (s[k] * f + u[k] - z) / z
@@ -323,18 +323,31 @@ def turned(b):
     return [b[(k + 1 + i) % len(b)] for i in range(len(b))]
 
 
-def choose(b, step):
-    """`b` from `turned`. -> which of them, about `step` degrees apart, from end to end."""
+def choose(b, most, had=(0,)):
+    """`b` from `turned`. -> which of them, none more than `most` degrees from the next if there are such, few and even; after `had`."""
     at = [(x - b[0]) % 360 for x in b]
-    round_ = 360 - at[-1] <= M["OPEN_DEG"]
-    n = math.ceil(360 / step - 1e-9) if round_ else max(1, math.ceil(at[-1] / step - 1e-9)) + 1
-    every = 360 / n if round_ else at[-1] / (n - 1)
-    return list(dict.fromkeys(min(range(len(at)), key=lambda i: abs(T.wrap(at[i] - k * every))) for k in range(n)))
+    closed = 360 - at[-1] <= M["OPEN_DEG"]
+
+    def walk(gap):
+        out = list(had)
+        while out[-1] < len(at) - 1 and not (closed and 360 - at[out[-1]] <= gap):
+            k = out[-1]
+            out.append(max(k + 1, max(i for i in range(len(at)) if at[i] - at[k] <= gap)))
+        return out
+
+    best, gap = walk(most), most - M["EVEN_DEG"]
+    while gap > 0:
+        t = walk(gap)
+        if len(t) > len(best):
+            break
+        best, gap = t, gap - M["EVEN_DEG"]
+    return best
 
 
-def opposite(b):
-    at = [(x - b[0]) % 360 for x in b]
-    return min(range(len(at)), key=lambda i: abs(at[i] - 180)) if 360 - at[-1] <= M["OPEN_DEG"] else len(at) - 1
+def gaps(b, got):
+    """Degrees from each view taken to the next; round the circle if the turn was one."""
+    closed = 360 - (b[-1] - b[0]) % 360 <= M["OPEN_DEG"]
+    return [(b[got[(k + 1) % len(got)]] - b[got[k]]) % 360 for k in range(len(got) - (not closed))]
 
 
 def part(b, wide=43.):
@@ -355,19 +368,23 @@ def which_views():
     rng = np.random.default_rng(1)
     whole = turned(rng.uniform(-3, 3, 45) + np.arange(45) * 8)
     corner = turned((np.arange(9) * 7.5 + 330).tolist())
+    # as a phone kept them (steps of its first sweep): uneven, and the person stopped a view short of the full turn
+    steps = [6, 6, 11, 6, 6, 11, 5, 11, 5, 11, 12, 7, 5, 10, 10, 6, 11, 6, 6, 10, 10, 6, 6, 13, 6, 11, 5, 10, 5, 6, 11, 10, 5, 11, 6, 10, 5, 11, 5, 10, 5]
+    phone = turned((np.cumsum([0] + steps) * 327 / sum(steps)).tolist())
+    for name, b, hole in (("a full turn", whole, 0), ("a corner of 60 degrees", corner, 0), ("a phone's uneven views", phone, (phone[0] - phone[-1]) % 360)):
+        for most in (28, 31, 34, 44):
+            got = choose(b, most)
+            g = gaps(b, got)
+            check(f"{name}, at most {most} between two: so it is, they reach from end to end, and there are few", max(g) <= max(most, hole) and got[0] == 0
+                  and sum(g) > (359 if len(b) > 20 else 59) and len(got) <= math.ceil(360 / (most - 6)) + 1, f"{len(got)} views, at most {max(g):.0f} degrees apart")
+            went = choose(b, most, choose(b, 28)[:2])
+            check(f"    and after two that were taken for 28", max(gaps(b, went)) <= max(most, hole) and went[:2] == choose(b, 28)[:2], f"{len(went)} views")
+    order = [whole[k] for k in choose(whole, 28)]
+    check("stopped after 3 views: nothing to go by", part(order[:3]) is None, "")
+    check("stopped after 7 views: all of them are kept, for they are neighbours", len(part(order[:7]) or []) == 7, "")
+    check("two parts that share nothing with each other: only the longer one", len(part([0, 25, 50, 75, 100, 150, 175, 200, 225]) or []) == 5, "")
     for name, b in (("a full turn", whole), ("a corner of 60 degrees", corner)):
-        for step in (26, 30, 36, 45):
-            got = choose(b, step)
-            gaps = [(b[got[(k + 1) % len(got)]] - b[got[k]]) % 360 for k in range(len(got) - (b is corner))]
-            check(f"{name}, a view every {step}: they reach from end to end, and the second one tried is of use", max(gaps) < step + 8 and any(
-                abs(T.wrap(b[opposite(b)] - b[k])) <= 13 for k in got[1:]), f"{len(got)} views, at most {max(gaps):.0f} degrees apart")
-    order = [whole[k] for k in choose(whole, 26)]
-    tried = [order[0], whole[opposite(whole)]] + [x for x in order[1:] if abs(T.wrap(x - whole[opposite(whole)])) > 1]
-    check("stopped after 3 views: nothing to go by", part(tried[:4]) is None or len(part(tried[:4])) == 4, "")
-    half = part(tried[:7])
-    check("stopped after 7 views: those in a row are kept, the lone one opposite is not", half is not None and len(half) == 6 and tried[1] not in half, f"{len(half or [])} views")
-    for name, b in (("a full turn", whole), ("a corner of 60 degrees", corner)):
-        row = [b[k] for k in choose(b, 45)][:5]
+        row = [b[k] for k in choose(b, 44)][:5]
         got = part(row, 56.) if len(row) > 3 else row
         check(f"in a hurry, {name}: wide views one after the other hang together", got is not None and len(got) == len(row), f"{len(got or [])} of {len(row)} views")
     check("a row over north is one row", len(part([330, 350, 10, 30, 180]) or []) == 4, "")
@@ -446,12 +463,12 @@ def scan(room, seed, bad, views=14, arc=360., stop=99):
         seen.append(View(rows[k], at[k], f, f, spoilt(z, rng, bad)))
     scale, shift, overlap = fit(seen, points)
     far = merge(seen, scale, shift)
-    arm = np.mean([math.hypot(*a[:2]) for a in at])
+    size = metres(far, np.mean([math.hypot(*a[:2]) for a in at]), T.EYE)
     rel, el = np.meshgrid((np.arange(MAP_W) + .5) * 360 / MAP_W, TOP - (np.arange(ROWS) + .5) * HIGH / ROWS)
     truth = room.hit(np.array([0, 0, T.EYE]), T.unit(rel, el))[0]
     # only what the views show: the rows above and below were never seen
     known = (far > 0) & (el < 20) & (el > -42)
-    return seen, points, overlap, far, metres(far, arm, T.EYE), truth, known
+    return seen, points, overlap, far, size, truth, known
 
 
 # ---------------------------------------------------------------------------------------------- checks

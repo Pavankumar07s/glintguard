@@ -94,9 +94,7 @@ class RoomPano(private val lowMemory: Boolean) {
 
   private class Kept(val view: Int, val pose: Pose, val jpeg: ByteArray, val blurPx: Double, val sharpness: Double)
 
-  private open class Stop(val why: String) : Exception(why)
-  /** What the depth model said of one view doesn't fit the others. */
-  private class Unfit(why: String) : Stop(why)
+  private class Stop(val why: String) : Exception(why)
 
   private val exec = Executors.newSingleThreadExecutor { r ->
     Thread({
@@ -355,10 +353,8 @@ class RoomPano(private val lowMemory: Boolean) {
         check()
         val f = if (said == null) null else runCatching { distances(said, views, poses, solved.points) to said }.getOrElse {
           Log.w(TAG, "depth not used: ${(it as? Stop)?.why ?: it.javaClass.simpleName}")
-          if (it is Unfit && said.size >= JUDGE_VIEWS) job.fitted(false)
           null
         }
-        if (f != null) job.fitted(true)
         depthWhy = if (f != null) null else if (said == null) job.why ?: "failed" else "views"
         // At once: the band takes a few seconds more, and may not come at all.
         val plan = f?.let { (far, from) -> runCatching { layout(far, from, views, poses) }.getOrNull() }
@@ -481,7 +477,7 @@ class RoomPano(private val lowMemory: Boolean) {
     if (sign < -SURE_SIGN) list = taken(true)
     check()
     val fit = DepthMath.fit(list, points)
-    if (!(fit.overlap < MAX_OVERLAP)) throw Unfit("views differ by ${round2(fit.overlap)}") // NaN: most don't fit at all
+    if (!(fit.overlap < MAX_OVERLAP)) throw Stop("views differ by ${round2(fit.overlap)}") // NaN: most don't fit at all
     check()
     val cells = DepthMath.merge(list, fit, FAR_TOP, FAR_HIGH, DepthMath.MAP_W, FAR_ROWS)
     if (cells.count { it > 0 } < cells.size / 8) throw Stop("little depth")
@@ -1016,8 +1012,6 @@ class RoomPano(private val lowMemory: Boolean) {
     private const val MIN_TURN_DEG = 90.0
     /** So many are enough for the distances alone: two neighbours and one more, a corner of a room. */
     private const val DEPTH_VIEWS = 3
-    /** With fewer views than this one bad pair is already too many: that says nothing about the depth model. */
-    private const val JUDGE_VIEWS = 6
     /** How finely the seen part of a slice is counted: rows of the map, and columns in a slice. */
     private const val SHARE_STEP = 6
     private const val SHARE_COLUMNS = 3
