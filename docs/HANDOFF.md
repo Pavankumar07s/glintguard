@@ -23,7 +23,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 3. Go through every page that was hardly tried. Back must never close the app in a scan.
 4. Pinhole test by 30 Dec: 6 scans with a hidden lens, 6 without.
 5. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
-6. On the iQOO 16: README, "First on the iQOO 16", before anything else.
+6. On the iQOO 16: README, "First on the iQOO 16", before anything else. Then `docs/IQOO16.md`: its torch is much further from the
+   lenses than on the A52s, so do the torch distance test on the A52s before 2 January.
 
 ---
 
