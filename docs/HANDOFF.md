@@ -35,7 +35,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
     to one spot on the object. Screws, glass, glossy plastic and LEDs behave differently and are ignored.
   - **Everything runs on the phone.** Nothing is uploaded, and there is no account.
   - **It never says "safe"**; it only ranks spots worth checking.
-- **Competition:** iQOO Builders Cup 2026, Smart Living track. Team redString.
+- **Competition:** iQOO Builders Cup 2026, Smart Living track. Team Xor7.
 - **Round 2 scoring:** Technical 35, Innovation 20, Business viability 20, Phone readiness 15, Video 10.
 - **Deadlines:**
   - **Round 2 is due 2026-12-20:** working APK, repo link, demo video, deck.
