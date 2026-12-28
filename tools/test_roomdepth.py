@@ -10,6 +10,7 @@ frames is not known, so these numbers are no promise about real rooms.
 """
 import math
 import os
+import re
 import sys
 import time
 
@@ -315,6 +316,8 @@ def near_field(far, sparse, points):
 # ---------------------------------------------------------------------------------------------- DepthModel: which views, and which are of use
 
 M = T.constants("DepthModel.kt")
+with open(os.path.join(T.KT, "DepthModel.kt"), encoding="utf-8") as _fh:
+    STEPS = [float(x) for x in re.search(r"val STEPS = doubleArrayOf\(([^)]*)\)", _fh.read())[1].split(",")]
 
 
 def turned(b):
@@ -350,7 +353,7 @@ def gaps(b, got):
     return [(b[got[(k + 1) % len(got)]] - b[got[k]]) % 360 for k in range(len(got) - (not closed))]
 
 
-def part(b, wide=43.):
+def part(b, wide=56.):
     """The longest row of views that each see a part of the next, or None."""
     b = sorted(x % 360 for x in b)
     n = len(b)
@@ -364,6 +367,20 @@ def part(b, wide=43.):
     return best if len(best) >= M["PART_VIEWS"] else None
 
 
+WIDE = 56.                                                     # degrees, all of a frame of the A52s
+FINE, WIDEST = 40, 44                                          # DepthModel.STEPS of that
+
+
+def run_of(b, each, load=5.7):
+    """DepthModel.views: how many views, of how many wanted, how long, and how long it may."""
+    limit = M["LIMIT_MS"] / 1000
+    had = choose(b, FINE)[:2]
+    fits = 2 + int(M["RESERVE"] * (limit - load - 2 * each) / each)
+    ways = [choose(b, m, had) for m in (FINE, WIDEST)]
+    got = next((w for w in ways if len(w) <= fits), ways[-1])
+    return min(len(got), int((limit - load) / each)), len(got), load + len(got) * each, limit
+
+
 def which_views():
     rng = np.random.default_rng(1)
     whole = turned(rng.uniform(-3, 3, 45) + np.arange(45) * 8)
@@ -372,21 +389,32 @@ def which_views():
     steps = [6, 6, 11, 6, 6, 11, 5, 11, 5, 11, 12, 7, 5, 10, 10, 6, 11, 6, 6, 10, 10, 6, 6, 13, 6, 11, 5, 10, 5, 6, 11, 10, 5, 11, 6, 10, 5, 11, 5, 10, 5]
     phone = turned((np.cumsum([0] + steps) * 327 / sum(steps)).tolist())
     for name, b, hole in (("a full turn", whole, 0), ("a corner of 60 degrees", corner, 0), ("a phone's uneven views", phone, (phone[0] - phone[-1]) % 360)):
-        for most in (28, 31, 34, 44):
+        for most in (28, 34, FINE, WIDEST):
             got = choose(b, most)
             g = gaps(b, got)
             check(f"{name}, at most {most} between two: so it is, they reach from end to end, and there are few", max(g) <= max(most, hole) and got[0] == 0
                   and sum(g) > (359 if len(b) > 20 else 59) and len(got) <= math.ceil(360 / (most - 6)) + 1, f"{len(got)} views, at most {max(g):.0f} degrees apart")
-            went = choose(b, most, choose(b, 28)[:2])
-            check(f"    and after two that were taken for 28", max(gaps(b, went)) <= max(most, hole) and went[:2] == choose(b, 28)[:2], f"{len(went)} views")
-    order = [whole[k] for k in choose(whole, 28)]
+            went = choose(b, most, choose(b, FINE)[:2])
+            check(f"    and after two that were taken for {FINE}", most < FINE or max(gaps(b, went)) <= max(most, hole) and went[:2] == choose(b, FINE)[:2], f"{len(went)} views")
+    order = [whole[k] for k in choose(whole, FINE)]
     check("stopped after 3 views: nothing to go by", part(order[:3]) is None, "")
     check("stopped after 7 views: all of them are kept, for they are neighbours", len(part(order[:7]) or []) == 7, "")
-    check("two parts that share nothing with each other: only the longer one", len(part([0, 25, 50, 75, 100, 150, 175, 200, 225]) or []) == 5, "")
+    check("two parts that share nothing with each other: only the longer one", len(part([0, 35, 70, 105, 140, 200, 235, 270, 305]) or []) == 5, "")
     for name, b in (("a full turn", whole), ("a corner of 60 degrees", corner)):
-        row = [b[k] for k in choose(b, 44)][:5]
+        row = [b[k] for k in choose(b, WIDEST)][:5]
         got = part(row, 56.) if len(row) > 3 else row
         check(f"in a hurry, {name}: wide views one after the other hang together", got is not None and len(got) == len(row), f"{len(got or [])} of {len(row)} views")
+    # What waits in memory for a cooler phone (DepthModel.wanted), and what a run then takes of it
+    for name, b, hole in (("a full turn", whole, 0), ("a corner of 60 degrees", corner, 0), ("a phone's uneven views", phone, (phone[0] - phone[-1]) % 360)):
+        kept = turned([b[k] for k in choose(b, FINE)])
+        took = [choose(kept, most) for most in (FINE, WIDEST)]
+        check(f"measured later, {name}: what was kept is enough", all(max(gaps(kept, t)) <= max(m, hole) for t, m in zip(took, (FINE, WIDEST))),
+              f"{len(kept)} views kept, {[len(t) for t in took]} taken")
+    check("the steps are those of DepthModel.kt", [round(x * WIDE) for x in STEPS] == [FINE, WIDEST], f"{STEPS} of {WIDE:.0f} degrees")
+    for each in (0.8, 1.15, 1.4):                               # slower than that it ends before the circle does: DepthModel.part takes what there is
+        for name, b in (("a full turn", whole), ("a phone's uneven views", phone)):
+            did, n, secs, limit = run_of(b, each)
+            check(f"{each} s a view after 5.7 s of loading, {name}: all the way round, in time", did == n and secs <= limit, f"{n} views, {secs:.0f} of {limit:.0f} s")
     check("a row over north is one row", len(part([330, 350, 10, 30, 180]) or []) == 4, "")
 
 
@@ -416,12 +444,14 @@ def spoilt(z, rng, bad=1.):
     return np.maximum(z * math.exp(rng.normal(0, .35)), .01).astype(np.float32)
 
 
-def true_depth(room, rows, o, w=252, h=448):
+def true_depth(room, rows, o, w=252, h=448, whole=False):
+    """`whole` as DepthModel: all of the frame pressed into the model's narrower picture. -> fx, fy too."""
     f = T.F * h / T.H
+    fx = T.F * w / T.W if whole else f
     x, y = np.meshgrid(np.arange(w), np.arange(h))
-    d = np.stack([(x - (w - 1) / 2) / f, -(y - (h - 1) / 2) / f, np.ones(x.shape)], -1) @ rows
+    d = np.stack([(x - (w - 1) / 2) / fx, -(y - (h - 1) / 2) / f, np.ones(x.shape)], -1) @ rows
     n = np.linalg.norm(d, axis=-1)
-    return room.hit(o, d / n[..., None])[0] / n, f
+    return room.hit(o, d / n[..., None])[0] / n, (fx, f) if whole else f
 
 
 def corners(room, plan, rng, many=90):
@@ -448,7 +478,7 @@ def corners(room, plan, rng, many=90):
     return out
 
 
-def scan(room, seed, bad, views=14, arc=360., stop=99):
+def scan(room, seed, bad, views=11, arc=360., stop=99):
     """A turn in a room: the bundle from the corners, the depth of some views, one map. -> everything there is to compare."""
     rng = np.random.default_rng(seed)
     plan = T.walk(seed)
@@ -459,8 +489,8 @@ def scan(room, seed, bad, views=14, arc=360., stop=99):
     seen = []
     for t in range(min(views, stop)):
         k = min(range(len(plan)), key=lambda i: abs(T.wrap(T.bearing(plan[i][3]) - t * arc / (views - (arc < 360)))))
-        z, f = true_depth(room, plan[k][1], plan[k][2])
-        seen.append(View(rows[k], at[k], f, f, spoilt(z, rng, bad)))
+        z, (fx, fy) = true_depth(room, plan[k][1], plan[k][2], whole=True)
+        seen.append(View(rows[k], at[k], fx, fy, spoilt(z, rng, bad)))
     scale, shift, overlap = fit(seen, points)
     far = merge(seen, scale, shift)
     size = metres(far, np.mean([math.hypot(*a[:2]) for a in at]), T.EYE)
@@ -523,7 +553,7 @@ def rooms(which):
 
 def not_all():
     """A run that had to stop, and a sweep over one corner only: what was seen is right, the rest is "not known"."""
-    for name, more in (("stopped after 6 of 14 views", dict(stop=6)), ("a sweep over 60 degrees", dict(arc=60., views=4))):
+    for name, more in (("stopped after 5 of 11 views", dict(stop=5)), ("a sweep over 60 degrees", dict(arc=60., views=4))):
         views, points, overlap, far, (one, ceil, by), truth, known = scan(T.bedroom(), 4, 1, **more)
         seen, got, real = shares(far, views), slices(far, one, T.EYE, ceil and ceil * one), slices(truth, 1, T.EYE, 2.6 - T.EYE)
         there = seen > .5

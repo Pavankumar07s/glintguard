@@ -238,6 +238,7 @@ object RoomFiles {
 
   /** The entry has gone (null = perhaps all of them): its picture must not stay in memory. */
   fun forget(id: String? = null) {
+    RoomLater.forget(id)
     if (id == null || fresh?.id == id) fresh = null
   }
 
@@ -296,6 +297,36 @@ object RoomFiles {
     return if (kept) Stored(id, false) else null
   }
 
+  private fun about(d: RoomDepth, bytes: Int) = JSONObject().put("w", d.w).put("h", d.h).put("bytes", bytes).put("floor", d.floor.toDouble())
+    .put("ceil", d.ceil?.toDouble() ?: JSONObject.NULL).put("eye", d.eye.toDouble()).put("by", d.by)
+    .put("open", JSONArray().also { a -> d.open.forEach { a.put(it) } })
+
+  /**
+   * Gives a stored sharp picture that has no distances its map; everything else in it stays, byte for byte. [keep] is asked last, on
+   * the vault's thread. False = the picture has gone, isn't such a one, would get too big, or nobody wants it any more. Slow.
+   */
+  fun addDepth(ctx: Context, id: String, d: RoomDepth, keep: () -> Boolean): Boolean {
+    require(id.startsWith(PREFIX)) { "Not a room picture" }
+    val far = packed(d)
+    return onVault { // read and written in one go: a picture that is deleted in the meantime can't come back
+      val old = Vault.plainDoc(ctx, id) ?: return@onVault false
+      val size = if (old.size < 8 || !starts(old, MAGIC)) -1 else ByteBuffer.wrap(old, 4, 4).int
+      if (size !in 2..old.size - 8) return@onVault false
+      val head = JSONObject(String(old, 8, size, Charsets.UTF_8))
+      head.put("v", 3).put("depth", about(d, far.size)).getJSONArray("parts").put(JSONObject().put("k", "depth").put("len", far.size))
+      val h = head.toString().toByteArray(Charsets.UTF_8)
+      val from = 8 + size
+      val all = 8 + h.size + old.size - from + far.size
+      if (all > MAX_ENTRY || !keep()) return@onVault false
+      val out = ByteBuffer.allocate(all).put(MAGIC_DEPTH.toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h).put(old, from, old.size - from).put(far)
+      Vault.writeBytes(ctx, id, out.array())
+      fresh?.let { f ->
+        if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.run { PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles, d) })
+      }
+      true
+    }
+  }
+
   /** "GRM2" or, with [depth], "GRM3"; length of the header (4, big endian), header, the parts one after the other. Null = too big. */
   private fun pack(head: JSONObject, discs: ByteArray, pano: RoomPano.Result, depth: RoomDepth?): ByteArray? {
     val s = pano.source
@@ -303,9 +334,7 @@ object RoomFiles {
     val parts = listOf("discs" to discs, "preview" to s.preview, "seen" to s.seen) + s.tiles.map { "tile" to it } +
       (if (far == null) emptyList() else listOf("depth" to far))
     if (depth != null && far != null) {
-      head.put("depth", JSONObject().put("w", depth.w).put("h", depth.h).put("bytes", far.size).put("floor", depth.floor.toDouble())
-        .put("ceil", depth.ceil?.toDouble() ?: JSONObject.NULL).put("eye", depth.eye.toDouble()).put("by", depth.by)
-        .put("open", JSONArray().also { a -> depth.open.forEach { a.put(it) } }))
+      head.put("depth", about(depth, far.size))
     }
     head.put("pano", JSONObject()
       .put("width", s.width).put("height", s.height).put("topDeg", s.topDeg.toDouble()).put("heightDeg", s.heightDeg.toDouble())

@@ -49,14 +49,21 @@ internal object DepthModel {
 
   /** From the end of the turn until it is over or given up. Measured on the A52s: 4.3 s to load, then 1.1 s a view. */
   const val LIMIT_MS = 24_000L
+  /**
+   * From here on it never runs: "the platform has done everything to reduce power", and next parts of the phone are switched off. One
+   * step below (SEVERE) the phone is slowed down, which is what a sweep leaves it at, and the camera and the torch of the next one
+   * still work there. Measured on the A52s at SEVERE, camera closed: two runs from 41.7 and 40.1 degrees of skin, at most 1.3 more, back
+   * within 20 s, the status stayed. Not measured: a run that begins at 43 or 44. It is asked again before every view.
+   */
+  private const val TOO_HOT = PowerManager.THERMAL_STATUS_CRITICAL
   /** Free memory it needs: the file is 55 MB, the graphics chip's copy and its work several times that. An estimate. */
   private const val NEEDS_BYTES = 800_000_000L
   /**
-   * At most so many degrees from one view to the next, by where they really look, with the middle of the picture (43 degrees wide),
-   * the best first, and with all of it (56). Neighbours that share nothing have no common size: a wall gets two distances there.
+   * At most this part of a view's width from one view to the next, by where they really look, the best first. A view is all of the
+   * frame, on the A52s 56 degrees wide: so 40 and 44 degrees. Neighbours that share nothing have no common size: a wall gets two distances there. The middle of the frame alone (43
+   * degrees, sharper) needs 13 to 15 views; on a real room its map was not better than that of 10 whole ones.
    */
-  private val STEPS_MIDDLE = doubleArrayOf(28.0, 31.0, 34.0)
-  private const val STEP_WHOLE = 44.0
+  private val STEPS = doubleArrayOf(0.71, 0.79)
   /** How finely [choose] looks for the most even row. */
   private const val EVEN_DEG = 0.5
   /** The part of a full turn that may be missing between two views before it counts as not turned. */
@@ -96,7 +103,10 @@ internal object DepthModel {
   private const val STORE_MS = 700L
   private const val KNOWN = "depth.known"
 
-  class Shot(val view: Int, val bearing: Double, val jpeg: ByteArray, val w: Int, val h: Int, val focalPx: Double)
+  class Shot(val view: Int, val bearing: Double, val jpeg: ByteArray, val w: Int, val h: Int, val focalPx: Double) {
+    /** Degrees it is wide. */
+    val wide get() = 2 * atan(w / 2.0 / focalPx) * 180 / PI
+  }
 
   /** [z] = depth, [w] x [h], and the focal lengths in its cells. */
   class Seen(val view: Int, val bearing: Double, val z: FloatArray, val w: Int, val h: Int, val fx: Double, val fy: Double) {
@@ -181,8 +191,11 @@ internal object DepthModel {
     (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
   }
 
-  /** Null = it can run now. Else why not: absent, unsupported, failed, slow, hot, memory. */
-  fun whyNot(ctx: Context, ignoreHeat: Boolean = false): String? {
+  /**
+   * Null = it can run now. Else why not: absent, unsupported, failed, slow, hot, memory. [cool] = only on a phone that isn't slowed
+   * down by its heat any more: for what nobody waits for ([RoomLater]).
+   */
+  fun whyNot(ctx: Context, ignoreHeat: Boolean = false, cool: Boolean = false): String? {
     val m = memory(ctx)
     val k = known(ctx)
     val slow = k.slowUntil - System.currentTimeMillis()
@@ -192,7 +205,7 @@ internal object DepthModel {
       !ignoreHeat && k.way >= WAYS -> "failed"
       taken.let { it > 0 && SystemClock.elapsedRealtime() - it > HANGS_MS } -> "failed" // it hangs, until the app is started again
       !ignoreHeat && slow in 1..SLOW_MS -> "slow" // more than that: the clock was changed
-      !ignoreHeat && heat(ctx) >= PowerManager.THERMAL_STATUS_SEVERE -> "hot"
+      !ignoreHeat && heat(ctx) >= (if (cool) PowerManager.THERMAL_STATUS_SEVERE else TOO_HOT) -> "hot"
       m.lowMemory || m.availMem < NEEDS_BYTES -> "memory"
       else -> null
     }
@@ -204,7 +217,7 @@ internal object DepthModel {
     val why = whyNot(ctx)
     val now = ModelStore.current?.takeIf { it["modelId"] == s.id }
     return mapOf(
-      "supported" to (why != "unsupported"), "installed" to ModelStore.isInstalled(ctx, s), "whyNot" to why,
+      "supported" to (why != "unsupported"), "installed" to ModelStore.isInstalled(ctx, s), "whyNot" to why, "later" to RoomLater.pictureId,
       "name" to s.name, "maker" to s.maker, "bytes" to s.bytes.toDouble(), "partialBytes" to ModelStore.partialBytes(ctx, s).toDouble(),
       "license" to s.license, "licenseUrl" to s.licenseUrl,
       "downloading" to now?.let { mapOf("bytes" to it["bytes"], "total" to it["total"]) },
@@ -216,6 +229,10 @@ internal object DepthModel {
 
   /** One at a time: a run that was given up may still be letting go of the chip. */
   private val gate = ReentrantLock()
+
+  /** The views a run would take if it had all the time it wants: what has to be kept for one that comes later. */
+  fun wanted(shots: List<Shot>): List<Shot> = if (shots.isEmpty()) shots else round(shots).let { s -> choose(s, STEPS[0] * s[0].wide).map { s[it] } }
+
   /** When the run that has it began. 0 = nobody has it. */
   @Volatile private var taken = 0L
 
@@ -318,7 +335,7 @@ internal object DepthModel {
     private fun check() {
       if (cancelled) throw Stop("cancelled")
       if (leftMs() == 0L) throw Stop("time")
-      if (!o.ignoreHeat && heat(ctx) >= PowerManager.THERMAL_STATUS_SEVERE) throw Stop("hot")
+      if (!o.ignoreHeat && heat(ctx) >= TOO_HOT) throw Stop("hot")
       if (memory(ctx).lowMemory) throw Stop("memory")
     }
 
@@ -426,10 +443,10 @@ internal object DepthModel {
     private fun views(shots: List<Shot>, m: CompiledModel, inputs: List<TensorBuffer>, outputs: List<TensorBuffer>) {
       val times = JSONArray()
       var flat = 0
-      fun view(s: Shot, whole: Boolean) {
+      fun view(s: Shot) {
         check()
         val t = SystemClock.elapsedRealtime()
-        val (chw, crop) = picture(s, whole)
+        val (chw, crop) = picture(s)
         inputs[0].writeFloat(chw)
         m.run(inputs, outputs)
         val got = seen(s, crop, outputs[0].readFloat())
@@ -444,36 +461,35 @@ internal object DepthModel {
       val order = round(shots)
       if (hurried) return row(order, ::view)
       // One after the other round the room, never one here and one there: should it have to stop, what it has hangs together.
-      val best = choose(order, STEPS_MIDDLE[0])
+      val wide = order[0].wide
+      val best = choose(order, STEPS[0] * wide)
       plan = best.size
-      view(order[best[0]], false)
+      view(order[best[0]])
       // The second one tells how fast it is: in the first there is work that comes only once.
       val t = SystemClock.elapsedRealtime()
-      if (best.size > 1) view(order[best[1]], false)
+      if (best.size > 1) view(order[best[1]])
       val each = max(1L, SystemClock.elapsedRealtime() - t)
       if (hurried) return row(order, ::view)
       val had = best.take(2)
       val fits = if (o.views > 0) o.views else had.size + (RESERVE * leftMs() / each).toInt()
-      var picks = STEPS_MIDDLE.map { choose(order, it, had) }.firstOrNull { it.size <= fits }
-      val whole = picks == null
-      if (picks == null) picks = choose(order, STEP_WHOLE, had)
+      val ways = STEPS.map { choose(order, it * wide, had) }
+      val picks = ways.firstOrNull { it.size <= fits } ?: ways.last()
       // Not even that all the way round: then a part of the room, but one that hangs together.
       if (picks.size > fits && fits < PART_VIEWS) throw Stop(late(), "too slow, $each ms a view")
       plan = picks.size
-      synchronized(log) { log.put("whole", whole) }
-      for (k in picks.drop(had.size)) view(order[k], whole)
+      for (k in picks.drop(had.size)) view(order[k])
     }
 
     /** No time for all of the room: one view after the other from where it is, until the time is up. [part] takes what is there. */
-    private fun row(order: List<Shot>, view: (Shot, Boolean) -> Unit) {
+    private fun row(order: List<Shot>, view: (Shot) -> Unit) {
       val had = done.map { d -> order.indexOfFirst { it.view == d.view } }
-      val picks = choose(order, STEP_WHOLE, had)
+      val picks = choose(order, STEPS.last() * order[0].wide, had)
       plan = picks.size
-      for (k in picks.drop(had.size)) view(order[k], true)
+      for (k in picks.drop(had.size)) view(order[k])
     }
 
-    /** Red, green, blue, one after the other, as the model wants them; and the part of the frame it sees. */
-    private fun picture(s: Shot, whole: Boolean): Pair<FloatArray, Rect> {
+    /** Red, green, blue, one after the other, as the model wants them; and the frame it sees. */
+    private fun picture(s: Shot): Pair<FloatArray, Rect> {
       val raw = Mat(1, s.jpeg.size, CvType.CV_8UC1)
       val all = Mat()
       val small = Mat()
@@ -483,11 +499,8 @@ internal object DepthModel {
         full.copyTo(all)
         full.release()
         if (all.empty()) throw Stop("cancelled", "a view can't be read")
-        val wide = if (whole) all.cols() else min(all.cols(), all.rows() * IN_W / IN_H)
-        val crop = Rect((all.cols() - wide) / 2, 0, wide, all.rows())
-        val part = all.submat(crop)
-        Imgproc.resize(part, small, Size(IN_W.toDouble(), IN_H.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-        part.release()
+        val crop = Rect(0, 0, all.cols(), all.rows())
+        Imgproc.resize(all, small, Size(IN_W.toDouble(), IN_H.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         val bgr = ByteArray(IN_W * IN_H * 3)
         small.get(0, 0, bgr)
         // The sweep exposes for the glints, so its frames are dark; the model learnt from ordinary photos.
