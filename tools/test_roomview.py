@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from roommesh import BOX, MESH, MOTION, VIEW, C, M, S, V, Camera, Shape, blur, cell, clamp, places, raster, unit, ways
+from roommesh import HOME_YAW, BOX, MESH, MOTION, VIEW, C, M, S, V, Camera, Shape, blur, cell, clamp, places, raster, unit, ways
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KT = os.path.join(ROOT, "modules/glint/android/src/main/java/expo/modules/glint")
@@ -145,8 +145,9 @@ ys = np.array([soft(x, lo, hi, give) for x in xs])
 step = np.diff(ys) / np.diff(xs)
 check("soft ends: no step, no turning back, an end", step.min() > 0 and step.max() < 1 + 1e-9 and np.abs(np.diff(step)).max() < 0.01
       and ys.min() > lo - give and ys.max() < hi + give)
-check("looking up and down never passes 80", C["TILT_END"] == 80 and C["PAST_EDGE"] == 10)
-same(VIEW, "val end = PanoView.TILT_END - PanoView.TILT_GIVE", "(pano.topDeg + PanoView.PAST_EDGE).coerceIn(0.0, end)")
+check("looking up and down never passes 80", C["TILT_END"] == 80)  # and where it really ends: section 13
+same(BOX, "val end = TILT_END - TILT_GIVE")
+same(VIEW, "return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)))", "val (lo, hi) = edges(focal1x.target * exp(lens.target))")
 
 # ---------------------------------------------------------------------------------------------- 3. the picture under the finger
 
@@ -382,6 +383,21 @@ same(
     "if (behind >= WALL_BEHIND * on) { rest.add(n); continue }",
     "if (h0 > h1 || h0 > t0 + WALL_END || h1 < t1 - WALL_END || deep <= 0.3 * past) continue",
     "val most = OPEN_MOST * real[real.size / 2]",
+    "which[i] == n && behind[i] >= 3 && on < 3",
+    "if (abs(z) < 0.4f) on++ else if (z < 0) { foot++; if (top < 0) top = j }",
+    "if (t1 - t0 <= ALCOVE_WIDE) continue",
+    "if (past > ALCOVE + MAP_OFF / near[k] || past > 0.3f && (side < t0 - WALL_END || side > t1 + WALL_END)) out++",
+    "if (out <= 0.1 * all) for (k in 0 until run) room[(s + k) % gw] = n",
+    "if (outline[i] <= most || room[i] >= 0) continue",
+    "b - a - ((a - l[row + Math.floorMod(i - 4, w)]) + (l[row + Math.floorMod(i + 5, w)] - b)) / 2",
+    "if (much[i] == 0 || much[i] < SEAM_TALL * h) continue",
+    "if (size[n / 2] < SEAM_LEAST || size[n * 9 / 10] - size[n / 10] > SEAM_EVEN) continue",
+    "if (off[n / 2] < SEAM_PLAIN) found.add(i)",
+    "val by = d[j] / 2 * (1 - k / wide.toFloat())",
+    "else if (gap < HANG && dz[k] / near[k] > HANG_LOW && last > 0 && last - j <= 4 && dz[k] / level * outline[i] < ceiling - 0.05) {",
+    "val by = steps.mapValues { (_, v) -> v.sortBy { abs(it) }; exp(v[v.size / 4]) }",
+    "val far = max(0.1, d + ahead * cos(b) - z * sin(b))",
+    "2 * max(-b[0], b[1]) * 880 / 393 <= if (k == 0) FILL else FILL_TURNED",
     "if (level[j] / near[k] > outline[i] * 1.02f + 0.06f) near[k] = max(near[k], level[j] / most)",
     "while (size.sumOf { if (it >= least) it else 0 } > TEARS_MOST) least *= TEAR_MORE",
     "val wallish = flat[k] >= 0 && closing[flat[k]] || gap < 0.25f || gap < TALL_NEAR && z > TALL",
@@ -415,7 +431,7 @@ check("four flat walls at right angles", max(found) < 0.12 and max(square) <= 1,
 bumps = np.concatenate([(shape.at() @ -n - f)[(shape.flat == i)] for i, (n, f) in enumerate(shape.planes)])
 check("and they don't wobble", np.quantile(np.abs(bumps), 0.9) < 0.03, f"9 of 10 cells within {100 * np.quantile(np.abs(bumps), 0.9):.1f} cm of their plane")
 check("floor and ceiling", abs(shape.ground + 1.5) < 0.12 and abs(shape.ceiling - 1.1) < 0.12, f"{shape.ground:.2f} and {shape.ceiling:.2f} m from the eye")
-check("the budget", len(shape.points) <= 68_000 and len(shape.tri) <= 120_000, f"{len(shape.points)} vertices, {len(shape.tri)} triangles, {len(shape.cuts)} cells cut")
+check("the budget", len(shape.points) <= 72_000 and len(shape.tri) <= 120_000, f"{len(shape.points)} vertices, {len(shape.tri)} triangles, {len(shape.cuts)} cells cut")
 
 # No skin over a jump: the long sides of triangles, against what the grid itself needs at that distance
 pic = shape.tri[(shape.kind[shape.tri] > 0.75).all(1)]
@@ -432,7 +448,7 @@ same(
     MESH,
     "float back=vK<.5?.006/(max(q.y,.05)+.06):0.;",
     "(1.-2.*Cy/Vw.y)*q.y+2.*Fo/Vw.y*s.y,q.y-.1+back,q.y);",
-    "if(vD.z>Ce+.001||(vK>.3&&vK<.4&&Cl>.02)||(vK<.3&&Cl<.5)||(!thing&&to<mix(-1.01,.04,Cl)))discard;",
+    "if(vD.z>Ce+.001||(vK>.3&&vK<.4&&Cl>.02)||(vK<.3&&Cl<.5)||(vK>.7&&vK<.745&&Cl>.02)||(vK>.5&&vK<.7&&Cl<=.02)||(!thing&&to<mix(-1.01,.04,Cl)))discard;",
     "normalize(vD)))<.16*Cl)discard;}",
 )
 same(BOX, 'q.set("Ce", s.cut + (1 - c.above) * (s.ceiling + 0.6 - s.cut))')
@@ -443,8 +459,8 @@ same(
     "private fun back() = 15.2 * frame.fit * distance.x",
     "p, az, up + (-el - up) * smooth(t * 2), exp(ln(f) + (ln(f1) - ln(f)) * go), mid + (cy - mid) * smooth(t), t,",
     "e + (out[it] - e) * go }",
-    "val aim = s.ground + RoomShape.AIM * (s.cut - s.ground)",
-    "RoomShape.FIT * s.round",
+    "frame = Frame(centre, s.fit(homeYaw, homeTilt()), hi[0] - lo[0], reach)",
+    "s.frame(yaw.x, pitch.x, back()).let { (it[2] + it[3]) / 2 * 880 * unit }",
 )
 
 
@@ -603,7 +619,126 @@ for name, home, what in (
     check(f"{name} does not move the room", max(g[0] for g in got) < 0.2 and all(0.95 < g[1] < 1.06 for g in got) and outside < 0.35,
           f"middle off by {max(g[0] for g in got):.2f} m, size x{got[0][1]:.2f} and x{got[1][1]:.2f}")
 off, size, _ = framed(hole(-2, 2, -2, 2, -9, 9, -1.5, 0.9, "out"), -2, 2, -2, 2)  # no wall there at all: only a limit is possible
-check("a side all of glass stays near", off < 1 and size < 1.3, f"middle off by {off:.2f} m, size x{size:.2f}")
+long = framed(hole(-1.5, 1.5, -6, 4, -9, 9, -1.5, 0.9, "out"), -1.5, 1.5, -6, 4)
+check("a side all of glass stays near", off < 1 and size < 1.3 and long[0] < 1 and long[1] < 1.3, f"middle off by {off:.2f} and {long[0]:.2f} m, size x{size:.2f} and x{long[1]:.2f}")
+
+# ---------------------------------------------------------------------------------------------- 12. but an alcove, or the short side of an L, is the room
+
+
+def part(home, a, b, deep, low=0.0, top=1.1):
+    """An empty room with a part behind the wall ahead, from a to b; `low` = the height of the bed or desk that fills it."""
+    west, east, south, north = home
+    with np.errstate(all="ignore"):
+        side = lambda v, lo, hi: np.where(v > 0, hi / v, np.where(v < 0, lo / v, 1e9))
+        t = np.stack([side(D[:, 0], west, east), side(D[:, 1], south, north), side(D[:, 2], -1.5, 1.1)], 1)
+        r = t.min(1)
+        x, z = D[:, 0] * r, D[:, 2] * r
+        m = (t.argmin(1) == 1) & (D[:, 1] > 0) & (x > a) & (x < b) & (z > low - 1.5) & (z < top)
+        t = np.stack([side(D[:, 0], a, b), side(D[:, 1], south, north + deep), side(D[:, 2], low - 1.5, 1.1)], 1)
+        r = np.where(m, np.maximum(r, t.min(1)), r)
+    return r.reshape(194, 1024), (m & (t.argmin(1) == 1)).reshape(194, 1024)
+
+
+HOME = (-2, 2, -2, 2)
+for name, home, *what in (
+    ("an alcove with a bed", HOME, -0.8, 0.8, 2.1, 0.55), ("an empty alcove", HOME, -0.8, 0.8, 2.1), ("an alcove with a lower top", HOME, -0.8, 0.8, 2.1, 0.55, 0.6),
+    ("a niche with a desk", HOME, -0.8, 0.8, 1.0, 0.75), ("an L with a bed", HOME, 0, 2, 2.2, 0.55), ("an L with a desk", HOME, 0, 2, 2.2, 0.75),
+    ("an L seen from its corner", (-1.3, 1.7, -3.2, 1.3), -1.3, 0.3, 2.2, 0.55),
+):
+    free, back = part(home, *what)
+    real, got = home[3] + what[2], []
+    for r in (free, as_measured(free) / 1000):
+        off, size, s = framed(r, *home[:3], real)
+        there = back[np.minimum(np.arange(s.gh) * 194 // (s.gh - 1), 193)][:, ((np.arange(s.gw) + 0.5) * 1024 / s.gw).astype(int)]
+        got.append((np.median(s.at()[there][:, 1]), off, size))
+    check(f"{name} keeps its depth", all(abs(g[0] / real - 1) < 0.08 and g[1] < 0.25 and 0.95 < g[2] < 1.06 for g in got),
+          f"back wall at {got[0][0]:.2f} and {got[1][0]:.2f} m, really {real:.2f}; size x{got[0][2]:.2f} and x{got[1][2]:.2f}")
+free = part(HOME, -0.45, 0.45, 2.0, 0.0, 0.55)[0]
+got = [framed(r, *HOME) for r in (free, as_measured(free) / 1000)]
+check("a door with a short hall is no alcove", all(g[0] < 0.2 and 0.95 < g[1] < 1.06 for g in got), f"size x{got[0][1]:.2f} and x{got[1][1]:.2f}")
+
+# ---------------------------------------------------------------------------------------------- 13. a map with faults, as a phone makes them
+
+
+def room_of(r, img):
+    return Shape(np.uint16(np.round(1000 * r)), 18.0, 68.0, img=img, seen=np.ones(img.shape[:2], bool), floor=-1.5)
+
+
+plain = np.full((194, 1024, 3), 0.7)
+free = hole(-2, 2, -2, 2)
+high = np.clip((np.degrees(np.arcsin(D[:, 2])).reshape(194, 1024) + 34) / 10, 0, 1)  # above the floor only, as it was on the phone
+bad = free * np.where((np.arange(1024) >= 60) & (np.arange(1024) < 400), 1 + 0.22 * high, 1)
+s, clean = room_of(bad, plain), room_of(free, plain)
+check("a step at an upright line is no edge", len(s.seams) == 2 and all(min(abs(c - k) for k in (59, 399)) <= 1 for c in s.seams) and not (s.jump[0].any() or s.jump[1].any()),
+      f"found at {s.seams}, really 59 and 399")
+near_line = np.abs(1 / s.q - 1 / clean.q)[:, 20:44]
+check("and one wall stays one wall", np.quantile(near_line, 0.9) < 0.5 and s.jump[0][:, 25:35].sum() == 0, f"9 of 10 within {100 * np.quantile(near_line, 0.9):.0f} cm of it")
+check("without a step nothing is touched", clean.seams == [])
+
+
+def standing(boxes, img=None):
+    """The empty room with solid things in it: (from, to, colour), from the eye."""
+    r, c = hole(-2, 2, -2, 2).ravel(), np.tile(np.array([0.7, 0.7, 0.7]), (len(D), 1))
+    for a, b, colour in boxes:
+        with np.errstate(all="ignore"):
+            t0, t1 = np.array(a) / D, np.array(b) / D
+        lo_, hi_ = np.minimum(t0, t1).max(1), np.maximum(t0, t1).min(1)
+        m = (lo_ < hi_) & (lo_ > 0) & (lo_ < r)
+        r, c = np.where(m, lo_, r), np.where(m[:, None], colour, c)
+    return r.reshape(194, 1024), c.reshape(194, 1024, 3)
+
+
+r, c = standing([((-0.6, 1.3, -1.5), (0.6, 2, 1.1), (0.45, 0.35, 0.25))])
+s = room_of(r, c)
+check("the side of a wardrobe is an edge, not a seam", s.seams == [] and s.jump[0].sum() > 40, f"{int(s.jump[0].sum())} cells cut")
+s = room_of(r, plain)
+check("nor where it has the colour of the wall", s.seams == [] and s.jump[0].sum() > 40, f"{int(s.jump[0].sum())} cells cut, seams {s.seams}")
+r, c = standing([((0.2, 1.7, -0.2), (0.8, 2, 0.5), (0.1, 0.1, 0.2))])
+s = room_of(r, c)
+p = s.at()
+there = (np.abs(p[..., 0] / p[..., 1] - 0.27) < 0.05) & (np.abs(p[..., 2] / p[..., 1]) < 0.05) & (p[..., 1] > 0)
+check("a jacket on a hook is part of the wall", np.abs(p[there][:, 1] - 2).max() < 0.06, f"at {np.median(p[there][:, 1]):.2f} m, really 1.70 with the wall at 2.00")
+r, c = standing([((0.57, 0.9, -0.33), (0.67, 1.0, -0.23), (0.2, 0.2, 0.2))])
+s = room_of(r, c)
+i, j = int(math.degrees(math.atan2(0.62, 0.95)) / 360 * s.gw), round((18 + math.degrees(math.atan2(0.28, math.hypot(0.62, 0.95)))) / 68 * (s.gh - 1))
+check("a small piece in the air is laid onto what is behind it", np.linalg.norm(s.at()[j, i][:2]) > 1.9, f"now {np.linalg.norm(s.at()[j, i][:2]):.2f} m, was 1.1")
+
+# The camera from above: the room is as wide as the screen, and its middle is in the middle, from every side
+for name, s in (("square", clean), ("long", room_of(hole(-1.5, 1.5, -6, 4), plain))):
+    wide, off = [], []
+    for k in range(12):
+        cam = Camera(s, 1, HOME_YAW + 30 * k, w=393, h=852, distance=S["CLOSE"])
+        x, y = cam.onto(np.concatenate([np.c_[np.sin(a) * s.outline, np.cos(a) * s.outline, np.full(s.gw, z)] for a in [(np.arange(s.gw) + 0.5) * 2 * np.pi / s.gw] for z in (s.ground, s.cut)]))
+        wide.append(np.ptp(x) / 393)
+        off.append(abs((y.min() + y.max()) / 2 - 0.42 * 852))
+    check(f"a {name} room fills the width and is in the middle", 0.7 < wide[0] < 0.97 and max(wide) < 1.14 and max(off) < 3, f"{wide[0]:.0%} as it opens, at most {max(wide):.0%}; {max(off):.1f} dp off the middle")
+
+# How far up and down: the ends of the view stay near the pictures
+same(BOX, "val lo = topDeg - heightDeg - PAST_EDGE + half", "val hi = topDeg + PAST_EDGE - half", "return min(lo, middle).coerceIn(-end, end) to max(hi, middle).coerceIn(-end, end)")
+same(VIEW, "val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2", "tilt.jump(edges().let { 0.0.coerceIn(it.first, it.second) })")
+
+
+def tilts(top, tall, half):
+    lo, hi, end = top - tall - C["PAST_EDGE"] + half, top + C["PAST_EDGE"] - half, C["TILT_END"] - C["TILT_GIVE"]
+    return clamp(min(lo, (lo + hi) / 2), -end, end), clamp(max(hi, (lo + hi) / 2), -end, end)
+
+
+worst = 0
+for top, tall in ((17.9, 67.5), (32, 62), (10, 40), (45, 100)):
+    for w, h in ((360, 700), (411, 873), (411, 450)):
+        f = focal1x(w, h, tall)
+        for zoom in (1, 1.5, 3):
+            half = math.degrees(math.atan(h / 2 / f / zoom))
+            lo, hi = tilts(top, tall, half)
+            if 2 * half <= tall + 2 * C["PAST_EDGE"]:
+                worst = max(worst, top - tall - (lo - half), hi + half - top)
+            worst = 99 if lo > hi + 1e-9 else worst
+low = []  # a find near the lower edge, at 2x: how far from the middle of the screen it ends
+for w, h in ((360, 700), (411, 873)):
+    half = math.degrees(math.atan(h / 2 / focal1x(w, h, 67.5) / 2))
+    low.append(tilts(17.9, 67.5, half)[0] + 40)
+check("a find low in the picture comes well into view at 2x", max(low) < 0.5 * half, f"at -40 it is {max(low):.0f} degrees below the middle, the view ends at {half:.0f}")
+check("nobody looks far past the pictures", worst <= C["PAST_EDGE"] + 1e-6, f"at most {worst:.0f} degrees at 1x and closer")
 
 print("ALL OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

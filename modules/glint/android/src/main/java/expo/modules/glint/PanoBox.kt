@@ -36,8 +36,8 @@ internal object PanoView {
   const val ZOOM_LEAST = 2.0
   const val ZOOM_MOST = 4.0
   const val ZOOM_OUT = 0.8
-  /** How far one may look past the edge of what was seen, and where looking up and down ends for good. */
-  const val PAST_EDGE = 10.0
+  /** Degrees the end of the view may lie past the edge of the pictures, and where looking up and down ends for good. */
+  const val PAST_EDGE = 5.0
   const val TILT_END = 80.0
   /** The soft ends: how much further it gives at most, degrees and ln(zoom). */
   const val TILT_GIVE = 8.0
@@ -58,6 +58,18 @@ internal object PanoView {
     x > hi -> hi + give * (1 - exp((hi - x) / give))
     x < lo -> lo - give * (1 - exp((x - lo) / give))
     else -> x
+  }
+
+  /**
+   * The lowest and the highest tilt, when the view reaches [half] degrees up and down from its middle: its ends stay within
+   * [PAST_EDGE] of the pictures. Where it reaches further than both, it stays in between, as level as it can.
+   */
+  fun tilts(topDeg: Double, heightDeg: Double, half: Double): Pair<Double, Double> {
+    val end = TILT_END - TILT_GIVE
+    val lo = topDeg - heightDeg - PAST_EDGE + half
+    val hi = topDeg + PAST_EDGE - half
+    val middle = (lo + hi) / 2
+    return min(lo, middle).coerceIn(-end, end) to max(hi, middle).coerceIn(-end, end)
   }
 
   /** The ray through a point [dx] right of and [dy] below the middle, with the picture turned by -[roll] on the screen. */
@@ -491,7 +503,7 @@ internal class PanoBox(
     private const val TILE = 1024
     private const val SLICE = 256
     /** Degrees over which the picture fades into what nobody saw. */
-    private const val SOFT_EDGE = 3.0
+    private const val SOFT_EDGE = 5.0
     /** Metres from where the person stood: from here on, and from there on fully, what faces away from us is left out. The eye leans less than this. */
     private const val LEAVE_FROM = 0.45
     private const val LEAVE_TO = 1.0

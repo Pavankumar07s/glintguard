@@ -26,6 +26,9 @@ BOX, VIEW, MOTION, MESH = text("PanoBox.kt"), text("RoomGlView.kt"), text("RoomM
 C, V, M, S = constants(BOX), constants(VIEW), constants(MOTION), constants(MESH)
 
 
+HOME_YAW = V["YAW"]
+
+
 def clamp(x, lo, hi):
     return max(lo, min(hi, x))
 
@@ -90,6 +93,14 @@ def pieces(x, y):
     return size, mark.reshape(h + 1, w)
 
 
+def joined(one, two, n):
+    """How many hang together with each, and which."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, mark = connected_components(coo_matrix((np.ones(len(one)), (one, two)), shape=(n, n)), directed=False)
+    return np.bincount(mark), mark
+
+
 def soften(x):
     p = np.pad(x, ((1, 1), (1, 1)) + ((0, 0),) * (x.ndim - 2), "edge")
     y = (p[:-2] + 2 * p[1:-1] + p[2:]) / 4
@@ -137,14 +148,71 @@ def smooth(q):
     return q
 
 
+def around(x, k):
+    """The mean of k values to each side, down a column; the ends go on."""
+    p = np.pad(x, ((k, k),) + ((0, 0),) * (x.ndim - 1), "edge")
+    return np.mean([p[i:i + len(x)] for i in range(2 * k + 1)], 0)
+
+
+def seams(l, colour):
+    """Where two views of the depth model meet, the wall steps along a line that is exactly upright, and the picture knows of no edge there."""
+    h, w = l.shape
+    at = lambda k: np.roll(l, -k, 1)
+    step = at(2) - at(-1) - ((at(-1) - at(-4)) + (at(5) - at(2))) / 2
+    strong = np.abs(step) > S["SEAM"]
+    side = np.sign((np.sign(step) * strong).sum(0))
+    strong &= np.sign(step) == side
+    much = strong.sum(0)
+    weight = (np.abs(step) * strong).sum(0)
+    off = np.abs(np.roll(colour, 4, 1) - np.roll(colour, -5, 1)).mean(-1)
+    out = []
+    for c in np.nonzero(much >= S["SEAM_TALL"] * h)[0]:
+        if weight[c] < max(weight[(c + k) % w] for k in range(-8, 9)) or any(abs((c - o + w // 2) % w - w // 2) <= 8 for o in out):
+            continue
+        s, n = np.sort(np.abs(step[strong[:, c], c])), much[c]
+        if s[n // 2] < S["SEAM_LEAST"] or s[n * 9 // 10] - s[n // 10] > S["SEAM_EVEN"]:
+            continue  # the side of a thing: its step changes from row to row
+        if np.sort(off[strong[:, c], c])[n // 2] < S["SEAM_PLAIN"]:
+            out.append(int(c))
+    return out, step
+
+
+def join(q, colour):
+    """Such a step is spread over the directions on both sides, row by row: the lower part of the room often fits as it is."""
+    h, w = q.shape
+    l = np.log(q)
+    found, step = seams(l, colour)
+    move, wide = np.zeros_like(l), int(S["SEAM_WIDE"] * w / 360)
+    for c in found:
+        d = step[:, c]
+        for _ in range(3):
+            d = around(d, 3)
+        for k in range(wide):
+            move[:, (c - k) % w] += d / 2 * (1 - k / wide)
+            move[:, (c + 1 + k) % w] -= d / 2 * (1 - k / wide)
+    l += move
+    for c in found:
+        a, b = l[:, (c - 1) % w].copy(), l[:, (c + 2) % w].copy()
+        l[:, c], l[:, (c + 1) % w] = (2 * a + b) / 3, (a + 2 * b) / 3
+    return np.exp(l), found
+
+
 class Shape:
     PICTURE = True
 
     def __init__(self, mm, top=32.0, high=61.875, img=None, seen=None, floor=None, ceiling=None):
+        if seen is not None:  # at its very edge the picture is mixed with nothing
+            y, x = np.arange(96) * len(seen) // 96, np.arange(512) * seen.shape[1] // 512
+            few = np.pad(np.hstack([seen[y][:, x][:, -1:], seen[y][:, x], seen[y][:, x][:, :1]]), ((1, 1), (0, 0)))
+            few = np.min([few[1 + v:97 + v, 1 + u:513 + u] for v in (-1, 0, 1) for u in (-1, 0, 1)], 0)
+            seen = few[np.arange(len(seen)) * 96 // len(seen)][:, np.arange(seen.shape[1]) * 512 // seen.shape[1]]
         self.img, self.seen, self.given = img, seen, (floor, ceiling)
         self.top, self.high = top, high
         raw = np.where((mm >= S["MM_LEAST"]) & (mm <= S["MM_MOST"]), 1000.0 / np.maximum(mm, 1), 0)
-        self.soft = fill(raw)
+        self.soft, self.seams = fill(raw), []
+        if img is not None:
+            h, w = raw.shape
+            self.soft, self.seams = join(self.soft, img[np.arange(h) * len(img) // h][:, np.arange(w) * img.shape[1] // w])
         full = smooth(sharpen(self.soft))
         h, w = full.shape
         self.gw = int(S["COLUMNS"]) if w >= S["COLUMNS"] else int(S["COLUMNS_FEW"])
@@ -161,8 +229,12 @@ class Shape:
         self.close()
         self.plan()
         self.shut_windows()
+        self.hang()
         self.normals()
         self.find_jumps()
+        if self.lay_islands():
+            self.normals()
+            self.find_jumps()
         self.colour()
         self.clearance()
         self.weave()
@@ -299,6 +371,43 @@ class Shape:
         x &= good[mark[:-1]]
         y &= good[mark[1:]]
 
+    def hang(self):
+        """Clothes on hooks, a bag, a shelf: what has the wall itself right below it is put onto the wall."""
+        level = np.sqrt(1 - self.d[..., 2] ** 2)
+        gap, z = self.outline - level / self.q, self.d[..., 2] / self.q
+        under = self.d[..., 2] / level * self.outline < self.ceiling - 0.05  # the ceiling at a wall is no shelf
+        for i in np.nonzero(~self.open)[0]:
+            wall = -99  # the last row, from below, where the wall was seen
+            for j in range(self.gh - 1, -1, -1):
+                if gap[j, i] < S["HANG_WALL"]:
+                    wall = j
+                elif under[j, i] and gap[j, i] < S["HANG"] and z[j, i] > S["HANG_LOW"] and wall - j <= 4 and wall > 0:
+                    self.q[j, i], wall = level[j, i] / self.outline[i], j
+
+    def lay_islands(self):
+        """A small piece that is cut off all round hangs in the air: it moves along the look until it touches what is next to it."""
+        x, y = self.jump
+        n = self.q.size
+        one = np.arange(n).reshape(self.q.shape)
+        size, mark = joined(np.r_[one[~x], one[:-1][~y[:-1]]], np.r_[cell(one, 0, 1)[~x], one[1:][~y[:-1]]], n)
+        mark = mark.reshape(self.q.shape)
+        small = size < S["ISLAND"]
+        if not small[mark].any():
+            return False
+        a = np.concatenate([one[x], cell(one, 0, 1)[x], one[:-1][y[:-1]], one[1:][y[:-1]]])
+        b = np.concatenate([cell(one, 0, 1)[x], one[x], one[1:][y[:-1]], one[:-1][y[:-1]]])
+        l, m = np.log(self.q).ravel(), mark.ravel()
+        keep = small[m[a]] & ~small[m[b]]
+        a, b = a[keep], b[keep]
+        best = {}
+        for p, r in zip(a, b):
+            best.setdefault(m[p], []).append(l[r] - l[p])
+        for k, v in best.items():
+            v = sorted(v, key=abs)
+            l[m == k] += v[len(v) // 4]  # to the nearer side
+        self.q = np.exp(l).reshape(self.q.shape)
+        return True
+
     def even(self):
         """The floor is level, so it shows where the map is too large or too small: that is evened out, direction by direction."""
         d, q = self.d, self.q
@@ -376,6 +485,15 @@ class Shape:
                 self.walls.append(i)
                 self.which = np.where(on, i, self.which)
                 reach = np.minimum(reach, far)
+        room = self.alcoves(p, out)
+        if room.any():
+            reach, self.which = np.full(gw, 1e3), np.full(gw, -1)
+            for i in self.walls:
+                n, f = self.planes[i]
+                k = -(out @ n[:2])
+                far = np.where((k > 0.05) & (room != i + 1), f / np.maximum(k, 0.05), 1e3)
+                self.which = np.where(far < reach, i, self.which)
+                reach = np.minimum(reach, far)
         self.outline = np.minimum(reach, self.wall)
         self.which = np.where(reach < self.wall * 1.02 + 0.1, self.which, -1)
         k = 4
@@ -385,7 +503,7 @@ class Shape:
         if real.sum() > gw / 4:
             most, k = S["OPEN_MOST"] * np.sort(self.outline[real])[real.sum() // 2], int(gw * 0.02)
             left, right = (np.any([np.roll(real, s * way) for s in range(k + 1)], 0) for way in (1, -1))
-            far = ~(left & right) & (self.outline > most)  # small gaps are bridged
+            far = ~(left & right) & (self.outline > most) & (room == 0)  # small gaps are bridged
             self.outline, self.which = np.where(far, most, self.outline), np.where(far, -1, self.which)
         # its corners, along its own walls
         turns = [math.atan2(-self.planes[i][0][0], -self.planes[i][0][1]) for i in self.walls]
@@ -399,6 +517,37 @@ class Shape:
         self.lo[:2], self.hi[:2] = xy.min(0), xy.max(0)
         tops = np.sort(self.outline * math.tan(math.radians(self.top)))
         self.cut = clamp(tops[int(gw * 0.7)], S["CUT_LEAST"], self.ceiling - 0.07 if self.ceiling > S["CUT_LEAST"] + 0.07 else S["CUT_LEAST"])
+
+    def alcoves(self, p, out):
+        """Where a closing wall has a part of the room behind it, an alcove or the short side of an L: there it closes nothing. Wall + 1, or 0."""
+        gw, room = self.gw, np.zeros(self.gw, int)
+        high = p[..., 2] > -0.9  # lower down the front of a bed lies on the wall and hides what is behind
+        for i in self.walls:
+            n, f = self.planes[i]
+            past = p @ -n - f
+            mine = self.which == i
+            behind = ((past > 0.3) & high).sum(0)
+            on, z = self.flat == i, p[..., 2]
+            solid = (on & (np.abs(z) < 0.4)).sum(0)
+            foot = on & (z > -0.9) & (z <= -0.4)
+            for c in np.nonzero(foot.any(0))[0]:  # a desk goes on behind the wall, at one height; a window sill doesn't
+                j = int(foot[:, c].argmax())
+                if max(abs(z[max(0, j - r), c] - z[j, c]) for r in (2, 3)) > 0.12:
+                    solid[c] += foot[:, c].sum()
+            hole = mine & (behind >= 3) & (solid < 3)
+            k = np.maximum(-(out @ n[:2]), 0.05)
+            t = f / k * (out[:, 0] * n[1] - out[:, 1] * n[0])
+            deep = (past > S["ALCOVE"] + S["MAP_OFF"] / self.q) & high
+            side = p[..., 0] * n[1] - p[..., 1] * n[0]
+            for at in range(gw):
+                if hole[at] and not hole[at - 1]:
+                    run = next((r for r in range(gw) if not hole[(at + r) % gw]), gw)
+                    on = (at + np.arange(run)) % gw
+                    # and no wider than the hole: beside a wall that ends at a glass front there is only the open
+                    wide = (past > 0.3) & high & ((side < t[on].min() - S["WALL_END"]) | (side > t[on].max() + S["WALL_END"]))
+                    if np.ptp(t[on]) > S["ALCOVE_WIDE"] and (deep | wide)[:, on].sum() <= 0.1 * behind[on].sum():
+                        room[on] = i + 1
+        return room
 
     def colour(self):
         """What is drawn where no picture is: a quiet tone taken from what was seen next to it. And how much light is left."""
@@ -462,6 +611,13 @@ class Shape:
             w, c3 = np.mean([np.roll(w, t) for t in range(-k, k + 1)], 0), np.mean([np.roll(c3, t, 0) for t in range(-k, k + 1)], 0)
         mean = c3.sum(0) / max(w.sum(), 1e-6) if w.sum() > 1 else small.reshape(-1, 3).mean(0)
         self.wall_tone = (c3 + mean * 0.5) / (w + 0.5)[:, None]
+        # past the edge of the pictures it goes over into the plain wall and floor
+        f = np.arange(gh) * self.high / (gh - 1) / S["FADE_OUT"]
+        up, down = (np.clip(1 - x, 0, 1)[:, None, None] for x in (f, f[::-1]))
+        s = np.minimum(self.d[..., 2], -0.05)
+        ground = quiet(self.over(self.d[..., :2] * (self.ground / s)[..., None])[..., :3])
+        self.tone = self.tone * (1 - up) + quiet(self.wall_tone)[None] * up
+        self.tone = self.tone * (1 - down) + ground * down
 
     def over(self, xy):
         """Colour of the floor and how close things are, at a place."""
@@ -523,6 +679,32 @@ class Shape:
                     a, b = (a, m) if self.behind(start + way * m) >= 0 else (m, b)
                 return start + way * b
         return None
+
+    def frame(self, yaw, pitch, d):
+        """What the plan of the room covers, seen from above at a distance: left, right, down and up, for a focal length of 1."""
+        a, b = math.radians(yaw), math.radians(pitch)
+        t = (np.arange(self.gw)[::4] + 0.5) * 2 * np.pi / self.gw
+        x, y = np.sin(t) * self.outline[::4] - self.middle[0], np.cos(t) * self.outline[::4] - self.middle[1]
+        right, ahead = x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+        aim = self.ground + S["AIM"] * (self.cut - self.ground)
+        out = []
+        for z in (self.ground - aim, self.cut - aim):
+            far = np.maximum(0.1, d + ahead * math.cos(b) - z * math.sin(b))
+            out.append((right / far, (ahead * math.sin(b) + z * math.cos(b)) / far))
+        u, v = (np.concatenate([o[k] for o in out]) for k in (0, 1))
+        return u.min(), u.max(), v.min(), v.max()
+
+    def fit(self, yaw, pitch):
+        """How far the camera stands back so that the room fills the width as it opens, and hardly more when it is turned."""
+        lo, hi = 0.05 * self.round, 1.2 * self.round
+        for _ in range(16):
+            m = (lo + hi) / 2
+            wide = [2 * max(-b[0], b[1]) * 880 / 393 for b in (self.frame(yaw + k * 15, pitch, 15.2 * m * S["CLOSE"]) for k in range(12))]
+            if wide[0] > S["FILL"] or max(wide) > S["FILL_TURNED"]:
+                lo = m
+            else:
+                hi = m
+        return hi
 
     def solid(self, p):
         """Is it drawn from behind as well?"""
@@ -657,6 +839,13 @@ class Shape:
                 x1, x2 = np.r_[self.near_tone[o], shade[o] * S["SIDE_TONE"]], np.r_[self.near_tone[o], shade[o] * S["SIDE_TONE"] * 0.85]
                 if group[me] not in sides_:
                     sides_[group[me]] = (add(m, o, kind, x1), add(self.back(m, mid, 1 / mean[me], 1 / mean[other]), o, kind, x2))
+                # From inside, where the eye leans, a plain cloth from the near edge to the far one: the colours of both
+                t = [np.r_[self.near_tone[cells[v]], shade[cells[v]]] for v in (me, other)]
+                for v, w in ((me, 0), (other, 1)):
+                    if ("cloth", group[v]) not in centre:
+                        centre["cloth", group[v]] = add(middle_ / mean[v], cells[v], 0.72, t[w])
+                u = [add(e, o, 0.72, t[0]), centre["cloth", group[me]], centre["cloth", group[other]], add(side(s, other), cells[other], 0.72, t[1])]
+                new_t += [(u[0], u[1], u[2]), (u[0], u[2], u[3])]
                 a_, b_ = sides_[group[me]]
                 c_, d_ = add(e, o, kind, x1), add(self.back(e, on[s], np.linalg.norm(e), 1 / mean[other]), o, kind, x2)
                 new_t += [(c_, a_, b_), (c_, b_, d_)]
@@ -740,10 +929,10 @@ class Shape:
         strip([ring(line * f, lo_) for f in rings], [up] * 8, 0.45, [floor_colour(line * f) for f in rings])
         # inside only: as far as anything was seen
         side = quiet(self.wall_tone.reshape(m, -1, 3).mean(1))
-        top = quiet(np.tile(self.small[:3].reshape(-1, 3).mean(0), (m, 1)))
+        top = quiet(np.tile(self.wall_tone.mean(0), (m, 1)))  # nobody saw the ceiling: the walls go on
         v = np.c_[inwards(far), np.zeros(m)]
         strip([ring(far, lo_), ring(far, hi_)], [v] * 2, 0.35, [np.c_[side, np.full(m, 0.8)], np.c_[side, np.ones(m)]])
-        strip([ring(far * f, hi_) for f in (0, 0.6, 1)], [down] * 3, 0.35, [np.c_[top, np.ones(m)]] * 3)
+        strip([ring(far * f, hi_) for f in (0, 0.6, 1)], [down] * 3, 0.35, [np.c_[top * (1 - f) + side * f, np.ones(m)] for f in (0, 0.4, 1)])
         strip([ring(line, lo_), ring(far, lo_)], [up] * 2, 0.35, [np.c_[side * 0.8, np.ones(m)]] * 2)
         # from above only
         v = np.c_[inwards(line), np.zeros(m)]
@@ -774,7 +963,7 @@ class Camera:
     def __init__(self, shape, t, yaw, tilt=0.0, pitch=S['PITCH'], w=393, h=852, distance=1.1, across=52.0):
         s6 = lambda v: (lambda x: x**3 * (x * (x * 6 - 15) + 10))(clamp(v, 0, 1))
         c = np.array([*shape.middle, shape.ground + S["AIM"] * (shape.cut - shape.ground)])
-        d = 15.2 * S["FIT"] * shape.round * distance
+        d = 15.2 * shape.fit(HOME_YAW, pitch) * distance
         go = clamp((t - 0.12) / 0.88, 0, 1) ** 1.5
         e = shape.lean(yaw, tilt)
         self.p = e + (c - unit(yaw, -pitch) * d - e) * go
@@ -782,7 +971,9 @@ class Camera:
         self.pitch = math.radians(tilt + (-pitch - tilt) * s6(2 * t))
         f, f1 = w / 2 / math.tan(math.radians(across / 2)), 880 * w / 393
         self.focal = math.exp(math.log(f) + (math.log(f1) - math.log(f)) * go)
-        self.cy = h / 2 + (h * 0.42 - h / 2) * s6(t)
+        box = shape.frame(yaw, pitch, d)
+        self.off = (box[2] + box[3]) / 2 * self.focal * s6(t)  # the middle of what is drawn is in the middle of what is free
+        self.cy = h / 2 + (h * 0.42 - h / 2) * s6(t) + self.off
 
     def see(self, p):
         """To the right, ahead, up."""

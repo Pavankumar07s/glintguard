@@ -227,7 +227,8 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
   const fits = roomFor(free);
   const shown = fits.picture;
   const controls = usable && fits.controls && bare === null;
-  const pose = roomPose(usable && fits.controls ? { ...space, bottom: space.bottom + LOW_HEIGHT } : space, !!selected);
+  // Without bars and panel the whole screen is free
+  const pose = roomPose(bare ? { ...space, top: 0, bottom: 0 } : usable && fits.controls ? { ...space, bottom: space.bottom + LOW_HEIGHT } : space, !!selected);
 
   // ---- turning it ----
 
@@ -454,7 +455,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
           source={{ kind: 'vault', id: pictureId }}
           mode={inside ? (replaying ? 'above' : mode) : undefined}
           // With the phone as the window nothing covers the picture, and a panel that changes behind it must not move it
-          insets={inside ? (looking ? NO_INSETS : { top: space.top, bottom: space.bottom }) : undefined}
+          insets={inside ? (looking || bare ? NO_INSETS : { top: space.top, bottom: space.bottom }) : undefined}
           motion={looking && !resting}
           selected={own ? selectedId : null}
           yaw={turn ?? base.yaw}

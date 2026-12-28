@@ -24,8 +24,9 @@ import kotlin.math.tan
  * from the eye: x to the right of the start of the scan, y ahead, z up, metres. The maths is copied in tools/roommesh.py, which
  * reads the constants from this text; tools/test_roomview.py checks it on a made-up room, tools/room_bench.py on real ones.
  *
- * One draw call. In the rooms of the bench: 50,000 vertices when empty, 62,000 in a hotel room, 85,000 (146,000 triangles, 3.5 MB)
- * in a full office. Built on the worker (goal: under 500 ms), sent in slices of 256 KB, one a frame. Tried on no phone yet.
+ * One draw call. In the rooms of the bench: 50,000 vertices when empty, 65,000 in a hotel room, 91,000 (150,000 triangles, 3.6 MB)
+ * in a full office. Built on the worker (goal: under 500 ms), sent in slices of 256 KB, one a frame. On the A52s the version before
+ * the seams, the clothes and the cloth took 212 ms for 68,658 vertices; this one has not been on a phone.
  *
  * In short: gaps in the map are filled from what is round them, soft ramps between near and far become steps, small waves are
  * smoothed, the level floor evens out the size direction by direction, and what clearly is a wall, a floor or a table top becomes
@@ -202,6 +203,46 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     return false
   }
 
+  /** z the camera from above looks at, over the middle of the plan. */
+  val aim get() = ground + AIM * (cut - ground)
+
+  /** What the plan of the room covers, seen from above at a distance: left, right, down and up, for a focal length of 1. */
+  fun frame(yaw: Double, pitch: Double, d: Double): DoubleArray {
+    val a = Math.toRadians(yaw)
+    val b = Math.toRadians(pitch)
+    val out = doubleArrayOf(1e9, -1e9, 1e9, -1e9)
+    for (i in 0 until gw step 4) {
+      val t = (i + 0.5) * 2 * Math.PI / gw
+      val x = sin(t) * outline[i] - middleX
+      val y = cos(t) * outline[i] - middleY
+      val right = x * cos(a) - y * sin(a)
+      val ahead = x * sin(a) + y * cos(a)
+      for (n in 0..1) {
+        val z = (if (n == 0) ground else cut) - aim
+        val far = max(0.1, d + ahead * cos(b) - z * sin(b))
+        val u = right / far
+        val v = (ahead * sin(b) + z * cos(b)) / far
+        out[0] = min(out[0], u); out[1] = max(out[1], u); out[2] = min(out[2], v); out[3] = max(out[3], v)
+      }
+    }
+    return out
+  }
+
+  /** How far the camera stands back so that the room fills the width as it opens, and hardly more when it is turned. */
+  fun fit(yaw: Double, pitch: Double): Double {
+    var near = 0.05 * round
+    var far = 1.2 * round
+    repeat(16) {
+      val m = (near + far) / 2
+      val fits = (0 until 12).all { k ->
+        val b = frame(yaw + k * 15, pitch, 15.2 * m * CLOSE)
+        2 * max(-b[0], b[1]) * 880 / 393 <= if (k == 0) FILL else FILL_TURNED
+      }
+      if (fits) far = m else near = m
+    }
+    return far
+  }
+
   private fun cellAt(p: DoubleArray): Int {
     val e = Math.toDegrees(atan2(p[2], hypot(p[0], p[1])))
     val j = ((topDeg - e) / highDeg * (gh - 1)).roundToInt().coerceIn(0, gh - 1)
@@ -237,6 +278,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     val soft = FloatArray(w * h) { k -> val mm = d.mm[k].toInt() and 0xFFFF; if (mm in MM_LEAST..MM_MOST) 1000f / mm else 0f }
     if (soft.count { it > 0f } < KNOWN_LEAST * soft.size) error("too little is known")
     fill(soft, w, h)
+    join(soft, w, h, picture)
     val full = smooth(sharpen(soft, w, h), w, h)
     for (j in 0 until gh) {
       val e = Math.toRadians(topDeg - j * highDeg / (gh - 1))
@@ -259,8 +301,13 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     close(d.ceil?.toDouble())
     plan()
     shutWindows()
+    hang()
     normals()
     findJumps()
+    if (layIslands()) {
+      normals()
+      findJumps()
+    }
     colour(picture)
     clearance()
     weave(soft, w, h)
@@ -268,6 +315,126 @@ internal class RoomShape private constructor(private val topDeg: Double, private
 
   /** The cell [r] rows down and [c] columns on: round from left to right, the last row goes on. */
   private fun at(j: Int, i: Int) = j.coerceIn(0, gh - 1) * gw + Math.floorMod(i, gw)
+
+  /**
+   * Where two views of the depth model meet, the wall steps along a line that is exactly upright, and the picture knows of no edge
+   * there. Such a step is spread over the directions on both sides, row by row: the lower part of the room often fits as it is.
+   */
+  private fun join(q: FloatArray, w: Int, h: Int, p: Picture) {
+    val l = FloatArray(w * h) { ln(q[it]) }
+    val step = FloatArray(w * h) { k ->
+      val row = k - k % w
+      val i = k % w
+      val a = l[row + Math.floorMod(i - 1, w)]
+      val b = l[row + Math.floorMod(i + 2, w)]
+      b - a - ((a - l[row + Math.floorMod(i - 4, w)]) + (l[row + Math.floorMod(i + 5, w)] - b)) / 2
+    }
+    val much = IntArray(w)
+    val weight = FloatArray(w)
+    val side = FloatArray(w)
+    for (i in 0 until w) {
+      var more = 0
+      for (j in 0 until h) { val d = step[j * w + i]; if (d > SEAM) more++ else if (d < -SEAM) more-- }
+      side[i] = if (more > 0) 1f else if (more < 0) -1f else 0f
+      for (j in 0 until h) { val d = step[j * w + i] * side[i]; if (d > SEAM) { much[i]++; weight[i] += d } }
+    }
+    val found = ArrayList<Int>()
+    for (i in 0 until w) {
+      if (much[i] == 0 || much[i] < SEAM_TALL * h) continue
+      if ((-8..8).any { weight[Math.floorMod(i + it, w)] > weight[i] }) continue
+      if (found.any { abs(Math.floorMod(i - it + w / 2, w) - w / 2) <= 8 }) continue
+      val x0 = Math.floorMod(i - 4, w) * p.w / w
+      val x1 = Math.floorMod(i + 5, w) * p.w / w
+      val off = FloatArray(much[i])
+      val size = FloatArray(much[i])
+      var n = 0
+      for (j in 0 until h) {
+        if (step[j * w + i] * side[i] <= SEAM) continue
+        size[n] = step[j * w + i] * side[i]
+        val y = j * p.h / h
+        var d = 0f
+        for (c in 0..2) d += abs(p.colour(x0, y, c) - p.colour(x1, y, c))
+        off[n++] = d / 3
+      }
+      size.sort()
+      if (size[n / 2] < SEAM_LEAST || size[n * 9 / 10] - size[n / 10] > SEAM_EVEN) continue // the side of a thing: its step changes from row to row
+      off.sort()
+      if (off[n / 2] < SEAM_PLAIN) found.add(i)
+    }
+    if (found.isEmpty()) return
+    val wide = (SEAM_WIDE * w / 360).toInt()
+    val move = FloatArray(w * h)
+    for (c in found) {
+      var d = FloatArray(h) { step[it * w + c] }
+      repeat(3) {
+        val was = d
+        d = FloatArray(h) { j -> var sum = 0f; for (o in -3..3) sum += was[(j + o).coerceIn(0, h - 1)]; sum / 7 }
+      }
+      for (j in 0 until h) for (k in 0 until wide) {
+        val by = d[j] / 2 * (1 - k / wide.toFloat())
+        move[j * w + Math.floorMod(c - k, w)] += by
+        move[j * w + Math.floorMod(c + 1 + k, w)] -= by
+      }
+    }
+    for (k in l.indices) l[k] += move[k]
+    for (c in found) for (j in 0 until h) {
+      val a = l[j * w + Math.floorMod(c - 1, w)]
+      val b = l[j * w + Math.floorMod(c + 2, w)]
+      l[j * w + c] = (2 * a + b) / 3
+      l[j * w + (c + 1) % w] = (a + 2 * b) / 3
+    }
+    for (k in l.indices) q[k] = exp(l[k])
+    Log.i(TAG, "${found.size} seams in the distances")
+  }
+
+  /** Clothes on hooks, a bag, a shelf: what has the wall itself right below it is put onto the wall. */
+  private fun hang() {
+    for (i in 0 until gw) {
+      if (open[i]) continue
+      var last = -1 // the last row, from below, where the wall was seen
+      for (j in gh - 1 downTo 0) {
+        val k = j * gw + i
+        val level = sqrt(1 - dz[k] * dz[k])
+        val gap = outline[i] - level / near[k]
+        if (gap < HANG_WALL) last = j
+        else if (gap < HANG && dz[k] / near[k] > HANG_LOW && last > 0 && last - j <= 4 && dz[k] / level * outline[i] < ceiling - 0.05) { // the ceiling at a wall is no shelf
+          near[k] = level / outline[i]
+          last = j
+        }
+      }
+    }
+  }
+
+  /** A small piece that is cut off all round hangs in the air: it moves along the look until it touches what is next to it. */
+  private fun layIslands(): Boolean {
+    val up = IntArray(gw * gh) { it }
+    fun top(k: Int): Int {
+      var x = k
+      while (up[x] != x) { up[x] = up[up[x]]; x = up[x] }
+      return x
+    }
+    for (j in 0 until gh) for (i in 0 until gw) {
+      val k = j * gw + i
+      if (!jumpX[k]) up[top(k)] = top(at(j, i + 1))
+      if (j < gh - 1 && !jumpY[k]) up[top(k)] = top(k + gw)
+    }
+    val size = IntArray(up.size)
+    for (k in up.indices) size[top(k)]++
+    if (size.none { it in 1 until ISLAND }) return false
+    val steps = HashMap<Int, ArrayList<Float>>()
+    fun look(k: Int, o: Int) {
+      if (size[top(k)] < ISLAND && size[top(o)] >= ISLAND) steps.getOrPut(top(k)) { ArrayList() }.add(ln(near[o]) - ln(near[k]))
+    }
+    for (j in 0 until gh) for (i in 0 until gw) {
+      val k = j * gw + i
+      if (jumpX[k]) { look(k, at(j, i + 1)); look(at(j, i + 1), k) }
+      if (j < gh - 1 && jumpY[k]) { look(k, k + gw); look(k + gw, k) }
+    }
+    // to the nearer side
+    val by = steps.mapValues { (_, v) -> v.sortBy { abs(it) }; exp(v[v.size / 4]) }
+    for (k in near.indices) by[top(k)]?.let { near[k] *= it }
+    return true
+  }
 
   /** The middle one of 3 x 3: single wrong cells go. */
   private fun calm() {
@@ -603,6 +770,19 @@ internal class RoomShape private constructor(private val topDeg: Double, private
         if (far < reach[i]) { reach[i] = far; which[i] = n }
       }
     }
+    // Where a part of the room is behind such a wall, it closes nothing
+    val room = alcoves(sines, cosines)
+    if (room.any { it >= 0 }) {
+      reach.fill(1e3)
+      which.fill(-1)
+      for ((n, p) in planes.withIndex()) {
+        if (!closing[n]) continue
+        for (i in 0 until gw) {
+          val far = if (room[i] == n) 1e3 else farOf(p, i)
+          if (far < reach[i]) { reach[i] = far; which[i] = n }
+        }
+      }
+    }
     val line = DoubleArray(gw) { min(reach[it], wall[it].toDouble()) }
     val soft = around(line, 4)
     for (i in 0 until gw) {
@@ -618,7 +798,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       val most = OPEN_MOST * real[real.size / 2]
       val k = (gw * 0.02).toInt()
       for (i in 0 until gw) {
-        if (outline[i] <= most) continue
+        if (outline[i] <= most || room[i] >= 0) continue
         if ((0..k).any { held[Math.floorMod(i - it, gw)] } && (0..k).any { held[Math.floorMod(i + it, gw)] }) continue // small gaps are bridged
         outline[i] = most
         which[i] = -1
@@ -648,6 +828,63 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     val tops = DoubleArray(gw) { outline[it] * tan(Math.toRadians(topDeg)) }
     tops.sort()
     cut = tops[(gw * 0.7).toInt()].coerceIn(CUT_LEAST, max(CUT_LEAST, ceiling - 0.07))
+  }
+
+  /**
+   * The directions where a closing wall has a part of the room behind it: an alcove, or the short side of an L. There nothing of
+   * the wall itself is seen, the hole is wider than a door, and what is behind ends within [ALCOVE] and is no wider than the hole:
+   * beside a wall that ends at a glass front there is only the open. The plane, or -1.
+   */
+  private fun alcoves(sines: DoubleArray, cosines: DoubleArray): IntArray {
+    val room = IntArray(gw) { -1 }
+    val behind = IntArray(gw)
+    val along = DoubleArray(gw)
+    for ((n, p) in planes.withIndex()) {
+      if (!closing[n]) continue
+      val hole = BooleanArray(gw) { i ->
+        behind[i] = 0
+        var on = 0
+        var foot = 0
+        var top = -1
+        for (j in 0 until gh) {
+          val k = j * gw + i
+          val z = dz[k] / near[k]
+          if (z <= -0.9f) continue // lower down the front of a bed lies on the wall and hides what is behind
+          val past = -(dx[k] * p.x + dy[k] * p.y) / near[k] - p.far
+          if (past > 0.3f) behind[i]++
+          if (flat[k] != n) continue
+          if (abs(z) < 0.4f) on++ else if (z < 0) { foot++; if (top < 0) top = j }
+        }
+        // A desk goes on behind the wall, at one height; a window sill doesn't
+        if (top >= 0 && (2..3).any { r -> val k = max(0, top - r) * gw + i; abs(dz[k] / near[k] - dz[top * gw + i] / near[top * gw + i]) > 0.12f }) on += foot
+        along[i] = p.far / max(-(sines[i] * p.x + cosines[i] * p.y), 0.05) * (sines[i] * p.y - cosines[i] * p.x)
+        which[i] == n && behind[i] >= 3 && on < 3
+      }
+      for (s in 0 until gw) {
+        if (!hole[s] || hole[Math.floorMod(s - 1, gw)]) continue
+        var run = 0
+        var all = 0
+        var t0 = 1e9
+        var t1 = -1e9
+        while (run < gw && hole[(s + run) % gw]) {
+          val i = (s + run++) % gw
+          all += behind[i]
+          t0 = min(t0, along[i])
+          t1 = max(t1, along[i])
+        }
+        if (t1 - t0 <= ALCOVE_WIDE) continue
+        var out = 0
+        for (c in 0 until run) for (j in 0 until gh) {
+          val k = j * gw + (s + c) % gw
+          if (dz[k] / near[k] <= -0.9f) continue
+          val past = -(dx[k] * p.x + dy[k] * p.y) / near[k] - p.far
+          val side = (dx[k] * p.y - dy[k] * p.x) / near[k]
+          if (past > ALCOVE + MAP_OFF / near[k] || past > 0.3f && (side < t0 - WALL_END || side > t1 + WALL_END)) out++
+        }
+        if (out <= 0.1 * all) for (k in 0 until run) room[(s + k) % gw] = n
+      }
+    }
+    return room
   }
 
   /** What is seen through a window or in a mirror lies flat on the wall. Only where the floor goes on, one can go on. */
@@ -733,7 +970,12 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   /** The small picture (RGBA, top row first) and where it was seen. */
   class Picture(val pixels: ByteBuffer, val w: Int, val h: Int, val seen: BooleanArray, val seenW: Int, val seenH: Int) {
     fun colour(x: Int, y: Int, c: Int) = (pixels.get((y * w + x) * 4 + c).toInt() and 0xFF) / 255f
-    fun sees(x: Int, y: Int) = seen[y * seenH / h * seenW + x * seenW / w]
+    /** At its very edge the picture is mixed with nothing: only where it is also seen all round. */
+    private val well = BooleanArray(seenW * seenH) { k ->
+      val y = k / seenW
+      y > 0 && y < seenH - 1 && (-1..1).all { v -> (-1..1).all { u -> seen[(y + v) * seenW + Math.floorMod(k % seenW + u, seenW)] } }
+    }
+    fun sees(x: Int, y: Int) = well[y * seenH / h * seenW + x * seenW / w]
   }
 
   private fun quiet(c: FloatArray) {
@@ -770,9 +1012,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     for (c in 0..2) {
       for (k in n.indices) if (n[k] > 0) small[c][k] = max(small[c][k] / n[k], 1e-3f)
       fill(small[c], SMALL_W, SMALL_H)
-      topTone[c] = (0 until 3 * SMALL_W).sumOf { small[c][it].toDouble() }.toFloat() / (3 * SMALL_W)
     }
-    quiet(topTone)
     // the picture at each cell
     val known = BooleanArray(gw * gh)
     for (j in 0 until gh) for (i in 0 until gw) {
@@ -846,6 +1086,27 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     for (c in 0..2) {
       val mean = if (all > 1) sums[c].sum() / all else small[c].sumOf { it.toDouble() } / small[c].size
       for (i in 0 until gw) wallTone[c][i] = ((sums[c][i] + mean * 0.5) / (sums[3][i] + 0.5)).toFloat()
+    }
+    // Nobody saw the ceiling: the walls go on
+    for (c in 0..2) topTone[c] = (wallTone[c].sumOf { it.toDouble() } / gw).toFloat()
+    quiet(topTone)
+    // Past the edge of the pictures it goes over into the plain wall and floor
+    for (j in 0 until gh) {
+      val top = (1 - j * highDeg / (gh - 1) / FADE_OUT).coerceIn(0.0, 1.0).toFloat()
+      val down = (1 - (gh - 1 - j) * highDeg / (gh - 1) / FADE_OUT).coerceIn(0.0, 1.0).toFloat()
+      if (top == 0f && down == 0f) continue
+      for (i in 0 until gw) {
+        val k = j * gw + i
+        val far = ground / min(dz[k], -0.05f)
+        floorAt(dx[k] * far, dy[k] * far, g)
+        quiet(g)
+        for (c in 0..2) t[c] = wallTone[c][i]
+        quiet(t)
+        for (c in 0..2) {
+          val v = tone[c][k] * (1 - top) + t[c] * top
+          tone[c][k] = v * (1 - down) + g[c] * down
+        }
+      }
     }
   }
 
@@ -1014,6 +1275,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       t.add(corner[c], centre[g], end(c, c))
     }
     // What is near ends in a quiet side, not in the air
+    val cloth = IntArray(4) { -1 }
     val first = IntArray(4) { -1 }
     val second = IntArray(4) { -1 }
     for (s in 0..3) {
@@ -1028,6 +1290,21 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       val here = mix(own[0][k], own[1][k], own[2][k], light)
       val there = mix(own[0][k], own[1][k], own[2][k], light * 0.85f)
       val g = group[c]
+      // From inside, where the eye leans, a plain cloth from the near edge to the far one: the colours of both
+      val o = if (c == s) other else s
+      val tones = IntArray(2) { n -> val m = corner[if (n == 0) c else o]; mix(own[0][m], own[1][m], own[2][m], tone[3][m]) }
+      for (n in 0..1) {
+        val e = if (n == 0) c else o
+        if (cloth[group[e]] >= 0) continue
+        for (m in 0..2) v[m] = middle[m] / mean[e]
+        cloth[group[e]] = add(corner[e], CLOTH, tones[n])
+      }
+      side(s, c)
+      val from = add(k, CLOTH, tones[0])
+      side(s, o)
+      val to = add(corner[o], CLOTH, tones[1])
+      t.add(from, cloth[g], cloth[group[o]])
+      t.add(from, cloth[group[o]], to)
       if (first[g] < 0) {
         for (n in 0..2) v[n] = middle[n] / mean[c]
         first[g] = add(k, kind, here)
@@ -1191,8 +1468,12 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     strip(2, null) { r, s ->
       p.add(far[0][s], far[1][s], if (r == 0) low else high, farIn[s][0], farIn[s][1], 0f, INSIDE_ONLY, wallColour(s, 1f, if (r == 0) 0.8f else 1f))
     }
-    val top = mix(topTone[0], topTone[1], topTone[2], 1f)
-    strip(3, null) { r, s -> val f = r * 0.6f - max(0, r - 1) * 0.2f; p.add(far[0][s] * f, far[1][s] * f, high, 0f, 0f, -1f, INSIDE_ONLY, top) }
+    strip(3, null) { r, s ->
+      val f = r * 0.6f - max(0, r - 1) * 0.2f
+      val u = if (r == 1) 0.4f else f // the tone of the walls, on the way to one for the whole ceiling
+      val colour = mix(topTone[0] * (1 - u) + side[0][s] * u, topTone[1] * (1 - u) + side[1][s] * u, topTone[2] * (1 - u) + side[2][s] * u, 1f)
+      p.add(far[0][s] * f, far[1][s] * f, high, 0f, 0f, -1f, INSIDE_ONLY, colour)
+    }
     strip(2, null) { r, s ->
       val m = if (r == 0) line else far
       p.add(m[0][s], m[1][s], low, 0f, 0f, 1f, INSIDE_ONLY, wallColour(s, 0.8f, 1f))
@@ -1231,6 +1512,26 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     private const val COLUMNS_FEW = 256
     /** Corners of the plan of the room, and of the shell behind. */
     private const val SIDES = 128
+    /**
+     * A step in the map between two views of the depth model: ln(distance) over one column, on this part of the rows, all in the
+     * same column, where the picture is the same on both sides (0..1). It is spread over so many degrees to each side. In the first
+     * room of a phone the steps were .17 to .31 and even along their line, to .06; the sides of things in the bench differ by .09
+     * and more. Few examples: to be looked at again with more rooms.
+     */
+    private const val SEAM = 0.07f
+    private const val SEAM_TALL = 0.3f
+    private const val SEAM_LEAST = 0.1f
+    private const val SEAM_EVEN = 0.08f
+    private const val SEAM_PLAIN = 0.07f
+    private const val SEAM_WIDE = 30.0
+    /** What hangs on a wall: at most this far in front of it, higher than that, with the wall itself (so close to its plane) below. */
+    private const val HANG = 0.5f
+    private const val HANG_LOW = -0.5f
+    private const val HANG_WALL = 0.1f
+    /** Cells: a smaller piece that touches nothing is laid onto what is next to it. 90 = about 6 x 7 degrees. */
+    private const val ISLAND = 90
+    /** Degrees at the upper and lower end of the picture where its plain tone goes over into that of the wall and the floor. */
+    private const val FADE_OUT = 8.0
     /** Metres x 1000 that can be a distance in a room. */
     private const val MM_LEAST = 200
     private const val MM_MOST = 15_000
@@ -1262,6 +1563,10 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     /** Metres: so close to both of its ends a wall of glass or mirror is seen as a wall, and no alcove for a bed is deeper than this. */
     private const val WALL_END = 0.6
     private const val ALCOVE = 2.3f
+    /** Part of the distance: so much too far the map may well be. */
+    private const val MAP_OFF = 0.06f
+    /** Metres: a hole in a wall that is wider than this is no door. */
+    private const val ALCOVE_WIDE = 1.2
     /** Where no wall was found, the room ends at so many times the middle distance of the walls that were. */
     private const val OPEN_MOST = 1.6f
     /** Metres: what is flat further off than this is the house across the street, seen through a window. */
@@ -1299,12 +1604,17 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     private const val TEARS_MOST = 1200
     private const val TEAR_MORE = 1.25
     /** The camera from above: where it looks between floor and cut, how far back it stands for its half diagonal, how steep. */
-    const val AIM = 0.36
-    const val FIT = 0.295
-    const val PITCH = 50.0
+    private const val AIM = 0.36
+    /** The room as it opens covers this part of the width, and turned to its longest side at most that much, a little over the edge. */
+    private const val FILL = 0.95
+    private const val FILL_TURNED = 1.12
+    /** The nearest the page puts the camera, as a factor (roomPose in stage.ts). */
+    private const val CLOSE = 1.034
+    const val PITCH = 54.0
 
     /** Kinds of surface, see [MESH_FRAG]. */
     private const val THING = 0.85f
+    private const val CLOTH = 0.72f
     private const val SIDE_OF_WALL = 0.68f
     private const val SIDE_OF_THING = 0.6f
     private const val FLOOR = 0.45f
@@ -1649,7 +1959,8 @@ internal class RoomSurface {
 
 /**
  * Names as in [PANO_VERT]. A = the place, from the eye; N = the normal, and in w the kind; X = the tone and the light there.
- * Kinds: 1 the picture on walls, floor and ceiling, .85 on things, .68 and .6 their quiet sides, .45 the floor behind, .35 the
+ * Kinds: 1 the picture on walls, floor and ceiling, .85 on things, .72 the plain cloth over a jump, only for inside, .68 and .6
+ * their quiet sides, only from above, .45 the floor behind, .35 the
  * shell for inside, .25 the walls for above, .15 their cut edge (it rides on the cut, Ce), .05 the plate. What is behind is pushed
  * back by 6 cm in depth only, so it never shows through what lies on it.
  */
@@ -1682,7 +1993,7 @@ void main(){vec3 d=vD;d.y+=1e-6;float a=atan(d.x,d.y)/TAU,u1=fract(a),u2=fract(a
  vec2 at=vec2(u1,v),gx=vec2(g.x,dFdx(v)),gy=vec2(g.y,dFdy(v));
  vec3 n=normalize(vN+vec3(0.,0.,1e-5));
  float to=dot(n,normalize(P0-Rc-vD));bool pic=vK>.75,thing=pic?vK<.92:vK>.5&&vK<.64;
- if(vD.z>Ce+.001||(vK>.3&&vK<.4&&Cl>.02)||(vK<.3&&Cl<.5)||(!thing&&to<mix(-1.01,.04,Cl)))discard;
+ if(vD.z>Ce+.001||(vK>.3&&vK<.4&&Cl>.02)||(vK<.3&&Cl<.5)||(vK>.7&&vK<.745&&Cl>.02)||(vK>.5&&vK<.7&&Cl<=.02)||(!thing&&to<mix(-1.01,.04,Cl)))discard;
  if(pic&&thing&&Cl>0.){vec3 e=cross(dFdx(vD),dFdy(vD));if(abs(dot(normalize(e+vec3(0.,0.,1e-12)),normalize(vD)))<.16*Cl)discard;}
  float s=pic?textureLod(Se,at,0.).r*step(0.,v)*step(v,1.):0.;if(to<mix(-1.01,-.02,Cl))s=0.;s=s*s*(3.-2.*s);
  vec3 c=vec3(0);if(s>0.){if(Fd<1.)c=textureGrad(Pv,at,gx,gy).rgb;if(Fd>0.)c=mix(c,textureGrad(Sh,at,gx,gy).rgb,Fd);}

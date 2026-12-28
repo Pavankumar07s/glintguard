@@ -564,14 +564,14 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         if (atOnce) yaw.jump(to) else yaw.to(to)
       }
       val unseen = atOnce || !inside && fly.x >= 1.0 // from above nobody sees how the view inside stands
+      if (l.zoom != null) { // first: how far down one may look goes with it
+        val to = ln(l.zoom.coerceIn(PanoView.ZOOM_OUT, most))
+        if (unseen) lens.jump(to) else lens.to(to)
+      }
       if (l.elevation != null) {
         val (lo, hi) = ends()
         val to = l.elevation.coerceIn(lo, hi)
         if (unseen) tilt.jump(to) else tilt.to(to)
-      }
-      if (l.zoom != null) {
-        val to = ln(l.zoom.coerceIn(PanoView.ZOOM_OUT, most))
-        if (unseen) lens.jump(to) else lens.to(to)
       }
     }
 
@@ -752,17 +752,19 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private fun focalNow() = focal1x.x * zoomNow()
     private fun rollNow() = rollTo + rollRest.x
 
-    /** How far up and down one may look, degrees: a little past what was seen. */
-    private fun edges(): Pair<Double, Double> {
-      val end = PanoView.TILT_END - PanoView.TILT_GIVE
-      val lo = (pano.topDeg - pano.heightDeg - PanoView.PAST_EDGE).coerceIn(-end, 0.0)
-      val hi = (pano.topDeg + PanoView.PAST_EDGE).coerceIn(0.0, end)
-      return lo to hi
+    /** How far up and down one may look, degrees: until the end of the free part of the view is a little past the pictures. */
+    private fun edges(focal: Double = focalNow()): Pair<Double, Double> {
+      val r = Math.toRadians(rollNow())
+      val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2
+      return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)))
     }
 
-    /** The same, but the phone may point further: then the way back starts where it really is again. */
+    /**
+     * The same for the zoom that is on its way: closer up one gets further down, to a find on the floor. And the phone may point
+     * further: then the way back starts where it really is again.
+     */
     private fun ends(): Pair<Double, Double> {
-      val (lo, hi) = edges()
+      val (lo, hi) = edges(focal1x.target * exp(lens.target))
       val e = phone?.takeIf { rolling }?.elevation ?: return lo to hi
       return min(lo, max(e, -85.0)) to max(hi, min(e, 85.0))
     }
@@ -835,8 +837,8 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       fly.jump(if (inside) 0.0 else 1.0)
       if (mode != null) { // not as the last room was left
         yaw.jump(if (inside) 0.0 else homeYaw)
-        tilt.jump(0.0)
         lens.jump(0.0)
+        tilt.jump(edges().let { 0.0.coerceIn(it.first, it.second) }) // as level as the pictures allow
         // The room settles into its place: a small step closer, and a small turn
         if (!inside && deep && !still) {
           distance.jump(homeDistance * COME_FROM)
@@ -925,8 +927,8 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         val lo = DoubleArray(3) { m.eye[it] + s.lo[it] }
         val hi = DoubleArray(3) { m.eye[it] + s.hi[it] }
         val reach = sqrt((0..2).sumOf { max(hi[it] - m.eye[it], m.eye[it] - lo[it]).pow(2) })
-        val aim = s.ground + RoomShape.AIM * (s.cut - s.ground)
-        frame = Frame(doubleArrayOf(m.eye[0] + s.middleX, m.eye[1] + s.middleY, m.eye[2] + aim), RoomShape.FIT * s.round, hi[0] - lo[0], reach)
+        val centre = doubleArrayOf(m.eye[0] + s.middleX, m.eye[1] + s.middleY, m.eye[2] + s.aim)
+        frame = Frame(centre, s.fit(homeYaw, homeTilt()), hi[0] - lo[0], reach)
         settleMarks()
         return
       }
@@ -992,7 +994,8 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val unit = width / density / 393.0
       val az = Math.toRadians(yaw.x)
       val el = Math.toRadians(pitch.x)
-      val cy = if (centreY.x >= 0) centreY.x else vh * 0.42
+      // The middle of the room as it is drawn, not of its plan, is in the middle of what is free
+      val cy = (if (centreY.x >= 0) centreY.x else vh * 0.42) + (framed?.let { s -> s.frame(yaw.x, pitch.x, back()).let { (it[2] + it[3]) / 2 * 880 * unit } } ?: 0.0)
       fun camera(p: DoubleArray, yaw: Double, pitch: Double, focal: Double, cy: Double, above: Double, roll: Double = 0.0) =
         PanoBox.Camera(p, yaw, pitch, roll, focal, cy, vw, vh, above)
       if (m == null) return camera(DoubleArray(3), az, -el, 880 * unit, cy, 1.0)

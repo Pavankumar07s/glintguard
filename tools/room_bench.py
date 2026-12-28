@@ -7,10 +7,13 @@ Each room becomes what the phone delivers: a band and a map of distances, once t
 roommesh.py (the sums of RoomMesh.kt) makes the surface, and the shaders in the Kotlin files draw it through EGL, without a
 window, as large as on a phone. OUT must be outside the repo. The numbers say how one version compares with another on these
 few rooms. They are not how good it is in a home.
+
+  python3 -I tools/room_bench.py --real FOLDER DATA OUT      only pictures, of a room kept by the debug build of the app
 """
 import ctypes as c
 import glob
 import importlib.util
+import json
 import math
 import os
 import re
@@ -220,6 +223,34 @@ def spoil(room, seed=3):
     return np.where(bad, 0, 1 / np.maximum(q, 0.06))
 
 
+def kept(folder):
+    """A room of the app itself, as the debug build keeps it: band.jpg, distance_mm.png and rebuild.json. Private: only a path, never a copy."""
+    with open(os.path.join(folder, "rebuild.json")) as fh:
+        said = json.load(fh)
+    img = cv2.imread(os.path.join(folder, "band.jpg"))[..., ::-1] / 255.0
+    far = cv2.imread(os.path.join(folder, "distance_mm.png"), -1) / 1000.0
+    dark = np.pad((img.max(-1) < 0.03).astype(np.uint8), ((1, 1), (0, 0)), constant_values=1)  # black that hangs together with the edge
+    dark = cv2.connectedComponents(dark, connectivity=4)[1]
+    seen = ~np.isin(dark, [dark[0, 0], dark[-1, 0]])[1:-1]
+    band, size = said["band"], said.get("size") or {}
+    return dict(img=img, seen=seen, far=far, top=band["top"], high=360 * band["h"] / band["w"], floor=size["floor"] if size.get("by") == "floor" else None, inside=(80, 250), tall=H / DP)
+
+
+def mended(far, lines):
+    """The steps at these columns taken out by hand: what the room looks like once the map has none."""
+    l = np.log(np.maximum(far, 0.3))
+    for c_ in lines:
+        w = far.shape[1]
+        at = lambda k: l[:, (c_ + np.arange(*k)) % w].mean(1)
+        step = cv2.GaussianBlur((at((4, 7)) - at((-6, -3)))[:, None], (1, 0), 0, sigmaY=3)[:, 0]
+        for k in range(-90, 90):
+            l[:, (c_ + k) % w] += step * (0.5 - (k + 90) / 180 if k >= 0 else 0.5 + k / 180) * (1 if k < 0 else -1)
+        for k in range(-5, 6):
+            f = (k + 6) / 12
+            l[:, (c_ + k) % w] = l[:, (c_ - 6) % w] * (1 - f) + l[:, (c_ + 6) % w] * f
+    return np.where(far > 0, np.exp(l), 0)
+
+
 # ------------------------------------------------------------------------------------------------------------ drawing
 
 class Gl:
@@ -349,20 +380,28 @@ class Gl:
 
 def cameras(shape, room):
     """From above twice, inside twice, as on the page of a room."""
-    free = H / DP - BAR - 14 - PANEL
-    middle = (BAR - 10 + H / DP - PANEL) / 2 * DP
+    bare = "tall" in room  # nothing over the picture
+    free = H / DP - (0 if bare else BAR + PANEL) - 14
+    middle = (H / DP - 10 + (0 if bare else BAR - PANEL)) / 2 * DP
     away = 1.1 * T.clamp((468 / free) ** 0.62, 0.94, 2)
     out = []
     for yaw in (-34, 146):
         k = T.Camera(shape, 1, yaw, w=W, h=H, distance=away)
-        k.cy = middle
+        k.cy = middle + getattr(k, "off", 0)
         out.append(k)
     tall = H / DP - BAR - PANEL
     half = math.radians(room["high"] / 2)
-    across = T.clamp(math.degrees(2 * math.atan(393 / tall * math.tan(half))), T.C["ACROSS_MIN"], T.C["ACROSS_MAX"])
+    across = T.clamp(math.degrees(2 * math.atan(393 / room.get("tall", tall) * math.tan(half))), T.C["ACROSS_MIN"], T.C["ACROSS_MAX"])
+    if bare and hasattr(T.Shape, "fit"):  # edges() in RoomGlView.kt: as level as the pictures allow
+        across = max(across, T.C["ACROSS_MIN"])
+        half = math.degrees(math.atan(H / DP / 2 / (393 / 2 / math.tan(math.radians(across / 2)))))
+        lo, hi = room["top"] - room["high"] - T.C["PAST_EDGE"] + half, room["top"] + T.C["PAST_EDGE"] - half
+        room["start"] = T.clamp(0, min(lo, (lo + hi) / 2), max(hi, (lo + hi) / 2))
+    elif bare:  # before that it was simply level
+        room["start"] = 0
     for yaw in room.get("inside", (30, 250)):
-        k = T.Camera(shape, 0, yaw, max(-22.0, room["top"] - room["high"] / 2), w=W, h=H, across=across)
-        k.cy = middle + 20
+        k = T.Camera(shape, 0, yaw, room.get("start", max(-22.0, room["top"] - room["high"] / 2)), w=W, h=H, across=across)
+        k.cy = H / 2 if bare else middle + 20
         out.append(k)
     return out
 
@@ -418,8 +457,22 @@ NAMES = dict(err="distance off, median %", p90="same, 9 of 10 %", bump="walls un
              above="not seen, from above %", inside="not seen, inside %", wide="width used, %", vert="vertices", tris="triangles", ms="numpy, ms")
 
 
+def real(gl, folder, out, tag):
+    """No truth here, only pictures and what they cost: the map as it is, and with its steps taken out by hand (--lines 55,173,...)."""
+    room = kept(folder)
+    lines = [int(x) for x in (arg("--lines") or "").split(",") if x]
+    for how, far in (("asis", room["far"]), ("mended", mended(room["far"], lines)))[:2 if lines else 1]:
+        t = time.time()
+        shape = T.Shape(np.uint16(np.clip(far * 1000, 0, 65535)), room["top"], room["high"], img=room["img"], seen=room["seen"], floor=room["floor"])
+        t = time.time() - t
+        gl.room(room, shape)
+        cv2.imwrite(os.path.join(out, f"{tag}_{how}.jpg"), np.hstack([gl.shot(k)[..., :3] for k in cameras(shape, room)])[..., ::-1], [1, 90])
+        print(f"{tag} {how}: {len(shape.points)} vertices, {len(shape.tri)} triangles, {len(shape.walls)} walls of {sum(n[2] == 0 for n, _ in shape.planes)}, "
+              f"{int(shape.jump[0].sum() + shape.jump[1].sum())} edges, {1000 * t:.0f} ms")
+
+
 def main():
-    data, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    data, out = [os.path.abspath(a) for k, a in enumerate(sys.argv) if k and not a.startswith("--") and not sys.argv[k - 1].startswith("--")][:2]
     assert not out.startswith(os.path.dirname(HERE) + os.sep), "not into the repo"
     tag, only = arg("--tag", "now"), arg("--only")
     rooms = {}
@@ -433,6 +486,8 @@ def main():
         if (not only or only in name) and os.path.exists(f"{data}/poly/{name}.jpg"):
             rooms[name] = poly(data + "/poly", name)
     gl, table = Gl(), {}
+    if arg("--real"):
+        return real(gl, arg("--real"), out, tag)
     for name, room in rooms.items():
         make = lambda far: T.Shape(np.uint16(np.clip(far * 1000, 0, 65535)), room["top"], room["high"], **({"img": room["img"], "seen": room["seen"], "floor": room["floor"]} if getattr(T.Shape, "PICTURE", False) else {}))
         best = REF.Shape(np.uint16(np.clip(room["far"] * 1000, 0, 65535)), room["top"], room["high"])
