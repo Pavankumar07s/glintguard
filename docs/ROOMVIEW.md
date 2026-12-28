@@ -1,0 +1,376 @@
+# The room view: one plan to build from
+
+28 December 2026, branch `room-view`, from bce55b7. Four builders (A, B, C, D) work from this page at the same time in one copy.
+Background, not needed to build: `UX.md`, `TECH.md`, `PERF.md`, `lab/pano_lab.py` in `/home/pavan/Desktop/IQUU/work/roomview/`.
+**Where they say something else, this page wins.** Sizes are dp on a 411 x 914 window unless marked px. Nothing here has run on a phone yet:
+[E] = estimate, [?] = not verified. K = `modules/glint/android/src/main/java/expo/modules/glint/`.
+
+## 1. Rules for every builder
+
+- Touch only your files (section 4). Need something in another file? It is in section 5; if it isn't, do without and say so in your report.
+- No Gradle, prebuild, adb, phone, commit or push. No new library. Kotlin can't be compiled here: read your file again as the compiler would.
+- `npx tsc --noEmit` and `npm test`: one at a time, only C runs the whole set. Others run their own test file.
+- New controls are made of the parts we have (`Glass`, `Press`, `Icon`, `Txt`, springs from `tokens.ts`). No gloss, glow or new colours.
+- Never write: safe, clear, 4K, VR, 360, a distance, "nothing here". Pictures of a home live only in the vault entry and in memory: no cache file, no log.
+- Not changed by anyone: burst pattern, exposure and focus lock, 30 fps range, frame size, WINDOW, STRIDE, MAX_PENDING, `Params`, scores, bands,
+  merging, sensor rates of the scan, and the order "analyse first, picture afterwards" in `finishScan`.
+
+## 2. Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| 1 | Keep the frames the scan already takes and join about 30 of them into one band, up to 8192 px round | They hold about 17 px a degree; today's picture keeps about 1 |
+| 2 | Camera, torch and detector stay as they are. No second stream now | A second large YUV beside ours is not guaranteed ([CameraDevice](https://developer.android.com/reference/android/hardware/camera2/CameraDevice)) and could move the torch timing |
+| 3 | Model the arm: the phone turns about 0.4 m from the body | In the lab, seams went from 43 px to 1.3 px (hard case 3.6). The lab is synthetic |
+| 4 | Main view = standing **inside**, filling the screen. "From above" stays as overview | From above the room covers 20% of the screen with the panel in the middle, 13% in Result, 8% in Find (computed from `roomPose`). That is the "30 percent" complaint |
+| 5 | Panels open **low**: room 88, result and find 188 | 79% of the screen is above the low room panel |
+| 6 | One textured box, coloured by direction from the eye, for both views | From the eye it looks right on any walls; 12 triangles instead of up to 130,000 discs |
+| 7 | 1x is clamped to 38 to 60 degrees across | The band is about 56 degrees high seen from the axis (not 67). Filling the height would give 33 degrees across: too soft |
+| 8 | Zoom limit: 1 picture px = 1.2 dp, at least 2x, at most 4x | In dp the A52s and the 1440 px iQOO behave the same: about 2.4x |
+| 9 | **One** vault entry `roompic.<id>`, new binary content | `db.ts` deletes every `roompic.*` that no room uses, and `restore.ts` skips it. Extra entries would vanish |
+| 10 | The picture is stored before the result event, as today; the viewer opens from memory | JS links the id; Keystore speed on our phones is unknown ([KeyDroid](https://arxiv.org/html/2507.07927v1): 2.56 s for 4 MiB on a Pixel 8, about 0.1 s for 1 MiB on others) |
+| 11 | Marks on a sharp picture are placed from view and pixel, not from the old bearing | The bearing is seen from the phone, the picture from the axis: up to about 5 degrees apart [E] |
+| 12 | On a sharp picture the marks are drawn in GL; JS keeps the touch and TalkBack areas | JS marks lag behind a fling |
+| 13 | "Look around" by moving the phone: yes. **Headset: no**, not for this final | See below |
+| 14 | The discs stay in the entry and in the code | They are the fallback, unchanged |
+| 15 | Switch `room.sharp`: "off" gives exactly today's app | One tap before the demo if anything is unsteady |
+
+**Headset, honestly.** The kit is alive ([Cardboard v1.36.0, October 2026](https://github.com/googlevr/cardboard/releases)), but Matterport stopped recommending
+Cardboard for comfort and speed ([Matterport](https://matterport.com/blog/introducing-new-vr-mode)). We have no depth: both eyes would get the same flat picture. It
+needs a viewer, lens correction, landscape and a new native library, and the classic viewers are made for phones smaller than the iQOO 16.
+Standing in the scan and looking round by moving the phone gives the feeling to everyone, with nothing to buy.
+
+**"4K", honestly.** 8192 px round is wider than 4K, but the detail is that of the camera frames: about 21 real px a degree from the axis against
+27 on the A52s screen at 1x (stretched about 1.3 times), softer on the iQOO's finer screen. Sharp compared with today, not a 4K photo.
+
+## 3. What the user sees
+
+### 3.1 The room page
+```
+ 0    status bar, picture behind it, fade 0 to 120, black 55% to 0
+ 44   top bar, 48, as today; LayerSwitch right, 10 below it, as today
+      the picture, edge to edge, under everything
+ 700  [Inside | From above] 96 x 48, left 16   [ZoomSteps] 40 high, centre   [Look around] 48 round, right 16
+ 756  room strip: Glass pill, 48 high, 16 from the sides
+ 818  panel, 88 high (Room) or 188 (Result, Find)
+```
+Gaps: strip to panel 10, controls to strip 8. They ride on the panel's spring `pnH`. Fade behind them: 80, black 45% to 0.
+
+| Free height (panel top minus top bar) | Then |
+|---|---|
+| under 300 | strip and lower controls fade out |
+| under 170 | the note goes (today's rule) |
+| under 40 | the picture stops drawing (today's rule) |
+
+**Panel heights** (all times the text scale). If the low height leaves nothing out, there is only one.
+
+| Panel | Low | Middle | Tall | Opens |
+|---|---|---|---|---|
+| Room | 88: name, status, Scan | 306 | as now, up to 660 | **low**, then keeps its height while the page is open |
+| Result | 188: title, one line, the tiles | 408: facts, room, saved in | all | low |
+| Find | 188: name, verdict, the tiles | 408: photos | all | low |
+| Others | as today | | | as today |
+
+In Result the tiles move directly under the title. A tap on the grabber goes to the next height, from tall to low. Result and Find close with their
+back or cross as today, or with a flick down from low. A tap on the picture while the panel is tall lowers the panel and does nothing else.
+
+### 3.2 Inside, gesture by gesture
+| Gesture | Result |
+|---|---|
+| Opens | After a scan: 1x, facing where the scan started, then one turn to the first find (`az`). Later: the worst find in the middle. No finds: the start, level |
+| One finger | The picture sticks to the finger. Fling spring `34, 11.5`, at most 360 degrees a second. Round without end |
+| Up, down | To the edge of the seen band plus 10 degrees, never past 80; soft end, spring back |
+| Pinch | Round the point between the fingers. 0.8x to the limit, soft past both, back with `ds` |
+| Double tap | At 1x: 2x at that point. Else: back to 1x, same direction |
+| Tap on the picture | Hides controls, strip, bar and panel (`fade 200`); a tap brings them back. Never with TalkBack |
+| Tap on a mark | Selects it, turns to it at 2x, opens Find low |
+| Tap on the chosen half of the switch | Home: first look, 1x |
+| Zoom steps | 1x, 2x, and the limit if it is 3x or more. Between them the true value: "1.4x" |
+
+When the panel moves, 1x follows the free height, unless the person has turned or zoomed.
+**From above:** drag, pinch, two fingers and double tap as today. Note "Shape is approximate". The camera flies between both with spring `lv`,
+keeps the direction, sound `fly`; a new tap turns it round at once.
+**What was checked** works in both; inside it is a 35% tint, green where turned past, amber where not.
+
+### 3.3 The strip
+48 x 48 arrows at both ends: the mark before, the mark after (likely, then not sure, then not seen; left to right within each). Between them a
+line 6 high for all directions: green = turned past, white 16% = not. Dots: 10 orange likely, 9 amber not sure, 6 green fine, dashed ring not seen.
+The window: white frame 20 high, corner 6, as wide as the view. Drag it or tap the line to turn; `tick` when a find passes the middle. The middle of
+the line is where the scan started; the window leaves on one side and comes in on the other. No finds: no arrows. Shown from above as well.
+
+### 3.4 Look around
+1. Press the round button (sound `on`). Bars, strip and panel leave. **No jump:** the phone's movement is added to what is on the screen.
+2. The first three times, for 3 s: "Move the phone to look around."
+3. Close, 48, top left. "Centre", pill 48 high, bottom middle. Both go to 40% after 3 s, back to full with a tap.
+4. Drag, pinch and double tap still work. Movement is divided by the zoom, so a trembling hand doesn't shake the picture at 2x.
+5. The horizon stays level when the phone tilts, held sideways too. Then only the two buttons turn their icons.
+6. "Centre": level, facing the selected find or the first look, as a cut under a 90 ms fade.
+7. A selected find out of view: one `EdgeArrow`, no number.
+8. More than 65 degrees up or down: "Hold the phone up." After 60 s without movement the sensor stops: "Paused. Tap to go on."
+9. Close, back or leaving the app ends it; the direction stays. It is never on by itself. No sensor or "Remove animations": no button.
+   (Movement as the only way in would break [WCAG motion actuation](https://www.w3.org/WAI/WCAG22/Understanding/motion-actuation); every direction can also be reached by finger.)
+
+### 3.5 Marks
+| State | Below 1.5x and from above | Inside from 1.5x |
+|---|---|---|
+| Likely, confirmed | disc 32 | ring 56, 3 wide, orange, sign 22 at its upper right |
+| Not sure | disc 27 | the same in amber |
+| Fine | dot 13 | dot 13 |
+| Not seen | dashed disc 27 | the same |
+
+Selected: 1.3 times larger. Touch areas 53 / 48 as today. The ring shows a direction, not a size: it doesn't grow with the zoom.
+
+### 3.6 States and words (C puts them in `copy.ts`; reuse a text that exists)
+| State | On the screen | Words |
+|---|---|---|
+| Opening | Soft preview first, the sharp picture fades over it (200 ms). Spinner after 350 ms, only without a preview | "Opening the room" |
+| Sharp part failed | The preview stays and works | "This is the small picture. The sharp one didn't open." + "Try again" |
+| All failed, or no picture | Flat map, as today | today's words |
+| Old room, or a scan that fell back | From above; no view switch, zoom steps or look around | "This picture is from before sharp pictures, or the sharp one didn't work. Scan again for a sharper one." once per room |
+| Facing a part nobody saw | Plain dark plate, 3 degree soft edge | "I didn't look here." when over half of the free area is dark |
+| First time inside, once | | "Swipe to look, pinch to come closer." |
+| At the zoom limit with a find chosen | | "This is as close as the picture goes." + "See the photo" if it has one |
+
+Switch: "Inside", "From above"; spoken "See the room from inside", "See the room from above". Button, spoken: "Look around by moving the phone"; its
+cross: "Stop looking around". Strip, spoken: "Direction", "Next mark", "Mark before".
+**TalkBack:** the picture is one adjustable element: "Picture of the room, from where you stood. Facing Glint 1, not sure. 3 marks." Up/down = next
+or previous mark. Actions: Zoom in, Zoom out, Turn left, Turn right (45 degrees), Look from above / inside, Start view. Nothing hides by itself.
+**"Remove animations":** every flight and turn is a cut with a fade under 100 ms.
+
+## 4. Who owns which file
+
+No file is in two hands. A file not listed is not touched.
+
+| | Changes | New |
+|---|---|---|
+| **A** capture and picture | K: `RoomPicture.kt`, `OrientationHub.kt`, `Vault.kt`, `GlintCamera.kt` | K: `RoomPano.kt`; `tools/test_roompano.py` |
+| **B** viewer | K: `RoomGlView.kt`, `GlTextureView.kt`, `GlintModule.kt`; `modules/glint/src/`: `Glint.types.ts`, `GlintModule.ts`, `RoomView.tsx`; `tools/r3-native.test.mjs` | K: `PanoBox.kt`, `RoomMotion.kt`, `RoomMarks.kt`; `tools/test_roomview.py` |
+| **C** screens | `src/r3/shell/*`, `src/r3/parts/*` except `CameraPill.tsx`, `src/r3/screens/`: `RoomScreen`, `RoomPanels`, `Replay`, `HandScreen`; `src/r3/panels/find/*`; `src/r3/data/*`; `src/r3/tokens.ts`; `src/app/settings.tsx`; `package.json`; the other `tools/r3-*.test.mjs` | `src/r3/shell/`: `RoomStrip.tsx`, `ViewSwitch.tsx`, `LookAround.tsx`, `roomLook.ts`; `tools/r3-room.test.mjs` |
+| **D** speed | K: `RoomProcessor.kt`, `GlintPipeline.kt`, `YuvUtil.kt`, `LiquidView.kt`, `DeviceState.kt`; `src/r3/springs.ts`, `src/r3/parts/CameraPill.tsx`, `src/r3/screens/CameraScreen.tsx`, `src/app/_layout.tsx`, `src/app/parity.tsx` | `tools/r3-speed.test.mjs`, `tools/test_rotate.py` |
+
+`package.json`: C adds `tools/r3-room.test.mjs` **and** `tools/r3-speed.test.mjs` to the test line. `docs/*`: the coordinator.
+
+## 5. The contracts
+
+### 5.1 Directions, used by all
+`rel` = degrees from the start of the scan, positive to the right, -180 to 180. `elevation` = degrees above the horizon. The box (HALF, HEIGHT, EYE in
+`RoomPicture.kt`): x right, y ahead (= start), z up, the eye at (0, 0, EYE). `RoomPicture.place(rel, elevation)` stays. The tests `r3-shell` and
+`r3-report` read these constants and the thumbnail camera (yaw -34, pitch -33, back 9, look-at 0.86, focal 1.45) from the Kotlin text: **keep those lines.**
+
+### 5.2 D to A: the spot knows its pixel
+`RoomProcessor.Spot` gets `var view: Int, var px: Double, var py: Double`: absolute view index and the glint's place in the upright lit frame, px. Set in
+`merge` where a spot is made and where a higher score replaces it. `buildResult()` adds the keys `"view"`, `"px"`, `"py"`. Nothing else in the result changes.
+
+### 5.3 A: capture
+```kotlin
+// OrientationHub: the last 4 s of (sensor time, matrix); nothing existing changes
+fun matrixAt(tNs: Long): FloatArray?          // slerp; null = outside the buffer
+
+class RoomPano(private val lowMemory: Boolean) {
+  class Shot(val view: Int, val nv21: ByteArray, val w: Int, val h: Int, val focalPx: Double, val midNs: Long?, val exposureNs: Long,
+             val gyroSpeed: Double, val sharpness: Double, val late: FloatArray)      // late = the matrix the detector used
+  class Result(val source: PanoSource, val views: Int, val rhoMedian: Double, val log: JSONObject)
+  fun offer(s: Shot, startBearing: Double)                                            // camera thread; returns at once; never writes to nv21
+  fun finish(deadlineMs: Long, onStep: (Int) -> Unit): Result?                        // null = discs only
+  fun direction(view: Int, px: Double, py: Double): DoubleArray?                      // rel, elevation from the axis
+  fun cancel()
+}
+// Vault
+fun writeBytes(ctx: Context, name: String, plain: ByteArray)     // same sealing and file format as write()
+```
+
+### 5.4 A to B: the picture
+```kotlin
+class PanoSource(
+  val width: Int, val height: Int,             // px of the whole band; width = 360 degrees, height a multiple of 16
+  val topDeg: Float, val heightDeg: Float,     // elevation of the first row; rows are even steps of elevation
+  val ppd: Float,                              // real picture px a degree, for the zoom limit
+  val preview: ByteArray,                      // JPEG, the whole band, 2048 wide
+  val seen: ByteArray,                         // PNG, 8 bit grey, 512 x 96, 0 = no view saw it
+  val tiles: List<ByteArray>,                  // JPEG, left to right, each 1024 wide (4096 wide band = 4 tiles)
+)
+class RoomModel(/* as today */) { val pano: PanoSource? }        // null = old room or fallback
+RoomFiles.stored(ctx, id): RoomModel           // reads both formats; the picture just built comes from memory
+```
+Column `u = fract(rel / 360)`: the left edge is the start of the scan. Row `v = (topDeg - elevation) / heightDeg`. Plain sRGB, `lift` as in v1.
+
+**The entry `roompic.<id>`:** `"GRM2"`, header length (4 bytes, big endian), header (JSON, UTF-8), the parts one after the other.
+```
+{v:2, n, lo, hi, eye, lift,  pano:{width,height,topDeg,heightDeg,ppd,views,rhoMedian},  patches:[],
+ parts:[{k:"discs",len},{k:"preview",len},{k:"seen",len},{k:"tile",len}, ...]}
+```
+First byte `{` = version 1, read as today. `discs` = the v1 PNG, not base64. Readers skip unknown `k` and fields. Goal 3 MB, over 8 MB encode again at q80,
+still over: discs only. The backup's `dataVersion` stays: an older app shows its flat map for such a room and reads all the rest. `patches` stays empty; it is the place for a later zoom picture `{rel, elevation, width, height, ppd, part}`.
+
+### 5.5 A to JS, through the scan result
+A spot of the result gets `picRel` and `picElevation` if `direction()` knows them, and x, y, z from them; else x, y, z as today. `RoomResult` gets
+`pictureSharp: boolean`. `bearing`, `relBearing` and `elevation` keep their values: Find it needs them.
+C stores `onPicture?: { rel: number; elevation: number }` on the observation; `stageOf` uses it for marks **on the picture only**, else `direction`.
+
+### 5.6 B to C: the view (types in `Glint.types.ts`; all new props optional, without them the view is as today)
+```ts
+mode?: 'above' | 'inside';                 // flies with spring lv; without a sharp picture it stays above. Absent: `outside` and `look` rule (intro)
+insets?: { top: number; bottom: number };  // dp covered by bar and panel; the middle and 1x follow it when inside
+motion?: boolean;                          // look around by moving the phone
+selected?: string | null;                  // marker id
+// RoomMarker gets  look?: 'likely' | 'unsure' | 'fine' | 'unseen'   -> drawn in GL when sharp !== 'none'; absent = JS draws it
+onRoomState: { state, message?, sharp: 'none' | 'preview' | 'full' | 'failed' }     // again at every change
+onLook:  { rel, elevation, across, zoom, maxZoom, dark, moving, motion: 'off'|'on'|'flat'|'paused', roll, byHand }   // at most 30/s, the last one always
+onTap:   { x: number; y: number }          // one tap that no mark took; with a double tap it doesn't come
+export type GlintRoomViewRef = {
+  lookAt: (rel: number, elevation: number, zoom: number | null, how: 'spring' | 'cut') => Promise<void>;  // null = keep the zoom
+  zoomTo: (zoom: number) => Promise<void>;
+  centre: () => Promise<void>;             // level and restart the phone's zero
+  reload: () => Promise<void>;             // "Try again"
+};
+```
+- `across` = degrees over the view's width; `dark` = share 0..1 of the free area nobody saw; `roll` = degrees the phone is tilted; `byHand` = the person turned or
+  zoomed since the last `lookAt`. JS does no camera maths: strip width, steps and texts come from `onLook`.
+- `lookAt` and `zoomTo` before the picture is there: the last call is kept and done then. `mode="above"`: `lookAt` turns the room (`rel` to the back).
+- View functions run on the main thread by default ([Expo modules](https://docs.expo.dev/modules/module-api/)): post to the GL thread, never wait for it.
+- `onProject` keeps its shape and rate; with GL marks JS uses it for the invisible touch areas only.
+- Must keep working unchanged: `intro/RoomScene.tsx` (asset rooms, `yaw pitch distance centreY reveal markers still`), Replay, HandScreen.
+
+### 5.7 B for D, and D for the coordinator
+`GlTextureView` (B): `fun setQuality(pxPerDp: Float)` and `fun setMinFrame(ns: Long)`, from any thread, up and down. D uses them in `LiquidView`.
+`RoomProcessor.parity(ctx: Context): String` (D) returns JSON `[{id, windows, equal, firstDiff}]`; B exposes it as `AsyncFunction("roomParity")`, typed
+`roomParity(): Promise<string>`; D shows it on the parity page.
+
+### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
+`room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
+C adds both to the Developer part of `settings.tsx`.
+
+## 6. Part A: capture and picture
+
+1. `closeCycle` offers the same `litUp` array to `RoomPano` (no copy on the camera thread). Pose at the exposure: time stamp + (exposure + rolling shutter skew) / 2
+   through `matrixAt`; if the time source is not REALTIME or it returns null, use `late`. The detector keeps its own matrix.
+2. Own thread, background priority, queue of 2 (a full queue drops the shot). Bins of 12 degrees; keep the least `gyroSpeed x exposure x focalPx`, within 0.5 px the
+   sharper one. Kept as JPEG q95 in memory. Matrices of all views are kept for `direction()`.
+3. `finish`, after `rp.finish()`: neighbours at half size with CLAHE: corners (220, 0.01, 12 px), LK (21 x 21, 3 levels) there and back, keep under 0.7 px.
+   Arm ratio `k = extra shift / turn`, `rho = k / (1 + k)`; median of the room; not within 0.05 to 0.45: 0.2 and plain seams.
+4. Refine yaw and pitch over the ring, sensor as anchor (0.15, 0.02), limit 1.5 degrees, else the sensor's pose. Never solve for the focal length.
+5. Warp: for direction d, sample view i along `d - rho * h_i`. Strip borders from **one** shared list of whole columns (the lab rounds twice and leaves a black
+   column). Cross-fade over the middle 12%. One gain for the picture, as `build()` does. No inpainting, no sharpening, no invented pixels.
+6. Width 8192; 6144 under 1.5 GB `availMem`; 4096 if `lowMemory`; never more than 1.2 x 360 x ppd. Preview q80, tiles q90. Release every `Mat`; warp and encode one tile at a time.
+7. Thumbnail from the band with the same camera as today; discs built as today and put into the same entry.
+8. **Time, from the end of the analysis:** band until 8 s, then it is dropped; discs about 1 s; storing up to 2 s; 12 s in all, as today. Skip works as today.
+9. Log one line, tag `GlintPano`, numbers only: ms per step, views, corners per pair, seam step median and 90%, rhoMedian, bytes, W x H. In `Vault`: bytes and ms of seal
+   and open, no names.
+
+**Fallbacks:** anything throws or runs out of memory (catch `OutOfMemoryError` too): discs. Under 8 views or 90 degrees: discs. Under 6 corners in a pair: sensor pose and the
+room's median. Seam step 90% over 8 px: plain seam; over 20 px: discs. Storing fails: today's rule.
+**Second, only when 1 to 9 are steady on the phone:** local arm grid 9 x 72, DIS flow at the seams.
+**Test `tools/test_roompano.py`** (numpy, cv2, under 60 s, no private pictures): a synthetic room with a known arm. Checks: strips cover every column once; `rho` within 0.05;
+seam step 90% under 8 px; `direction()` maths within 0.5 degrees; the row and column formulas of 5.4; and it reads the constants from `RoomPano.kt`, so both can't drift apart.
+
+## 7. Part B: viewer
+
+1. `PanoBox`: the box with a real perspective `w` (today's shader divides by hand with w = 1, which can't clip from inside). From outside walls towards us are culled; from
+   inside all faces are drawn. Shader: section 9 of TECH.md, with `textureGrad` so that no line shows where the turn closes.
+2. Preview texture first, sharp one beside it, cross-fade 200 ms. Decode on the worker, one tile at a time, recycle at once. Upload in slices of 1024 x 256, one a frame;
+   mipmaps last; anisotropy 4 if there. Ask `GL_MAX_TEXTURE_SIZE`; too small: decode at half size.
+3. Zoom: `focal1x = (width / 2) / tan(across / 2)`, where across fits the band into the free height, clamped to 38..60. With the phone tilted over 45 degrees sideways the
+   sides swap. `maxZoom = clamp(1.2 * ppd / (focal1x * pi / 180), 2, 4)`, focal in dp.
+4. Frame rate: full density for the band, 8 ms minimum while something moves, nothing drawn at rest. Over 12 ms on average for 30 frames: one step lower. Discs as today.
+5. `RoomMotion`: own `TYPE_GAME_ROTATION_VECTOR` listener at 5000 us on its own thread (200 Hz is the limit without a permission,
+   [Android](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)); not `OrientationHub`, which belongs to the scan. Split into bearing, elevation, roll; add the
+   turn since the start to yaw and pitch, divided by the zoom; undo the roll. Low-pass 40 ms under 1 degree/s, none above 10. Past 65 degrees keep the bearing and
+   report `flat`. No prediction now. Unregister on hide, detach, `motion=false` and after 60 s of rest.
+6. `RoomMarks`: signs drawn once with Canvas into one small texture (shapes and colours from `parts/Marker.tsx`), sprites on top of the picture, in the same frame.
+7. The unseen look: `K.night` one step lighter, 3 degrees soft edge from `seen`. Floor and ceiling are mostly unseen: a plain plate, never invented.
+8. Never crash on low memory: catch it, stay on the preview, report `failed`.
+
+**Fallbacks:** tile error: preview + `failed`; preview error: discs (`sharp: 'none'`); shader or context error: discs, then `state: 'error'` and the flat map, as today.
+**Test `tools/test_roomview.py`:** the same maths in numpy with constants read from the Kotlin text: direction to u, v and back; no seam at rel 0; zoom limits for 411, 360 and
+480 dp and ppd 17, 21, 40; the pinch point stays under the fingers; look-around has no jump at the start and a level horizon at 0, 90 and -90 degrees.
+
+## 8. Part C: screens
+
+1. `Panel.tsx`: heights `'tiles'` (188 / 408 / full), grabber tap, flick down from low. Room opens low. Result: tiles under the title.
+2. `PanelScreen`: `bare` (everything but the picture hidden), used by the tap and by Look around.
+3. `RoomStage`: `mode`, `insets`, `selected`, ref; view switch, zoom steps, strip, look around only when `sharp` is `preview` or `full`. Until the first `onRoomState`: no controls, no jump.
+   Marks: with `sharp !== 'none'` give `look` and make the JS `Marker` invisible (it keeps touch and label); else as today.
+4. `roomLook.ts`, pure: order of marks for the arrows, first look, window and dots on the line (with wrap-round), steps from `zoom` and `maxZoom`, spoken directions
+   ("ahead", "to the left", "to the right", "behind you"), when each hint shows.
+5. Data: `onPicture` through `glintsOfSweep` and `observationOf`; missing in old records is normal. No schema step.
+6. Replay and HandScreen stay from above, without the new controls. The flat map stays.
+7. Hints seen (first time, three times, once per room): small prefs, not in the place record.
+
+**Test `tools/r3-room.test.mjs`:** everything in `roomLook.ts`; a mark uses `onPicture` on the picture and `direction` on the flat map; old records and backups without the field;
+one id per picture still survives stray clean-up and restore; heights at text scale 1, 1.3 and 2; none of the forbidden words in the new texts.
+C runs `npx tsc --noEmit` and `npm test` at the end, when A, B and D have finished.
+
+## 9. Part D: speed
+
+Heat is the first problem: status 3 after about 7 minutes of scanning (noted on the A52s). In this order:
+
+| # | What | Proof |
+|---|---|---|
+| D1 | `view, px, py` in `Spot`; one log line `window <n> <ms>` | same result map apart from the new keys |
+| D2 | `useFrames` under 30 fps with `setTimeout`; coverage strip at 10 fps | `r3-speed.test.mjs` |
+| D3 | Heat ladder for the liquid only: status 2 = 0.8 px/dp and 15 fps; 3 = still, colours only; back up when cool | coordinator, forced status |
+| D4 | One analysis per view: cache of blobs, ORB and pair homographies, **as a second path behind `room.cache`** | `roomParity`: every double equal over all saved scans and sliding windows. Not proven by the evening of 29 December: stays off |
+| D5 | `homographyToRef`: release on every return; baseline skipped for rooms by a flag, default as now | same outputs |
+| D6 | `rotateNv21Cw` in blocks, 270 in one pass | `test_rotate.py` has old and new as the same index maps for 0, 90, 180, 270 |
+| D7 | Remove `useFonts` and the empty first view: `app.json` embeds the same ten files ([Expo font](https://docs.expo.dev/versions/v58.0.0/sdk/font/)) | coordinator compares three screens |
+
+`GlintPipeline.analyze` itself stays as it is for close-ups and imported scans. NPU: no; Google's list of supported Qualcomm chips doesn't have the iQOO 16's
+([LiteRT](https://developers.google.com/edge/litert/next/qualcomm)). The AI text on screen at once stays as it is.
+
+## 10. Coordinator: order, measuring, good numbers
+
+**Before the first new install**, on v7: 5 room scans of one scene and M1 to M5 (PERF.md, section 6). Without them "the same as before" can't be shown.
+Then: build once all four are done; `adb shell cmd package compile -m speed -f com.redstring.glintguard.r3` after every install (no code, the first scan is no longer the
+slowest [E]); test. Never uninstall, never push into the app's folder, never drive the phone while someone uses it.
+
+| Check | Good | Else |
+|---|---|---|
+| Detector, 5 scans of the same scene before and after: finds, windows, dropped frames, "Hold on, catching up", `torchLagFrames`, lens | no difference beyond the spread of the 5 before | `room.sharp` off |
+| Building the picture | 6 s; limit 10 s | 6144, then 4096 wide |
+| Seam step, 90%, in a bright, a dim and a plain room | 8 px or less | plain seam; over 20: discs |
+| Entry; seal and open | 3 MB; 1.5 s | q80, then narrower |
+| First picture after a scan / of a stored room | 0.5 s / preview as soon as it is open | |
+| Frame time while dragging and flinging | 8.3 ms or less; never over 12 on average | lower density |
+| Picture free of bars and panels when the room opens | 65% of the screen or more | |
+| Marks sit on the thing they mean | within 2 degrees, 10 finds | bearings as today |
+| Memory at the peak of building; after 5 rooms opened and closed | no kill; back to within 30 MB | narrower band |
+| Time to heat status 2 and 3 in a full scan | not earlier than on v7 | |
+| Look around, 1 minute | level, no jump, nobody unwell | hide the button |
+| Both phones: `GL_MAX_TEXTURE_SIZE`, `focalPx`, time source, camera level | written down | |
+| **Scan, result, find, report five times in a row** | passes by 30 December | `room.sharp` off |
+
+Test the switch too: with `room.sharp` off the app must behave like v7. Do it all again on the iQOO 16 on 2 January; there, choose by what the camera reports, never by its name.
+**If time runs short, drop in this order:** rings (keep discs), zoom steps (keep the double tap), look around. Never drop: inside view, low panels, strip.
+
+## 11. Later
+
+- Headset, both eyes side by side, as an experiment under Developer.
+- iQOO 16: a slow second lap after the check with a larger picture size, for floor, ceiling and finer detail; a zoom lens picture laid over a find (`patches`). Whether
+  apps may use its zoom lens is not known until we hold the phone. A second stream during the scan only after the before/after test.
+- Local arm grid and flow at the seams; matching during the turn; prediction in look around.
+- Labels under marks, grouped marks, zoom with one finger, double tap to step in from above, a line about soft pictures, very short windows.
+- 60 Hz on the camera screen (first test with the phone's own setting), one Y copy less in the camera, a data key for the vault, preparing the AI's fixed prompt, NPU.
+
+## 12. Not verified
+
+Every time, size and frame rate on the A52s and the iQOO 16. How the arm model does with real hands and furniture: near things will still bend or tear at seams. Speed of the
+Keystore on both phones. Texture limit of the A52s. That 188 fits title and tiles in every panel at text scale 1. Links other than the Cardboard, KeyDroid, Expo
+modules and Android sensor pages come from the three reports and were not opened again.
+
+## 13. For the owner, in plain words
+
+1. You will stand **inside** your room picture, and it fills the screen. Today the room covers about a fifth of it, or less.
+2. The picture will be much sharper: we stop throwing away the detail the camera already takes.
+3. It is not a true 4K photo. The file is wider than 4K, but it can only be as sharp as the scan's camera frames.
+4. You can zoom in and out with two fingers, a double tap or buttons, up to about 2.4 times.
+5. "Look around": hold up the phone, turn, and the room turns with you. That is our VR feeling, and it needs no glasses.
+6. A strip under the picture shows every direction and jumps from find to find with one tap.
+7. The panels open low, so the picture has the space. Pull them up for the details.
+8. "From above" stays as the overview.
+9. The app should run cooler and smoother: less drawing during a scan, and no work done twice where we can prove the result stays the same.
+10. No headset mode for this final: we have no depth, so it would be a flat picture close to your eyes, and it needs a viewer.
+11. No floor and ceiling yet: the camera sees only a band of the walls in one turn. We show the rest dark and say so.
+12. Rooms you scanned before stay as they are. Scan them again for the sharp picture.
+13. The iQOO 16's zoom lens is planned, not promised: we must first hold the phone and see what it lets apps use.
+14. How the app finds things doesn't change, and one switch brings back today's version if anything is unsteady on 30 December.
+15. None of this has been tried on a phone yet. The numbers above are goals until we measure them.
