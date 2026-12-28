@@ -19,6 +19,7 @@ import java.nio.ByteOrder
 import java.nio.IntBuffer
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -43,6 +44,14 @@ class RoomMarkerRecord : Record {
   @Field val x: Double = 0.0
   @Field val y: Double = 0.0
   @Field val z: Double = 0.0
+  /** 'likely', 'unsure', 'fine' or 'unseen': drawn here on a sharp picture. Null = JS draws it. */
+  @Field val look: String? = null
+}
+
+/** dp at the top and the bottom that bars and panels cover. */
+class RoomInsetsRecord : Record {
+  @Field val top: Double = 0.0
+  @Field val bottom: Double = 0.0
 }
 
 /** How the person looks from inside the room; [GlintRoomView.setOutside] goes from there to the view from outside. */
@@ -54,19 +63,24 @@ class RoomLookRecord : Record {
 }
 
 /**
- * The 3D room (handoff docs/07-rendering.md, reference/shaders/room.vert and room.frag): up to 130,000 soft discs, drawn
- * from back to front. Draws only when something changed. The background is see-through.
+ * The 3D room. A room with a sharp picture (docs/ROOMVIEW.md) is seen from inside, where the person stood, or from above,
+ * and is one textured box: [PanoBox]. Every other room, and every room when the sharp picture can't be drawn, is made of up
+ * to 130,000 soft discs, drawn from back to front (handoff docs/07-rendering.md, reference/shaders/room.vert and room.frag).
+ * Draws only when something changed. The background is see-through.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onProject by EventDispatcher()
   private val onRoomState by EventDispatcher()
+  private val onLook by EventDispatcher()
+  private val onTap by EventDispatcher()
 
   private val main = Handler(Looper.getMainLooper())
   private val density = context.resources.displayMetrics.density.toDouble()
   private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "glint-room") }
   private val room = Room()
   private val surface = GlTextureView(context, "room", PX_PER_DP, MIN_FRAME_NS, room)
+  private val motion = RoomMotion(context) { surface.requestFrame() }
   private var gone = false
 
   init {
@@ -76,6 +90,12 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
   // ---------------------------------------------------------------- props (main thread)
 
   private var sourceKey: String? = null
+  private var source: RoomSourceRecord? = null
+  /** Goes up with every room that is opened: what comes late from an earlier one is not told. */
+  private var opening = 0
+  /** what JS knows, for [syncMotion] and [reload] */
+  private var sharp = "none"
+  private var glFailed = false
 
   fun setSource(s: RoomSourceRecord?) {
     val key = when {
@@ -86,9 +106,19 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     }
     if (key == sourceKey) return
     sourceKey = key
-    surface.queue { room.show(null) }
+    source = s
+    open()
+  }
+
+  private fun open() {
+    val s = source
+    val mine = ++opening
+    sharp = "none"
+    syncMotion()
+    surface.queue { room.show(null, null, mine) }
     if (s == null || gone) return
-    main.post { if (key == sourceKey) tell("loading", null) } // props can arrive before the view can send events
+    // props can arrive before the view can send events
+    main.post { if (mine == opening) { if (glFailed) tell("error", CANT_DRAW, "none") else tell("loading", null, "none") } }
     val app = context.applicationContext
     runCatching {
       worker.execute {
@@ -100,13 +130,23 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
           }
         } catch (e: Throwable) { // incl. OutOfMemoryError: the screen shows the flat map instead
           Log.w(TAG, "room not opened: ${e.javaClass.simpleName}")
-          main.post { if (key == sourceKey) tell("error", if (e is OutOfMemoryError) "Not enough memory" else e.message) }
+          main.post { if (mine == opening) tell("error", if (e is OutOfMemoryError) "Not enough memory" else e.message, "none") }
           return@execute
         }
-        main.post { if (key == sourceKey && !gone) surface.queue { room.show(model) } }
+        val picture = try {
+          model.pano?.takeIf { sharpOn(app) }?.let { PanoBox.prepare(it) }
+        } catch (e: Throwable) { // incl. OutOfMemoryError: the discs are still there
+          Log.w(TAG, "no sharp picture: ${e.javaClass.simpleName}")
+          null
+        }
+        main.post { if (mine == opening && !gone) surface.queue { room.show(model, picture, mine) } }
       }
     }
   }
+
+  /** The switch "room.sharp" (docs/ROOMVIEW.md, 5.8): "off" = every room as before sharp pictures. */
+  private fun sharpOn(app: Context) =
+    app.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.sharp", null) != "off"
 
   fun setYaw(v: Double?) = surface.queue { room.home(yaw = v ?: YAW) }
   fun setPitch(v: Double?) = surface.queue { room.home(pitch = v ?: PITCH) }
@@ -124,9 +164,75 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     surface.queue { room.coverage = c; room.hasCoverage = values != null }
   }
 
-  fun setMarkers(list: List<RoomMarkerRecord>?) = surface.queue {
-    room.markers = list.orEmpty()
-    room.lastSent = ""
+  fun setMarkers(list: List<RoomMarkerRecord>?) = surface.queue { room.mark(list.orEmpty()) }
+  fun setChosen(id: String?) = surface.queue { room.chosen = id }
+
+  fun setInsets(v: RoomInsetsRecord?) = surface.queue {
+    room.insetTop.toOrJump((v?.top ?: 0.0).coerceAtLeast(0.0), room.placed)
+    room.insetBottom.toOrJump((v?.bottom ?: 0.0).coerceAtLeast(0.0), room.placed)
+  }
+
+  private var mode: String? = null
+  private var wantsMotion = false
+  private var inView = false
+
+  fun setMode(v: String?) {
+    mode = v?.takeIf { it == INSIDE || it == ABOVE }
+    val next = mode
+    surface.queue { room.stand(next) }
+    syncMotion()
+  }
+
+  fun setMotion(on: Boolean?) {
+    wantsMotion = on == true
+    syncMotion()
+  }
+
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    inView = isVisible
+    syncMotion()
+  }
+
+  override fun onDetachedFromWindow() {
+    inView = false
+    syncMotion()
+    super.onDetachedFromWindow()
+  }
+
+  /** The sensor is only on while somebody stands in a sharp picture that is on the screen. */
+  private fun syncMotion() {
+    val want = wantsMotion && mode == INSIDE && inView && sharp != "none" && !gone
+    if (want == motion.on) return
+    if (want) motion.start() else motion.stop()
+    surface.requestFrame()
+  }
+
+  // ---------------------------------------------------------------- calls (main thread; none of them waits)
+
+  /**
+   * [zoom] null = as it is. [how]: 'cut' = at once, under a short fade; 'drag' = at once and no fade, a finger moves it. Before
+   * the picture is there, the last call is kept.
+   */
+  fun lookAt(rel: Double, elevation: Double, zoom: Double?, how: String) {
+    if (!rel.isFinite() || !elevation.isFinite()) return
+    surface.queue { room.lookAt(Look(rel, elevation, zoom?.takeIf { it.isFinite() }, how == "cut", how == "drag")) }
+  }
+
+  fun zoomTo(zoom: Double) {
+    if (zoom.isFinite()) surface.queue { room.zoomTo(zoom) }
+  }
+
+  /** Level again. The phone's zero is where it points now: only its movement counts. */
+  fun centre() {
+    motion.touch()
+    surface.queue { room.level() }
+  }
+
+  /** "Try again": the sharp part, or everything when there is no picture at all. */
+  fun reload() {
+    if (gone) return
+    if (sharp == "failed") surface.queue { room.retry() } else open()
   }
 
   private var gestures = true
@@ -138,14 +244,23 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
   private fun GlSpring.toOrJump(v: Double, move: Boolean) = if (move) to(v) else jump(v)
 
-  private fun tell(state: String, message: String?) {
+  private fun tell(state: String, message: String?, sharp: String) {
     if (gone) return
-    onRoomState(if (message == null) mapOf("state" to state) else mapOf("state" to state, "message" to message))
+    this.sharp = sharp
+    syncMotion()
+    onRoomState(buildMap<String, Any> {
+      put("state", state)
+      put("sharp", sharp)
+      if (message != null) put("message", message)
+    })
   }
 
   fun destroy() {
     gone = true
+    opening++
+    syncMotion()
     endDrag(false)
+    surface.queue { room.show(null, null, 0) }
     surface.release()
     worker.shutdownNow()
   }
@@ -157,11 +272,20 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
   private var lastX = 0f
   private var lastY = 0f
   private var lastSpan = 0f
+  private var pinchedAt = 0L
 
   private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
     override fun onDown(e: MotionEvent) = true
     override fun onDoubleTap(e: MotionEvent): Boolean {
-      surface.queue { room.goHome() }
+      val x = e.x / density
+      val y = e.y / density
+      surface.queue { room.twice(x, y) }
+      return true
+    }
+    override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+      val x = e.x / density
+      val y = e.y / density
+      surface.queue { room.tap(x, y) }
       return true
     }
   })
@@ -177,37 +301,49 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         tracker = VelocityTracker.obtain()
         tracker?.addMovement(e)
         anchor(e, -1)
+        pinchedAt = 0L
+        motion.touch()
+        surface.queue { room.down() }
       }
       MotionEvent.ACTION_POINTER_DOWN -> anchor(e, -1)
-      MotionEvent.ACTION_POINTER_UP -> { tracker?.clear(); anchor(e, e.actionIndex) }
+      MotionEvent.ACTION_POINTER_UP -> { tracker?.clear(); pinchedAt = e.eventTime; anchor(e, e.actionIndex) }
       MotionEvent.ACTION_MOVE -> {
+        if (tracker == null) return true // it began while gestures were off
         tracker?.addMovement(e)
         val (x, y, span) = middle(e, -1)
-        val dx = (x - lastX) / density
-        val dy = (y - lastY) / density
-        if (fingers == 1) surface.queue { room.turn(dx, dy) }
+        val x0 = lastX / density
+        val y0 = lastY / density
+        val x1 = x / density
+        val y1 = y / density
+        if (fingers == 1) surface.queue { room.finger(x0, y0, x1, y1) }
         else {
           val zoom = if (lastSpan > 0 && span > 0) (lastSpan / span).toDouble() else 1.0
-          surface.queue { room.move(dx, dy, zoom) }
+          surface.queue { room.fingers(x0, y0, x1, y1, zoom) }
         }
         lastX = x; lastY = y; lastSpan = span
       }
-      MotionEvent.ACTION_UP -> endDrag(fingers == 1)
+      // Two fingers never leave at the same moment: what the last one does then is not a fling
+      MotionEvent.ACTION_UP -> endDrag(fingers == 1, pinchedAt != 0L && e.eventTime - pinchedAt < PINCH_END_MS)
       MotionEvent.ACTION_CANCEL -> endDrag(false)
     }
     return true
   }
 
-  private fun endDrag(fling: Boolean) {
+  private fun endDrag(fling: Boolean, afterPinch: Boolean = false) {
     val t = tracker ?: return
     tracker = null
     fingers = 0
+    var vx = 0.0
+    var vy = 0.0
     if (fling) {
       t.computeCurrentVelocity(1000)
-      val vx = t.xVelocity / density
-      if (abs(vx) > 40) surface.queue { room.letGo(vx) }
+      vx = t.xVelocity / density
+      vy = t.yVelocity / density
     }
     t.recycle()
+    val x = lastX / density
+    val y = lastY / density
+    surface.queue { room.up(x, y, vx, vy, afterPinch) }
   }
 
   private fun anchor(e: MotionEvent, without: Int) {
@@ -231,13 +367,19 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
   // ---------------------------------------------------------------- drawing
 
-  /** The camera: place, turn, lens and where the room's middle sits. Angles in radians, lengths in dp or metres. */
-  private class Pose(val p: DoubleArray, val yaw: Double, val pitch: Double, val focal: Double, val cy: Double)
+  /** Where to look, degrees. Null = as it is. */
+  private class Look(val rel: Double?, val elevation: Double?, val zoom: Double?, val cut: Boolean, val drag: Boolean = false)
+
+  /** A direction that stays at one point of the view (dp) while the zoom is on its way. */
+  private class Anchor(var x: Double, var y: Double, var rel: Double, var elevation: Double)
+
+  private class Mark(val at: RoomMarkerRecord, val look: RoomMarks.Look?, val grow: GlSpring)
 
   /** Lives on the GL thread. */
   private inner class Room : GlTextureView.Renderer {
     // stiffness and damping: src/r3/tokens.ts SPRING az, el, ds, ro; the rest from GlintGuard.logic.js
-    private val yaw = GlSpring(70.0, 16.0, YAW, 0.01)
+    /** The way we look, for both views: from inside that direction is in the middle, from above it is at the back. */
+    private val yaw = GlSpring(70.0, 16.0, YAW, 0.002)
     private val pitch = GlSpring(70.0, 16.0, PITCH, 0.01)
     private val distance = GlSpring(90.0, 18.0, DISTANCE)
     private val panX = GlSpring(60.0, 15.0)
@@ -249,22 +391,44 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     val layer = GlSpring(90.0, 18.0)
     val dim = GlSpring(90.0, 18.0)
     private val mask = GlSpring(60.0, 15.0)
-    private val springs = listOf(yaw, pitch, distance, panX, panY, panZ, centreY, outside, reveal, layer, dim, mask)
+    // ... and for the sharp picture: SPRING lv, el, ds, pnH, mnu
+    /** 0 = inside, 1 = from above. Only with [mode]. */
+    private val fly = GlSpring(95.0, 18.0, 1.0)
+    /** Up and down inside, before the soft end: [tiltNow] is what is seen. */
+    private val tilt = GlSpring(70.0, 16.0, 0.0, 0.002)
+    /** ln(zoom), before the soft end */
+    private val lens = GlSpring(90.0, 18.0, 0.0, 1e-4)
+    /** dp for each unit of tan(angle) at 1x */
+    private val focal1x = GlSpring(230.0, 26.0, 500.0, 0.01)
+    val insetTop = GlSpring(230.0, 26.0, 0.0, 0.05)
+    val insetBottom = GlSpring(230.0, 26.0, 0.0, 0.05)
+    private val rings = GlSpring(300.0, 25.0)
+    /** What is left of the roll that was on the screen when the phone took over, or let go. */
+    private val rollRest = GlSpring(95.0, 18.0, 0.0, 0.02)
+    private val springs = listOf(
+      yaw, pitch, distance, panX, panY, panZ, centreY, outside, reveal, layer, dim, mask,
+      fly, tilt, lens, focal1x, insetTop, insetBottom, rings, rollRest,
+    )
     var look = RoomLookRecord()
     var coverage = FloatArray(72) { 1f }
     var hasCoverage = false
     var still = false
-    var markers: List<RoomMarkerRecord> = emptyList()
-    var lastSent = ""
+    private var markers: List<Mark> = emptyList()
+    var chosen: String? = null
+    private var lastSent = ""
+    private var lastLook = ""
 
     // what a double tap goes back to
     private var homeYaw = YAW
     private var homePitch = PITCH
     private var homeDistance = DISTANCE
+    /** When [homeYaw] changed while somebody stood inside. JS sets it together with `mode`, and either can come first. */
+    private var homedNs = 0L
 
     private var model: RoomModel? = null
     private var reach = 0.0
-    private var told = false
+    private var told: String? = null
+    private var opening = 0
     /** a room has been drawn: from now on changes move instead of jumping */
     var placed = false; private set
 
@@ -283,10 +447,53 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private var lastSentNs = 0L
     private var sendLater = false
 
+    // ---- the sharp picture
+    private val pano = PanoBox({ block -> runCatching { worker.execute { block() } }.isSuccess }, { block -> surface.queue(block) })
+    private val signs = RoomMarks(density)
+    private val last = LastPicture()
+    /** The three above were made in this context, or can't be. */
+    private var tried = false
+    private var mode: String? = null
+    private var most = PanoView.ZOOM_LEAST
+    /** Inside, and there is a picture to stand in. */
+    private val inside get() = mode == INSIDE && pano.open
+    private val vw get() = width / density
+    private val vh get() = height / density
+
+    // fingers
+    private var touching = false
+    private var travel = 0.0
+    private var flung = false
+    /** The last touch stopped a fling: it is no tap. */
+    private var caught = false
+    private var anchor: Anchor? = null
+    /** For JS: the person turned or zoomed since the last lookAt. */
+    private var byHand = false
+    /** The person chose this view, so 1x stays what it is when the panel moves. */
+    private var held = false
+    private var fitTop = 0.0
+    private var fitBottom = 0.0
+    private var fitW = 0.0
+    private var fitH = 0.0
+    /** The phone is on its side: the picture is as wide as the view is high. */
+    private var sideways = false
+
+    // the phone in the hand
+    private var phone: RoomMotion.Now? = null
+    private var rolling = false
+    private var rollTo = 0.0
+
+    /** Asked for before there was a picture. */
+    private var waiting: Look? = null
+    /** Changes that are not shown on their way, but under one short fade. */
+    private val cuts = ArrayList<() -> Unit>()
+    private var cutFrom = 0L
+
     // ---- changes
 
     fun home(yaw: Double = homeYaw, pitch: Double = homePitch, distance: Double = homeDistance) {
-      if (yaw != homeYaw) { homeYaw = yaw; aim(yaw) }
+      // Standing inside, a person's own direction stays: these three are about the view from above
+      if (yaw != homeYaw) { homeYaw = yaw; if (inside) homedNs = System.nanoTime() else aim(yaw) }
       if (pitch != homePitch) { homePitch = pitch; this.pitch.toOrJump(pitch, placed) }
       if (distance != homeDistance) { homeDistance = distance; this.distance.toOrJump(distance, placed) }
     }
@@ -296,28 +503,316 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       if (placed) yaw.to(yaw.x + OrientationTracker.angleDiff(deg, yaw.x)) else yaw.jump(deg)
     }
 
-    fun goHome() {
+    private fun goHome() {
       aim(homeYaw)
       pitch.to(homePitch)
       distance.to(homeDistance)
       listOf(panX, panY, panZ).forEach { it.to(0.0) }
     }
 
+    /** At once, or under the fade when there is something to fade from. */
+    private fun cut(change: () -> Unit) {
+      if (placed) cuts.add(change) else change()
+    }
+
+    fun stand(next: String?) {
+      if (next == mode) return
+      if (mode == null) fly.jump(outside.x.coerceIn(0.0, 1.0))
+      mode = next
+      anchor = null
+      if (next == INSIDE) held = false // 1x for the height that is free now
+      else if (homedNs != 0L && System.nanoTime() - homedNs < TOGETHER_NS) aim(homeYaw)
+      homedNs = 0L
+      val to = if (inside) 0.0 else 1.0
+      if (!placed) fly.jump(to) else if (still) cut { fly.jump(to) } else fly.to(to)
+    }
+
+    fun lookAt(l: Look) {
+      if (!placed) { waiting = l; return }
+      byHand = false
+      held = false
+      if (l.drag) turnTo(l, true) else if (l.cut || still) cut { turnTo(l, true) } else turnTo(l, false)
+    }
+
+    fun zoomTo(zoom: Double) {
+      if (!placed) {
+        waiting = Look(waiting?.rel, waiting?.elevation, zoom, waiting?.cut ?: true)
+        return
+      }
+      held = abs(zoom - 1) > 0.01
+      if (held) byHand = true
+      val l = Look(null, null, zoom, still)
+      if (still) cut { turnTo(l, true) } else turnTo(l, false)
+    }
+
+    private fun turnTo(l: Look, atOnce: Boolean) {
+      anchor = null
+      flung = false
+      if (l.rel != null) {
+        val to = yaw.x + OrientationTracker.angleDiff(l.rel, yaw.x)
+        if (atOnce) yaw.jump(to) else yaw.to(to)
+      }
+      val unseen = atOnce || !inside && fly.x >= 1.0 // from above nobody sees how the view inside stands
+      if (l.elevation != null) {
+        val (lo, hi) = ends()
+        val to = l.elevation.coerceIn(lo, hi)
+        if (unseen) tilt.jump(to) else tilt.to(to)
+      }
+      if (l.zoom != null) {
+        val to = ln(l.zoom.coerceIn(PanoView.ZOOM_OUT, most))
+        if (unseen) lens.jump(to) else lens.to(to)
+      }
+    }
+
+    fun level() {
+      if (!inside || !placed) return
+      cut {
+        anchor = null
+        if (flung) yaw.jump(yaw.x)
+        flung = false
+        val (lo, hi) = ends()
+        tilt.jump(0.0.coerceIn(lo, hi))
+      }
+    }
+
+    fun retry() {
+      pano.retry()
+    }
+
+    fun mark(list: List<RoomMarkerRecord>) {
+      val old = markers.associateBy { it.at.id }
+      markers = list.map { r ->
+        Mark(r, RoomMarks.lookOf(r.look), old[r.id]?.grow ?: GlSpring(300.0, 25.0, if (r.id == chosen) GROWN else 1.0))
+      }
+      lastSent = ""
+    }
+
+    // ---- fingers
+
+    fun down() {
+      touching = true
+      travel = 0.0
+      caught = inside && flung && (yaw.moving || tilt.moving)
+      if (caught) {
+        yaw.jump(yaw.x)
+        tilt.jump(tilt.x)
+      }
+      flung = false
+    }
+
+    /** One finger went from (x0, y0) to (x1, y1), dp. Inside, the picture under it goes with it. */
+    fun finger(x0: Double, y0: Double, x1: Double, y1: Double) {
+      travel += hypot(x1 - x0, y1 - y0)
+      if (!inside) {
+        if (travel >= SLOP) byHand = true
+        turn(x1 - x0, y1 - y0)
+        return
+      }
+      if (travel < SLOP) return // the finger of a tap is never quite still
+      take()
+      val a = anchor
+      if (a != null) { // the zoom of a double tap is still on its way: its point goes with the finger
+        a.x += x1 - x0
+        a.y += y1 - y0
+        return
+      }
+      val d = under(x0, y0)
+      keep(d[0], d[1], x1, y1)
+    }
+
+    /** Two fingers or more: their middle moved, and [zoom] < 1 = they went apart. */
+    fun fingers(x0: Double, y0: Double, x1: Double, y1: Double, zoom: Double) {
+      if (!inside) {
+        byHand = true
+        move(x1 - x0, y1 - y0, zoom)
+        return
+      }
+      travel = max(travel, SLOP)
+      take()
+      anchor = null
+      val d = under(x0, y0)
+      lens.jump((lens.x - ln(zoom)).coerceIn(ln(PanoView.ZOOM_OUT) - 1.0, ln(most) + 1.0))
+      keep(d[0], d[1], x1, y1)
+    }
+
+    /** The person takes over from whatever was moving. */
+    private fun take() {
+      held = true
+      byHand = true
+      flung = false
+    }
+
+    /** The fingers have left at (x, y) with this speed, dp a second. */
+    fun up(x: Double, y: Double, vx: Double, vy: Double, afterPinch: Boolean) {
+      touching = false
+      if (!inside) {
+        if (abs(vx) > FLING) letGo(vx)
+        return
+      }
+      if (travel < SLOP) return
+      if (lens.x < ln(PanoView.ZOOM_OUT) || lens.x > ln(most)) { // springs back round the point between the fingers
+        hold(x, y)
+        return
+      }
+      if (still || afterPinch || anchor != null || hypot(vx, vy) < FLING) return
+      // The speed the picture had under the finger, so that nothing changes at the moment it leaves
+      val d = under(x, y)
+      val q = PanoView.aim(d[0], d[1], rayAt(x + vx * SOON, y + vy * SOON))
+      val turning = ((q[0] - yaw.x) / SOON).coerceIn(-360.0, 360.0)
+      val rising = ((q[1] - tilt.x) / SOON).coerceIn(-360.0, 360.0)
+      val (lo, hi) = ends()
+      yaw.fling(yaw.x + turning * 0.24, turning, 34.0, 11.5)
+      tilt.fling((tilt.x + rising * 0.24).coerceIn(lo, hi), rising, 34.0, 11.5)
+      flung = true
+    }
+
+    fun tap(x: Double, y: Double) {
+      if (caught) return
+      main.post { if (!gone) onTap(mapOf<String, Any>("x" to round1(x), "y" to round1(y))) }
+    }
+
+    fun twice(x: Double, y: Double) {
+      if (!inside) { goHome(); return }
+      val closer = abs(lens.target) < AT_1X
+      take()
+      held = closer // back at 1x it follows the panel again
+      val to = if (closer) ln(min(2.0, most)) else 0.0
+      yaw.jump(yaw.x)
+      tilt.jump(tilt.x)
+      if (closer) hold(x, y) else anchor = null
+      if (still) cut { lens.jump(to) } else lens.to(to)
+    }
+
+    /** Keeps what is at (x, y) there until the zoom has arrived. */
+    private fun hold(x: Double, y: Double) {
+      val d = under(x, y)
+      anchor = Anchor(x, y, d[0], d[1])
+    }
+
+    private fun rayAt(x: Double, y: Double) = PanoView.ray(x - vw / 2, y - middleY(), focalNow(), rollNow())
+    private fun under(x: Double, y: Double) = PanoView.direction(yaw.x, tilt.x, rayAt(x, y))
+    private fun keep(rel: Double, elevation: Double, x: Double, y: Double) {
+      val q = PanoView.aim(rel, elevation, rayAt(x, y))
+      yaw.jump(q[0])
+      tilt.jump(q[1])
+    }
+
+    // ---- standing inside
+
+    /** The middle of what bars and panels leave free. */
+    private fun middleY() = (insetTop.x + vh - insetBottom.x) / 2
+    private fun zoomNow() = exp(PanoView.soft(lens.x, ln(PanoView.ZOOM_OUT), ln(most), PanoView.ZOOM_GIVE))
+    private fun focalNow() = focal1x.x * zoomNow()
+    private fun rollNow() = rollTo + rollRest.x
+
+    /** How far up and down one may look, degrees: a little past what was seen. */
+    private fun edges(): Pair<Double, Double> {
+      val end = PanoView.TILT_END - PanoView.TILT_GIVE
+      val lo = (pano.topDeg - pano.heightDeg - PanoView.PAST_EDGE).coerceIn(-end, 0.0)
+      val hi = (pano.topDeg + PanoView.PAST_EDGE).coerceIn(0.0, end)
+      return lo to hi
+    }
+
+    /** The same, but the phone may point further: then the way back starts where it really is again. */
+    private fun ends(): Pair<Double, Double> {
+      val (lo, hi) = edges()
+      val e = phone?.takeIf { rolling }?.elevation ?: return lo to hi
+      return min(lo, max(e, -85.0)) to max(hi, min(e, 85.0))
+    }
+
+    private fun tiltNow(): Double {
+      val (lo, hi) = edges()
+      return PanoView.soft(tilt.x, lo, hi, PanoView.TILT_GIVE)
+    }
+
+    /** 1x: the seen band fills the free height. Follows the panel, unless the person chose the view. */
+    private fun fit() {
+      if (!pano.open) return
+      if (!held || !placed) { fitTop = insetTop.target; fitBottom = insetBottom.target }
+      val tilted = abs(OrientationTracker.angleDiff(rollNow(), 0.0)).let { min(it, 180 - it) }
+      sideways = tilted > if (sideways) 40.0 else 50.0
+      val f = if (sideways) PanoView.focal1x(vh, vw, pano.heightDeg) else PanoView.focal1x(vw, vh - fitTop - fitBottom, pano.heightDeg)
+      if (!placed || vw != fitW || vh != fitH) focal1x.jump(f) else if (f != focal1x.target) focal1x.to(f)
+      fitW = vw
+      fitH = vh
+      most = PanoView.maxZoom(pano.ppd, f)
+    }
+
+    /** Nothing stays past its end when no finger holds it there. */
+    private fun settle() {
+      if (touching || !pano.open) return
+      val zoom = lens.target.coerceIn(ln(PanoView.ZOOM_OUT), ln(most))
+      if (zoom != lens.target) lens.to(zoom)
+      if (anchor != null) return
+      val (lo, hi) = ends()
+      val to = tilt.target.coerceIn(lo, hi)
+      if (to != tilt.target) tilt.to(to)
+    }
+
+    /** The phone's movement since the last frame is added to whatever is on the screen; the horizon stays level. */
+    private fun followPhone() {
+      val n = if (motion.on) motion.now else null
+      if (n == null || !inside) {
+        phone = n
+        if (rolling) { rolling = false; roll(0.0) }
+        return
+      }
+      val was = phone?.takeIf { it.session == n.session }
+      val zoom = zoomNow()
+      val turned = (n.turn - (was?.turn ?: 0.0)) / zoom
+      val lifted = (n.lift - (was?.lift ?: 0.0)) / zoom
+      yaw.shift(turned)
+      tilt.shift(lifted)
+      anchor?.let { it.rel += turned; it.elevation += lifted }
+      if (!rolling || was == null || was.flat && !n.flat) roll(n.roll) else rollTo = n.roll
+      rolling = true
+      phone = n
+    }
+
+    /** From here on the roll is [to], and the picture gets there softly. */
+    private fun roll(to: Double) {
+      rollRest.start(OrientationTracker.angleDiff(rollNow(), to), 0.0)
+      rollTo = to
+    }
+
+    private fun motionState() = when {
+      !motion.on -> "off"
+      phone?.paused == true -> "paused"
+      phone?.flat == true -> "flat"
+      else -> "on"
+    }
+
+    /** The first frame of a room: nothing moves to its place, it is there. */
+    private fun begin() {
+      fit()
+      fly.jump(if (inside) 0.0 else 1.0)
+      if (mode != null) { // not as the last room was left
+        yaw.jump(if (inside) 0.0 else homeYaw)
+        tilt.jump(0.0)
+        lens.jump(0.0)
+      }
+      val l = waiting ?: return
+      if (l.cut || l.drag || still) {
+        waiting = null
+        turnTo(l, true)
+      }
+    }
+
     /** One finger, dp: the room follows it exactly. */
-    fun turn(dx: Double, dy: Double) {
+    private fun turn(dx: Double, dy: Double) {
       yaw.jump(yaw.x + dx * TURN)
       pitch.jump((pitch.x + dy * TILT).coerceIn(6.0, 86.0))
     }
 
     /** The finger left at [vx] dp a second. */
-    fun letGo(vx: Double) {
+    private fun letGo(vx: Double) {
       if (still) return
       val v = (vx * TURN).coerceIn(-500.0, 500.0)
       yaw.fling(yaw.x + v * 0.24, v, 34.0, 11.5)
     }
 
     /** Two fingers: [zoom] < 1 comes closer, dx and dy (dp) slide the room under them. */
-    fun move(dx: Double, dy: Double, zoom: Double) {
+    private fun move(dx: Double, dy: Double, zoom: Double) {
       val m = model ?: return
       distance.jump((distance.x * zoom).coerceIn(min(NEAR, homeDistance), max(FAR, homeDistance)))
       val c = pose()
@@ -330,16 +825,28 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       panZ.jump((panZ.x + cos(c.pitch) * up).coerceIn(-1.5, 1.5))
     }
 
-    fun show(next: RoomModel?) {
+    fun show(next: RoomModel?, picture: PanoBox.Ready?, opening: Int) {
       model = next
+      this.opening = opening
+      pano.show(picture)
+      if (picture != null && program != null) makePano()
+      last.drop()
+      cuts.clear()
+      cutFrom = 0L
+      anchor = null
+      flung = false
+      held = false
+      byHand = false
+      lastLook = ""
       uploaded = false
       sortedFor = null
       drawCount = 0
-      told = false
+      told = null
       placed = false
       lastSent = ""
       listOf(panX, panY, panZ).forEach { it.jump(0.0) }
       if (next == null) return
+      pace()
       reach = 0.0
       for (i in 0 until next.count) {
         val dx = next.xyz[i * 3] - next.eye[0]
@@ -347,6 +854,14 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         val dz = next.xyz[i * 3 + 2] - next.eye[2]
         reach = max(reach, sqrt((dx * dx + dy * dy + dz * dz).toDouble()))
       }
+      // the box reaches further than the discs on it
+      if (picture != null) reach = max(reach, sqrt((0..2).sumOf { max(next.hi[it] - next.eye[it], next.eye[it] - next.lo[it]).toDouble().pow(2) }))
+    }
+
+    /** All the pixels of the screen for the sharp picture; discs are soft anyway. */
+    private fun pace() {
+      surface.setQuality(if (pano.open) ALL_PIXELS else if (few) PX_PER_DP_SLOW else PX_PER_DP)
+      surface.setMinFrame(if (pano.open) MIN_FRAME_SHARP_NS else MIN_FRAME_NS)
     }
 
     // ---- camera (handoff logic, pose())
@@ -358,33 +873,43 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       return x * x * x * (x * (x * 6 - 15) + 10)
     }
 
-    private fun pose(): Pose {
+    private fun pose(): PanoBox.Camera {
       val m = model
       val unit = width / density / 393.0
-      val vh = height / density
       val az = Math.toRadians(yaw.x)
       val el = Math.toRadians(pitch.x)
       val cy = if (centreY.x >= 0) centreY.x else vh * 0.42
-      if (m == null) return Pose(DoubleArray(3), az, -el, 880 * unit, cy)
+      fun camera(p: DoubleArray, yaw: Double, pitch: Double, focal: Double, cy: Double, above: Double, roll: Double = 0.0) =
+        PanoBox.Camera(p, yaw, pitch, roll, focal, cy, vw, vh, above)
+      if (m == null) return camera(DoubleArray(3), az, -el, 880 * unit, cy, 1.0)
       val d = back(m)
       val out = doubleArrayOf(
         m.centre[0] + panX.x - sin(az) * cos(el) * d,
         m.centre[1] + panY.x - cos(az) * cos(el) * d,
         m.centre[2] + panZ.x + sin(el) * d,
       )
-      val t = outside.x.coerceIn(0.0, 1.0)
-      if (t >= 1.0) return Pose(out, az, -el, 880 * unit, cy)
+      val t = (if (mode == null) outside else fly).x.coerceIn(0.0, 1.0)
+      if (t >= 1.0) return camera(out, az, -el, 880 * unit, cy, 1.0)
+      val go = ((t - 0.12) / 0.88).coerceIn(0.0, 1.0).pow(1.5)
+      val p = DoubleArray(3) { m.eye[it] + (out[it] - m.eye[it]) * go }
+      val f1 = 880 * unit
+      if (mode != null) {
+        // The same way up and back, and the direction stays: only the height of the look and the lens change
+        val up = Math.toRadians(tiltNow())
+        val f = focalNow()
+        val mid = middleY()
+        return camera(
+          p, az, up + (-el - up) * smooth(t * 2), exp(ln(f) + (ln(f1) - ln(f)) * go), mid + (cy - mid) * smooth(t), t,
+          Math.toRadians(rollNow()) * (1 - smooth(t * 2)),
+        )
+      }
       // standing in the room at 0, out of it at 1: step back late, turn early
       val y0 = Math.toRadians(look.yaw)
       val turn = atan2(sin(az - y0), cos(az - y0))
-      val go = ((t - 0.12) / 0.88).coerceIn(0.0, 1.0).pow(1.5)
       val f0 = max(100.0, look.focalDp ?: (500 * unit))
-      return Pose(
-        DoubleArray(3) { m.eye[it] + (out[it] - m.eye[it]) * go },
-        y0 + turn * smooth(t * 3.4),
-        Math.toRadians(look.pitch).let { it + (-el - it) * smooth(t * 2) },
-        exp(ln(f0) + (ln(880 * unit) - ln(f0)) * go),
-        vh / 2 + (cy - vh / 2) * t,
+      return camera(
+        p, y0 + turn * smooth(t * 3.4), Math.toRadians(look.pitch).let { it + (-el - it) * smooth(t * 2) },
+        exp(ln(f0) + (ln(f1) - ln(f0)) * go), vh / 2 + (cy - vh / 2) * t, t,
       )
     }
 
@@ -400,9 +925,35 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       sortedFor = null
       drawCount = 0
       lastNs = 0L
+      tried = false
+      if (pano.waits) makePano()
+      if (model != null) pace()
+    }
+
+    /** What the sharp picture needs, only once there is one: most rooms of the introduction have none. */
+    private fun makePano() {
+      if (tried) return
+      tried = true
+      try {
+        pano.created()
+        signs.created()
+        last.created()
+      } catch (e: Throwable) { // incl. OutOfMemoryError: this phone gets the discs
+        Log.w(TAG, "no sharp pictures here: ${e.message}")
+        pano.gone()
+        signs.gone()
+        last.gone()
+        cutFrom = 0L
+        if (mode != null) fly.jump(1.0)
+      }
     }
 
     override fun onGlGone() {
+      pano.gone()
+      signs.gone()
+      last.gone()
+      tried = false
+      cutFrom = 0L
       program = null
       uploaded = false
       drawCount = 0
@@ -410,7 +961,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     }
 
     override fun onGlFailed(message: String) {
-      main.post { tell("error", "The 3D room can't be drawn on this phone") }
+      main.post {
+        glFailed = true
+        tell("error", CANT_DRAW, "none")
+      }
     }
 
     private fun upload(m: RoomModel) {
@@ -429,7 +983,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     }
 
     /** Back to front for the way we look, on the worker. The room keeps its last order until the new one is ready. */
-    private fun sortFor(m: RoomModel, c: Pose) {
+    private fun sortFor(m: RoomModel, c: PanoBox.Camera) {
       val dir = doubleArrayOf(sin(c.yaw) * cos(c.pitch), cos(c.yaw) * cos(c.pitch), sin(c.pitch))
       val was = sortedFor
       if (sorting || was != null && abs(was[0] - dir[0]) + abs(was[1] - dir[1]) + abs(was[2] - dir[2]) < 0.02) return
@@ -458,36 +1012,137 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     override fun onGlFrame(w: Int, h: Int, nowNs: Long): Boolean {
       val dt = if (lastNs == 0L) 0.016 else ((nowNs - lastNs) / 1e9).coerceIn(0.0, 0.1)
       lastNs = nowNs
+      val m = model
+      val p = program
+      val canDraw = m != null && p != null && width > 0 && height > 0
+      var loading = false
+      if (m != null && canDraw) {
+        if (pano.open) {
+          try {
+            loading = pano.step(nowNs, if (still) CUT_MS else FADE_MS)
+          } catch (e: Throwable) { // not even the small picture: discs
+            Log.w(TAG, "no sharp picture: ${e.javaClass.simpleName}")
+            pano.show(null)
+            if (mode != null) fly.jump(1.0)
+            pace()
+          }
+        }
+        if (!placed) begin()
+        if (cuts.isNotEmpty()) {
+          if (pano.open) { // what is on the screen now, to fade out over what comes
+            wipe(w, h)
+            paint(m, pose())
+            if (cutFrom != 0L) last.draw(cutLeft(nowNs)) // a cut while the last one still fades
+            last.keep(w, h)
+            cutFrom = nowNs
+          }
+          val all = cuts.toList()
+          cuts.clear()
+          all.forEach { it() }
+        }
+        followPhone()
+        fit()
+        settle()
+        rings.to(if (inside && zoomNow() >= if (rings.target > 0) RING_FROM - 0.06 else RING_FROM) 1.0 else 0.0)
+      }
       // coverage hides what wasn't checked in the normal view, and colours it in the other one
       mask.to(if (hasCoverage) 1.0 - layer.target else 0.0)
       for (s in springs) if (still) s.jump(s.target) else s.step(dt)
+      for (k in markers) {
+        k.grow.to(if (k.at.id == chosen) GROWN else 1.0)
+        if (still) k.grow.jump(k.grow.target) else k.grow.step(dt)
+      }
+      anchor?.let {
+        if (inside) keep(it.rel, it.elevation, it.x, it.y)
+        if (!lens.moving && !focal1x.moving) anchor = null
+      }
 
-      GLES30.glViewport(0, 0, w, h)
-      GLES30.glClearColor(0f, 0f, 0f, 0f)
-      GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-      val m = model
-      val p = program
-      if (m == null || p == null || width == 0 || height == 0) { lastNs = 0L; return false }
-      if (!uploaded) upload(m)
+      wipe(w, h)
+      if (m == null || p == null || !canDraw) { lastNs = 0L; return false }
       val c = pose()
-      sortFor(m, c)
-      if (drawCount > 0) {
-        draw(p, m, c)
-        if (!told) { told = true; main.post { tell("ready", null) } }
-        placed = true
+      var drawn = false
+      if (pano.open) {
+        paint(m, c)
+        drawn = true
+      } else {
+        if (!uploaded) upload(m)
+        sortFor(m, c)
+        if (drawCount > 0) {
+          draw(p, m, c)
+          drawn = true
+        }
       }
-      project(c, nowNs)
-      if (!few && surface.frameMs > SLOW_MS) {
-        few = true
-        sortedFor = null
-        surface.lowerQuality(PX_PER_DP_SLOW)
+      if (cutFrom != 0L) {
+        val left = cutLeft(nowNs)
+        if (left > 0) last.draw(left) else { last.drop(); cutFrom = 0L }
       }
-      val busy = springs.any { it.moving }
+      if (drawn) {
+        val sharp = pano.state
+        if (told != sharp) {
+          told = sharp
+          val mine = opening
+          main.post { if (mine == this@GlintRoomView.opening) tell("ready", null, sharp) }
+        }
+        if (!placed) {
+          placed = true
+          waiting?.let { waiting = null; lookAt(it) }
+        }
+      }
+      report(c, nowNs)
+      keepUp(loading)
+      val busy = loading || cutFrom != 0L || cuts.isNotEmpty() || phone?.moving == true || springs.any { it.moving } || markers.any { it.grow.moving }
       if (!busy) lastNs = 0L
       return busy
     }
 
-    private fun draw(p: GlProgram, m: RoomModel, c: Pose) {
+    /** How much of the picture before the cut is still there, 1..0. */
+    private fun cutLeft(nowNs: Long) = (1 - (nowNs - cutFrom) / 1e6 / CUT_MS).coerceIn(0.0, 1.0)
+
+    private fun wipe(w: Int, h: Int) {
+      GLES30.glViewport(0, 0, w, h)
+      GLES30.glClearColor(0f, 0f, 0f, 0f)
+      GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+    }
+
+    /** Fewer pixels, or fewer discs, when the phone is too slow. */
+    private fun keepUp(loading: Boolean) {
+      if (!pano.open) {
+        if (!few && surface.frameMs > SLOW_MS) {
+          few = true
+          sortedFor = null
+          surface.lowerQuality(PX_PER_DP_SLOW)
+        }
+        return
+      }
+      if (loading) { surface.forgetTiming(); return } // sending the picture to the chip costs time only once
+      val mean = surface.meanMs
+      if (mean <= SLOW_SHARP_MS || mean <= 1.4 * surface.paceMs()) return // a 60 Hz screen is not a slow phone
+      val now = surface.quality()
+      if (now > PX_PER_DP_SLOW) surface.setQuality(max(PX_PER_DP_SLOW, now * 0.8f))
+    }
+
+    /** The sharp picture with its marks. */
+    private fun paint(m: RoomModel, c: PanoBox.Camera) {
+      pano.draw(m, c, rim(), layer.x.coerceIn(0.0, 1.0), mask.x.coerceIn(0.0, 1.0), 1.0 - dim.x.coerceIn(0.0, 1.0), coverage)
+      if (markers.none { it.look != null }) return
+      signs.begin(c.vw, c.vh)
+      // The first in the list lies on top, as in JS, and the chosen one over all
+      for (i in markers.indices.reversed()) if (markers[i].at.id != chosen) sign(markers[i], c)
+      markers.firstOrNull { it.at.id == chosen }?.let { sign(it, c) }
+      signs.end()
+    }
+
+    private fun sign(k: Mark, c: PanoBox.Camera) {
+      val look = k.look ?: return
+      val at = onScreen(k.at, c)
+      if (at[2] <= 0.1) return
+      signs.draw(look, at[0], at[1], k.grow.x, reveal.x.coerceIn(0.0, 1.0), rings.x)
+    }
+
+    /** How far the room has appeared, metres from where the person stood. */
+    private fun rim() = if (reveal.x > 0.999) 40.0 else max(0.0, reveal.x) * (reach + 1.4)
+
+    private fun draw(p: GlProgram, m: RoomModel, c: PanoBox.Camera) {
       p.use()
       GLES30.glBindVertexArray(vao)
       GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffer)
@@ -505,7 +1160,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       p.set("Vw", width / density, height / density)
       p.set("Fo", c.focal)
       p.set("Cy", c.cy)
-      p.set("Rv", if (reveal.x > 0.999) 40.0 else max(0.0, reveal.x) * (reach + 1.4))
+      p.set("Rv", rim())
       // fewer discs have to be bigger to cover the same walls, and a bit more because they are spread by chance
       p.set("Sz", if (drawCount < m.count) 1.2 * sqrt(m.count.toDouble() / drawCount) else 1.0)
       p.set("Ex", m.lift)
@@ -519,37 +1174,43 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       GLES30.glDisable(GLES30.GL_BLEND)
     }
 
-    // ---- markers
+    // ---- what JS hears
 
-    /** Tells JS where the markers are and how the room is turned: when it changed, at most 30 times a second. */
-    private fun project(c: Pose, nowNs: Long) {
+    /** Where a place of the room is on the screen: x and y in dp, and how far in front of us in metres. */
+    private fun onScreen(k: RoomMarkerRecord, c: PanoBox.Camera): DoubleArray {
+      val x0 = k.x - c.p[0]
+      val y0 = k.y - c.p[1]
+      val z0 = k.z - c.p[2]
+      val x = x0 * cos(c.yaw) - y0 * sin(c.yaw)
+      val flat = x0 * sin(c.yaw) + y0 * cos(c.yaw)
+      val depth = flat * cos(c.pitch) + z0 * sin(c.pitch)
+      val up = -flat * sin(c.pitch) + z0 * cos(c.pitch)
+      val near = max(depth, 0.05)
+      return doubleArrayOf(
+        c.vw / 2 + (x * cos(c.roll) - up * sin(c.roll)) / near * c.focal,
+        c.cy - (x * sin(c.roll) + up * cos(c.roll)) / near * c.focal,
+        depth,
+      )
+    }
+
+    /** Where the markers are, how the room is turned and how we stand in it: when it changed, at most 30 times a second. */
+    private fun report(c: PanoBox.Camera, nowNs: Long) {
       if (nowNs - lastSentNs < SEND_NS) {
         if (!sendLater) {
           sendLater = true
           // the last position always arrives, also when the room stops right now
           surface.later(SEND_NS / 1_000_000) {
             sendLater = false
-            if (model != null) project(pose(), System.nanoTime())
+            if (model != null && width > 0 && height > 0) report(pose(), System.nanoTime())
           }
         }
         return
       }
-      val vw = width / density
-      val vh = height / density
       val points = markers.map { k ->
-        val x0 = k.x - c.p[0]
-        val y0 = k.y - c.p[1]
-        val z0 = k.z - c.p[2]
-        val x = x0 * cos(c.yaw) - y0 * sin(c.yaw)
-        val flat = x0 * sin(c.yaw) + y0 * cos(c.yaw)
-        val depth = flat * cos(c.pitch) + z0 * sin(c.pitch)
-        val up = -flat * sin(c.pitch) + z0 * cos(c.pitch)
-        val near = max(depth, 0.05)
-        val sx = vw / 2 + x / near * c.focal
-        val sy = c.cy - up / near * c.focal
+        val (sx, sy, depth) = onScreen(k.at, c)
         mapOf<String, Any>(
-          "id" to k.id, "x" to round1(sx), "y" to round1(sy), "depth" to round1(depth),
-          "visible" to (depth > 0.1 && sx in 0.0..vw && sy in 0.0..vh),
+          "id" to k.at.id, "x" to round1(sx), "y" to round1(sy), "depth" to round1(depth),
+          "visible" to (depth > 0.1 && sx in 0.0..c.vw && sy in 0.0..c.vh),
         )
       }
       val data = mapOf<String, Any>(
@@ -557,12 +1218,51 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         "distance" to Math.round(distance.x * 1000) / 1000.0,
       )
       val text = data.toString()
-      if (text == lastSent) return
-      lastSent = text
+      if (text != lastSent) {
+        lastSent = text
+        lastSentNs = nowNs
+        main.post { if (!gone) onProject(data) }
+      }
+      if (mode == null || !placed) return
+      val stance = stance()
+      val words = stance.toString()
+      if (words == lastLook) return
+      lastLook = words
       lastSentNs = nowNs
-      main.post { if (!gone) onProject(data) }
+      main.post { if (!gone) onLook(stance) }
     }
 
+    /** For onLook. From above, elevation, across and zoom are those of the view inside that one would come back to. */
+    private fun stance(): Map<String, Any> = mapOf(
+      "rel" to round1(OrientationTracker.angleDiff(yaw.x, 0.0)),
+      "elevation" to round1(tiltNow()),
+      "across" to round1(if (pano.open) Math.toDegrees(2 * atan(vw / 2 / focalNow())) else PanoView.ACROSS_MAX),
+      "zoom" to if (pano.open) round2(zoomNow()) else 1.0,
+      "maxZoom" to if (pano.open) round2(most) else 1.0,
+      "dark" to round2(dark()),
+      "moving" to (touching && travel >= SLOP || cutFrom != 0L || phone?.moving == true ||
+        listOf(yaw, tilt, lens, focal1x, fly, pitch, distance, panX, panY, panZ, rollRest).any { it.moving }),
+      "motion" to motionState(),
+      "roll" to Math.round(OrientationTracker.angleDiff(rollNow(), 0.0)).toDouble(),
+      "byHand" to byHand,
+    )
+
+    /** How much of the free part nobody saw, 0..1. */
+    private fun dark(): Double {
+      if (!inside || fly.x > 0.5) return 0.0
+      val top = insetTop.x
+      val tall = vh - insetBottom.x - top
+      if (tall < 20) return 0.0
+      val up = tiltNow()
+      var n = 0
+      for (i in 0 until DARK_GRID) for (j in 0 until DARK_GRID) {
+        val d = PanoView.direction(yaw.x, up, rayAt((i + 0.5) / DARK_GRID * vw, top + (j + 0.5) / DARK_GRID * tall))
+        if (!pano.saw(d[0], d[1])) n++
+      }
+      return n.toDouble() / (DARK_GRID * DARK_GRID)
+    }
+
+    private fun round2(v: Double) = Math.round(v * 100) / 100.0
     private fun round1(v: Double) = Math.round(v * 10) / 10.0
   }
 
@@ -585,6 +1285,33 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private const val SLOW_MS = 24.0
     private const val FEW_DISCS = 60_000
     private const val SEND_NS = 33_000_000L
+    /** Props of one update of JS arrive within this. */
+    private const val TOGETHER_NS = 100_000_000L
+
+    // ---- the sharp picture
+    private const val INSIDE = "inside"
+    private const val ABOVE = "above"
+    private const val CANT_DRAW = "The 3D room can't be drawn on this phone"
+    /** More than any screen has: every pixel is drawn. */
+    private const val ALL_PIXELS = 100f
+    /** Up to 120 frames a second. */
+    private const val MIN_FRAME_SHARP_NS = 8_000_000L
+    private const val SLOW_SHARP_MS = 12.0
+    /** The sharp picture over the small one, and a cut over the last picture. */
+    private const val FADE_MS = 200.0
+    private const val CUT_MS = 90.0
+    /** dp a finger moves before the picture goes with it: less is a tap. */
+    private const val SLOP = 3.0
+    /** dp a second: slower is not a fling */
+    private const val FLING = 40.0
+    private const val SOON = 0.008
+    private const val PINCH_END_MS = 120L
+    /** ln(zoom): this close to 1x counts as 1x */
+    private const val AT_1X = 0.05
+    /** Discs become rings from this zoom, so that the thing itself is free. */
+    private const val RING_FROM = 1.5
+    private const val GROWN = 1.3
+    private const val DARK_GRID = 8
 
     /** Counting sort on 16 bits of depth, farthest first. */
     private fun sortDiscs(xyz: FloatArray, n: Int, dir: DoubleArray, out: IntBuffer) {

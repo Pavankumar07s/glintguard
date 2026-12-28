@@ -18,6 +18,7 @@ import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.features2d.BFMatcher
 import org.opencv.features2d.ORB
+import org.opencv.imgproc.CLAHE
 import org.opencv.imgproc.Imgproc
 import kotlin.math.PI
 import kotlin.math.abs
@@ -242,31 +243,52 @@ object GlintPipeline {
     return blobs to thr
   }
 
-  private fun homographyToRef(ref: Mat, img: Mat, p: Params): DoubleArray? {
-    val orb = ORB.create(p.orbFeatures)
-    val k1 = MatOfKeyPoint(); val d1 = Mat()
-    val k2 = MatOfKeyPoint(); val d2 = Mat()
-    orb.detectAndCompute(ref, Mat(), k1, d1)
-    orb.detectAndCompute(img, Mat(), k2, d2)
-    val kp1 = k1.toArray(); val kp2 = k2.toArray()
-    if (d1.empty() || d2.empty() || kp1.size < 10 || kp2.size < 10) return null
-    val matcher = BFMatcher.create(Core.NORM_HAMMING)
-    val knn = ArrayList<MatOfDMatch>()
-    matcher.knnMatch(d2, d1, knn, 2)
-    val good = ArrayList<DMatch>()
-    for (mm in knn) {
-      val arr = mm.toArray()
-      if (arr.size >= 2 && arr[0].distance < p.matchRatio * arr[1].distance) good.add(arr[0])
+  /** ORB corners of one view and what they look like. [looks] is native memory: release it. */
+  private class Corners(val points: Array<Point>, val looks: Mat)
+
+  private fun cornersOf(img: Mat, p: Params): Corners {
+    val keys = MatOfKeyPoint(); val everywhere = Mat(); val looks = Mat()
+    try {
+      ORB.create(p.orbFeatures).detectAndCompute(img, everywhere, keys, looks)
+      return Corners(keys.toArray().map { it.pt }.toTypedArray(), looks)
+    } finally {
+      keys.release(); everywhere.release()
     }
-    if (good.size < p.minInliers) return null
-    val src = MatOfPoint2f(*good.map { kp2[it.queryIdx].pt }.toTypedArray())
-    val dst = MatOfPoint2f(*good.map { kp1[it.trainIdx].pt }.toTypedArray())
-    val inl = Mat()
-    val H = Calib3d.findHomography(src, dst, Calib3d.RANSAC, 3.0, inl)
-    if (H.empty() || Core.countNonZero(inl) < p.minInliers) return null
-    val out = DoubleArray(9); H.get(0, 0, out)
-    listOf(k1, k2, d1, d2, src, dst, inl, H).forEach { it.release() }
-    return out
+  }
+
+  private fun homographyToRef(ref: Mat, img: Mat, p: Params): DoubleArray? {
+    val c1 = cornersOf(ref, p); val c2 = cornersOf(img, p)
+    try {
+      return matchToRef(c1, c2, p)
+    } finally {
+      c1.looks.release(); c2.looks.release()
+    }
+  }
+
+  private fun matchToRef(ref: Corners, img: Corners, p: Params): DoubleArray? {
+    val d1 = ref.looks; val d2 = img.looks
+    if (d1.empty() || d2.empty() || ref.points.size < 10 || img.points.size < 10) return null
+    val knn = ArrayList<MatOfDMatch>() // one Mat for each corner
+    val mats = ArrayList<Mat>()
+    try {
+      BFMatcher.create(Core.NORM_HAMMING).knnMatch(d2, d1, knn, 2)
+      val good = ArrayList<DMatch>()
+      for (mm in knn) {
+        val arr = mm.toArray()
+        if (arr.size >= 2 && arr[0].distance < p.matchRatio * arr[1].distance) good.add(arr[0])
+      }
+      if (good.size < p.minInliers) return null
+      val src = MatOfPoint2f(*good.map { img.points[it.queryIdx] }.toTypedArray()).also { mats.add(it) }
+      val dst = MatOfPoint2f(*good.map { ref.points[it.trainIdx] }.toTypedArray()).also { mats.add(it) }
+      val inl = Mat().also { mats.add(it) }
+      val H = Calib3d.findHomography(src, dst, Calib3d.RANSAC, 3.0, inl).also { mats.add(it) }
+      if (H.empty() || Core.countNonZero(inl) < p.minInliers) return null
+      val out = DoubleArray(9); H.get(0, 0, out)
+      return out
+    } finally {
+      knn.forEach { it.release() }
+      mats.forEach { it.release() }
+    }
   }
 
   private fun mul3(a: DoubleArray, b: DoubleArray): DoubleArray {
@@ -307,9 +329,54 @@ object GlintPipeline {
 
   // ------------------------------------------------------------------ main
 
+  /** What one view gives by itself, whatever window it is part of. */
+  private class Seen(val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>)
+
+  private fun see(i: Int, view: ViewPair, lit: Mat, unlit: Mat, p: Params): Seen {
+    val w = lit.cols(); val h = lit.rows(); val s = p.workScale
+    val unAl = alignPair(lit, unlit)
+    val (th, raw) = torchResidual(lit, unAl, p.tophatKernel)
+    // second torch-on frame: aligned to lit, dilated (tolerates 1-2 px shake), as bytes
+    val lit2Max: ByteArray? = view.lit2?.let { l2 ->
+      val m2 = lumaMat(l2, view.width, view.height, s)
+      val al2 = alignPair(lit, m2)
+      Imgproc.dilate(al2, al2, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+      val b = ByteArray(w * h); al2.get(0, 0, b)
+      m2.release(); al2.release()
+      b
+    }
+    val (blobs, thr) = detectBlobs(i, lit, unAl, th, raw, p, lit2Max)
+    val thB = ByteArray(w * h); th.get(0, 0, thB)
+    unAl.release(); th.release(); raw.release()
+    return Seen(thB, thr, blobs)
+  }
+
+  /** Views are matched on contrast-equalised LIT frames: unlit frames can be black in a dark room. */
+  private fun equalised(clahe: CLAHE, lit: Mat): Mat {
+    val o = Mat(); clahe.apply(lit, o); Imgproc.GaussianBlur(o, o, Size(3.0, 3.0), 0.0)
+    return o
+  }
+
+  /** View k -> view 0 for [n] views. [match] (a, b) = view b -> view a, null when they don't match. */
+  private fun chain(n: Int, match: (Int, Int) -> DoubleArray?): List<DoubleArray?> {
+    val Hs = ArrayList<DoubleArray?>()
+    Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+    // chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
+    // if a link fails, match directly to view 0 so one bad pair doesn't drop the rest
+    for (i in 1 until n) {
+      var H: DoubleArray? = null
+      val prev = Hs[i - 1]
+      if (prev != null) match(i - 1, i)?.let { H = mul3(prev, it) }
+      if (H == null) H = match(0, i)
+      Hs.add(H)
+    }
+    return Hs
+  }
+
   class Analysis(val tracks: List<Track>, val alignedViews: List<Int>, val scale: Double, val baseline: List<Pair<Double, Double>>, val ms: Long)
 
-  fun analyze(scan: Scan, p: Params = Params()): Analysis {
+  /** [withBaseline]: also what a single bright frame would show. Room scans don't use it. */
+  fun analyze(scan: Scan, p: Params = Params(), withBaseline: Boolean = true): Analysis {
     ensureOpenCv()
     val t0 = System.currentTimeMillis()
     val s = p.workScale
@@ -318,48 +385,30 @@ object GlintPipeline {
     val unlits = views.map { lumaMat(it.unlit, it.width, it.height, s) }
     val w = lits[0].cols(); val h = lits[0].rows()
 
-    val tophats = ArrayList<ByteArray>(); val thresholds = ArrayList<Double>(); val allBlobs = ArrayList<List<Blob>>()
-    for (i in views.indices) {
-      val unAl = alignPair(lits[i], unlits[i])
-      val (th, raw) = torchResidual(lits[i], unAl, p.tophatKernel)
-      // second torch-on frame: aligned to lit, dilated (tolerates 1-2 px shake), as bytes
-      val lit2Max: ByteArray? = views[i].lit2?.let { l2 ->
-        val m2 = lumaMat(l2, views[i].width, views[i].height, s)
-        val al2 = alignPair(lits[i], m2)
-        Imgproc.dilate(al2, al2, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
-        val b = ByteArray(w * h); al2.get(0, 0, b)
-        m2.release(); al2.release()
-        b
-      }
-      val (blobs, thr) = detectBlobs(i, lits[i], unAl, th, raw, p, lit2Max)
-      val thB = ByteArray(w * h); th.get(0, 0, thB)
-      tophats.add(thB); thresholds.add(thr); allBlobs.add(blobs)
-      unAl.release(); th.release(); raw.release()
-    }
+    val seen = views.indices.map { see(it, views[it], lits[it], unlits[it], p) }
 
-    // align on contrast-equalised LIT frames: unlit frames can be black in a dark room
     val clahe = Imgproc.createCLAHE(3.0, Size(8.0, 8.0))
-    val al = lits.map { val o = Mat(); clahe.apply(it, o); Imgproc.GaussianBlur(o, o, Size(3.0, 3.0), 0.0); o }
-    val Hs = ArrayList<DoubleArray?>()
-    Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
-    // chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
-    // if a link fails, match directly to view 0 so one bad pair doesn't drop the rest
-    for (i in 1 until views.size) {
-      var H: DoubleArray? = null
-      val prev = Hs[i - 1]
-      if (prev != null) homographyToRef(al[i - 1], al[i], p)?.let { H = mul3(prev, it) }
-      if (H == null) H = homographyToRef(al[0], al[i], p)
-      Hs.add(H)
-    }
+    val al = lits.map { equalised(clahe, it) }
+    val Hs = chain(views.size) { a, b -> homographyToRef(al[a], al[b], p) }
     al.forEach { it.release() }
+    val (tracks, aligned) = judge(seen, Hs, w, h, p)
+
+    val baseline = if (withBaseline) brightnessBaseline(lits[0], p) else emptyList()
+    (lits + unlits).forEach { it.release() }
+    return Analysis(tracks, aligned, s, baseline, System.currentTimeMillis() - t0)
+  }
+
+  /** From the blobs of each view to what the app may say about them. */
+  private fun judge(views: List<Seen>, Hs: List<DoubleArray?>, w: Int, h: Int, p: Params): Pair<List<Track>, List<Int>> {
+    val s = p.workScale
     val aligned = Hs.indices.filter { Hs[it] != null }
 
-    for (i in aligned) for (b in allBlobs[i]) {
+    for (i in aligned) for (b in views[i].blobs) {
       val (x0, y0) = mapPt(Hs[i]!!, b.x, b.y); b.x0 = x0; b.y0 = y0
     }
 
     val tracks = ArrayList<Track>()
-    val pool = aligned.flatMap { allBlobs[it] }.sortedByDescending { it.peak }
+    val pool = aligned.flatMap { views[it].blobs }.sortedByDescending { it.peak }
     for (b in pool) {
       var best: Track? = null; var bestD = p.trackRadius
       for (t in tracks) {
@@ -382,11 +431,11 @@ object GlintPipeline {
       val probes = ArrayList<Double>()
       for (i in aligned) {
         val (x, y) = mapPt(invs[i]!!, t.x0, t.y0)
-        val v = probe(tophats[i], w, h, x, y, p.probeRadius)
+        val v = probe(views[i].tophat, w, h, x, y, p.probeRadius)
         probes.add(v)
         if (v < 0 && p.persistenceInFrame) continue
         inView++
-        if (v >= p.probeThreshFrac * thresholds[i]) seen++
+        if (v >= p.probeThreshFrac * views[i].threshold) seen++
       }
       val persistence = seen.toDouble() / max(1, inView)
       val mx = t.blobs.map { it.x0 }.average(); val my = t.blobs.map { it.y0 }.average()
@@ -463,10 +512,79 @@ object GlintPipeline {
       }
     }
     tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
+    return tracks to aligned
+  }
 
-    val baseline = brightnessBaseline(lits[0], p)
-    (lits + unlits).forEach { it.release() }
-    return Analysis(tracks, aligned, s, baseline, System.currentTimeMillis() - t0)
+  // ------------------------------------------------------------------ a room: each view once
+
+  /** ORB corners kept on the Java heap, so nobody has to release them. */
+  internal class KeptCorners(val points: Array<Point>, val rows: Int, val cols: Int, val type: Int, val looks: ByteArray)
+
+  internal class KeptView(val w: Int, val h: Int, val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>, val corners: KeptCorners)
+
+  /** What was worked out for the views of one sweep, by their number in the sweep. For one thread at a time. */
+  class RoomCache {
+    internal val views = HashMap<Int, KeptView>()
+    /** (a, b) = view b -> view a. A null value: they were tried and don't match. */
+    internal val pairs = HashMap<Pair<Int, Int>, DoubleArray?>()
+
+    fun dropBefore(view: Int) {
+      views.keys.removeAll { it < view }
+      pairs.keys.removeAll { it.first < view }
+    }
+  }
+
+  private fun keep(v: ViewPair, p: Params): KeptView {
+    val lit = lumaMat(v.lit, v.width, v.height, p.workScale)
+    val unlit = lumaMat(v.unlit, v.width, v.height, p.workScale)
+    try {
+      val seen = see(0, v, lit, unlit, p)
+      val al = equalised(Imgproc.createCLAHE(3.0, Size(8.0, 8.0)), lit)
+      val c = try { cornersOf(al, p) } finally { al.release() }
+      val d = c.looks
+      try {
+        val bytes = ByteArray(d.rows() * d.cols())
+        if (bytes.isNotEmpty()) d.get(0, 0, bytes)
+        return KeptView(lit.cols(), lit.rows(), seen.tophat, seen.threshold, seen.blobs, KeptCorners(c.points, d.rows(), d.cols(), d.type(), bytes))
+      } finally {
+        d.release()
+      }
+    } finally {
+      lit.release(); unlit.release()
+    }
+  }
+
+  private fun unpack(c: KeptCorners): Corners {
+    if (c.looks.isEmpty()) return Corners(c.points, Mat())
+    val m = Mat(c.rows, c.cols, c.type)
+    m.put(0, 0, c.looks)
+    return Corners(c.points, m)
+  }
+
+  /**
+   * The same answer as [analyze] for a window of a room sweep, but every view and every pair is worked out once and kept in
+   * [cache] for the next window. [first] = the number of the first view in the sweep. RoomProcessor.parity compares the two.
+   */
+  fun analyzeRoom(views: List<ViewPair>, first: Int, cache: RoomCache, p: Params): Analysis {
+    ensureOpenCv()
+    val t0 = System.currentTimeMillis()
+    val kept = views.mapIndexed { k, v -> cache.views.getOrPut(first + k) { keep(v, p) } }
+    // copies: a blob says which view of the window it is in, and where it lies in the first one
+    val seen = kept.mapIndexed { k, v ->
+      Seen(v.tophat, v.threshold, v.blobs.map { b ->
+        Blob(k, b.x, b.y, b.area, b.peak, b.gain, b.litPeak, b.unlitMean, b.circularity, b.region, b.instability, b.unlitNear)
+      })
+    }
+    val Hs = chain(views.size) { a, b ->
+      val key = (first + a) to (first + b)
+      if (key !in cache.pairs) {
+        val c1 = unpack(kept[a].corners); val c2 = unpack(kept[b].corners)
+        cache.pairs[key] = try { matchToRef(c1, c2, p) } finally { c1.looks.release(); c2.looks.release() }
+      }
+      cache.pairs[key]
+    }
+    val (tracks, aligned) = judge(seen, Hs, kept[0].w, kept[0].h, p)
+    return Analysis(tracks, aligned, p.workScale, emptyList(), System.currentTimeMillis() - t0)
   }
 
   /** What a single torch-on frame shows: the brightest small spots, no physics checks. */

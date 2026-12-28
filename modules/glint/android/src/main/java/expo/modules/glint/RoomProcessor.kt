@@ -1,6 +1,10 @@
 package expo.modules.glint
 
+import android.content.Context
 import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -36,6 +40,20 @@ class RoomProcessor(
     /** Max views waiting for analysis before the camera holds back ("slow down"). */
     const val MAX_PENDING = WINDOW + 3 * STRIDE
     private const val TAG = "RoomProcessor"
+    /** Views in one comparison of [parity]: four overlapping windows and a shorter last one, as at the end of a sweep. */
+    private const val PARITY_VIEWS = WINDOW + 3 * STRIDE + 1
+
+    @Volatile private var cacheOn = false
+
+    /**
+     * Reads the switch `room.cache`: "on" = work out each view once ([GlintPipeline.analyzeRoom]), anything else = as always.
+     * For the sweeps that start after this.
+     */
+    fun readSwitch(ctx: Context) {
+      cacheOn = runCatching {
+        ctx.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.cache", null) == "on"
+      }.getOrDefault(false)
+    }
 
     /** True angle between two directions (deg). */
     fun angularSep(b1: Double, e1: Double, b2: Double, e2: Double): Double {
@@ -45,6 +63,86 @@ class RoomProcessor(
       }
       val (x1, y1, z1) = v(b1, e1); val (x2, y2, z2) = v(b2, e2)
       return Math.toDegrees(acos((x1 * x2 + y1 * y2 + z1 * z2).coerceIn(-1.0, 1.0)))
+    }
+
+    /**
+     * Dev: is the analysis with `room.cache` on the same as without, to the last bit? Runs both over every scan that is saved
+     * on this phone, in the windows of a sweep. JSON `[{id, windows, equal, firstDiff}]`; windows = how many were compared.
+     * Slow: call it off the main thread. Loads each scan into [ScanStore] and drops it again.
+     */
+    fun parity(ctx: Context): String {
+      val root = ctx.getExternalFilesDir(null)
+      val dirs = listOf("scans", "synth").flatMap { (File(root, it).listFiles() ?: emptyArray()).sortedBy { d -> d.name } }
+        .filter { File(it, "meta.json").exists() }
+      val out = JSONArray()
+      for (dir in dirs) {
+        var windows = 0
+        var diff: String? = null
+        try {
+          val scan = ScanStore.load(dir)
+          ScanStore.drop(scan.id)
+          if (scan.views.isEmpty()) diff = "no views"
+          else compare(sweepOf(scan.views)) { from, d -> windows++; diff = d?.let { "window $from: $it" } }
+        } catch (e: Throwable) { // incl. OutOfMemoryError: the other scans still count
+          diff = "error: ${e.message ?: e.javaClass.simpleName}"
+        }
+        Log.i(TAG, "parity ${dir.name} windows=$windows ${diff ?: "equal"}")
+        out.put(JSONObject().put("id", dir.name).put("windows", windows).put("equal", diff == null).put("firstDiff", diff ?: JSONObject.NULL))
+      }
+      return out.toString()
+    }
+
+    /** Saved scans are short: go through one there and back until it is long enough for windows that overlap. */
+    private fun sweepOf(views: List<ViewPair>): List<ViewPair> {
+      if (views.size >= PARITY_VIEWS) return views
+      val n = views.size
+      val round = maxOf(1, 2 * (n - 1))
+      return List(PARITY_VIEWS) { i -> (i % round).let { views[if (it < n) it else round - it] } }
+    }
+
+    /** The windows that [add] and [finish] would make of these views, analysed both ways. Stops after the first difference. */
+    private fun compare(views: List<ViewPair>, onWindow: (Int, String?) -> Unit) {
+      val params = GlintPipeline.Params(persistenceInFrame = true)
+      val cache = GlintPipeline.RoomCache()
+      val windows = ArrayList<IntRange>()
+      var next = 0
+      while (next + WINDOW <= views.size) { windows.add(next until next + WINDOW); next += STRIDE }
+      val coveredUpTo = if (next == 0) 0 else next - STRIDE + WINDOW
+      if (views.size > coveredUpTo && views.size - next >= 2) windows.add(next until views.size)
+      for (w in windows) {
+        val win = views.slice(w)
+        val d = difference(GlintPipeline.analyze(windowScan(w.first, win), params, withBaseline = false),
+          GlintPipeline.analyzeRoom(win, w.first, cache, params))
+        onWindow(w.first, d)
+        if (d != null) return
+        cache.dropBefore(w.first + STRIDE)
+      }
+    }
+
+    /** Null when both say exactly the same. Doubles are compared bit by bit (Double.equals), the time it took isn't. */
+    private fun difference(a: GlintPipeline.Analysis, b: GlintPipeline.Analysis): String? {
+      fun of(what: String, x: Any?, y: Any?): String? = if (x == y) null else "$what: $x, with the cache $y"
+      of("aligned views", a.alignedViews, b.alignedViews)?.let { return it }
+      of("scale", a.scale, b.scale)?.let { return it }
+      of("tracks", a.tracks.size, b.tracks.size)?.let { return it }
+      for (i in a.tracks.indices) {
+        val t = a.tracks[i]; val u = b.tracks[i]
+        of("track $i", trackValues(t), trackValues(u))?.let { return it }
+        for (k in t.blobs.indices) of("track $i blob $k", blobValues(t.blobs[k]), blobValues(u.blobs[k]))?.let { return it }
+      }
+      return null
+    }
+
+    private fun trackValues(t: GlintPipeline.Track): List<Any?> =
+      listOf(t.id, t.x0, t.y0, t.score, t.band, t.dropped, t.blobs.size, t.seenViews, t.features, t.reasons)
+
+    private fun blobValues(b: GlintPipeline.Blob): List<Any?> =
+      listOf(b.view, b.x, b.y, b.area, b.peak, b.gain, b.litPeak, b.unlitMean, b.circularity, b.region, b.instability, b.unlitNear, b.x0, b.y0)
+
+    private fun windowScan(from: Int, win: List<ViewPair>): Scan {
+      val scan = Scan("room_w$from", System.currentTimeMillis())
+      win.forEachIndexed { k, v -> scan.views.add(ViewPair(k, v.width, v.height, v.lit, v.unlit, v.meta, v.lit2)) }
+      return scan
     }
   }
 
@@ -63,6 +161,8 @@ class RoomProcessor(
     var features: Map<String, Any>, var reasons: List<String>,
     var cropLit: String?, var cropUnlit: String?,
     var lastWindow: Int,
+    /** where the bearing, the elevation and the crops come from: number of the view in the sweep, px in its upright lit frame */
+    var view: Int, var px: Double, var py: Double,
     /** glint position inside cropLit (px), for Find it's visual lock */
     var cropGx: Int = 120, var cropGy: Int = 120,
   ) {
@@ -76,6 +176,7 @@ class RoomProcessor(
   private var arrived = 0
   private var dropped = 0
   private val spots = ArrayList<Spot>() // exec thread only
+  private val cache = if (cacheOn) GlintPipeline.RoomCache() else null // exec thread only
   @Volatile private var cancelled = false
   @Volatile var windowsDone = 0; private set
   @Volatile var startBearing: Double? = null; private set
@@ -123,12 +224,10 @@ class RoomProcessor(
     val win = windowViews(from, n)
     if (win.size < 2) return
     try {
-      val scan = Scan("room_w$from", System.currentTimeMillis())
-      win.forEachIndexed { k, rv ->
-        val v = rv.view
-        scan.views.add(ViewPair(k, v.width, v.height, v.lit, v.unlit, v.meta, v.lit2))
-      }
-      val a = GlintPipeline.analyze(scan, params)
+      val views = win.map { it.view }
+      val a = if (cache != null) GlintPipeline.analyzeRoom(views, from, cache, params)
+        else GlintPipeline.analyze(windowScan(from, views), params, withBaseline = false)
+      Log.i(TAG, "window $from ${a.ms}")
       for (t in a.tracks) {
         if (cancelled) return
         if (t.dropped != null || t.band == "ordinary") continue
@@ -138,13 +237,14 @@ class RoomProcessor(
         val m = rv.matrix ?: continue // no orientation: can't place it in the room
         val x = best.x / a.scale; val y = best.y / a.scale
         val (b, el) = OrientationTracker.pixelToAngles(m, x, y, rv.view.width, rv.view.height, focalPx)
-        merge(from, b, el, t, rv.view, x, y)
+        merge(from, from + best.view, b, el, t, rv.view, x, y)
       }
     } catch (e: Throwable) { // incl. OutOfMemoryError: never kill the worker silently
       Log.e(TAG, "window $from failed", e)
     } finally {
       windowsDone++
       releaseBefore(from + STRIDE)
+      cache?.dropBefore(from + STRIDE)
       if (!cancelled) onWindow(live())
     }
   }
@@ -170,7 +270,7 @@ class RoomProcessor(
     )
   }
 
-  private fun merge(window: Int, b: Double, el: Double, t: GlintPipeline.Track, v: ViewPair, x: Double, y: Double) {
+  private fun merge(window: Int, view: Int, b: Double, el: Double, t: GlintPipeline.Track, v: ViewPair, x: Double, y: Double) {
     val look = t.band == "look_closer"
     val near = spots.minByOrNull { angularSep(it.bearing, it.elevation, b, el) }
     if (near != null && angularSep(near.bearing, near.elevation, b, el) < MERGE_DEG) {
@@ -188,11 +288,12 @@ class RoomProcessor(
         val (gx, gy) = GlintPipeline.cropOffset(v.width, v.height, x.toInt(), y.toInt(), 120)
         near.cropGx = gx; near.cropGy = gy
         near.bearing = b; near.elevation = el
+        near.view = view; near.px = x; near.py = y
       }
     } else {
       spots.add(Spot(b, el, t.score, t.features, t.reasons,
         GlintPipeline.crop(v.lit, v.width, v.height, x.toInt(), y.toInt(), 120),
-        GlintPipeline.crop(v.unlit, v.width, v.height, x.toInt(), y.toInt(), 120), window).also {
+        GlintPipeline.crop(v.unlit, v.width, v.height, x.toInt(), y.toInt(), 120), window, view, x, y).also {
         if (look) it.lookWindows = 1
         val (gx, gy) = GlintPipeline.cropOffset(v.width, v.height, x.toInt(), y.toInt(), 120)
         it.cropGx = gx; it.cropGy = gy
@@ -259,6 +360,7 @@ class RoomProcessor(
         "cropLit" to s.cropLit,
         "cropUnlit" to s.cropUnlit,
         "cropGx" to s.cropGx, "cropGy" to s.cropGy,
+        "view" to s.view, "px" to s.px, "py" to s.py,
       )
     }
     return mapOf(

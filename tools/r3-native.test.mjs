@@ -117,3 +117,71 @@ test('back: predictive back is on from Android 16 only, whatever Expo writes', a
   assert.deepEqual([value('values'), value('values-v36')], ['false', 'true']);
   assert.match(files['BackEdgeModule.kt'], /SDK_INT >= 36 && activity\.applicationInfo\.targetSdkVersion >= 36/);
 });
+
+// ---------------------------------------------------------------- the 3D room (docs/ROOMVIEW.md, 5.6 to 5.8)
+
+const roomView = files['RoomGlView.kt'];
+const roomDefinition = module.split(/^ {4}(?=View\()/m).find((x) => x.startsWith('View(GlintRoomView::class)'));
+/** The text of an exported type. */
+const typeOf = (name) => {
+  const from = types.indexOf(`export type ${name} = `);
+  assert.ok(from >= 0, name);
+  return types.slice(from, types.indexOf('\n};', from) + 3);
+};
+
+test('room view: props, events and functions are the same in Kotlin and TypeScript', () => {
+  const props = typeOf('GlintRoomViewProps');
+  const typed = all(props, /^ {2}(\w+)\??:/gm).filter((p) => p !== 'style');
+  const events = all(roomDefinition.slice(roomDefinition.indexOf('Events(')).split(')')[0], /"(on\w+)"/g);
+  const native = all(roomDefinition, /Prop\("(\w+)"\)/g);
+  assert.deepEqual(sorted(typed.filter((p) => /^on[A-Z]/.test(p))), sorted(events));
+  assert.deepEqual(sorted(typed.filter((p) => !/^on[A-Z]/.test(p))), sorted(native));
+  assert.deepEqual(sorted(all(roomView, /private val (on\w+) by EventDispatcher\(\)/g)), sorted(events));
+  for (const p of ['mode', 'insets', 'motion', 'selected', 'onLook', 'onTap']) assert.match(props, new RegExp(`^  ${p}\\?:`, 'm'), p); // optional
+  const functions = all(roomDefinition, /AsyncFunction\("(\w+)"\)/g);
+  assert.deepEqual(sorted(all(typeOf('GlintRoomViewRef'), /^ {2}(\w+): \(/gm)), sorted(functions));
+});
+
+test('room view: what it says has the keys and words of the types', () => {
+  const stance = roomView.slice(roomView.indexOf('private fun stance()'), roomView.indexOf('/** How much of the free part'));
+  assert.deepEqual(sorted(all(stance, /^ {6}"(\w+)" to/gm)), sorted(all(typeOf('RoomLookEvent'), /^ {2}(\w+): /gm)));
+  const words = (text, from, to) => sorted(all(text.slice(text.indexOf(from), text.indexOf(to, text.indexOf(from))), /["'](\w+)["']/g));
+  assert.deepEqual(words(roomView, 'private fun motionState()', '/** The first frame'), words(types, "motion: 'off'", ';'));
+  assert.deepEqual(words(files['PanoBox.kt'], 'val state get()', '\n  }\n'), words(types, "sharp: 'none' |", ' }'));
+  assert.deepEqual(words(files['RoomMarks.kt'], 'fun lookOf', 'else -> null'), words(types, "look?: 'likely'", ';'));
+});
+
+test('room view: the switch for sharp pictures is read natively, and the sensor is let go', () => {
+  assert.match(roomView, /getSharedPreferences\("glintguard", Context\.MODE_PRIVATE\)\.getString\("room\.sharp", null\) != "off"/);
+  assert.match(roomView, /val want = wantsMotion && mode == INSIDE && inView && sharp != "none" && !gone/);
+  assert.match(files['RoomMotion.kt'], /TYPE_GAME_ROTATION_VECTOR/);
+  assert.doesNotMatch(files['RoomMotion.kt'], /OrientationHub\.\w/);
+});
+
+test('room view: a picture of a home is never written to a file, and its words are never in the log', () => {
+  for (const f of ['PanoBox.kt', 'RoomGlView.kt', 'RoomMarks.kt', 'RoomMotion.kt']) {
+    assert.doesNotMatch(files[f], /FileOutputStream|cacheDir|filesDir|writeBytes|\.compress\(/, f);
+    for (const line of all(files[f], /(Log\.\w\(.*)/g)) assert.doesNotMatch(line, /sourceKey|\.id\b|\.name\}/, line);
+  }
+});
+
+test('room view: the marks on the picture are those of Marker.tsx', () => {
+  const marks = files['RoomMarks.kt'];
+  const app = fileURLToPath(new URL('../src/r3/', import.meta.url));
+  const icons = read(app, 'parts/iconPaths.ts');
+  const marker = read(app, 'parts/Marker.tsx');
+  const tokens = read(app, 'tokens.ts');
+  for (const name of ['sign-likely', 'sign-unsure', 'sign-unseen']) {
+    const d = icons.match(new RegExp(`'${name}': \\{ d: '([^']+)'`))[1];
+    assert.ok(marks.includes(`iconPaths ${name}: ${d} */`), `${name} has a new shape: draw it in RoomMarks.kt too`);
+  }
+  const sizes = marker.match(/const DISC[^{]*\{([^}]+)\}/)[1];
+  for (const [state, look] of [['likely', 'LIKELY'], ['unsure', 'UNSURE'], ['fine', 'FINE']]) {
+    const size = sizes.match(new RegExp(`${state}: (\\d+)`))[1];
+    assert.match(marks, new RegExp(`at\\(Look\\.${look}\\.ordinal\\) \\{ disc\\(c, ${size}f`), state);
+  }
+  for (const [name, key] of [['ORANGE', 'orange'], ['ON_ORANGE', 'onOrange'], ['AMBER', 'amber'], ['ON_AMBER', 'onAmber'], ['GREEN', 'green']]) {
+    const hex = marks.match(new RegExp(`val ${name} = 0xFF([0-9A-F]{6})`))[1];
+    assert.match(tokens, new RegExp(`"${key}": "#${hex}"`), key);
+  }
+});

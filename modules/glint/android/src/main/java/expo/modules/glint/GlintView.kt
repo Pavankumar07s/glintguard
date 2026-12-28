@@ -176,6 +176,10 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.finishNow()
   }
 
+  fun skipPicture(all: Boolean) {
+    camera?.skipPicture(all)
+  }
+
   // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2)
 
   fun darkStart(o: GlintCamera.DarkOptions) {

@@ -14,8 +14,10 @@ import android.os.HandlerThread
 import android.os.Process
 import android.util.Log
 import android.view.Choreographer
+import android.view.Display
 import android.view.TextureView
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -36,7 +38,8 @@ class GlTextureView(
   name: String,
   /** Sharpness: buffer pixels for each dp, never more than the screen has. */
   @Volatile private var pxPerDp: Float,
-  private val minFrameNs: Long,
+  /** Shortest time between two frames. */
+  @Volatile private var minFrameNs: Long,
   private val renderer: Renderer,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
@@ -57,6 +60,8 @@ class GlTextureView(
   private val density = context.resources.displayMetrics.density
   private val tag = "GLINT_GL_$name"
   @Volatile private var shown = false
+  /** the screen we are on, for [paceMs] */
+  @Volatile private var screen: Display? = null
 
   // ---- GL thread only
   private var eglDisplay: EGLDisplay? = EGL14.EGL_NO_DISPLAY
@@ -75,6 +80,10 @@ class GlTextureView(
   /** Smoothed time between frames while moving without a break; 0 = not known yet. */
   var frameMs = 0.0; private set
   private var framesInRow = 0
+  /** Mean time between frames over the last [MEAN_FRAMES] that moved; 0 = not known yet. GL thread. */
+  var meanMs = 0.0; private set
+  private var timedMs = 0.0
+  private var timed = 0
 
   private val tick = Choreographer.FrameCallback { t -> onTick(t) }
 
@@ -107,9 +116,44 @@ class GlTextureView(
   fun lowerQuality(px: Float) {
     if (px >= pxPerDp) return
     pxPerDp = px
-    frameMs = 0.0
-    framesInRow = 0
+    forgetTiming()
     gl.post { target?.let { attach(it, viewW, viewH) } }
+  }
+
+  /** Buffer pixels for each dp, up or down; more than the screen has = all it has. Any thread. */
+  fun setQuality(pxPerDp: Float) {
+    gl.post {
+      if (pxPerDp.isNaN() || pxPerDp <= 0f || pxPerDp == this.pxPerDp) return@post
+      val same = bufferSize(viewW) to bufferSize(viewH)
+      this.pxPerDp = pxPerDp
+      forgetTiming()
+      if (same != bufferSize(viewW) to bufferSize(viewH)) target?.let { attach(it, viewW, viewH) }
+    }
+  }
+
+  /** Shortest time between two frames, up or down. Any thread. */
+  fun setMinFrame(ns: Long) {
+    minFrameNs = max(0L, ns)
+    gl.post { forgetTiming() }
+  }
+
+  /** What we really draw with now. */
+  fun quality(): Float = min(pxPerDp, density)
+
+  /** Starts measuring [frameMs] and [meanMs] afresh, for example after work that was not drawing. GL thread. */
+  fun forgetTiming() {
+    frameMs = 0.0
+    meanMs = 0.0
+    framesInRow = 0
+    timedMs = 0.0
+    timed = 0
+  }
+
+  /** Time between two frames when nothing is late: what this screen's refresh rate and [setMinFrame] allow. */
+  fun paceMs(): Double {
+    val hz = runCatching { screen?.refreshRate }.getOrNull()?.takeIf { it >= 20f } ?: 60f
+    val refresh = 1000.0 / hz
+    return refresh * max(1.0, ceil(minFrameNs / 1e6 / refresh - 0.03))
   }
 
   // ---- main thread
@@ -123,6 +167,7 @@ class GlTextureView(
   private fun bufferSize(px: Int): Int = max(1, (px * min(1f, pxPerDp / density)).roundToInt())
 
   override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+    screen = display
     st.setDefaultBufferSize(bufferSize(w), bufferSize(h))
     gl.post { attach(st, w, h) }
   }
@@ -242,6 +287,8 @@ class GlTextureView(
     if (framesInRow > 2 && gap < 500_000_000L) {
       val ms = gap / 1e6
       frameMs = if (frameMs == 0.0) ms else frameMs + 0.08 * (ms - frameMs)
+      timedMs += ms
+      if (++timed == MEAN_FRAMES) { meanMs = timedMs / timed; timedMs = 0.0; timed = 0 }
     }
     lastFrameNs = t
     try {
@@ -259,6 +306,10 @@ class GlTextureView(
     if (++failures > 3) error("swap failed ($code)")
     closeEgl()
     open()
+  }
+
+  private companion object {
+    const val MEAN_FRAMES = 30
   }
 }
 
@@ -329,6 +380,12 @@ class GlSpring(private val stiffness: Double, private val damping: Double, start
     x = value
     target = value
     v = 0.0
+  }
+
+  /** Moves everything by [by] without a stop: something else (the phone in the hand) carries the value along. */
+  fun shift(by: Double) {
+    x += by
+    target += by
   }
 
   /** Starts at [from] at rest, towards [value]. */

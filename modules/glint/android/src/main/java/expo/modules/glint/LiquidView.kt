@@ -2,6 +2,7 @@ package expo.modules.glint
 
 import android.content.Context
 import android.opengl.GLES30
+import android.os.PowerManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
@@ -43,6 +44,7 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
   private var attached = false
   private var pausedNow = false
   private var holdsSensor = false
+  private val heat = HeatWatch(context) { status -> surface.queue { liquid.warm(status) } }
 
   init {
     addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -59,7 +61,7 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
   fun setFocalPx(v: Double?) = surface.queue { liquid.focalPx = v ?: 0.0 }
   fun setFrameW(v: Double?) = surface.queue { liquid.frameW = v ?: 0.0 }
   fun setFrameH(v: Double?) = surface.queue { liquid.frameH = v ?: 0.0 }
-  fun setStill(on: Boolean?) = surface.queue { liquid.still = on == true }
+  fun setStill(on: Boolean?) = surface.queue { liquid.calm = on == true }
 
   fun setWave(w: WaveRecord?) = surface.queue {
     val id = w?.id ?: 0.0
@@ -82,17 +84,20 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
     super.onAttachedToWindow()
     attached = true
     syncSensor()
+    heat.start()
   }
 
   override fun onDetachedFromWindow() {
     attached = false
     syncSensor()
+    heat.stop()
     super.onDetachedFromWindow()
   }
 
   fun destroy() {
     attached = false
     syncSensor()
+    heat.stop()
     surface.release()
   }
 
@@ -116,12 +121,22 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
     var focalPx = 0.0
     var frameW = 0.0
     var frameH = 0.0
-    var still = false
+    /** The phone's "Remove animations". */
+    var calm = false
+    /** Too warm to move as well: colours only. */
+    private val still get() = calm || heatLevel >= 2
     var paused = false
     var waveId = 0.0
     var pendingWave: WaveRecord? = null
     var glintDir = doubleArrayOf(0.0, 1.0, 0.0)
     private var waveDir = doubleArrayOf(0.0, 1.0, 0.0)
+
+    /** 0 = cool, 1 = warm: fewer pixels, half the frames, 2 = hot: also still. */
+    private var heatLevel = 0
+    /** This phone was too slow for all the pixels once, so it doesn't get them back when it cools. */
+    private var slow = false
+    /** Frames until the time between frames says something again, after a change of pace. */
+    private var settle = 0
 
     private var program: GlProgram? = null
     private var vao = 0
@@ -139,6 +154,21 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun onGlGone() {
       program = null
+    }
+
+    /** Cools the decoration, so that the camera, the torch and the analysis can stay as they are. */
+    fun warm(status: Int) {
+      val level = when {
+        status >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+        status >= PowerManager.THERMAL_STATUS_MODERATE -> 1
+        else -> 0
+      }
+      val pace = (level == 0) != (heatLevel == 0)
+      heatLevel = level
+      if (!pace) return
+      settle = SETTLE_FRAMES
+      surface.setMinFrame(if (level == 0) MIN_FRAME_NS else MIN_FRAME_NS_WARM)
+      if (!slow) surface.setQuality(if (level == 0) PX_PER_DP else PX_PER_DP_SLOW)
     }
 
     override fun onGlFailed(message: String) {} // decoration: the strip still shows what is checked
@@ -162,7 +192,11 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
         amount.step(dt); alarm.step(dt); glint.step(dt); waveWidth.step(dt); waveStrength.step(dt)
       }
       draw(w, h, m)
-      if (surface.frameMs > SLOW_MS) surface.lowerQuality(PX_PER_DP_SLOW)
+      if (settle > 0) settle--
+      else if (heatLevel == 0 && !slow && surface.frameMs > SLOW_MS) {
+        slow = true
+        surface.setQuality(PX_PER_DP_SLOW)
+      }
       val busy = visible() || pendingWave != null || amount.moving || coverage.any { it.moving } || glint.moving
       if (!busy) lastNs = 0L
       return busy
@@ -239,7 +273,10 @@ class GlintLiquidView(context: Context, appContext: AppContext) : ExpoView(conte
     private const val PX_PER_DP_SLOW = 0.8f
     /** 30 a second at most: just under two 60 Hz screen refreshes. */
     private const val MIN_FRAME_NS = 31_000_000L
+    /** Warm: 15 a second, just under four refreshes. */
+    private const val MIN_FRAME_NS_WARM = 64_000_000L
     private const val SLOW_MS = 48.0
+    private const val SETTLE_FRAMES = 30
     private const val WAVE_REACH_DP = 900.0
 
     /** World unit vector (x east, y north, z up), the same convention as OrientationTracker. */

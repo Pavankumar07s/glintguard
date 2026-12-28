@@ -44,6 +44,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   orientationEpoch(): number | null;
   analyzeSavedScan(id: string, options: { sensitivity: 'low' | 'standard' | 'high' }): Promise<AnalysisResult>;
   analyzeFolder(path: string): Promise<Omit<AnalysisResult, 'overview' | 'overviewUnlit'>>;
+  /** Dev: old and new room analysis over every saved scan: JSON `[{id, windows, equal, firstDiff}]` */
+  roomParity(): Promise<string>;
   scansDir(): string;
   listSynth(): string[];
   writeLabel(scanId: string, json: string): boolean;

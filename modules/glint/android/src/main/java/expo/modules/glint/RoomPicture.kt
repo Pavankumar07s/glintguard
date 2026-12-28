@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.os.Process
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.runBlocking
@@ -16,17 +17,42 @@ import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+/**
+ * The sharp picture of a room (docs/ROOMVIEW.md 5.4): a band all the way round, seen from where the person stood. Column
+ * u = fract(rel / 360), so the left edge is the start of the scan; row v = (topDeg - elevation) / heightDeg. Plain sRGB,
+ * the room's `lift` still to be applied.
+ */
+class PanoSource(
+  /** px of the whole band: width = 360 degrees, height a multiple of 16 */
+  val width: Int, val height: Int,
+  /** elevation of the first row, and how far down the rows go in even steps */
+  val topDeg: Float, val heightDeg: Float,
+  /** real picture px a degree, for the zoom limit */
+  val ppd: Float,
+  /** JPEG, the whole band, 2048 wide */
+  val preview: ByteArray,
+  /** PNG, 8 bit grey, 512 x 96, 0 = no view saw it */
+  val seen: ByteArray,
+  /** JPEG, left to right, each 1024 wide */
+  val tiles: List<ByteArray>,
+)
 
 /**
  * A room made of small soft discs, as GlintRoomView draws it (handoff docs/07-rendering.md): four pixels a disc in a picture
@@ -47,6 +73,8 @@ class RoomModel(
   val texH: Int,
   /** RGBA, direct */
   val pixels: ByteBuffer,
+  /** the sharp picture. Null = a room from before it, or one where it didn't work */
+  val pano: PanoSource? = null,
 ) {
   /** x, y, z of every disc, for sorting. */
   val xyz: FloatArray
@@ -68,6 +96,12 @@ object RoomFiles {
   /** Vault entry names of room pictures start with this. */
   const val PREFIX = "roompic."
   private const val MAX_DISCS = 130_000
+  /** First bytes of an entry with a sharp picture; one without starts with "{". */
+  private const val MAGIC = "GRM2"
+  /** An entry never gets bigger than this: the sharp picture is left out then. */
+  private const val MAX_ENTRY = 8_000_000
+  private const val TILE_W = 1024
+  private const val TAG = "GLINT_ROOMPIC"
 
   private class Sample(
     val count: Int, val lo: FloatArray, val hi: FloatArray, val eye: FloatArray, val centre: FloatArray, val fit: Double,
@@ -94,37 +128,138 @@ object RoomFiles {
   /** Slow, and waits for the vault's own thread. Throws like Vault.read, or when the entry is missing. */
   fun stored(ctx: Context, id: String): RoomModel {
     require(id.startsWith(PREFIX)) { "Not a room picture" }
-    val text = onVault { Vault.read(ctx, id) } ?: throw IllegalStateException("This room picture is gone")
-    val o = JSONObject(text)
-    if (o.getInt("v") != 1) throw IllegalStateException("Made by a newer version of the app")
+    fresh?.let { if (it.id == id) return model(it.header, it.discs, it.pano) }
+    val plain = onVault { Vault.plainDoc(ctx, id) } ?: throw IllegalStateException("This room picture is gone")
+    if (!starts(plain, MAGIC)) {
+      val o = JSONObject(plain.toString(Charsets.UTF_8))
+      if (o.getInt("v") != 1) throw IllegalStateException("Made by a newer version of the app")
+      return model(o, Base64.decode(o.getString("png"), Base64.DEFAULT), null)
+    }
+    val size = if (plain.size < 8) -1 else ByteBuffer.wrap(plain, 4, 4).int // big endian
+    if (size !in 2..plain.size - 8) throw IllegalStateException("The room picture is damaged")
+    val o = JSONObject(String(plain, 8, size, Charsets.UTF_8))
+    if (o.getInt("v") != 2) throw IllegalStateException("Made by a newer version of the app")
+    var discs: ByteArray? = null
+    var preview: ByteArray? = null
+    var seen: ByteArray? = null
+    val tiles = ArrayList<ByteArray>()
+    var at = 8 + size
+    val parts = o.getJSONArray("parts")
+    for (k in 0 until parts.length()) {
+      val p = parts.getJSONObject(k)
+      val len = p.getInt("len")
+      if (len < 0 || len > plain.size - at) throw IllegalStateException("The room picture is damaged")
+      fun part() = plain.copyOfRange(at, at + len)
+      when (p.getString("k")) { // others are from a newer version
+        "discs" -> discs = part()
+        "preview" -> preview = part()
+        "seen" -> seen = part()
+        "tile" -> tiles.add(part())
+      }
+      at += len
+    }
+    val b = o.optJSONObject("pano")
+    // Without a complete band the discs are still a room.
+    val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles)
+    return model(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
+  }
+
+  private fun band(o: JSONObject, preview: ByteArray, seen: ByteArray, tiles: List<ByteArray>): PanoSource? {
+    val w = o.optInt("width")
+    val h = o.optInt("height")
+    val top = o.optDouble("topDeg").toFloat()
+    val high = o.optDouble("heightDeg").toFloat()
+    val ppd = o.optDouble("ppd").toFloat()
+    val fine = w > 0 && w == tiles.size * TILE_W && h in 16..4096 && h % 16 == 0 && top > -90f && top <= 90f && high > 0f && high <= 180f && ppd > 0f
+    return if (fine) PanoSource(w, h, top, high, ppd, preview, seen, tiles) else null // NaN is not fine either
+  }
+
+  private fun starts(a: ByteArray, with: String) = a.size >= with.length && with.indices.all { a[it] == with[it].code.toByte() }
+
+  /** [o] has n, lo, hi, eye and lift, the same in both versions. */
+  private fun model(o: JSONObject, png: ByteArray, pano: PanoSource?): RoomModel {
     val n = o.getInt("n")
     val lo = floats(o.getJSONArray("lo"))
     val hi = floats(o.getJSONArray("hi"))
-    val (px, h) = pixels(Base64.decode(o.getString("png"), Base64.DEFAULT), n)
+    val (px, h) = pixels(png, n)
     val dx = (hi[0] - lo[0]).toDouble()
     val dy = (hi[1] - lo[1]).toDouble()
     val dz = (hi[2] - lo[2]).toDouble()
     // the sample rooms' own distances are all close to 0.15 x the room's diagonal
     val fit = 0.15 * sqrt(dx * dx + dy * dy + dz * dz)
     val centre = floatArrayOf((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + 0.33f * (hi[2] - lo[2]))
-    return RoomModel(n, lo, hi, floats(o.getJSONArray("eye")), centre, fit, o.getDouble("lift"), TEX_W, h, px)
+    return RoomModel(n, lo, hi, floats(o.getJSONArray("eye")), centre, fit, o.getDouble("lift"), TEX_W, h, px, pano)
   }
 
-  /** [rgb]: TEX_W wide, 0xFFrrggbb. Returns the vault name. */
-  fun store(ctx: Context, count: Int, lo: FloatArray, hi: FloatArray, eye: FloatArray, lift: Double, rgb: IntArray): String {
+  /** The picture that was just made, so the first look at it doesn't wait for the vault. Only one, and only until it is deleted. */
+  private class Fresh(val id: String, val header: JSONObject, val discs: ByteArray, val pano: PanoSource)
+  @Volatile private var fresh: Fresh? = null
+
+  /** The entry has gone (null = perhaps all of them): its picture must not stay in memory. */
+  fun forget(id: String? = null) {
+    if (id == null || fresh?.id == id) fresh = null
+  }
+
+  class Stored(val id: String, /** false: it holds the discs only */ val sharp: Boolean)
+
+  /**
+   * [rgb]: TEX_W wide, 0xFFrrggbb. Without [pano] the entry is version 1, as it always was. [keep] is asked once it is in the
+   * vault, on the vault's thread: false = nobody waits for it any more. Then it is deleted, and this gives null.
+   */
+  fun store(
+    ctx: Context, count: Int, lo: FloatArray, hi: FloatArray, eye: FloatArray, lift: Double, rgb: IntArray, pano: RoomPano.Result?,
+    keep: () -> Boolean,
+  ): Stored? {
     // Opaque pixels go through PNG unchanged: nothing is premultiplied and no colour profile is applied.
     val bmp = Bitmap.createBitmap(rgb, TEX_W, rgb.size / TEX_W, Bitmap.Config.ARGB_8888)
     val png = ByteArrayOutputStream()
     val ok = bmp.compress(Bitmap.CompressFormat.PNG, 100, png)
     bmp.recycle()
     if (!ok) throw IllegalStateException("The picture could not be packed")
-    val text = JSONObject()
-      .put("v", 1).put("n", count).put("lo", array(lo)).put("hi", array(hi)).put("eye", array(eye)).put("lift", lift)
-      .put("png", Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP))
-      .toString()
     val id = PREFIX + UUID.randomUUID().toString().replace("-", "")
-    onVault { Vault.write(ctx, id, text) }
-    return id
+    fun header(v: Int) = JSONObject()
+      .put("v", v).put("n", count).put("lo", array(lo)).put("hi", array(hi)).put("eye", array(eye)).put("lift", lift)
+    if (pano != null) {
+      val discs = png.toByteArray()
+      val head = header(2)
+      val entry = try {
+        pack(head, discs, pano)
+      } catch (e: OutOfMemoryError) {
+        null
+      }
+      if (entry != null) {
+        val kept = onVault {
+          Vault.writeBytes(ctx, id, entry)
+          // on the vault's thread: "delete everything" can't come between the two
+          if (keep()) { fresh = Fresh(id, head, discs, pano.source); true } else { Vault.delete(ctx, id); false }
+        }
+        return if (kept) Stored(id, true) else null
+      }
+      Log.w(TAG, "no room for the sharp picture")
+    }
+    val text = header(1).put("png", Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)).toString()
+    val kept = onVault {
+      Vault.write(ctx, id, text)
+      keep().also { if (!it) Vault.delete(ctx, id) }
+    }
+    return if (kept) Stored(id, false) else null
+  }
+
+  /** "GRM2", length of the header (4, big endian), header, the parts one after the other. Null = too big. */
+  private fun pack(head: JSONObject, discs: ByteArray, pano: RoomPano.Result): ByteArray? {
+    val s = pano.source
+    val parts = listOf("discs" to discs, "preview" to s.preview, "seen" to s.seen) + s.tiles.map { "tile" to it }
+    head.put("pano", JSONObject()
+      .put("width", s.width).put("height", s.height).put("topDeg", s.topDeg.toDouble()).put("heightDeg", s.heightDeg.toDouble())
+      .put("ppd", s.ppd.toDouble()).put("views", pano.views).put("rhoMedian", pano.rhoMedian))
+    head.put("patches", JSONArray()) // the place for a later zoom picture
+    head.put("parts", JSONArray().also { a -> parts.forEach { (k, b) -> a.put(JSONObject().put("k", k).put("len", b.size)) } })
+    val h = head.toString().toByteArray(Charsets.UTF_8)
+    val size = 8 + h.size + parts.sumOf { it.second.size }
+    if (size > MAX_ENTRY) return null
+    val out = ByteBuffer.allocate(size).put(MAGIC.toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h)
+    parts.forEach { out.put(it.second) }
+    return out.array()
   }
 
   /** Vault only works on its own thread; this waits for it. Never call it from there. */
@@ -166,7 +301,7 @@ object RoomFiles {
  * the sweep never waits for it. It holds at most [MAX_QUEUED] frames (1.8 MB each) and about 2 MB of its own.
  */
 class RoomPicture(private val focalPx: Double) {
-  class Result(val id: String, val thumb: String, val views: Int, val discs: Int)
+  class Result(val id: String, val thumb: String, val views: Int, val discs: Int, /** the entry has the sharp picture */ val sharp: Boolean)
 
   private val exec = Executors.newSingleThreadExecutor { r ->
     Thread({
@@ -202,28 +337,47 @@ class RoomPicture(private val focalPx: Double) {
     }
   }
 
+  /** From any thread, also while [finish] waits: that then has no picture, at once. One that is stored already stays. */
   fun cancel() {
+    if (!drop()) return
+    exec.shutdownNow().forEach { (it as? Future<*>)?.cancel(false) } // [finish] must not wait for what never starts
+  }
+
+  private var stored = false // guarded by this
+
+  /** The picture is in the vault, and from here on somebody waits for it. False = nobody does: it has to go again. */
+  @Synchronized private fun keep(): Boolean {
+    if (cancelled) return false
+    stored = true
+    return true
+  }
+
+  /** False = too late, it is stored and will be told. */
+  @Synchronized private fun drop(): Boolean {
+    if (stored) return false
     cancelled = true
-    exec.shutdownNow()
+    return true
   }
 
   /**
    * Builds and stores the picture. Blocks: call it off the camera and main threads. [onStep] gets (done, [STEPS]) as each
-   * real step ends. Null = too little was seen, it took too long, or it failed; the scan's finds don't depend on it.
+   * real step ends. Null = too little was seen, [deadlineMs] (SystemClock.elapsedRealtime) has passed, or it failed; the
+   * scan's finds don't depend on it. [pano] goes into the same entry.
    */
-  fun finish(ctx: Context, onStep: (Int) -> Unit): Result? {
+  fun finish(ctx: Context, pano: RoomPano.Result?, deadlineMs: Long, onStep: (Int) -> Unit): Result? {
     val f = try {
-      exec.submit(Callable { build(ctx, onStep) })
+      exec.submit(Callable { build(ctx, pano, onStep) })
     } catch (e: Exception) {
       return null
     }
     exec.shutdown()
     return try {
-      f.get(MAX_BUILD_S, TimeUnit.SECONDS)
+      f.get(max(1L, deadlineMs - SystemClock.elapsedRealtime()), TimeUnit.MILLISECONDS)
     } catch (e: Exception) {
       Log.w(TAG, "no picture: ${(e.cause ?: e).javaClass.simpleName}")
       cancel()
-      null
+      // Stored in the very last moment: then it only has to come back from the vault's thread
+      if (cancelled || e !is TimeoutException) null else runCatching { f.get(1, TimeUnit.SECONDS) }.getOrNull()
     }
   }
 
@@ -344,7 +498,7 @@ class RoomPicture(private val focalPx: Double) {
     return out
   }
 
-  private fun build(ctx: Context, onStep: (Int) -> Unit): Result? {
+  private fun build(ctx: Context, pano: RoomPano.Result?, onStep: (Int) -> Unit): Result? {
     // the sweep is over and the user is waiting
     Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     val b = box ?: return null
@@ -389,20 +543,20 @@ class RoomPicture(private val focalPx: Double) {
     }
     onStep(2)
 
-    val thumb = thumbnail(b, seen, colours)
+    val thumb = pano?.let { sharpThumbnail(it.source) } ?: thumbnail(b, seen, colours)
     onStep(3)
     if (cancelled) return null
-    val id = RoomFiles.store(ctx, seen.size, lo, hi, floatArrayOf(0f, 0f, EYE.toFloat()), LIFT, rgb)
+    val stored = RoomFiles.store(ctx, seen.size, lo, hi, floatArrayOf(0f, 0f, EYE.toFloat()), LIFT, rgb, pano, ::keep) ?: return null
     onStep(STEPS)
     val used = views
     box = null
-    return Result(id, thumb, used, seen.size)
+    return Result(stored.id, thumb, used, seen.size, stored.sharp)
   }
 
   private fun grey(v: Float) = v.roundToInt().coerceIn(0, 255)
 
-  /** The room from outside at the design's angle (-34 and 33 degrees), as a small JPEG for lists. */
-  private fun thumbnail(b: Box, seen: IntArray, colours: IntArray): String {
+  /** Both thumbnails look at the room from outside at the design's angle (-34 and 33 degrees). */
+  private object ThumbView {
     val yaw = Math.toRadians(-34.0)
     val pitch = Math.toRadians(-33.0)
     val fwd = doubleArrayOf(sin(yaw) * cos(pitch), cos(yaw) * cos(pitch), sin(pitch))
@@ -411,6 +565,88 @@ class RoomPicture(private val focalPx: Double) {
     val cx = -fwd[0] * back
     val cy = -fwd[1] * back
     val cz = 0.86 - fwd[2] * back
+  }
+
+  /** The same view of the box as [thumbnail], coloured from the band. Null = it can't be read: the discs do. */
+  private fun sharpThumbnail(pano: PanoSource): String? = try {
+    val v = ThumbView
+    val small = decode(pano.preview, 2) // 1024 wide: about two pixels of it for each of ours
+    val seen = decode(pano.seen, 1)
+    val lift = IntArray(256) { (255 * Math.pow(it / 255.0, LIFT)).roundToInt() }
+    val px = IntArray(THUMB * THUMB)
+    val right = doubleArrayOf(cos(v.yaw), -sin(v.yaw), 0.0)
+    val up = doubleArrayOf(-sin(v.pitch) * sin(v.yaw), -sin(v.pitch) * cos(v.yaw), cos(v.pitch))
+    val from = doubleArrayOf(v.cx, v.cy, v.cz)
+    val lo = doubleArrayOf(-HALF, -HALF, 0.0)
+    val hi = doubleArrayOf(HALF, HALF, HEIGHT)
+    val dir = DoubleArray(3)
+    /** What a ray meets where it leaves the box: the walls away from us and the floor. */
+    fun colour(sx: Double, sy: Double): Int {
+      var enter = 0.0
+      var leave = Double.MAX_VALUE
+      for (k in 0..2) {
+        dir[k] = v.fwd[k] + right[k] * (sx - THUMB / 2) / v.focal + up[k] * (THUMB / 2 - sy) / v.focal
+        if (abs(dir[k]) < 1e-9) continue // this view has no ray along a wall
+        val a = (lo[k] - from[k]) / dir[k]
+        val b = (hi[k] - from[k]) / dir[k]
+        enter = max(enter, min(a, b))
+        leave = min(leave, max(a, b))
+      }
+      if (leave <= enter) return NIGHT
+      val x = from[0] + dir[0] * leave
+      val y = from[1] + dir[1] * leave
+      val z = from[2] + dir[2] * leave - EYE
+      val turn = Math.toDegrees(atan2(x, y)) / 360
+      val u = turn - floor(turn)
+      val t = (pano.topDeg - Math.toDegrees(atan2(z, hypot(x, y)))) / pano.heightDeg
+      if (t < 0 || t >= 1) return NIGHT
+      if (seen.at(u, t) and 0xFF < 128) return NIGHT
+      val c = small.at(u, t)
+      return (lift[c shr 16 and 0xFF] shl 16) or (lift[c shr 8 and 0xFF] shl 8) or lift[c and 0xFF]
+    }
+    for (y in 0 until THUMB) for (x in 0 until THUMB) {
+      var r = 0
+      var g = 0
+      var b = 0
+      for (k in 0..3) {
+        val c = colour(x + 0.25 + 0.5 * (k and 1), y + 0.25 + 0.5 * (k shr 1))
+        r += c shr 16 and 0xFF
+        g += c shr 8 and 0xFF
+        b += c and 0xFF
+      }
+      px[y * THUMB + x] = 0xFF000000.toInt() or (r / 4 shl 16) or (g / 4 shl 8) or b / 4
+    }
+    jpegUri(px)
+  } catch (e: Throwable) { // incl. OutOfMemoryError
+    Log.w(TAG, "thumbnail from the discs: ${e.javaClass.simpleName}")
+    null
+  }
+
+  private class Pixels(val w: Int, val h: Int, val argb: IntArray) {
+    fun at(u: Double, t: Double) = argb[(t * h).toInt().coerceIn(0, h - 1) * w + (u * w).toInt().coerceIn(0, w - 1)]
+  }
+
+  private fun decode(file: ByteArray, every: Int): Pixels {
+    val opts = BitmapFactory.Options().apply {
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+      inScaled = false
+      inSampleSize = every
+    }
+    val b = BitmapFactory.decodeByteArray(file, 0, file.size, opts) ?: throw IllegalStateException("not a picture")
+    try {
+      return Pixels(b.width, b.height, IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
+    } finally {
+      b.recycle()
+    }
+  }
+
+  /** The room from outside, as a small JPEG for lists. */
+  private fun thumbnail(b: Box, seen: IntArray, colours: IntArray): String {
+    val v = ThumbView
+    val (yaw, pitch) = v.yaw to v.pitch
+    val fwd = v.fwd
+    val focal = v.focal
+    val (cx, cy, cz) = Triple(v.cx, v.cy, v.cz)
     val depth = FloatArray(seen.size)
     val order = ArrayList<Int>(seen.size)
     for (k in seen.indices) {
@@ -450,6 +686,10 @@ class RoomPicture(private val focalPx: Double) {
         for (xx in max(0, (sx - r).roundToInt())..min(THUMB - 1, (sx + r).roundToInt())) px[yy * THUMB + xx] = argb
       }
     }
+    return jpegUri(px)
+  }
+
+  private fun jpegUri(px: IntArray): String {
     val bmp = Bitmap.createBitmap(px, THUMB, THUMB, Bitmap.Config.ARGB_8888)
     val out = ByteArrayOutputStream()
     bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
@@ -474,7 +714,11 @@ class RoomPicture(private val focalPx: Double) {
     private const val MAX_QUEUED = 2
     private const val MIN_VIEWS = 4
     private const val MIN_DISCS = 4000
-    private const val MAX_BUILD_S = 12L
+    /** From the end of the analysis: the sharp picture may take this long, everything together this long. */
+    const val BAND_MS = 8_000L
+    const val ALL_MS = 12_000L
+    /** A room with a sharp picture has at least this long for the rest: discs, small picture, and sealing a few MB. */
+    const val STORE_MS = 7_000L
     private const val THUMB = 288
     private const val NIGHT = 0xFF050807.toInt()
     /** Octahedral directions of [Box.side]: up; the walls face +x, -x, +y, -y; down. */

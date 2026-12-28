@@ -135,26 +135,68 @@ object YuvUtil {
     return (sumSq / n - mean * mean).toFloat()
   }
 
+  /** Side of the squares a frame is turned in, px: walking whole columns would miss the processor's cache at every pixel. */
+  private const val BLOCK = 32
+
   /** Rotates an NV21 frame 90° clockwise. Returns a new buffer; new size is h x w. */
   fun rotateNv21Cw(src: ByteArray, w: Int, h: Int): ByteArray {
     val dst = ByteArray(src.size)
     // Y
-    var i = 0
-    for (x in 0 until w) {
-      for (y in h - 1 downTo 0) {
-        dst[i++] = src[y * w + x]
+    for (by in 0 until h step BLOCK) {
+      for (bx in 0 until w step BLOCK) {
+        for (y in by until minOf(by + BLOCK, h)) {
+          for (x in bx until minOf(bx + BLOCK, w)) {
+            dst[x * h + h - 1 - y] = src[y * w + x]
+          }
+        }
       }
     }
     // VU pairs (half resolution)
     val cw = w / 2
     val ch = h / 2
     val base = w * h
-    i = base
-    for (x in 0 until cw) {
-      for (y in ch - 1 downTo 0) {
-        val s = base + y * w + x * 2
-        dst[i++] = src[s]
-        dst[i++] = src[s + 1]
+    for (by in 0 until ch step BLOCK) {
+      for (bx in 0 until cw step BLOCK) {
+        for (y in by until minOf(by + BLOCK, ch)) {
+          for (x in bx until minOf(bx + BLOCK, cw)) {
+            val s = base + y * w + x * 2
+            val d = base + (x * ch + ch - 1 - y) * 2
+            dst[d] = src[s]
+            dst[d + 1] = src[s + 1]
+          }
+        }
+      }
+    }
+    return dst
+  }
+
+  /** The same, 90° counter-clockwise (270° clockwise). */
+  fun rotateNv21Ccw(src: ByteArray, w: Int, h: Int): ByteArray {
+    val dst = ByteArray(src.size)
+    // Y
+    for (by in 0 until h step BLOCK) {
+      for (bx in 0 until w step BLOCK) {
+        for (y in by until minOf(by + BLOCK, h)) {
+          for (x in bx until minOf(bx + BLOCK, w)) {
+            dst[(w - 1 - x) * h + y] = src[y * w + x]
+          }
+        }
+      }
+    }
+    // VU pairs (half resolution)
+    val cw = w / 2
+    val ch = h / 2
+    val base = w * h
+    for (by in 0 until ch step BLOCK) {
+      for (bx in 0 until cw step BLOCK) {
+        for (y in by until minOf(by + BLOCK, ch)) {
+          for (x in bx until minOf(bx + BLOCK, cw)) {
+            val s = base + y * w + x * 2
+            val d = base + ((cw - 1 - x) * ch + y) * 2
+            dst[d] = src[s]
+            dst[d + 1] = src[s + 1]
+          }
+        }
       }
     }
     return dst
@@ -166,11 +208,7 @@ object YuvUtil {
       val a = rotateNv21Cw(src, w, h)
       Triple(rotateNv21Cw(a, h, w), w, h)
     }
-    270 -> {
-      var a = rotateNv21Cw(src, w, h)
-      a = rotateNv21Cw(a, h, w)
-      Triple(rotateNv21Cw(a, w, h), h, w)
-    }
+    270 -> Triple(rotateNv21Ccw(src, w, h), h, w)
     else -> Triple(src.copyOf(), w, h)
   }
 

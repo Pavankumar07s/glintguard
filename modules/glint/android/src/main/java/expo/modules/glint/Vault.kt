@@ -2,6 +2,7 @@ package expo.modules.glint
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.system.ErrnoException
@@ -75,6 +76,8 @@ object Vault {
   private const val IV = 12
   private const val GCM_TAG = 16
   private const val MAX_IMAGE = 32 * 1024 * 1024
+  /** Bytes and time are logged from this size on: pictures, not every small entry. */
+  private const val LOG_BYTES = 100_000
   // "~" is not allowed in names, so these can never clash with an entry.
   private const val TMP = "~tmp"
   private const val ASIDE = "~unreadable-"
@@ -119,8 +122,15 @@ object Vault {
     seal(ctx, File(dir(ctx), name), "doc:$name", text.toByteArray(Charsets.UTF_8))
   }
 
+  /** The same for an entry that isn't text. [plainDoc] gives the bytes back. */
+  fun writeBytes(ctx: Context, name: String, plain: ByteArray) {
+    checkName(name)
+    seal(ctx, File(dir(ctx), name), "doc:$name", plain)
+  }
+
   fun delete(ctx: Context, name: String) {
     checkName(name)
+    RoomFiles.forget(name)
     remove(File(dir(ctx), name))
   }
 
@@ -263,6 +273,7 @@ object Vault {
 
     syncDir(File(s, IMAGES))
     syncDir(s)
+    RoomFiles.forget()
     atomicWrite(File(d, COMMIT), steps.joinToString("\n").toByteArray(Charsets.US_ASCII))
     syncDir(d)
     stage = 0
@@ -333,6 +344,7 @@ object Vault {
   /** Deletes all entries and their keys (so even a recovered file can't be read). True when nothing is left. */
   fun wipe(ctx: Context): Boolean {
     val root = File(ctx.filesDir, "vault")
+    RoomFiles.forget()
     stage = 0
     File(root, COMMIT).delete() // first: a restore must not go on after this
     val filesGone = root.deleteRecursively()
@@ -408,6 +420,7 @@ object Vault {
 
   private fun seal(ctx: Context, f: File, aad: String, plain: ByteArray) {
     var error: Throwable? = null
+    val t0 = SystemClock.elapsedRealtime()
     // Twice with the current key (Keystore can fail for a moment), then once with a new one. Old keys are kept.
     for (attempt in 0..2) {
       try {
@@ -421,6 +434,7 @@ object Vault {
         c.updateAAD(aad.toByteArray(Charsets.UTF_8))
         val sealed = c.doFinal(plain)
         atomicWrite(f, head, iv, sealed)
+        if (plain.size >= LOG_BYTES) Log.i(TAG, "seal ${plain.size} bytes ${SystemClock.elapsedRealtime() - t0} ms")
         return
       } catch (e: CodedException) {
         if (e.code != "E_VAULT_KEY") throw e
@@ -435,6 +449,7 @@ object Vault {
 
   private fun open(f: File, aad: String): ByteArray? {
     if (!f.exists()) return null
+    val t0 = SystemClock.elapsedRealtime()
     val raw = try {
       f.readBytes()
     } catch (e: IOException) {
@@ -454,6 +469,7 @@ object Vault {
         c.updateAAD(aad.toByteArray(Charsets.UTF_8))
         val plain = c.doFinal(raw, HEAD + IV, raw.size - HEAD - IV)
         unreadable.remove(f.path)
+        if (plain.size >= LOG_BYTES) Log.i(TAG, "open ${plain.size} bytes ${SystemClock.elapsedRealtime() - t0} ms")
         return plain
       } catch (e: CodedException) {
         throw e

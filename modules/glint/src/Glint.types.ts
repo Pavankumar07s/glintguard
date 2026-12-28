@@ -150,6 +150,13 @@ export type RoomSpot = {
   x?: number;
   y?: number;
   z?: number;
+  /** its direction in the sharp room picture, from where the scan started. For marks on the picture only: Find it needs relBearing */
+  picRel?: number;
+  picElevation?: number;
+  /** the view it was seen in, and its place in the upright picture of that view (px) */
+  view?: number;
+  px?: number;
+  py?: number;
 };
 export type RoomResult = {
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
@@ -158,6 +165,8 @@ export type RoomResult = {
   thumb?: string;
   /** views the picture was made from */
   pictureViews?: number;
+  /** the picture can be stood in. false = discs only, or no picture */
+  pictureSharp: boolean;
   spots: RoomSpot[];
   flaggedCount: number;
   uncertainCount: number;
@@ -262,6 +271,8 @@ export type GlintCameraViewRef = {
   cancelScan: () => Promise<void>;
   /** end now and return what was captured (room scan: build the map so far) */
   finishScan: () => Promise<void>;
+  /** after a room scan, while its picture is made: all = no picture, else only not the sharp one. The result comes at once then */
+  skipPicture: (all: boolean) => Promise<void>;
   /** Lights-off test: fixed exposure, per-frame IR samples, light sensor; 'ready' arrives as an event */
   darkStart: (o: DarkOptions) => Promise<void>;
   /** torch mode only: the exact switch time arrives as { kind: 'torch' } */
@@ -573,11 +584,53 @@ export type RoomSource =
   | { kind: 'asset'; name: 'bedroom' | 'bathroom' | 'changing-room' }
   | { kind: 'vault'; id: string };
 /** metres: x to the right of the start direction, y along it, z up (the user's own room: 0,0 is where they stood) */
-export type RoomMarker = { id: string; x: number; y: number; z: number };
+export type RoomMarker = {
+  id: string; x: number; y: number; z: number;
+  /** on a sharp picture (onRoomState: sharp is not 'none') the view draws the mark itself, so it never trails behind; left out = JS draws it */
+  look?: 'likely' | 'unsure' | 'fine' | 'unseen';
+};
 /** x and y in dp from the view's top left. visible = in front of us and inside the view (walls are not considered) */
 export type ProjectedMarker = { id: string; x: number; y: number; depth: number; visible: boolean };
 export type RoomProjectEvent = { points: ProjectedMarker[]; yaw: number; pitch: number; distance: number };
-export type RoomStateEvent = { state: 'loading' | 'ready' | 'error'; message?: string };
+/**
+ * Comes again at every change. sharp: 'none' = discs (an old room, or the sharp picture can't be shown): from above only.
+ * 'preview' = the small picture is there and works; 'full' = the sharp one as well; 'failed' = it stays the small one, see reload()
+ */
+export type RoomStateEvent = { state: 'loading' | 'ready' | 'error'; message?: string; sharp: 'none' | 'preview' | 'full' | 'failed' };
+/** How we stand in the room, only with `mode`. At most 30 a second, the last one always arrives. Degrees */
+export type RoomLookEvent = {
+  /** the middle of the view, from the start of the scan, -180..180, positive to the right. From above: the direction at the back */
+  rel: number;
+  /** above the horizon. From above: that of the view inside */
+  elevation: number;
+  /** over the width of the view. From above: that of the view inside */
+  across: number;
+  /** 1 = the seen band fills the free height */
+  zoom: number;
+  maxZoom: number;
+  /** 0..1 of the free part of the view that nobody saw */
+  dark: number;
+  /** a finger, a spring or the phone is moving the picture */
+  moving: boolean;
+  /** flat: held too far up or down to say which way. paused: nothing moved for a minute; a touch, centre() or motion off and on goes on */
+  motion: 'off' | 'on' | 'flat' | 'paused';
+  /** how far the phone is tilted sideways, clockwise: turn a sign by -roll and it is upright. 0 when motion is off */
+  roll: number;
+  /** the person turned or zoomed since the last lookAt */
+  byHand: boolean;
+};
+export type GlintRoomViewRef = {
+  /**
+   * zoom null = as it is. 'cut' = at once, under a fade of 90 ms; 'drag' = at once without one, for every move of a finger. It resolves
+   * when the view was told, not when it is there. Before the picture is there, the last call is kept and done then
+   */
+  lookAt: (rel: number, elevation: number, zoom: number | null, how: 'spring' | 'cut' | 'drag') => Promise<void>;
+  zoomTo: (zoom: number) => Promise<void>;
+  /** level, under the same fade; the direction stays. With motion: goes on after a pause */
+  centre: () => Promise<void>;
+  /** "Try again": the sharp part when that failed, else everything */
+  reload: () => Promise<void>;
+};
 
 export type GlintRoomViewProps = {
   source?: RoomSource | null;
@@ -602,12 +655,26 @@ export type GlintRoomViewProps = {
   /** 0..1 darker, behind panels */
   dim?: number;
   markers?: readonly RoomMarker[] | null;
-  /** drag, pinch, two fingers, double tap to reset; default true */
+  /**
+   * Where we stand in a sharp picture; it flies between the two and keeps the direction. Without a sharp picture it is always from
+   * above. Left out: `outside` and `look` decide
+   */
+  mode?: 'above' | 'inside';
+  /** dp covered by the bar and the panel: inside, the middle and 1x follow what is left */
+  insets?: { top: number; bottom: number };
+  /** look around by moving the phone. Only inside; the sensor is off while the view can't be seen */
+  motion?: boolean;
+  /** id of the chosen marker: drawn 1.3 times larger, over the others */
+  selected?: string | null;
+  /** drag, pinch, two fingers, double tap to reset (inside: to 2x and back); default true */
   gestures?: boolean;
   /** "Remove animations" is on: jump to the end state */
   still?: boolean;
   /** when the room or a marker moved on the screen, at most 30 a second; the last position always arrives */
   onProject?: Ev<RoomProjectEvent>;
   onRoomState?: Ev<RoomStateEvent>;
+  onLook?: Ev<RoomLookEvent>;
+  /** one tap, dp from the top left. Not with a double tap, and not when it only stopped a fling */
+  onTap?: Ev<{ x: number; y: number }>;
   style?: StyleProp<ViewStyle>;
 };

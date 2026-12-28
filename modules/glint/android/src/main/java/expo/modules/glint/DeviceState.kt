@@ -143,3 +143,25 @@ class DeviceWatch(context: Context, private val emit: (Map<String, Any?>) -> Uni
     runCatching { emit(DeviceState.read(app) + value + ("changed" to changed)) }
   }
 }
+
+/** How warm the phone is (Android's thermal status, 0 to 6), for a view that draws less when it is. Main thread. */
+class HeatWatch(context: Context, private val onHeat: (Int) -> Unit) {
+  private val app = context.applicationContext
+  private val power = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+  private var running = false
+  private val listener = PowerManager.OnThermalStatusChangedListener { status -> if (running) onHeat(status) }
+
+  /** Says what it is now, then every change. */
+  fun start() {
+    if (running) return
+    running = true
+    onHeat(DeviceState.thermal(power))
+    runCatching { power.addThermalStatusListener(ContextCompat.getMainExecutor(app), listener) }
+  }
+
+  fun stop() {
+    if (!running) return
+    running = false
+    runCatching { power.removeThermalStatusListener(listener) }
+  }
+}

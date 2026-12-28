@@ -333,6 +333,9 @@ class GlintModule : Module() {
       GlintPipeline.toJs(scan, GlintPipeline.analyze(scan, options.toParams()))
     }
 
+    // Dev/QA: old and new room analysis side by side over every saved scan, as JSON (RoomProcessor.kt).
+    AsyncFunction("roomParity") { RoomProcessor.parity(context) }
+
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
 
@@ -492,6 +495,7 @@ class GlintModule : Module() {
       }
       AsyncFunction("cancelScan") { view: GlintView -> view.cancelScan() }
       AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
+      AsyncFunction("skipPicture") { view: GlintView, all: Boolean -> view.skipPicture(all) }
 
       // review 3: these add a view to the decor view / set window attributes, which must happen on the main thread
       AsyncFunction("darkStart") { view: GlintView, o: DarkOptionsRecord -> view.darkStart(o.toOptions()) }.runOnQueue(Queues.MAIN)
@@ -527,7 +531,7 @@ class GlintModule : Module() {
 
     View(GlintRoomView::class) {
       Name("GlintRoomView")
-      Events("onProject", "onRoomState")
+      Events("onProject", "onRoomState", "onLook", "onTap")
       Prop("source") { view: GlintRoomView, v: RoomSourceRecord? -> view.setSource(v) }
       Prop("yaw") { view: GlintRoomView, v: Double? -> view.setYaw(v) }
       Prop("pitch") { view: GlintRoomView, v: Double? -> view.setPitch(v) }
@@ -542,6 +546,18 @@ class GlintModule : Module() {
       Prop("markers") { view: GlintRoomView, v: List<RoomMarkerRecord>? -> view.setMarkers(v) }
       Prop("gestures") { view: GlintRoomView, v: Boolean? -> view.setGestures(v) }
       Prop("still") { view: GlintRoomView, v: Boolean? -> view.setStill(v) }
+      // standing inside a sharp picture (docs/ROOMVIEW.md, 5.6)
+      Prop("mode") { view: GlintRoomView, v: String? -> view.setMode(v) }
+      Prop("insets") { view: GlintRoomView, v: RoomInsetsRecord? -> view.setInsets(v) }
+      Prop("motion") { view: GlintRoomView, v: Boolean? -> view.setMotion(v) }
+      Prop("selected") { view: GlintRoomView, v: String? -> view.setChosen(v) }
+      // On the main thread, as every function of a view; they only post to the drawing thread
+      AsyncFunction("lookAt") { view: GlintRoomView, rel: Double, elevation: Double, zoom: Double?, how: String ->
+        view.lookAt(rel, elevation, zoom, how)
+      }
+      AsyncFunction("zoomTo") { view: GlintRoomView, zoom: Double -> view.zoomTo(zoom) }
+      AsyncFunction("centre") { view: GlintRoomView -> view.centre() }
+      AsyncFunction("reload") { view: GlintRoomView -> view.reload() }
       OnViewDestroys { view: GlintRoomView -> view.destroy() }
     }
   }
