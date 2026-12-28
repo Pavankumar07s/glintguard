@@ -198,6 +198,8 @@ export type RoomLayout = {
 export type RoomResult = {
   /** null or missing = there is no depth model, or it did not work this time */
   layout?: RoomLayout | null;
+  /** spots that were too many for the list */
+  notListed?: number;
   /** why there is no layout: hot, memory, failed, slow, absent, unsupported. null = there is one, or none was wanted. Missing = an older native part */
   depthWhy?: string | null;
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
@@ -351,6 +353,13 @@ export type Spot = {
     peak: number;
     isolation: number;
     crowd?: number;
+    /** room scans: how much it looks like a lens (own strength, dark ring, colour); only lifts a spot */
+    lens?: number;
+    colour?: number;
+    /** views in which it was clearly there */
+    clearViews?: number;
+    /** the detector's own score. `score` of a room spot is only the order of the list */
+    detector?: number;
     instability: number; // -1 when unknown
   };
   cropLit: string | null; // data: URI

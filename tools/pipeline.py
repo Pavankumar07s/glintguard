@@ -50,7 +50,21 @@ PARAMS = {
     "near_radius": 8,           # work-scale px around a glint checked in the torch-off frame
     "max_unlit_near": 150,      # a light source next to it (lamp, LED, screen) -> not a reflection (lenses: <= 17)     # share of the glint that changes between two torch-on frames (screens, flicker)
     "max_area_look": 75,        # work-scale px (~300 full-res px): bigger blobs are never "look closer"         # px at work scale: overlapping tracks are merged (keep the best)
+    # Only for a room sweep (ROOM below). False / 0 = as an object scan has always done it.
+    "own_region": False,        # region = what is at least half as bright as the glint itself, not as the threshold
+    "min_line_region": 0,       # work-scale px: a region up to this size is a pinpoint whatever its isolation says
+    "max_aspect": 0.0,          # longer than this many times its width = a line, not a pinpoint
+    "crowd_same_view": False,   # only glints that were seen in the same view are a crowd
 }
+
+
+# A room sweep, the same as in RoomProcessor.kt. On white cloth or a lit wall everything around a lens is above half the
+# threshold, so the lens counted as "part of a larger shiny area" and was dropped without a word. Its region is measured at its
+# own strength here.
+# The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
+# track_radius: it became one track per view, and those counted each other as a crowd and were dropped. A real crowd (sequins,
+# keys) is in the same view.
+ROOM = {**PARAMS, "persistence_in_frame": True, "own_region": True, "min_line_region": 12, "max_aspect": 3.5, "crowd_same_view": True}
 
 
 @dataclass
@@ -69,6 +83,8 @@ class Blob:
     region: int = 0   # area of the surrounding raw-residual region (big = glossy surface)
     x0: float = 0.0   # mapped into view-0 coords
     y0: float = 0.0
+    aspect: float = 1.0        # length / width
+    half: float = 0.0          # work-scale px: half its longer side
 
 
 @dataclass
@@ -144,6 +160,17 @@ def torch_residual(lit: np.ndarray, unlit: np.ndarray, k: int) -> tuple[np.ndarr
     return cv2.morphologyEx(resid, cv2.MORPH_TOPHAT, kernel), resid
 
 
+def own_region(raw: np.ndarray, x: int, y: int, level: float, limit: int) -> int:
+    """How many connected pixels around (x, y) are at least `level`. Stops at `limit`."""
+    r = int(math.sqrt(limit)) + 2
+    y0, x0 = max(0, y - r), max(0, x - r)
+    part = (raw[y0:y + r + 1, x0:x + r + 1] >= level).astype(np.uint8)
+    if not part[y - y0, x - x0]:
+        return 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(part, connectivity=8)
+    return min(limit, int(st[lab[y - y0, x - x0], cv2.CC_STAT_AREA]))
+
+
 def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarray, p=PARAMS,
                  raw: np.ndarray | None = None, lit2: np.ndarray | None = None) -> tuple[list[Blob], float]:
     thr = max(p["diff_thresh_min"], float(th.mean() + p["diff_thresh_k"] * th.std()))
@@ -167,17 +194,23 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
         area = int(stats[i, cv2.CC_STAT_AREA])
         if area < p["min_area"] or area > p["max_area"]:
             continue
-        ys, xs = np.nonzero(labels == i)
+        bx, by, bw, bh = (int(v) for v in stats[i, :4])
+        comp = labels[by:by + bh, bx:bx + bw] == i
+        ys, xs = np.nonzero(comp)
+        ys, xs = ys + by, xs + bx
         w = th[ys, xs].astype(np.float32)
         cx = float((xs * w).sum() / w.sum())
         cy = float((ys * w).sum() / w.sum())
         if area >= 5:
-            comp = (labels == i).astype(np.uint8)
-            cnts, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cnts, _ = cv2.findContours(cv2.copyMakeBorder(comp.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
             per = cv2.arcLength(cnts[0], True) if cnts else 0
             circ = float(4 * math.pi * area / (per * per)) if per > 0 else 1.0
         else:
             circ = 1.0  # tiny blobs are as round as we can measure
+        region = int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area
+        if p["own_region"] and raw is not None:
+            top = int(np.argmax(raw[ys, xs]))
+            region = own_region(raw, int(xs[top]), int(ys[top]), 0.5 * float(raw[ys[top], xs[top]]), p["max_region"] + 1)
         blobs.append(Blob(
             view=view_idx, x=cx, y=cy, area=area,
             peak=float(th[ys, xs].max()),
@@ -185,12 +218,23 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
             lit_peak=float(lit[ys, xs].max()),
             unlit_mean=float(unlit[ys, xs].mean()),
             circularity=min(circ, 1.0),
-            region=int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area,
+            region=region,
+            aspect=_aspect(xs, ys) if p["max_aspect"] > 0 else 1.0,
+            half=max(bw, bh) / 2,
             instability=(float(lost[ys, xs].mean()) / max(float(diff[ys, xs].mean()), 1.0)) if lost is not None else -1.0,
             unlit_near=float(unlit[max(0, int(cy) - p["near_radius"]):int(cy) + p["near_radius"] + 1,
                                    max(0, int(cx) - p["near_radius"]):int(cx) + p["near_radius"] + 1].max()),
         ))
     return blobs, thr
+
+
+def _aspect(xs: np.ndarray, ys: np.ndarray) -> float:
+    """Length / width of the pixels of a blob, from their spread; 1/12 is the spread of a single pixel."""
+    a = float(xs.var()) + 1 / 12
+    b = float(ys.var()) + 1 / 12
+    c = float(((xs - xs.mean()) * (ys - ys.mean())).mean())
+    mid, off = (a + b) / 2, math.hypot((a - b) / 2, c)
+    return math.sqrt((mid + off) / max(mid - off, 1 / 12))
 
 
 _CLAHE = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
@@ -202,10 +246,13 @@ def align_input(lit: np.ndarray) -> np.ndarray:
     return cv2.GaussianBlur(_CLAHE.apply(lit), (3, 3), 0)
 
 
-def homography_to_ref(ref: np.ndarray, img: np.ndarray, p=PARAMS) -> np.ndarray | None:
-    orb = cv2.ORB_create(p["orb_features"])
-    k1, d1 = orb.detectAndCompute(ref, None)
-    k2, d2 = orb.detectAndCompute(img, None)
+def corners_of(img: np.ndarray, p=PARAMS):
+    return cv2.ORB_create(p["orb_features"]).detectAndCompute(img, None)
+
+
+def match_to_ref(ref, img, p=PARAMS) -> np.ndarray | None:
+    """Corners of two views -> homography img -> ref."""
+    (k1, d1), (k2, d2) = ref, img
     if d1 is None or d2 is None or len(k1) < 10 or len(k2) < 10:
         return None
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
@@ -236,48 +283,54 @@ def _probe(th: np.ndarray, x: float, y: float, r: int) -> float:
 
 # ----------------------------------------------------------------------------- main
 
-def analyze(views, p=PARAMS) -> Result:
-    """views: list of objects with .lit and .unlit uint8 luma arrays (same size, upright)."""
+@dataclass
+class Seen:
+    """What one view gives by itself, whatever window it is part of."""
+    tophat: np.ndarray
+    threshold: float
+    blobs: list[Blob]
+    shift: tuple[float, float]
+    lit: np.ndarray
+
+
+def see(i: int, view, p=PARAMS) -> Seen:
     s = p["work_scale"]
-    lits = [_resize(v.lit, s) for v in views]
-    unlits = [_resize(v.unlit, s) for v in views]
+    lit, unlit = _resize(view.lit, s), _resize(view.unlit, s)
+    unlit_al, shift = align_pair(lit, unlit)
+    th, raw = torch_residual(lit, unlit_al, p["tophat_kernel"])
+    lit2 = getattr(view, "lit2", None)
+    lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
+    blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
+    return Seen(th, thr, blobs, shift, lit)
 
-    tophats, thresholds, all_blobs, shifts = [], [], [], []
-    for i, (lit, unlit) in enumerate(zip(lits, unlits)):
-        unlit_al, shift = align_pair(lit, unlit)
-        th, raw = torch_residual(lit, unlit_al, p["tophat_kernel"])
-        lit2 = getattr(views[i], "lit2", None)
-        lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
-        blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
-        tophats.append(th)
-        thresholds.append(thr)
-        all_blobs.append(blobs)
-        shifts.append(shift)
 
-    # view_k -> view_0 homographies (and inverses to re-probe)
+def chain(n: int, match) -> list[np.ndarray | None]:
+    """View k -> view 0. match(a, b) = view b -> view a, None when they don't match.
+    Chains consecutive views (they overlap far more than view k vs view 0), composed back to view 0;
+    if a link fails, tries matching directly to view 0 so one bad pair doesn't drop the rest."""
     Hs: list[np.ndarray | None] = [np.eye(3)]
-    al = [align_input(x) for x in lits]
-    # chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
-    # if a link fails, try matching directly to view 0 so one bad pair doesn't drop the rest
-    for i in range(1, len(views)):
+    for i in range(1, n):
         H = None
         if Hs[i - 1] is not None:
-            Hc = homography_to_ref(al[i - 1], al[i], p)
+            Hc = match(i - 1, i)
             if Hc is not None:
                 H = Hs[i - 1] @ Hc
         if H is None:
-            H = homography_to_ref(al[0], al[i], p)
+            H = match(0, i)
         Hs.append(H)
-    aligned = [i for i, H in enumerate(Hs) if H is not None]
+    return Hs
 
-    # map blobs into view-0 coordinates
-    for i in aligned:
-        for b in all_blobs[i]:
-            b.x0, b.y0 = _map(Hs[i], b.x, b.y)
 
-    # greedy clustering, strongest blobs first
+def analyze(views, p=PARAMS) -> Result:
+    """views: list of objects with .lit and .unlit uint8 luma arrays (same size, upright)."""
+    seen = [see(i, v, p) for i, v in enumerate(views)]
+    corners = [corners_of(align_input(x.lit), p) for x in seen]
+    return judge(seen, chain(len(views), lambda a, b: match_to_ref(corners[a], corners[b], p)), p)
+
+
+def _cluster(pool: list[Blob], p) -> list[Track]:
+    """Greedy clustering in view-0 coordinates, strongest blobs first."""
     tracks: list[Track] = []
-    pool = sorted((b for i in aligned for b in all_blobs[i]), key=lambda b: -b.peak)
     for b in pool:
         best, best_d = None, p["track_radius"]
         for t in tracks:
@@ -294,6 +347,22 @@ def analyze(views, p=PARAMS) -> Result:
         n = len(best.blobs)
         best.x0 += (b.x0 - best.x0) / n
         best.y0 += (b.y0 - best.y0) / n
+    return tracks
+
+
+def judge(views: list[Seen], Hs: list[np.ndarray | None], p=PARAMS) -> Result:
+    """From the blobs of each view to what the app may say about them."""
+    s = p["work_scale"]
+    tophats, thresholds, all_blobs = [v.tophat for v in views], [v.threshold for v in views], [v.blobs for v in views]
+    aligned = [i for i, H in enumerate(Hs) if H is not None]
+
+    # map blobs into view-0 coordinates
+    for i in aligned:
+        for b in all_blobs[i]:
+            b.x0, b.y0 = _map(Hs[i], b.x, b.y)
+
+    pool = sorted((b for i in aligned for b in all_blobs[i]), key=lambda b: -b.peak)
+    tracks = _cluster(pool, p)
 
     # features + score
     n_aligned = max(1, len(aligned))
@@ -322,6 +391,7 @@ def analyze(views, p=PARAMS) -> Result:
         region = float(np.median([b.region for b in t.blobs]))
         peak = float(np.median([b.peak for b in t.blobs]))
         isolation = region / max(area, 1.0)
+        aspect = float(np.median([b.aspect for b in t.blobs]))
         unlit_near = float(np.median([b.unlit_near for b in t.blobs]))
         inst_vals = [b.instability for b in t.blobs if b.instability >= 0]
         instability = float(np.median(inst_vals)) if inst_vals else -1.0
@@ -366,7 +436,7 @@ def analyze(views, p=PARAMS) -> Result:
         ]
         if region > p["max_region"]:
             t.dropped = "part of a larger shiny area (glossy surface, not a pinpoint)"
-        elif isolation > p["max_isolation"]:
+        elif isolation > p["max_isolation"] and region > p["min_line_region"] or p["max_aspect"] > 0 and aspect > p["max_aspect"]:
             t.dropped = "part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         elif instability > p["max_instability"]:
             t.dropped = "changes brightness on its own (a screen or flickering light, not a reflection)"
@@ -392,7 +462,8 @@ def analyze(views, p=PARAMS) -> Result:
     # crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
     cands = [t for t in tracks if t.dropped is None]  # after NMS: duplicates of one glint are not "a crowd"
     for t in cands:
-        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
+        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"]
+                    and (not p["crowd_same_view"] or set(u.seen_views) & set(t.seen_views)))
         t.features["crowd"] = crowd
         if crowd > p["max_crowd"] and t.band != "ordinary":
             # keycaps, sequins, glossy textures: many look-alike glints together are not a lens
@@ -402,7 +473,7 @@ def analyze(views, p=PARAMS) -> Result:
 
     return Result(
         tracks=tracks, n_views=len(views), aligned_views=aligned, homographies=Hs, scale=s,
-        debug={"thresholds": thresholds, "pair_shifts": shifts},
+        debug={"thresholds": thresholds, "pair_shifts": [v.shift for v in views]},
     )
 
 

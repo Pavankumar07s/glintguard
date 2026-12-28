@@ -26,6 +26,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * On-device port of tools/pipeline.py (keep the two in step; parameters are identical).
@@ -72,13 +73,32 @@ object GlintPipeline {
     val persistenceInFrame: Boolean = false,
     val nearRadius: Int = 8,
     val maxUnlitNear: Double = 150.0,
-  )
+    // Only for a room sweep ([ofRoom]). false / 0 = as an object scan has always done it.
+    /** region = what is at least half as bright as the glint itself, not as the threshold */
+    val ownRegion: Boolean = false,
+    /** work-scale px: a region up to this size is a pinpoint whatever its isolation says */
+    val minLineRegion: Int = 0,
+    /** longer than this many times its width = a line, not a pinpoint */
+    val maxAspect: Double = 0.0,
+    /** only glints that were seen in the same view are a crowd */
+    val crowdSameView: Boolean = false,
+  ) {
+    /**
+     * For a room sweep. On white cloth or a lit wall everything around a lens is above half the threshold, so the lens
+     * counted as part of a larger shiny area and was dropped without a word. Here its region is measured at its own strength.
+     * The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
+     * [trackRadius]: it became one track per view, and those counted each other as a crowd. A real crowd is in the same view.
+     */
+    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true)
+  }
 
   class Blob(
     val view: Int, val x: Double, val y: Double, val area: Int, val peak: Double, val gain: Double,
     val litPeak: Double, val unlitMean: Double, val circularity: Double, val region: Int,
     val instability: Double = -1.0, // -1 = unknown (no second torch-on frame)
     val unlitNear: Double = 0.0,    // brightest torch-off pixel around the glint (light sources)
+    val half: Double = 0.0,         // work-scale px: half its longer side
+    val aspect: Double = 1.0,       // length / width, only with maxAspect
   ) { var x0 = 0.0; var y0 = 0.0 }
 
   class Track(val id: Int, var x0: Double, var y0: Double) {
@@ -188,6 +208,7 @@ object GlintPipeline {
     val thB = ByteArray(w * h); th.get(0, 0, thB)
     val litB = ByteArray(w * h); lit.get(0, 0, litB)
     val unB = ByteArray(w * h); unlit.get(0, 0, unB)
+    val rawB = if (p.ownRegion) ByteArray(w * h).also { raw.get(0, 0, it) } else null
 
     val blobs = ArrayList<Blob>()
     for (i in 1 until n) {
@@ -199,6 +220,8 @@ object GlintPipeline {
       val bh = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0].toInt()
       var sw = 0.0; var sx = 0.0; var sy = 0.0; var peak = 0.0; var gsum = 0.0; var litPeak = 0.0; var unSum = 0.0; var cnt = 0
       var lostSum = 0.0
+      var ix = 0L; var iy = 0L; var ixx = 0L; var iyy = 0L; var ixy = 0L
+      var rawTop = -1; var rawAt = 0
       for (y in by until by + bh) for (x in bx until bx + bw) {
         val idx = y * w + x
         if (lab[idx] != i) continue
@@ -208,6 +231,8 @@ object GlintPipeline {
         sw += t; sx += t * x; sy += t * y
         peak = max(peak, t); litPeak = max(litPeak, l)
         gsum += l - u; unSum += u; cnt++
+        if (p.maxAspect > 0) { val dx = (x - bx).toLong(); val dy = (y - by).toLong(); ix += dx; iy += dy; ixx += dx * dx; iyy += dy * dy; ixy += dx * dy }
+        if (rawB != null) { val v = rawB[idx].toInt() and 0xFF; if (v > rawTop) { rawTop = v; rawAt = idx } }
         if (lit2Max != null) lostSum += max(0.0, l - (lit2Max[idx].toInt() and 0xFF))
       }
       if (sw <= 0 || cnt == 0) continue
@@ -230,17 +255,50 @@ object GlintPipeline {
       }
       val ci = cy.roundToInt().coerceIn(0, h - 1) * w + cx.roundToInt().coerceIn(0, w - 1)
       val rl = rlab[ci]
-      val region = if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
+      val region = if (rawB != null) ownRegion(rawB, w, h, rawAt, 0.5 * rawTop, p.maxRegion + 1)
+        else if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
+      val aspect = if (p.maxAspect > 0) aspectOf(cnt.toDouble(), ix, iy, ixx, iyy, ixy) else 1.0
       val instability = if (lit2Max != null) (lostSum / cnt) / max(gsum / cnt, 1.0) else -1.0
       var near = 0
       val r = p.nearRadius; val icx = cx.toInt(); val icy = cy.toInt()
       for (yy in max(0, icy - r)..min(h - 1, icy + r)) for (xx in max(0, icx - r)..min(w - 1, icx + r)) {
         near = max(near, unB[yy * w + xx].toInt() and 0xFF)
       }
-      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability, near.toDouble()))
+      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability, near.toDouble(), max(bw, bh) / 2.0, aspect))
     }
     listOf(mask, rmask, rLabels, rStats, rCents, labels, stats, cents).forEach { it.release() }
     return blobs to thr
+  }
+
+  /** How many connected pixels around the pixel [at] are at least [level]. Stops at [limit]; looks no further than about its side. */
+  private fun ownRegion(raw: ByteArray, w: Int, h: Int, at: Int, level: Double, limit: Int): Int {
+    val r = sqrt(limit.toDouble()).toInt() + 2
+    val x0 = max(0, at % w - r); val x1 = min(w - 1, at % w + r)
+    val y0 = max(0, at / w - r); val y1 = min(h - 1, at / w + r)
+    val side = x1 - x0 + 1
+    val seen = BooleanArray(side * (y1 - y0 + 1))
+    val todo = IntArray(limit)
+    todo[0] = at; seen[(at / w - y0) * side + at % w - x0] = true
+    var n = 1; var next = 0
+    while (next < n) {
+      val o = todo[next++]
+      for (y in max(y0, o / w - 1)..min(y1, o / w + 1)) for (x in max(x0, o % w - 1)..min(x1, o % w + 1)) {
+        val s = (y - y0) * side + x - x0
+        if (seen[s] || (raw[y * w + x].toInt() and 0xFF) < level) continue
+        if (n >= limit) return limit
+        seen[s] = true; todo[n++] = y * w + x
+      }
+    }
+    return n
+  }
+
+  /** Length / width of the pixels of a blob, from their spread; 1/12 is the spread of a single pixel. */
+  private fun aspectOf(n: Double, ix: Long, iy: Long, ixx: Long, iyy: Long, ixy: Long): Double {
+    val a = ixx / n - (ix / n) * (ix / n) + 1.0 / 12
+    val b = iyy / n - (iy / n) * (iy / n) + 1.0 / 12
+    val c = ixy / n - (ix / n) * (iy / n)
+    val mid = (a + b) / 2; val off = hypot((a - b) / 2, c)
+    return sqrt((mid + off) / max(mid - off, 1.0 / 12))
   }
 
   /** ORB corners of one view and what they look like. [looks] is native memory: release it. */
@@ -449,6 +507,7 @@ object GlintPipeline {
       val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
       val isolation = region / max(area, 1.0)
       val unlitNear = median(t.blobs.map { it.unlitNear })
+      val aspect = median(t.blobs.map { it.aspect })
       val instVals = t.blobs.map { it.instability }.filter { it >= 0 }
       val instability = if (instVals.isEmpty()) -1.0 else median(instVals)
       val shape = 0.5 * circ + 0.5 * sizeTerm
@@ -480,7 +539,7 @@ object GlintPipeline {
       )
       t.dropped = when {
         region > p.maxRegion -> "Part of a larger shiny area (glossy surface, not a pinpoint)"
-        isolation > p.maxIsolation -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
+        isolation > p.maxIsolation && region > p.minLineRegion || p.maxAspect > 0 && aspect > p.maxAspect -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         instability > p.maxInstability -> "Changes brightness on its own (a screen or flickering light, not a reflection)"
         darkTerm < 1 || unlitNear > p.maxUnlitNear -> "Bright even without the torch (a light or LED, not a reflection)"
         persistence < p.minPersistence -> "Appeared in too few views (glare from a shiny surface)"
@@ -503,7 +562,8 @@ object GlintPipeline {
     // crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
     val cands = tracks.filter { it.dropped == null } // after NMS: duplicates of one glint are not "a crowd"
     for (t in cands) {
-      val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius }
+      val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius &&
+        (!p.crowdSameView || it.seenViews.any { v -> v in t.seenViews }) }
       t.features = t.features + ("crowd" to crowd)
       if (crowd > p.maxCrowd && t.band != "ordinary") {
         // keycaps, sequins, glossy textures: many look-alike glints together are not a lens
@@ -572,7 +632,7 @@ object GlintPipeline {
     // copies: a blob says which view of the window it is in, and where it lies in the first one
     val seen = kept.mapIndexed { k, v ->
       Seen(v.tophat, v.threshold, v.blobs.map { b ->
-        Blob(k, b.x, b.y, b.area, b.peak, b.gain, b.litPeak, b.unlitMean, b.circularity, b.region, b.instability, b.unlitNear)
+        Blob(k, b.x, b.y, b.area, b.peak, b.gain, b.litPeak, b.unlitMean, b.circularity, b.region, b.instability, b.unlitNear, b.half, b.aspect)
       })
     }
     val Hs = chain(views.size) { a, b ->
