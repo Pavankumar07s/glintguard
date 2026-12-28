@@ -321,3 +321,19 @@ test('a corrected room number follows to the rooms that carry it', async () => {
   db.updatePlace(p.placeId, { unit: 'Room 46' });
   assert.deepEqual(db.getPlace(p.placeId).rec.rooms.map((r) => r.unit), ['Room 3', 'Room 46', 'Room 46']);
 });
+
+test('a room without distances: one line under the result, and it changes nothing else', async () => {
+  const { db } = await opened();
+  const { placeId, roomIds: [roomId] } = db.createPlace({ type: 'hotel', name: 'A', rooms: rooms2 });
+  const id = scan(db, placeId, roomId, ['done']);
+  const plain = result(db, placeId, roomId);
+  for (const [why, words] of Object.entries(Copy.RESULT.flat)) {
+    db.setFlat(placeId, id, why);
+    assert.deepEqual(result(db, placeId, roomId), { ...plain, sub: `${plain.sub}\n${words}` });
+  }
+  db.setFlat(placeId, id, 'something newer');
+  assert.deepEqual(result(db, placeId, roomId), plain);
+  db.setFlat(placeId, id, null);
+  assert.deepEqual(result(db, placeId, roomId), plain);
+  assert.equal(Copy.RESULT.flat.hot, 'Your phone was too warm to measure the room.');
+});

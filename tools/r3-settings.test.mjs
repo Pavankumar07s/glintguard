@@ -12,6 +12,7 @@ import { exportEntries, safeName } from '../src/r3/data/exportFiles.ts';
 import { picturesOf } from '../src/r3/data/records.ts';
 import { planRestore } from '../src/r3/data/restore.ts';
 import * as S from '../src/r3/panels/settings/states.ts';
+import { askedSweep, readRebuild } from '../src/r3/screens/dev/sweeps.ts';
 import * as L from '../src/r3/screens/photos/list.ts';
 import * as Z from '../src/r3/screens/photos/zoom.ts';
 import * as P from '../src/r3/shell/panelStack.ts';
@@ -297,6 +298,69 @@ test('AI: one state at a time, and an old event never shows a download that isnâ
   assert.equal(ai({ status: here, explain: false }).short, 'Off');
 });
 
+const depth = (o = {}) => ({
+  supported: true, installed: false, whyNot: 'absent', name: 'D', maker: 'M', bytes: 55_035_456, partialBytes: 0, license: 'L', licenseUrl: 'u', downloading: null, freeBytes: 9e9, metered: false, ...o,
+});
+const deep = (o = {}) => S.depthView({ available: true, status: depth(), progress: null, starting: false, error: null, ...o });
+test('3D room: the same steps as the AI model, with the size the phone gives', () => {
+  const pick = (v) => [v.action, v.percent, v.short, v.canDiscard, v.canChoose];
+  assert.deepEqual(pick(deep()), ['download', null, 'Not downloaded', false, false]);
+  assert.equal(S.actionWords(deep()), 'Download, 55 MB');
+  assert.equal(S.actionWords(deep({ status: depth({ bytes: 70e6 }) })), 'Download, 70 MB', 'never typed in');
+  assert.deepEqual([deep({ available: false }).action, deep({ status: null }).action, deep({ status: depth({ supported: false, whyNot: 'unsupported' }) }).action], [null, null, null]);
+  const event = { state: 'downloading', bytes: 11e6, total: 55e6 };
+  assert.equal(deep({ progress: event }).action, 'download', 'an old event: nothing runs');
+  assert.deepEqual(pick(deep({ progress: event, starting: true })), ['cancel', 20, 'Downloading', false, false]);
+  assert.equal(deep({ status: depth({ downloading: { bytes: 27.5e6, total: 55e6 } }) }).percent, 50, 'it runs since before the page was opened');
+  assert.equal(deep({ progress: { ...event, state: 'verifying' }, starting: true }).line, 'Checking the download');
+  const half = depth({ partialBytes: 15_035_456 });
+  assert.deepEqual([...pick(deep({ status: half })), S.actionWords(deep({ status: half }))], ['resume', null, 'Not downloaded', true, false, 'Resume, 40 MB left']);
+  const busy = deep({ error: 'A download is already running.' });
+  assert.deepEqual([busy.line, busy.bad, busy.action], ['A download is already running.', true, 'download']);
+  const here = { installed: true, whyNot: null };
+  assert.deepEqual(pick(deep({ status: depth(here) })), ['remove', null, 'On', false, false]);
+  assert.equal(deep({ status: depth({ ...here, whyNot: 'hot' }) }).short, 'On', 'heat passes');
+  const broke = deep({ status: depth({ ...here, whyNot: 'failed' }) });
+  assert.deepEqual([broke.line, broke.bad, broke.short, broke.action], [Copy.ROOM_3D.broke, true, 'Off', 'remove']);
+  assert.equal(deep({ status: depth(here), error: 'No' }).line, 'No', 'removing it failed');
+});
+
+test('3D room: depthStatus has every field the app reads, and deleting all data leaves both models alike', () => {
+  const kotlin = (f) => readFileSync(join(root, 'modules/glint/android/src/main/java/expo/modules/glint', f), 'utf8');
+  const status = kotlin('DepthModel.kt').split('fun status(')[1].split('// ----')[0];
+  for (const k of Object.keys(depth())) assert.ok(status.includes(`"${k}" to`), k);
+  const wipe = kotlin('GlintModule.kt').split('Function("deleteAllData")')[1].split('// ----')[0];
+  assert.doesNotMatch(wipe, /ModelStore|DepthModel|models/);
+  for (const f of ['src/r3/data/store.ts', 'src/r3/panels/settings/jobs.ts']) assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /aiDelete|deleteDepth|aiActions/);
+});
+
+test('kept sweeps: a link builds only what is there, and only with the switch on', () => {
+  const ids = ['r2', 'r1'];
+  assert.deepEqual([askedSweep('newest', true, ids), askedSweep('r1', true, ids)], ['r2', 'r1']);
+  for (const x of [askedSweep('newest', false, ids), askedSweep('r1', false, ids), askedSweep('../r1', true, ids), askedSweep('newest', true, []), askedSweep(undefined, true, ids)]) assert.equal(x, null);
+});
+
+test('kept sweeps: what the phone answers in a few lines, also when half of it is missing', () => {
+  const slice = (wall, hidden) => ({ wall, hidden, behind: null, seen: 1 });
+  const all = readRebuild(JSON.stringify({
+    id: 'r1', depth: 'used', planMs: 6100, layout: { slices: [slice(1.8, 0), slice(4.2, 0.5), slice(null, 0)], floor: -1.5, ceiling: null },
+    band: { seam: 0.4, seam90: 1.2, differ: 3, differ90: -1, depth: { views: 12, loadMs: 900, ms: [500, 700] } },
+    spots: [{ id: 1, metres: 1.94 }, { id: 2, metres: null }], pictureId: 'room.a', sharp: true, ms: { views: 1200, band: 8300 },
+  }));
+  assert.equal(all.pictureId, 'room.a');
+  assert.deepEqual(all.lines, [
+    'Depth: 12 views, loaded in 0.9 s, 1.2 s in all', 'Times: views 1.2 s, band 8.3 s. Next place known after 6.1 s',
+    'Seams: 0.4 px in the middle, 1.2 px at 90%. Grey levels 3 and ?',
+    'Layout, estimated: floor -1.5 m, ceiling not known, walls in 2 of 3 directions, 1.8 to 4.2 m, something in the way in 1',
+    'Marks: 1 about 1.9 m, 2 not known', 'Picture: sharp',
+  ]);
+  const none = readRebuild(JSON.stringify({ id: 'r1', depth: 'memory', planMs: -1, layout: null, error: 'no band', pictureId: null }));
+  assert.deepEqual([none.pictureId, none.lines], [null, ['Error: no band', 'Depth: not used, memory', 'Layout: none', 'Picture: none']]);
+  assert.match(readRebuild(JSON.stringify({ depth: 'used', band: { depth: { why: 'too slow, 900 ms a view' } } })).lines[0], /gave up, too slow/);
+  assert.equal(readRebuild('').pictureId, null);
+  assert.equal(readRebuild('null').pictureId, null);
+});
+
 // ---- photos ----
 
 test('photos: newest first, torch on before off, the blurred copy instead of its original; filters', async () => {
@@ -360,6 +424,7 @@ test('back: from every page of Settings to its parent, and to what was open befo
   assert.deepEqual(path('settings', 'data', 'deleteAll'), ['data', 'settings', 'room']);
   assert.deepEqual(path('settings', 'help', 'foundCamera', 'call'), ['foundCamera', 'help', 'settings', 'room']);
   assert.deepEqual(path('settings', 'help', 'howWell'), ['help', 'settings', 'room']);
+  assert.deepEqual(path('settings', 'room3d'), ['settings', 'room']);
   assert.deepEqual(path('find', 'settings', 'ai'), ['settings', 'find', 'room']);
   for (const id of ['backup', 'restore', 'exportAll', 'privacy', 'deleteAll']) assert.equal(P.PANEL_PARENTS[id], 'data', id);
 });

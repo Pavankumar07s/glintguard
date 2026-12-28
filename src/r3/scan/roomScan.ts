@@ -9,6 +9,7 @@ import type { Db } from '../data/db';
 import type { DeviceCheck, Effect, Machine, ScanEvent } from '../data/scanMachine';
 import type { Heading, RoomKind, Scan, SpotKey, SweepTrail } from '../data/types';
 import type { FxName } from '../tokens';
+import type { DepthWhy } from './depth';
 import type { SweepCamera, SweepDriver, SweepPhase } from './sweepDriver';
 import type { TargetStore } from './target';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -19,6 +20,8 @@ import { glintsOfSweep } from '../data/glints.ts';
 import { addTrail, createTrail } from '../data/replay.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { degreesOf, finishesSpot, LIMITS, newScan, next } from '../data/scanMachine.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { flatWhy } from './depth.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type PointMark, type Work, workDone } from './live.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -43,6 +46,8 @@ export type RoomScanDeps = {
   dropPicture: (id: string) => Promise<unknown>;
   /** time to go away: everything is stored. A finished scan stays (machine.outcome) until back is pressed */
   left: (how: 'saved' | 'discarded' | 'nothing') => void;
+  /** what stands in the way of the depth model now: null = it works on the next picture. Left out: nothing is ever said about it */
+  depth?: () => DepthWhy;
   /** something could not be stored */
   notSaved: () => void;
   about: { appVersion: string; phoneModel: string };
@@ -88,6 +93,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let skip = false;
   /** the native side measured that the torch hardly changes the picture in this sweep */
   let weak = false;
+  /** the depth model, when this turn ended: native starts it then, or doesn't */
+  let depth: DepthWhy | undefined;
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
   let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
   let hasPicture = false;
@@ -177,6 +184,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         trail.start();
         skip = false;
         weak = false;
+        depth = undefined;
         // From the first place only: that one turns all the way round. The others would make a picture of a part, and so would
         // one more look at a part that was missed. Without a picture its result comes sooner.
         const wantsPicture = machine.at === 0 && !(machine.again.length > 0 && bestDegrees !== null);
@@ -245,6 +253,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       const v = machine.visits[at];
       trails.set(v.key, addTrail(withTrail(v), heading, trail.take(r.coverage)));
       keepFinds(r, at, heading);
+      // Only of a turn that made a picture: the others never ask the depth model
+      if (work.wantsPicture && !skip && t && scanId) db.setFlat(t.placeId, scanId, flatWhy(!!r.layout, depth, deps.depth));
     }
     if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
     else drop();
@@ -407,7 +417,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     },
 
     // ---- from the camera ----
-    onState: (s: string) => driver.state(s),
+    onState(s: string) {
+      if (s === 'analysing' && depth === undefined) depth = deps.depth?.();
+      driver.state(s);
+    },
     onError: () => driver.error(),
     onComplete: complete,
     onView(v: ViewCapturedEvent, t: number) {

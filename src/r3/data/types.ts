@@ -103,6 +103,8 @@ export type SweepTrail = {
   views: [ms: number, bin: number][];
 };
 
+export type FlatWhy = 'hot' | 'memory' | 'failed';
+
 export type Scan = {
   id: string;
   roomId: string;
@@ -113,6 +115,8 @@ export type Scan = {
   pausedWhy: PauseWhy | null;
   /** in the order to stand at */
   spots: SpotVisit[];
+  /** the depth model is on the phone, but this room got no distances, and why. Missing = it did, or there is no model */
+  flat?: FlatWhy;
   appVersion: string;
   phoneModel: string;
 };

@@ -10,6 +10,7 @@ import { replayOf } from '../src/r3/data/replay.ts';
 import { newScan, next, viewOf, wayToPlace } from '../src/r3/data/scanMachine.ts';
 import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
+import { offersDepth } from '../src/r3/scan/depth.ts';
 import * as L from '../src/r3/scan/live.ts';
 import { createRoomScan } from '../src/r3/scan/roomScan.ts';
 import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
@@ -250,7 +251,7 @@ async function room(o = {}) {
     camera: (picture) => ({ start: async () => { log.push(picture ? 'start+picture' : 'start'); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); }, skipPicture: async (all) => { log.push(all ? 'no picture' : 'not sharp'); } }),
     fx: (name) => log.push(`fx ${name}`), say: (text, about, quiet) => said.push(about === 'find' ? quiet : text),
     dropPicture: async (id) => { dropped.push(id); }, left: (how) => log.push(`left ${how}`), notSaved: () => log.push('not saved'),
-    about: { appVersion: '1', phoneModel: 'test' },
+    about: { appVersion: '1', phoneModel: 'test' }, ...(o.depth ? { depth: o.depth } : {}),
   }, kind, o.saved, o.missed);
   let t = 0;
   const r = {
@@ -876,6 +877,54 @@ test('taken away without a question, the scan can be carried on', async () => {
   r.scan.onState('scanning'); // late events change nothing
   r.result(ALL, { pictureId: 'roompic.a' });
   assert.deepEqual(r.dropped, ['roompic.a']);
+});
+
+test('3D room: why a room has no distances is asked when the turn ends, and kept with the scan', async () => {
+  // [asked at the end of the turn, and again with the result], distances came, what is kept
+  for (const [why, layout, flat] of [
+    [['hot', null], null, 'hot'], [['memory', null], null, 'memory'], [['failed', 'failed'], null, 'failed'],
+    [[null, 'hot'], null, 'hot'], [[null, 'memory'], null, 'failed'], [[null, null], null, 'failed'],
+    [[null, null], ONE, undefined], [['absent', 'absent'], null, undefined], [['unsupported', 'unsupported'], null, undefined], [['off', 'off'], null, undefined],
+  ]) {
+    let n = 0;
+    const r = await room({ depth: () => why[Math.min(n++, 1)] });
+    r.scan.start(OK);
+    r.sweep(ALL, { layout });
+    assert.equal(r.rec().scans[0].flat, flat, `${why} ${!!layout}`);
+    assert.equal('flat' in r.rec().scans[0], flat !== undefined);
+  }
+  // Nobody can say, or the picture was left out by hand
+  const old = await room();
+  old.scan.start(OK);
+  old.sweep(ALL);
+  assert.equal(old.rec().scans[0].flat, undefined);
+  const skipped = await room({ depth: () => null });
+  skipped.scan.start(OK);
+  skipped.open();
+  skipped.views(ALL);
+  skipped.scan.onState('analysing');
+  skipped.scan.skipPicture();
+  skipped.scan.onComplete({ scanId: 'n', views: 36, reason: 'done', room: true, roomResult: { spots: [], views: 36, coverage: ALL.map(() => true), startBearing: 100, epoch: 1, error: null } });
+  assert.equal(skipped.rec().scans[0].flat, undefined);
+});
+
+test('3D room: a later place makes no picture, so it changes nothing about the distances', async () => {
+  let why = null;
+  const r = await room({ depth: () => why, layout: ONE });
+  r.scan.start(OK);
+  r.sweep(ALL);
+  assert.equal(r.m().phase, 'moving');
+  why = 'hot';
+  r.scan.send({ type: 'shutter' });
+  r.sweep(ALL, { layout: null });
+  assert.equal(r.rec().scans[0].spots.filter((v) => v.state === 'done').length, 2);
+  assert.equal(r.rec().scans[0].flat, undefined);
+});
+
+test('3D room: offered once, only where it is missing, and never while something runs', () => {
+  const ask = (o = {}) => offersDepth({ asked: false, idle: true, why: 'absent', ...o });
+  assert.equal(ask(), true);
+  assert.deepEqual([ask({ asked: true }), ask({ idle: false }), ...[null, 'off', 'unsupported', 'failed', 'hot', 'memory'].map((why) => ask({ why }))], new Array(8).fill(false));
 });
 
 test('the store is not open: the scan does not begin', async () => {

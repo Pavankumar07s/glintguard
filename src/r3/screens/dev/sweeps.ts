@@ -1,0 +1,51 @@
+// What Developer, "Kept room sweeps" shows of roomRebuild's JSON (RoomRebuild.kt), and what its link may start. Pure: Node runs it
+// directly (tools/r3-settings.test.mjs).
+
+/** The sweep a link asks for: an id that is there, or 'newest'. Null = nothing to do. Only while test scans are saved. */
+export const askedSweep = (build: string | undefined, on: boolean, list: readonly string[]): string | null =>
+  !on || !build ? null : build === 'newest' ? (list[0] ?? null) : list.includes(build) ? build : null;
+
+export type Rebuilt = { /** a picture in the vault that no room has */ pictureId: string | null; lines: string[] };
+
+type Json = Record<string, unknown>;
+const obj = (x: unknown): Json => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Json) : {});
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const metres = (x: unknown) => { const n = num(x); return n === null ? 'not known' : `${n.toFixed(1)} m`; };
+
+/** Short, one line each: what was used, how long, the seams, the layout, the marks. Every distance is an estimate. */
+export function readRebuild(json: string): Rebuilt {
+  let r: Json;
+  try {
+    r = obj(JSON.parse(json));
+  } catch {
+    return { pictureId: null, lines: ['The answer can’t be read'] };
+  }
+  const band = obj(r.band);
+  const depth = obj(band.depth);
+  const lines: string[] = [];
+  if (r.error) lines.push(`Error: ${String(r.error)}`);
+  const runs = list(depth.ms).flatMap((x) => num(x) ?? []);
+  lines.push(r.depth !== 'used' ? `Depth: not used, ${String(r.depth)}` : depth.why ? `Depth: gave up, ${String(depth.why)}`
+    : `Depth: ${num(depth.views) ?? '?'} views${num(depth.loadMs) === null ? '' : `, loaded in ${secs(num(depth.loadMs)!)}`}${runs.length > 0 ? `, ${secs(runs.reduce((a, b) => a + b, 0))} in all` : ''}`);
+  const times = Object.entries(obj(r.ms)).flatMap(([k, v]) => (num(v) === null ? [] : [`${k} ${secs(v as number)}`]));
+  const plan = num(r.planMs);
+  if (times.length > 0) lines.push(`Times: ${times.join(', ')}${plan !== null && plan >= 0 ? `. Next place known after ${secs(plan)}` : ''}`);
+  // -1 = not known (round2 in RoomPano.kt)
+  const known = (k: string) => { const n = num(band[k]); return n === null || n < 0 ? '?' : String(n); };
+  if (band.seam !== undefined) lines.push(`Seams: ${known('seam')} px in the middle, ${known('seam90')} px at 90%. Grey levels ${known('differ')} and ${known('differ90')}`);
+  const layout = obj(r.layout);
+  const slices = list(layout.slices).map(obj);
+  if (slices.length > 0) {
+    const walls = slices.flatMap((s) => num(s.wall) ?? []);
+    const hidden = slices.filter((s) => (num(s.hidden) ?? 0) > 0).length;
+    lines.push(`Layout, estimated: floor ${metres(layout.floor)}, ceiling ${metres(layout.ceiling)}, walls in ${walls.length} of ${slices.length} directions${
+      walls.length > 0 ? `, ${Math.min(...walls).toFixed(1)} to ${Math.max(...walls).toFixed(1)} m` : ''}, something in the way in ${hidden}`);
+  } else lines.push('Layout: none');
+  const spots = list(r.spots).map(obj);
+  if (spots.length > 0) lines.push(`Marks: ${spots.map((s) => `${String(s.id)} ${num(s.metres) === null ? 'not known' : `about ${metres(s.metres)}`}`).join(', ')}`);
+  const pictureId = typeof r.pictureId === 'string' && r.pictureId !== '' ? r.pictureId : null;
+  lines.push(pictureId ? `Picture: ${r.sharp === true ? 'sharp' : 'discs only'}` : 'Picture: none');
+  return { pictureId, lines };
+}

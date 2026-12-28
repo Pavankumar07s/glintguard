@@ -25,6 +25,7 @@ export const SETTINGS = {
   data: 'Your data',
   help: 'Help',
   ai: 'On-device AI',
+  room3d: '3D room',
   plus: 'GlintGuard Plus',
   free: 'Free',
   developer: 'Developer',
@@ -137,7 +138,7 @@ export const PRIVACY = {
     { title: 'What leaves the phone.', text: 'Only what you choose to send or save: a report, a photo, a backup or an export.' },
     {
       title: 'When it goes online.',
-      text: 'Only to download the AI, if you ask for it. The file comes from huggingface.co, which can see your internet address, but nothing about your scans. The Wi-Fi check asks the devices on the same Wi-Fi what they are.',
+      text: 'Only to download the AI or the 3D room, if you ask for it. The files come from huggingface.co, which can see your internet address, but nothing about your scans. The Wi-Fi check asks the devices on the same Wi-Fi what they are.',
     },
     { title: 'The microphone.', text: 'Only after you tap it. This phone turns what you say into text, and GlintGuard doesn’t keep it.' },
     { title: 'How long.', text: 'Until you delete it. “Keep scans for” also removes old scans in which nothing was found.' },
@@ -241,6 +242,24 @@ export const AI_SETTINGS = {
   discardAsk: { title: 'Discard the partial download?', text: 'Next time it starts from the beginning.', yes: 'Discard', no: 'Keep it' },
 };
 
+/** The depth model (docs/ROOM3D.md). The words of its download are those of AI_SETTINGS. */
+export const ROOM_3D = {
+  sub: 'It estimates how far away things are, so a room gets its shape. It never decides what gets marked.',
+  without: 'Without it, a room is shown as a flat picture without distances, and a scan doesn’t send you to more places.',
+  note: 'Downloaded once from Hugging Face. After that it needs no internet, and no picture leaves this phone.',
+  /** it is here, and the app has stopped using it after it broke twice */
+  broke: 'It’s on this phone, but it stopped working here. Remove it and download it again to give it another try.',
+  removeAsk: { title: 'Remove the 3D room?', text: 'New scans are then a flat picture. You can download it again later.', yes: 'Remove', no: 'Keep it' },
+  /** the card before a scan, once */
+  offer: {
+    title: 'See the room in 3D?',
+    text: (mb: string) => `One download, ${mb}. You can scan without it.`,
+    yes: 'Download', no: 'Not now', again: 'Try again', hide: 'Hide',
+    onWay: 'You can start scanning.',
+    here: 'The 3D room is ready',
+  },
+};
+
 export const PHOTOS = {
   title: 'Photos',
   filter: 'Filter',
@@ -272,6 +291,17 @@ export const REWORDED_SETTINGS: Record<string, string> = {
   'It buzzes and shows you': 'the same words as in the first minute',
   'On-device AI': 'new: ROUND3 decision 8',
   'Developer': 'new: the old pages stay reachable',
+  '3D room': 'new: docs/ROOM3D.md',
+  'It estimates how far away things are, so a room gets its shape. It never decides what gets marked.': 'new: the same',
+  'Without it, a room is shown as a flat picture without distances, and a scan doesn’t send you to more places.': 'new: the same',
+  'Downloaded once from Hugging Face. After that it needs no internet, and no picture leaves this phone.': 'new: the same',
+  'It’s on this phone, but it stopped working here. Remove it and download it again to give it another try.': 'new: the same',
+  'Remove the 3D room?': 'new: the same',
+  'New scans are then a flat picture. You can download it again later.': 'new: the same',
+  'See the room in 3D?': 'new: offered once',
+  'Hide': 'new: the same',
+  'You can start scanning.': 'new: the same',
+  'The 3D room is ready': 'new: the same',
   'Not allowed': 'was "Asks first": Android doesn’t tell "never asked" from "refused for good"',
   'Not needed': 'new: no permission for the local network exists on this phone',
   'Then old scans with nothing found go': 'docs/09-data.md: say it in that setting',
@@ -321,7 +351,7 @@ export const REWORDED_SETTINGS: Record<string, string> = {
   'This phone has no app to choose files': 'new',
   'Only what you choose to send or save: a report, a photo, a backup or an export.': 'was "Only a report you choose to send": there is more to send now',
   'When it goes online.': 'new: the app has the internet permission, for this only',
-  'Only to download the AI, if you ask for it. The file comes from huggingface.co, which can see your internet address, but nothing about your scans. The Wi-Fi check asks the devices on the same Wi-Fi what they are.': 'new: the same',
+  'Only to download the AI or the 3D room, if you ask for it. The files come from huggingface.co, which can see your internet address, but nothing about your scans. The Wi-Fi check asks the devices on the same Wi-Fi what they are.': 'new: the same',
   'The microphone.': 'new: questions by voice',
   'Only after you tap it. This phone turns what you say into text, and GlintGuard doesn’t keep it.': 'new: the same',
   'Until you delete it. “Keep scans for” also removes old scans in which nothing was found.': 'was "Until the time you set": finds are never removed by themselves',

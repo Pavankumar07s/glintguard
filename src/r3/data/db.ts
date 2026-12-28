@@ -12,7 +12,7 @@
 import type { NewGlint } from './glints';
 import type {
   Case, CloseWhy, Find, KeepFor, NewCheck, Observation, OtherCheck, PauseWhy, Photo, PhotoKind, PictureFrom, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
-  Scan, SpotKey, SpotVisit, UserVerdict, Zone,
+  FlatWhy, Scan, SpotKey, SpotVisit, UserVerdict, Zone,
 } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { defaultFindName, ROOM_NAMES } from './copy.ts';
@@ -659,6 +659,14 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   const startSpot = (placeId: string, scanId: string, key: SpotKey) =>
     patchScan(placeId, scanId, (s) => ({ ...s, spots: s.spots.map((v) => (v.key === key && v.startedAt === null ? { ...v, startedAt: now() } : v)) }));
 
+  /** Why this scan has no distances; null = it has them, or nobody expected any. */
+  const setFlat = (placeId: string, scanId: string, why: FlatWhy | null) =>
+    patchScan(placeId, scanId, (s) => {
+      if ((s.flat ?? null) === why) return s;
+      const { flat: _, ...rest } = s;
+      return why ? { ...rest, flat: why } : rest;
+    });
+
   /** The machine's saveSpot effect. A spot added during the scan is added here too. */
   function saveSpot(placeId: string, scanId: string, visit: SpotVisit): boolean {
     return patchScan(placeId, scanId, (s) => {
@@ -1079,7 +1087,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     open, load, flush, retry, cleanUp, wipe, outside, getPlaces, getPlace,
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
     addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
-    startScan, setScanState, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
+    startScan, setScanState, setFlat, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
     addFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),
     setStep, setPoliceRef, closeCase, addReport, addCheck, removeCheck,

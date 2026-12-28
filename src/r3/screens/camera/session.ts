@@ -11,6 +11,7 @@ import type { HandThing, PlaceType, RoomKind, Scan } from '../../data/types';
 import { buzz, fx } from '../../fx';
 import { createCloseUp } from '../../scan/closeUp';
 import { createDark, darkPlan } from '../../scan/dark';
+import { depthNow } from '../../scan/depthNow';
 import { type Direction, optics } from '../../scan/direction';
 import { createSpeed, type Mark } from '../../scan/live';
 import { createRoomScan, type FinishSpot, type Say } from '../../scan/roomScan';
@@ -75,6 +76,7 @@ export function createSession(start: Start) {
     sees: (m) => hooks.direction?.now != null && pointOf(m) !== null,
     say: (text, about, quiet) => hooks.say(text, about, quiet),
     dropPicture: (id) => Glint.vaultDelete(id),
+    depth: depthNow,
     left: (how) => hooks.left(how),
     notSaved: () => hooks.notSaved(),
     about: { appVersion: Constants.expoConfig?.version ?? '', phoneModel: phoneModel() },

@@ -2,7 +2,7 @@
 // (tools/r3-settings.test.mjs).
 import type { AiDownloadEvent, AiModelId, AiModelInfo, AiStatus, BackupProgress } from '@glint';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { AI_SETTINGS, BACKUP, JOB, PERMISSIONS, RESTORE } from '../../data/copySettings.ts';
+import { AI_SETTINGS, BACKUP, JOB, PERMISSIONS, RESTORE, ROOM_3D } from '../../data/copySettings.ts';
 
 // ---- permissions ----
 
@@ -134,6 +134,41 @@ export function aiView(o: {
     ...base, line: error ?? words, bad: error !== null, action: half ? 'resume' : 'download', canDiscard: half,
     short: !other ? AI_SETTINGS.short.none : o.explain ? AI_SETTINGS.short.on : AI_SETTINGS.short.off,
   };
+}
+
+/** Glint.depthStatus() */
+export type DepthStatus = {
+  supported: boolean; installed: boolean; whyNot: null | 'absent' | 'unsupported' | 'failed' | 'hot' | 'memory';
+  name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
+  downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
+};
+export type DepthDownload = Omit<AiDownloadEvent, 'modelId'>;
+
+/** The depth model is one file that is there or not, so it goes through the same steps and words as a language model. */
+const DEPTH_ID = 'depth' as AiModelId;
+export function depthView(o: {
+  available: boolean; status: DepthStatus | null; progress: DepthDownload | null; starting: boolean;
+  /** in words */
+  error: string | null;
+}): AiView {
+  const s = o.status;
+  const model = s && ({
+    id: DEPTH_ID, name: s.name, maker: s.maker, file: '', bytes: s.bytes, sha256: '', license: s.license, licenseUrl: s.licenseUrl, fewShot: false, gpu: true,
+    installed: s.installed, partialBytes: s.partialBytes, recommended: true,
+  } satisfies AiModelInfo);
+  const v = aiView({
+    available: o.available, chosen: null, explain: true,
+    status: s && model && ({
+      supported: s.supported, state: !s.supported ? 'unsupported' : s.installed ? 'unloaded' : 'absent', modelId: null, backend: null, models: [model],
+      downloading: s.downloading && { modelId: DEPTH_ID, ...s.downloading }, freeBytes: s.freeBytes, storageBytes: s.bytes, totalRamBytes: 0, metered: s.metered,
+      stuck: false, lastError: null, lastErrorCode: null,
+    } satisfies AiStatus),
+    progress: o.progress && { ...o.progress, modelId: DEPTH_ID }, starting: o.starting ? DEPTH_ID : null, error: o.error === null ? null : { modelId: DEPTH_ID, text: o.error },
+  });
+  if (v.action !== 'remove') return v;
+  // Removing it can fail, and that must be said while it is still there
+  if (o.error !== null) return { ...v, line: o.error, bad: true };
+  return s?.whyNot === 'failed' ? { ...v, line: ROOM_3D.broke, bad: true, short: AI_SETTINGS.short.off } : v;
 }
 
 export const actionWords = (v: AiView): string => {

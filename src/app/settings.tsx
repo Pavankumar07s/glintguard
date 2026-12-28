@@ -322,6 +322,11 @@ export default function SettingsScreen() {
         />
         <Divider />
         <Row
+          title="Kept room sweeps" subtitle="Make the picture and the distances of one again"
+          onPress={() => router.push('/r3/sweeps')} trailing={<Icon name="open" color={C.muted} />}
+        />
+        <Divider />
+        <Row
           title="Two-light test (experimental)" subtitle="Never tried on a real camera. On: it is offered in Dark and on a find"
           trailing={<Switch label="Two-light test" value={st.twoLight} onChange={(v) => settings.set({ twoLight: v })} />}
         />

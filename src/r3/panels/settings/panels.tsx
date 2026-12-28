@@ -4,7 +4,7 @@ import { up } from '../../screens/links';
 import type { PanelDefs, PanelNav } from '../../shell';
 import type { PanelMenu } from '../find/FindPanel';
 import { CallPanel } from '../safety/SafetyPanels';
-import { AiPanel } from './AiPanel';
+import { AiPanel, Room3dPanel } from './AiPanel';
 import { BackupPanel, RestorePanel } from './BackupPanels';
 import { DataPanel, ExportPanel, PrivacyPanel, WipePanel } from './DataPanels';
 import { CantFindPanel, FalseAlarmsPanel, FoundCameraPanel, HelpPanel, HowWellPanel } from './HelpPanels';
@@ -16,7 +16,7 @@ import { SettingsPanel } from './SettingsPanel';
 /** The names are those of PANEL_PARENTS, so back goes where docs/08 says. `call` is the one of safetyPanels. */
 export type SettingsPanels = {
   settings: undefined;
-  permissions: undefined; data: undefined; help: undefined; ai: undefined; plus: undefined;
+  permissions: undefined; data: undefined; help: undefined; ai: undefined; room3d: undefined; plus: undefined;
   backup: undefined; restore: undefined; exportAll: undefined; privacy: undefined; deleteAll: undefined;
   cantFind: undefined; falseAlarms: undefined; howWell: undefined; foundCamera: undefined;
   call: { findId?: string; noDialler?: boolean };
@@ -34,6 +34,7 @@ export function settingsPanels({ nav, onMenu, dim, here }: {
     data: { label: SETTINGS.data, dim, render: () => <DataPanel onPage={(page) => nav.open(page)} onMenu={onMenu} onBack={back} /> },
     help: { label: SETTINGS.help, dim, render: () => <HelpPanel here={here} onPage={(page) => (page === 'call' ? nav.open('call', {}) : nav.open(page))} onBack={back} /> },
     ai: { label: SETTINGS.ai, dim, render: () => <AiPanel onMenu={onMenu} onBack={back} /> },
+    room3d: { label: SETTINGS.room3d, dim, render: () => <Room3dPanel onBack={back} /> },
     plus: { label: SETTINGS.plus, dim, render: () => <PlusPanel onBack={back} /> },
     backup: { label: DATA.backup, dim, render: () => <BackupPanel onBack={back} /> },
     restore: { label: DATA.restore, dim, render: () => <RestorePanel onBack={back} onDone={nav.closeAll} /> },

@@ -18,6 +18,8 @@ import { liveScan } from '../outside/live';
 import { CameraPill, Chip, Chips, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
 import { type CloseUpAnswer, closeUpPill } from '../scan/closeUp';
 import { darkPlan, looksForGlow } from '../scan/dark';
+import { offersDepth } from '../scan/depth';
+import { depthNow } from '../scan/depthNow';
 import { optics, useDirection } from '../scan/direction';
 import { endingScan, liquidCoverage, type PointMark, zeroOf } from '../scan/live';
 import type { RoomScanState } from '../scan/roomScan';
@@ -28,6 +30,7 @@ import { turnTo } from '../springMath';
 import { fadeOf, useFrames, usePresence, useReducedMotion } from '../springs';
 import { K, S } from '../tokens';
 import { DarkMode } from './camera/DarkMode';
+import { DepthCard } from './camera/DepthCard';
 import { CameraBottom, CameraTop, Fades, Grid, type ModeOptions, Notice, useLow } from './camera/Frame';
 import { LabelSheet } from './camera/LabelSheet';
 import { Options } from './camera/Options';
@@ -252,6 +255,8 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     if (m.phase !== 'ready') return room.send({ type: 'shutter' });
     const now = Glint.deviceState();
     setDevice(now);
+    // The 3D room is offered once: scanning without an answer is one too
+    if (offersDepth({ asked: st.askedDepth, idle: true, why: depthNow() })) settings.set({ askedDepth: true });
     if (!room.start({ ...now, orientation: direction.available !== false })) sayNotSaved();
   };
   /** From "Check by hand": back to the six things, also when the first of them has made a place since. */
@@ -376,6 +381,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
                 {isRoom && v.visits[v.at] && !scan.leaving ? <NextSpot m={v} away={talking || there} onSkip={() => room.send({ type: 'skip' })} /> : null}
                 {isRoom && !scan.leaving && !talking ? <RoundChips m={v} send={room.send} onSkip={there && scan.canSkip ? room.skipPicture : undefined} /> : null}
                 <TalkChips link={talk} />
+                <DepthCard idle={isRoom && idle && granted && !options && !start.findId && !start.hand} />
                 {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talking} />}
               </>
             }

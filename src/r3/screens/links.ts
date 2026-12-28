@@ -51,6 +51,10 @@ export const links = {
   twoLight: (o: TestParams = {}) => ({ pathname: '/r3/two-light' as const, params: clean(o) }),
   /** The photos of one place, with a filter. Back goes to where it was opened. */
   photos: (placeId: string) => ({ pathname: '/r3/photos/[placeId]' as const, params: { placeId } }),
+  /** Developer: the raw sweeps that were kept, and "Build again". `build`: a sweep's id or 'newest', for tests over adb:
+   *  adb shell am start -a android.intent.action.VIEW -d "glintguard://r3/sweeps?build=newest"
+   *  It does nothing unless "Save scans on this phone" is on. */
+  sweeps: (o: { build?: string } = {}) => ({ pathname: '/r3/sweeps' as const, params: clean(o) }),
   /** The bright page to hold up to someone. */
   message: '/r3/message',
 };

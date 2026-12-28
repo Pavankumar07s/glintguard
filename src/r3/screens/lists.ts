@@ -196,6 +196,13 @@ const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RES
 
 /** What may be said after a scan. "Nothing found" only when at least one spot was finished and none is still to do. */
 export function resultOf(view: RoomView): Result {
+  const r = resultWords(view);
+  const flat = view.scans[0]?.flat;
+  // On a line of its own: it is about the picture, not about what was found
+  return flat ? { ...r, sub: [r.sub, RESULT.flat[flat]].filter(Boolean).join('\n') } : r;
+}
+
+function resultWords(view: RoomView): Result {
   const { status: s, scans, finds, openScan } = view;
   const spots = (scans[0]?.spots ?? []).map((v): SpotLine => ({
     key: v.key, name: nameOfPlace(v), state: v.state, asked: v.asked !== undefined, begun: v.state === 'todo' && degreesOf(v.coverage) > 0, turned: v.state === 'skipped' ? 0 : degreesOf(v.coverage), weak: v.state === 'done' && v.torchWeak === true,

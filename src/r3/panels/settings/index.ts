@@ -13,3 +13,5 @@
  */
 export { settingsPanels, type SettingsPanels } from './panels';
 export { sayFailed } from './jobs';
+export { type DepthModel, useDepthModel } from './useDepthModel';
+export { leftOf } from './states';

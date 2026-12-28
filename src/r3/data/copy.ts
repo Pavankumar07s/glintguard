@@ -644,6 +644,12 @@ export const RESULT = {
   unsureText: 'Look closer, and I can tell you more.',
   goodSign: 'A good sign, though no scan is a promise.',
   torchWeak: 'A lens is easy to miss like that. Scan again when it’s darker.',
+  /** the depth model is on the phone, and gave this room no distances (Scan.flat) */
+  flat: {
+    hot: 'Your phone was too warm to measure the room.',
+    memory: 'Your phone was short of memory, so the room wasn’t measured.',
+    failed: 'I couldn’t measure the room this time.',
+  },
   stoodAt: 'Stood at',
   notStoodAt: 'Not stood at',
   /** they left before all of it was turned past */
@@ -1267,5 +1273,8 @@ export const REWORDED: Record<string, string> = {
   'Something that glowed in the dark': 'new: a find of the dark sweep',
   'It gave off light in the dark. A remote, a charger or a sensor can do that too.': 'new: the same',
   'A sweep in the dark': 'new: the same',
+  'Your phone was too warm to measure the room.': 'new: docs/ROOM3D.md, a room without distances',
+  'Your phone was short of memory, so the room wasn’t measured.': 'new: the same',
+  'I couldn’t measure the room this time.': 'new: the same',
   'Nothing shone back from close up, but it did glow in the dark. A remote, a charger or a motion sensor does that too.': 'new: a find of the dark sweep',
 };
