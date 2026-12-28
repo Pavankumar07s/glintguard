@@ -24,7 +24,7 @@
 **In one sentence:** point your phone at an object and take a few small steps. GlintGuard pulses the torch, watches
 every glint and flags the one that behaves like a camera lens, all on the phone, with nothing uploaded.
 
-Team redString · iQOO Builders Cup 2026 · Smart Living track
+Team Xor7 · iQOO Builders Cup 2026 · Smart Living track
 
 ## Try it
 
