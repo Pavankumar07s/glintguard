@@ -160,7 +160,7 @@ function PlacePanel({ rec, rooms, units, earlier, now, from, onMenu, onAdd }: {
         return (
           <Row
             key={r.id} first={i === 0} title={r.name} sub={r.status.words} subColor={TONE[r.status.tone]} value={when}
-            thumb={<RoomThumb thumbId={r.thumbId} add={!last} />}
+            thumb={<RoomThumb thumbId={r.thumbId} add={!last && r.status.tone === 'grey'} />}
             spoken={[r.name, units ? r.unit || place.unit || r.floor : '', r.status.words, when].filter(Boolean).join(', ')}
             onPress={() => router.navigate(links.room(place.id, r.id, { from }))}
           />

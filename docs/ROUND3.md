@@ -38,7 +38,8 @@ is dropped for good. The handoff's own docs decide look, motion, wording and beh
 10. Emergency number: India first (112; 1091 women's helpline), country is a choice, guessed from SIM/network only.
 
 11. **Dark** runs only with a camera of this phone that saw a TV remote (`irFront`, `irBack` in lib/settings.ts), the front one
-   first. What glowed is `unsure`, always; a close-up without a shine doesn't clear it. "Nothing glowed" needs about 3 s of a
+   first. The sweep shows the live picture with a ring on each glow (white while it
+   makes sure, amber once steady), not the design's black page: Pavan's decision, 28 Dec 2026. What glowed is `unsure`, always; a close-up without a shine doesn't clear it. "Nothing glowed" needs about 3 s of a
    dark picture while the phone turns by at least 60 degrees and is not lying down (without a direction sensor that can't be checked, and
    no wording claims a side of the room); otherwise the app says that nothing was checked. **Wi-Fi** names are hints: amber, never a find, and not stored.
 12. **History.** Two scans are compared only spot by spot, while the phone kept its sense of direction, and the app says "only marked

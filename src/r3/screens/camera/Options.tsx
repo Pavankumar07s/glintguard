@@ -35,7 +35,7 @@ export function Options({ onClose }: { onClose: () => void }) {
           label={`${OPTIONS.finds}, ${OPTIONS.sayFinds[st.sayFinds]}`} sound="detent" style={[cell, !large && styles.wide, styles.closely]}
           onPress={() => settings.set({ sayFinds: LOUD[(LOUD.indexOf(st.sayFinds) + 1) % LOUD.length] })}
         >
-          <View style={styles.level}><Icon name="layer-glint" size={25} stroke={1.75} /></View>
+          <View style={[styles.level, st.sayFinds === 'always' && styles.levelOn]}><Icon name="layer-glint" size={25} stroke={1.75} color={st.sayFinds === 'always' ? '#0B120F' : '#FFFFFF'} /></View>
           <Txt t="hint" center style={styles.levelText} maxFontSizeMultiplier={large ? 1.4 : 1.05}>{OPTIONS.sayFinds[st.sayFinds]}</Txt>
         </Press>
         <View style={[cell, styles.across]}><SwitchDisc icon="grid" label={OPTIONS.grid} offLabel={OPTIONS.noGrid} on={st.grid} onChange={(grid) => settings.set({ grid })} size={52} /></View>
@@ -65,5 +65,6 @@ const styles = StyleSheet.create({
   across: { flexDirection: 'row' }, // the disc takes a share of a row
   closely: { alignItems: 'center', gap: 6 },
   level: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.11)' },
+  levelOn: { backgroundColor: '#FFFFFF' },
   levelText: { lineHeight: 16 },
 });

@@ -1,24 +1,25 @@
 import { router } from 'expo-router';
 import { type ReactNode, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { settings, useSettings } from '@/lib/settings';
 
 import { CAMERA, COMMON, DARK, RESULT, SCAN, TESTS } from '../../data/copy';
-import { ActionTiles, CameraPill, Group, HoldRing, message, Panel, PanelHeader, RoundButton, Shutter, Spinner, Txt, useTextScale, ValueRow } from '../../parts';
-import { type DarkState, darkPlan, darkWords, onStage } from '../../scan/dark';
+import { ActionTiles, CameraPill, Group, message, Panel, PanelHeader, RoundButton, Shutter, Spinner, Txt, useTextScale, ValueRow } from '../../parts';
+import { type DarkState, darkPlan, darkWords } from '../../scan/dark';
 import { type CameraStatus, readyPill } from '../../scan/words';
 import { useBack } from '../../shell';
-import { useFrames, useReducedMotion } from '../../springs';
 import { K, S } from '../../tokens';
 import { links } from '../links';
 import { CameraBottom, CameraTop, type ModeOptions, useLow } from './Frame';
+import { LiveGlows } from './LiveGlows';
 import type { Session } from './session';
 
 /** The bottom buttons with their hint, and the mode names over them. */
 const BOTTOM = 216;
+const PHOTO_H = 150;
 
 /** 078 to 080, over the camera picture. The first time it tries the camera with a TV remote; the answer is remembered. */
 export function DarkMode({ session, state, camera, granted, stage, tabs, options, onBack, onRoom }: {
@@ -63,25 +64,26 @@ export function DarkMode({ session, state, camera, granted, stage, tabs, options
   const [last, setLast] = useState({ id: 'more', state });
   if (id !== null && (last.id !== id || last.state !== state)) setLast({ id, state }); // kept while the panel slides away
 
-  if (phase === 'sweeping' || phase === 'saving') return <Sweep state={state} onStop={() => void dark.finish()} />;
+  if (phase === 'sweeping' || phase === 'saving') {
+    return <Sweep session={session} state={state} stage={stage} front={plan.lens === 'front'} onStop={() => void dark.finish()} />;
+  }
 
   const pill = !granted ? { text: '', warn: false }
     : phase === 'quiet' ? { text: DARK.wait, warn: true }
       : phase === 'press' || phase === 'ask' ? { text: DARK.press, warn: false }
         : readyPill(camera, plan.state === 'ready' ? DARK.ready : DARK.tryPill);
-  const ring = phase === 'ask' && state.mark ? onStage(state.mark, state.frame, stage) : null;
 
   return (
     <>
       {testing ? null : <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dim]} />}
-      {ring ? <HoldRing x={ring.x} y={ring.y} progress={1} radius={38} /> : null}
+      {phase === 'ask' ? <LiveGlows scan={dark} frame={state.frame} stage={stage} /> : null}
       {granted && !testing && phase === 'idle' && camera !== 'lost' ? <Explain plan={plan} silent={!st.touch} /> : null}
       <CameraTop onBack={options.open ? null : onBack} right={testing || !granted ? null : options.button}>
         <CameraPill text={pill.text} warn={pill.warn} options={testing ? undefined : options.open} />
       </CameraTop>
       <CameraBottom
         above={testing ? null : tabs}
-        left={!testing && granted ? <RoundButton icon="dark" label={DARK.more} onPress={() => setMore(true)} /> : null}
+        left={!testing && granted ? <RoundButton icon="infrared" label={DARK.more} onPress={() => setMore(true)} /> : null}
         button={testing
           ? <Shutter mode="stop" label={SCAN.stop} onPress={() => dark.close()} />
           : <Shutter mode="ready" label={CAMERA.check} disabled={!ready} onPress={press} />}
@@ -144,9 +146,7 @@ function Answer({ state, onClose, onRoom, onAgain }: { state: DarkState; onClose
       <PanelHeader title={title} sub={sub} subColor={a.kind === 'nothing' ? K.mint : K.amberText} onClose={onClose} />
       {glowed && glowed.photos.length > 0 ? (
         <View style={styles.photos}>
-          {glowed.photos.map((uri, i) => (
-            <Image key={i} source={{ uri }} style={styles.photo} resizeMode="cover" accessible accessibilityRole="image" accessibilityLabel={DARK.glowed.title} />
-          ))}
+          {glowed.photos.map((p, i) => <GlowPhoto key={i} {...p} />)}
         </View>
       ) : null}
       <Txt t="detail" color={K.text2} style={styles.text}>{text}</Txt>
@@ -164,6 +164,27 @@ function Answer({ state, onClose, onRoom, onAgain }: { state: DarkState; onClose
   );
 }
 
+/** A square photo with a ring on what glowed. The photo fills its frame, so the frame shows the part of it with the glow. */
+function GlowPhoto({ uri, x, y }: { uri: string; x: number; y: number }) {
+  const [w, setW] = useState(0);
+  const side = Math.max(w, PHOTO_H);
+  const left = Math.min(0, Math.max(w - side, w / 2 - x * side));
+  const top = Math.min(0, Math.max(PHOTO_H - side, PHOTO_H / 2 - y * side));
+  return (
+    <View
+      style={styles.photo} onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      accessible accessibilityRole="image" accessibilityLabel={DARK.glowed.title}
+    >
+      {w > 0 ? (
+        <>
+          <Image source={{ uri }} style={{ position: 'absolute', left, top, width: side, height: side }} />
+          <View style={[styles.photoRing, { left: left + x * side - 23, top: top + y * side - 23 }]} />
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 /** The phone, drawn, and what to do with it. It scrolls when large text needs more than there is. */
 function Explain({ plan, silent }: { plan: ReturnType<typeof darkPlan>; silent: boolean }) {
   const insets = useSafeAreaInsets();
@@ -177,7 +198,7 @@ function Explain({ plan, silent }: { plan: ReturnType<typeof darkPlan>; silent: 
       onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
     >
       <ScrollView contentContainerStyle={styles.explainIn} showsVerticalScrollIndicator={false} overScrollMode="never">
-        {height > 420 && !big && plan.state !== 'none' ? <PhoneDrawing back={plan.lens === 'back'} /> : null}
+        {height > 420 && !big && plan.state !== 'none' ? <PhoneDrawing back={plan.lens === 'back'} remote={plan.state === 'try'} /> : null}
         <Txt t="cardTitle" center heading style={styles.title}>{say.title}</Txt>
         <Txt t="settingsRow" center color={K.textOnCamera} style={styles.words}>{say.text}</Txt>
         {silent && plan.state === 'ready' ? <Txt t="settingsRow" center color={K.amberText} style={styles.words}>{DARK.noTouch}</Txt> : null}
@@ -186,59 +207,70 @@ function Explain({ plan, silent }: { plan: ReturnType<typeof darkPlan>; silent: 
   );
 }
 
-/** 078's phone. From behind, its camera sits in the corner. */
-function PhoneDrawing({ back }: { back: boolean }) {
-  const x = back ? 30 : 58;
+/** What looks (a night camera with its ring of infrared lights, or the remote of the check), its light, and the camera of the phone that sees it. */
+function PhoneDrawing({ back, remote }: { back: boolean; remote: boolean }) {
   return (
     <View importantForAccessibility="no-hide-descendants" style={styles.phone}>
-      <Svg width={114} height={231} viewBox="0 0 114 231" fill="none" strokeLinecap="round">
-        <Rect x={1.5} y={1.5} width={111} height={228} rx={24} stroke="#FFFFFF" strokeWidth={3} fill="rgba(255,255,255,0.05)" />
-        <Circle cx={x} cy={back ? 28 : 22} r={5} fill={K.green} />
-        {[[19, 46], [28, 62], [37, 78]].map(([w, y]) => (
-          <Path key={w} d={`M${x + (back ? 8 : 0) - w * (back ? 0.6 : 1)} ${y}q${w * (back ? 0.6 : 1)} ${w * 0.75} ${w * 2 * (back ? 0.6 : 1)} 0`} stroke={K.green} strokeWidth={3} />
+      <Svg width={150} height={231} viewBox="0 0 150 231" fill="none" strokeLinecap="round" stroke="#FFFFFF" strokeWidth={3}>
+        {remote ? (
+          <>
+            <Rect x={62} y={1.5} width={26} height={54} rx={8} fill="rgba(255,255,255,0.05)" />
+            {[14, 24, 34].map((y) => <Path key={y} d={`M70.5 ${y}h.01M79.5 ${y}h.01`} strokeWidth={4} />)}
+            <Circle cx={75} cy={56} r={4.5} fill={K.green} stroke="none" />
+          </>
+        ) : (
+          <>
+            <Circle cx={75} cy={32} r={10} fill="rgba(255,255,255,0.05)" />
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <Circle key={i} cx={75 + 24 * Math.sin((i * Math.PI) / 4)} cy={32 - 24 * Math.cos((i * Math.PI) / 4)} r={3.6} fill={K.green} stroke="none" />)}
+          </>
+        )}
+        {[[14, 72], [22, 84], [30, 96]].map(([w, y], i) => (
+          <Path key={y} d={`M${75 - w} ${y}q${w} ${w * 0.62} ${w * 2} 0`} stroke={K.green} opacity={1 - i * 0.22} />
         ))}
+        <Rect x={46} y={117} width={58} height={112} rx={15} fill="rgba(255,255,255,0.05)" />
+        {back ? (
+          <>
+            <Rect x={53} y={124} width={20} height={36} rx={8.5} strokeWidth={2.4} />
+            <Circle cx={63} cy={134.5} r={4.4} fill={K.green} stroke="none" />
+            <Circle cx={63} cy={149.5} r={3.2} strokeWidth={2.2} />
+          </>
+        ) : (
+          <>
+            <Circle cx={75} cy={129} r={4.4} fill={K.green} stroke="none" />
+            <Path d="M66 220h18" strokeWidth={2.4} opacity={0.5} />
+          </>
+        )}
       </Svg>
     </View>
   );
 }
 
-/** 079: black, so that the screen adds no light. A tap anywhere stops it, because nobody looks at the screen now. */
-function Sweep({ state, onStop }: { state: DarkState; onStop: () => void }) {
-  const insets = useSafeAreaInsets();
-  const win = useWindowDimensions();
-  const size = Math.min(323, win.width * 0.82, win.height * 0.4);
-  const words = state.tooBright ? DARK.lightsOff : DARK.sweeping.text;
+/**
+ * 079, with the live picture and a ring on what glows (the design's page is black). With the front camera the screen faces the
+ * room: the picture is dimmed there, so that it lights the room less, and a tap anywhere stops it, because nobody sees the button.
+ */
+function Sweep({ session, state, stage, front, onStop }: {
+  session: Session; state: DarkState; stage: { w: number; h: number }; front: boolean; onStop: () => void;
+}) {
   const saving = state.phase === 'saving';
+  const pill = saving ? { text: DARK.saving, warn: false }
+    : state.tooBright ? { text: DARK.lightsOff, warn: true }
+      : state.glowing ? { text: DARK.glowsHere, warn: true }
+        : { text: state.kept > 0 ? DARK.kept(state.kept) : DARK.sweeping.title, warn: false };
   return (
-    <Pressable
-      accessibilityRole="button" accessibilityLabel={`${DARK.sweeping.title}. ${words}. ${DARK.tapStop}`} disabled={saving} onPress={onStop}
-      style={[StyleSheet.absoluteFill, styles.black, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 24 }]}
-    >
-      <View style={styles.dot}><Rings size={size} glowing={state.glowing} /></View>
-      <View style={styles.sweepWords}>
-        {saving ? <Spinner /> : (
-          <>
-            <Txt t="cardTitle" center style={styles.sweepTitle}>{DARK.sweeping.title}</Txt>
-            <Txt t="settingsRow" center color={state.tooBright ? K.amberText : 'rgba(255,255,255,0.82)'} style={styles.sweepText} accessibilityLiveRegion="polite">{words}</Txt>
-          </>
+    <>
+      {front ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dimFront]} /> : null}
+      <LiveGlows scan={session.dark} frame={state.frame} stage={stage} />
+      {front && !saving ? <Pressable importantForAccessibility="no" accessible={false} onPress={onStop} style={StyleSheet.absoluteFill} /> : null}
+      <CameraTop onBack={onStop}><CameraPill text={pill.text} warn={pill.warn} /></CameraTop>
+      <CameraBottom
+        above={saving || state.glowing || state.kept > 0 ? null : (
+          <Txt t="settingsRow" center color={K.textOnCamera} style={styles.sweepText}>{DARK.sweeping.text}</Txt>
         )}
-      </View>
-      <Txt t="hint" center color={K.text2}>{saving ? DARK.saving : DARK.tapStop}</Txt>
-    </Pressable>
-  );
-}
-
-function Rings({ size, glowing }: { size: number; glowing: boolean }) {
-  const still = useReducedMotion();
-  const t = useFrames(!still, 15);
-  const color = glowing ? K.amber : K.green;
-  return (
-    <Svg width={size} height={size} viewBox="0 0 323 323" fill="none">
-      {[[71, 0.65], [116, 0.4], [160, 0.16]].map(([r, o], i) => (
-        <Circle key={r} cx={161.5} cy={161.5} r={r} stroke={color} strokeWidth={3} opacity={o * (still ? 1 : 0.75 + 0.25 * Math.sin(t * 2.4 - i * 1.1))} />
-      ))}
-      <Circle cx={161.5} cy={161.5} r={14} fill={color} />
-    </Svg>
+        button={saving ? <Spinner /> : <Shutter mode="stop" label={SCAN.stop} onPress={onStop} />}
+        hint={saving ? '' : front ? DARK.tapStop : SCAN.tapStop}
+      />
+    </>
   );
 }
 
@@ -249,14 +281,12 @@ const styles = StyleSheet.create({
   phone: { marginBottom: 27 },
   title: { fontSize: 26, lineHeight: 31, letterSpacing: -0.6 },
   words: { marginTop: 8, lineHeight: 22, maxWidth: 320 },
-  black: { backgroundColor: K.black, paddingHorizontal: 40 },
-  dot: { flex: 1.35, alignItems: 'center', justifyContent: 'center' },
-  sweepWords: { flex: 0.8, alignItems: 'center' },
-  sweepTitle: { fontSize: 30, lineHeight: 36, letterSpacing: -0.7 },
-  sweepText: { marginTop: 8, fontSize: 17, lineHeight: 23 },
+  dimFront: { backgroundColor: 'rgba(0,0,0,0.35)' },
+  sweepText: { alignSelf: 'center', maxWidth: 320, marginBottom: 30, paddingHorizontal: S.side, lineHeight: 22 },
   body: { paddingHorizontal: S.side },
   text: { paddingHorizontal: 24, paddingBottom: 12 },
   actions: { paddingHorizontal: S.side, paddingTop: 4 },
   photos: { flexDirection: 'row', gap: 8, paddingHorizontal: S.side, paddingBottom: 14 },
-  photo: { flex: 1, height: 150, borderRadius: 20, backgroundColor: '#0C0D0E' },
+  photo: { flex: 1, height: PHOTO_H, borderRadius: 20, backgroundColor: '#0C0D0E', overflow: 'hidden' },
+  photoRing: { position: 'absolute', width: 46, height: 46, borderRadius: 23, borderWidth: 3, borderColor: K.amber },
 });

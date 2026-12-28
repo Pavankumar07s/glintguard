@@ -52,7 +52,7 @@ const PHOTO_MS = 2000;
 export type DarkAnswer =
   /** `why`: nothing can be said, because the room was too bright, it was over too soon, the phone was hardly turned, or it was cut off */
   | { kind: 'nothing' | 'unknown'; why: 'bright' | 'short' | 'still' | 'stopped' | null; saved: boolean }
-  | { kind: 'glowed'; photos: string[]; findIds: string[]; placeId: string | null; roomId: string | null; saved: boolean };
+  | { kind: 'glowed'; photos: { uri: string; x: number; y: number }[]; findIds: string[]; placeId: string | null; roomId: string | null; saved: boolean };
 
 export type DarkState = {
   /**
@@ -67,7 +67,18 @@ export type DarkState = {
   tooBright: boolean;
   /** something glows in the picture right now */
   glowing: boolean;
+  /** glows kept in this sweep */
+  kept: number;
   answer: DarkAnswer | null;
+};
+
+/** A glow as it is in the picture right now, for the ring on it. */
+export type LiveGlow = {
+  id: number; x: number; y: number; r: number;
+  /** 0 to 1: how far it is from counting as steady. It stays 1 once it was */
+  sure: number;
+  /** false: gone a moment ago */
+  there: boolean;
 };
 
 export type Facing = { bearing: number; elevation: number };
@@ -87,7 +98,7 @@ export type DarkDeps = {
   now: () => number;
 };
 
-const IDLE: Omit<DarkState, 'frame'> = { phase: 'idle', mark: null, tooBright: false, glowing: false, answer: null };
+const IDLE: Omit<DarkState, 'frame'> = { phase: 'idle', mark: null, tooBright: false, glowing: false, kept: 0, answer: null };
 
 /** Degrees between two directions. Near the ceiling a bearing means little, so it goes by the angle itself. */
 export function angleBetween(a: Facing, b: Facing): number {
@@ -115,6 +126,15 @@ export function createDark(deps: DarkDeps) {
     if (!over) [...listeners].forEach((l) => l());
   }
 
+  // What glows, for the live picture. Apart from the state: it changes with every look, about ten times a second.
+  let live: readonly LiveGlow[] = [];
+  const watchers = new Set<() => void>();
+  function show(next: readonly LiveGlow[]) {
+    if (live.length === 0 && next.length === 0) return;
+    live = next;
+    if (!over) [...watchers].forEach((l) => l());
+  }
+
   // ---- does this camera see infrared? ----
 
   let old: { x: number; y: number }[] = [];
@@ -132,12 +152,20 @@ export function createDark(deps: DarkDeps) {
   function look(marks: readonly IrMark[]) {
     const here = marks.filter((m) => m.misses === 0);
     if (s.phase === 'quiet') old = [...old, ...here.filter((m) => !isOld(m))];
+    if (s.phase === 'ask') {
+      // the ring stays on that light while the phone moves. The button may be let go: then it stays where it was
+      const now = marks.find((m) => m.id === s.mark?.id);
+      if (now) show([liveOf(now, 1)]);
+      else if (live.some((g) => g.there)) show(live.map((g) => ({ ...g, there: false })));
+      return;
+    }
     if (s.phase !== 'press') return;
     const fresh = here.find((m) => !isOld(m));
     if (!fresh) return;
     cancelTimer();
     deps.fx('detent', 'other');
     put({ phase: 'ask', mark: fresh });
+    show([liveOf(fresh, 1)]);
   }
 
   // ---- the sweep ----
@@ -150,7 +178,9 @@ export function createDark(deps: DarkDeps) {
   let directed = false;
   let lastBuzz = -Infinity;
   let seen = new Map<number, number>();
-  let glows: { at: Facing | null; photo: Promise<string | null> }[] = [];
+  /** glows that were steady once: their ring stays amber through a missed look */
+  let firm = new Set<number>();
+  let glows: { at: Facing | null; on: { x: number; y: number }; photo: Promise<string | null> }[] = [];
 
   function sweep(p: ProgressEvent, marks: readonly IrMark[]) {
     looks++;
@@ -172,13 +202,15 @@ export function createDark(deps: DarkDeps) {
       seen.set(m.id, n);
       if (n < DARK_LIMITS.steady) continue;
       glowing = true;
+      firm.add(m.id);
       if (n === DARK_LIMITS.steady) keep(m);
     }
+    show(marks.map((m) => liveOf(m, firm.has(m.id) ? 1 : (seen.get(m.id) ?? 0) / DARK_LIMITS.steady)));
     if (glowing && deps.now() - lastBuzz >= DARK_LIMITS.buzzEveryMs) {
       lastBuzz = deps.now();
       deps.buzz();
     }
-    if (glowing !== s.glowing || tooBright !== s.tooBright) put({ glowing, tooBright });
+    if (glowing !== s.glowing || tooBright !== s.tooBright || glows.length !== s.kept) put({ glowing, tooBright, kept: glows.length });
   }
 
   /** Was it turned across a part of the room? A phone without a direction can't tell: the words claim no side of the room. */
@@ -190,7 +222,7 @@ export function createDark(deps: DarkDeps) {
     const at = deps.facing();
     if (glows.some((g) => !g.at || !at || angleBetween(g.at, at) < DARK_LIMITS.sameDeg) || glows.length >= DARK_LIMITS.maxKept) return;
     const late = new Promise<null>((done) => { deps.after(PHOTO_MS, () => done(null)); });
-    glows.push({ at, photo: Promise.race([deps.photo(m).catch(() => null), late]) });
+    glows.push({ at, on: onPhoto(m, s.frame), photo: Promise.race([deps.photo(m).catch(() => null), late]) });
   }
 
   async function finish(cut: boolean) {
@@ -198,6 +230,7 @@ export function createDark(deps: DarkDeps) {
     const mine = ++turn;
     const lens = deps.lens();
     put({ phase: 'saving', glowing: false });
+    show([]);
     if (glows.length === 0) {
       if (over) return;
       const why = cut ? 'stopped' as const : darkLooks < looks / 2 ? 'bright' as const : darkLooks < DARK_LIMITS.minLooks ? 'short' as const
@@ -211,7 +244,7 @@ export function createDark(deps: DarkDeps) {
     if (mine !== turn) return;
     const kept = store(photos, lens);
     deps.fx('found', 'find');
-    put({ phase: 'answer', answer: { kind: 'glowed', photos: photos.filter((x) => x !== null), ...kept } });
+    put({ phase: 'answer', answer: { kind: 'glowed', photos: photos.flatMap((uri, i) => (uri === null ? [] : [{ uri, ...glows[i].on }])), ...kept } });
   }
 
   function store(photos: (string | null)[], lens: Lens): { findIds: string[]; placeId: string | null; roomId: string | null; saved: boolean } {
@@ -231,6 +264,7 @@ export function createDark(deps: DarkDeps) {
     if (s.phase === 'saving' || s.phase === 'sweeping') return;
     turn++;
     cancelTimer();
+    show([]);
     put(IDLE);
   }
 
@@ -241,6 +275,16 @@ export function createDark(deps: DarkDeps) {
       return () => {
         listeners.delete(fn);
       };
+    },
+    /** What glows right now, for the rings on the live picture. */
+    live: {
+      get: () => live,
+      subscribe(fn: () => void) {
+        watchers.add(fn);
+        return () => {
+          watchers.delete(fn);
+        };
+      },
     },
     /** The remote check, with the camera that is open. */
     test() {
@@ -259,6 +303,7 @@ export function createDark(deps: DarkDeps) {
     notThat() {
       if (s.phase !== 'ask' || !s.mark) return;
       old = [...old, s.mark];
+      show([]);
       put({ phase: 'press', mark: null });
       wait();
     },
@@ -266,7 +311,7 @@ export function createDark(deps: DarkDeps) {
       if (s.phase !== 'idle' && s.phase !== 'answer') return;
       turn++;
       [looks, darkLooks, levelLooks, bearings, directed] = [0, 0, 0, [], false];
-      [lastBuzz, seen, glows] = [-Infinity, new Map(), []];
+      [lastBuzz, seen, firm, glows] = [-Infinity, new Map(), new Set(), []];
       put({ ...IDLE, phase: 'sweeping' });
     },
     finish: () => finish(false),
@@ -295,17 +340,27 @@ export function createDark(deps: DarkDeps) {
       cancelTimer();
       if (s.phase === 'sweeping') void finish(true);
       listeners.clear();
+      watchers.clear();
     },
   };
 }
 
-/** Is the detector needed? It costs a second picture stream, so not on the pages between. */
-export const looksForGlow = (p: DarkState['phase']) => p === 'quiet' || p === 'press' || p === 'sweeping';
+const liveOf = (m: IrMark, sure: number): LiveGlow => ({ id: m.id, x: m.x, y: m.y, r: m.r, sure: Math.min(1, sure), there: m.misses <= 1 });
+
+/** Is the detector needed? It costs a second picture stream, so not on the pages between. While it asks, the ring follows the light. */
+export const looksForGlow = (p: DarkState['phase']) => p === 'quiet' || p === 'press' || p === 'ask' || p === 'sweeping';
 
 /** A place on the camera frame (0..1), on a view that the frame fills and is cut to. */
 export function onStage(p: { x: number; y: number }, frame: { w: number; h: number }, stage: { w: number; h: number }): { x: number; y: number } {
   const k = Math.max(stage.w / frame.w, stage.h / frame.h);
   return { x: stage.w / 2 + (p.x - 0.5) * frame.w * k, y: stage.h / 2 + (p.y - 0.5) * frame.h * k };
+}
+
+/** Where a glow is on its photo (0..1). The photo is a square, half as wide as the frame, and stops at the frame's edges (GlintView.previewPhoto). */
+export function onPhoto(p: { x: number; y: number }, frame: { w: number; h: number }): { x: number; y: number } {
+  const side = Math.min(frame.w, frame.h) / 2;
+  const at = (v: number, all: number) => (v * all - Math.min(all - side, Math.max(0, v * all - side / 2))) / side;
+  return { x: at(p.x, frame.w), y: at(p.y, frame.h) };
 }
 
 /** What the panel says after a sweep. */

@@ -12,7 +12,7 @@ import { reportOfFind, reportOfPlace } from '../src/r3/data/report.ts';
 import * as V from '../src/r3/data/verdict.ts';
 import { actionsOf, explainFind, factsOf, standardText } from '../src/r3/panels/find/about.ts';
 import { answerWords, createCloseUp } from '../src/r3/scan/closeUp.ts';
-import { angleBetween, createDark, DARK_LIMITS, darkPlan, darkWords, looksForGlow, onStage } from '../src/r3/scan/dark.ts';
+import { angleBetween, createDark, DARK_LIMITS, darkPlan, darkWords, looksForGlow, onPhoto, onStage } from '../src/r3/scan/dark.ts';
 import { createTarget } from '../src/r3/scan/target.ts';
 import { createWifi, hintsOf, wifiNote, wifiPill } from '../src/r3/scan/wifi.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
@@ -85,6 +85,49 @@ test('remote: what glowed before is not the remote, and the user has the last wo
   d.scan.close();
   assert.equal(d.phase(), 'idle');
   assert.equal(d.rec(), null); // nothing about the room was checked
+});
+
+test('live marks: in the remote check the ring follows the light that is asked about, and stays when the button is let go', async () => {
+  const d = await dark();
+  d.scan.test();
+  d.time.pass(DARK_LIMITS.quietMs);
+  d.look([mark(8, { x: 0.7, y: 0.4 })]);
+  assert.equal(looksForGlow(d.phase()), true); // the detector goes on while it asks
+  d.look([mark(8, { x: 0.5, y: 0.45 }), mark(9, { x: 0.1, y: 0.1 })]);
+  assert.deepEqual(d.scan.live.get().map((g) => [g.id, g.x, g.y, g.sure, g.there]), [[8, 0.5, 0.45, 1, true]]);
+  d.look([]);
+  assert.deepEqual(d.scan.live.get().map((g) => [g.id, g.x, g.there]), [[8, 0.5, false]]);
+  d.scan.notThat();
+  assert.deepEqual(d.scan.live.get(), []);
+});
+
+test('live marks: in the sweep every glow has a ring from the first look, which closes as it gets steady and then stays', async () => {
+  const d = await dark();
+  let told = 0;
+  d.scan.live.subscribe(() => { told++; });
+  d.scan.start();
+  d.look([], 5);
+  assert.equal(told, 0); // nothing there, nothing to draw
+  d.look([mark(3, { x: 0.3 })]);
+  assert.deepEqual(d.scan.live.get().map((g) => [g.id, g.sure]), [[3, 1 / DARK_LIMITS.steady]]);
+  d.look([mark(3, { x: 0.35 })], DARK_LIMITS.steady - 1);
+  assert.deepEqual([d.scan.live.get()[0].x, d.scan.live.get()[0].sure, d.scan.get().kept], [0.35, 1, 1]);
+  d.look([mark(3, { x: 0.35, misses: 4 }), mark(4, { x: 0.8 })]); // the first is held by the detector, a second begins
+  assert.deepEqual(d.scan.live.get().map((g) => [g.id, g.sure, g.there]), [[3, 1, false], [4, 1 / DARK_LIMITS.steady, true]]);
+  d.look([]);
+  assert.deepEqual([d.scan.live.get(), d.scan.get().kept], [[], 1]);
+  d.look([mark(4)]);
+  await d.scan.finish();
+  assert.deepEqual(d.scan.live.get(), []);
+  d.scan.start();
+  assert.equal(d.scan.get().kept, 0);
+});
+
+test('photo of a glow: the ring is on the glow, also at the edge, where the photo stops', () => {
+  const frame = { w: 960, h: 1280 }; // the photo is 480 wide
+  assert.deepEqual(onPhoto({ x: 0.5, y: 0.5 }, frame), { x: 0.5, y: 0.5 });
+  assert.deepEqual(onPhoto({ x: 0, y: 1 }, frame), { x: 0, y: 1 });
+  assert.deepEqual(onPhoto({ x: 0.125, y: 0.5 }, frame), { x: 0.25, y: 0.5 });
 });
 
 test('remote: stopped or cut off, no clock goes on', async () => {
@@ -204,7 +247,7 @@ test('sweep: what glowed is "Not sure", with its photo, and one light seen twice
   await d.scan.finish();
   await d.db.flush();
   const { answer } = d.scan.get();
-  assert.deepEqual([answer.kind, answer.photos, answer.saved, answer.findIds.length], ['glowed', ['photo1', 'photo3'], true, 2]);
+  assert.deepEqual([answer.kind, answer.photos, answer.saved, answer.findIds.length], ['glowed', [{ uri: 'photo1', x: 0.5, y: 0.5 }, { uri: 'photo3', x: 0.5, y: 0.5 }], true, 2]);
   const rec = d.rec();
   assert.deepEqual(rec.finds.map((f) => [f.label, f.verdict, f.userVerdict]), [['Glow', 'unsure', 'none'], ['Glow 2', 'unsure', 'none']]);
   assert.deepEqual(rec.observations.map((o) => [o.source, o.features, o.direction]), [['dark', null, null], ['dark', null, null]]);

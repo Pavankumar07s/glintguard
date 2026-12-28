@@ -41,6 +41,7 @@ export function PlacesList() {
     const made = db.createPlace(p);
     if (!made) return sayNotSaved();
     nav.closeAll();
+    setQuery(''); // or the new place stays hidden behind the search
     openCamera({ placeId: made.placeId, roomId: made.roomIds[0] });
   };
 

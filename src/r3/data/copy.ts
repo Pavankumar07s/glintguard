@@ -171,6 +171,8 @@ export const SHELL = {
 /** Words for a room, a place or a find in lists. verdict.ts decides which one. */
 export const STATUS = {
   notScanned: 'Not scanned yet',
+  /** something was looked at another way (Dark, by hand), and there is no room scan */
+  noRoomScan: 'No room scan yet',
   nothing: 'Nothing found',
   nothingLeft: 'Nothing to look at',
   confirmed: 'Camera confirmed',
@@ -298,7 +300,10 @@ export const DARK = {
   /** the front camera didn't see the remote, the back one did */
   hold: { title: 'Point it at the room', text: 'The front camera didn’t see the remote, the back one did. Lights off, camera facing the room.' },
   noTouch: 'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.',
-  sweeping: { title: 'Sweep slowly', text: 'It buzzes if something glows. Keep the camera uncovered. You don’t need to see the screen.' },
+  sweeping: { title: 'Sweep slowly', text: 'What glows gets a ring, and it buzzes. Keep the camera uncovered.' },
+  /** the pill during the sweep: something glows in the picture now; and later, how many were kept */
+  glowsHere: 'Something glows here',
+  kept: (n: number) => `${n} marked. Keep turning`,
   lightsOff: 'Too bright. Turn the lights off',
   tapStop: 'Tap anywhere to stop',
   saving: 'One moment',
@@ -973,7 +978,9 @@ export const REWORDED: Record<string, string> = {
   'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.': 'new: the same',
   'Too bright. Turn the lights off': 'new: the same',
   'Tap anywhere to stop': 'new: the same',
-  'It buzzes if something glows. Keep the camera uncovered. You don’t need to see the screen.': 'the middle sentence is new: a covered camera looks like a dark room',
+  'What glows gets a ring, and it buzzes. Keep the camera uncovered.': 'was "It buzzes if something glows. You don’t need to see the screen.": Pavan wants the live picture with marks on it (28 Dec)',
+  'Something glows here': 'new: the same',
+  'No room scan yet': 'new: a room that was only looked at in the dark or by hand',
   'No glow in what the camera saw.': 'was "No infrared from this side of the room.": that is more than was measured',
   'I can’t tell a covered camera from a dark room. Some night cameras use a light no phone can see, and many don’t use one at all. The torch scan looks for those.': 'the first sentence is new; was "catches those", which nobody can promise',
   'Too little of the room': 'new: Dark, the phone was hardly turned, or was lying down',

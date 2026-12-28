@@ -166,7 +166,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
         <ReplayStage
           control={replay} stage={stage} space={space} selectedId={params?.findId ?? params?.gapId ?? null}
           onMarker={(id) => (isGapId(id) ? openGap(id) : openFind(placeId, id))} layer={layer} onLayer={setLayer}
-          empty={view.scans.length === 0 ? STATUS.notScanned : undefined}
+          empty={view.scans.length > 0 ? undefined : view.status.tone === 'grey' ? STATUS.notScanned : STATUS.noRoomScan}
         />
       ) : (
         <InSpace space={space}>
