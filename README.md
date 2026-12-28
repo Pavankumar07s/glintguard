@@ -277,7 +277,8 @@ back to a template if the model claims something the numbers don't support. See 
 
 At the Final we get 30 hours with the iQOO 16. Everything so far was measured on a Samsung A52s, so run this list **in
 order, before building or changing anything**. Write each result down. If step 4 or 5 fails, stop and fix that first:
-the rest depends on it.
+the rest depends on it. What the phone has, what could fail on it and how we use its zoom lens, screen and chip is in
+[`docs/IQOO16.md`](docs/IQOO16.md).
 
 | # | Check | How | Good | If not |
 |---|---|---|---|---|
