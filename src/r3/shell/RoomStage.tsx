@@ -21,7 +21,7 @@ import { FlatMap } from './FlatMap';
 import { type Layer, LayerSwitch } from './LayerSwitch';
 import { LookAround } from './LookAround';
 import {
-  type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, firstLook, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
+  type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, farWords, firstLook, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
   markAt, markOrder, markWords, nextMark, pictureWords, type RoomMode, roomFor, START, TURN_STEP, zoomSteps,
 } from './roomLook';
 import { RoomStrip } from './RoomStrip';
@@ -40,7 +40,10 @@ export function useStage(placeId: string | null, roomId: string | null): { state
 /** What a room's own page adds: standing inside, the strip of directions, the zoom steps and looking around with the phone. */
 export type RoomInside = {
   roomId: string;
-  /** straight from a scan: look where it started, then turn to the first find. Else that find is in the middle at once */
+  /**
+   * straight from a scan: the room from above first, if its shape is known, else where the scan started; then it turns to the first
+   * find. Else that find is in the middle at once
+   */
   fresh: boolean;
   bare: Bare;
   /** Hide everything but the picture, or bring it back (null). Left out of what may hide: a panel that asks something. */
@@ -159,6 +162,8 @@ const REST_MS = 60;
 const PLACE_MS = 300;
 /** The view gets there under a fade of 90 ms, which begins with its next frame: the picture is shown when that is over. */
 const CUT_MS = 120;
+/** The way from above to inside. */
+const FLY_MS = 700;
 
 const GL_LOOK = { likely: 'likely', confirmed: 'likely', unsure: 'unsure', fine: 'fine', unseen: 'unseen' } as const;
 
@@ -196,7 +201,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
   const [{ placeOf, put, middleOf }] = useState(createPlaces);
   const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
   const [sharp, setSharp] = useState<Sharp>('none');
-  const [mode, setMode] = useState<RoomMode>('inside');
+  const [mode, setMode] = useState<RoomMode>(inside?.fresh ? 'above' : 'inside');
   /** the first look is there: until then the picture would be seen jumping to it */
   const [placed, setPlaced] = useState(false);
   const [hint, setHint] = useState<{ swipe: boolean; old: boolean; phone: boolean }>({ swipe: false, old: false, phone: false });
@@ -236,9 +241,9 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
   };
   /** How often it was told where to look, so that a turn that waits can see that another one came first */
   const turns = useRef(0);
-  const goTo = (to: Aim, zoom: number | null, by: 'spring' | 'cut' | 'drag' = how) => {
+  const goTo = (to: Aim, zoom: number | null, by: 'spring' | 'cut' | 'drag' = how, where: RoomMode = mode) => {
     turns.current++;
-    return ask((v) => v.lookAt(to.rel, to.elevation, mode === 'inside' ? zoom : null, by));
+    return ask((v) => v.lookAt(to.rel, to.elevation, where === 'inside' ? zoom : null, by));
   };
   const home = () => void goTo(firstLook(stage.markers), 1);
   /** Under a finger a cut would be a fade at every step, with the old picture trailing behind */
@@ -264,28 +269,35 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
 
   /** The mark it was turned to last, so that each choice turns it once. `begun`: it has had its first look. */
   const turned = useRef<{ begun: boolean; to: string | null }>({ begun: false, to: null });
-  const begin = () => {
+  const begin = (where: RoomMode) => {
     turned.current = { begun: true, to: selectedId };
     const target = selected ?? firstLook(stage.markers);
     const from = inside?.fresh && !selected ? START : target;
+    // Without a shape it goes inside before anyone sees it
+    const wait = where === mode || still ? 0 : FLY_MS;
     const show = () => setPlaced(true);
-    void goTo(from, selected ? MARK_ZOOM : 1, 'cut').then(() => after(CUT_MS, show));
-    after(PLACE_MS, show);
+    void goTo(from, selected ? MARK_ZOOM : 1, 'cut', where).then(() => after(CUT_MS + wait, show));
+    after(PLACE_MS + wait, show);
     if (from !== target) {
       const turn = turns.current;
-      after(FRESH_MS, () => {
+      after(FRESH_MS + wait, () => {
         // Not when they turned it themselves, or chose something, in the meantime
         const n = now.current;
         if (n.own && n.selectedId === null && n.bare === null && turns.current === turn && !look.get()?.byHand) void n.goTo(target, 1);
       });
     }
   };
-  const tell = (state: 'loading' | 'ready' | 'error', s: Sharp) => {
+  /** `deep`: the picture lies on the real shape of the room. Without that there is only a box to see from above */
+  const tell = (state: 'loading' | 'ready' | 'error', s: Sharp, deep: boolean) => {
     setSharp(s);
     if (state !== 'loading') onState(state);
     if (state !== 'ready') return;
     if (inside && s !== 'none') {
-      if (!turned.current.begun) begin();
+      if (!turned.current.begun) {
+        const where = deep ? mode : 'inside';
+        setMode(where);
+        begin(where);
+      }
       return;
     }
     setPlaced(true);
@@ -455,7 +467,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
           dim={dim}
           still={still}
           onProject={(e) => project(e.nativeEvent)}
-          onRoomState={(e) => tell(e.nativeEvent.state, e.nativeEvent.sharp ?? 'none')}
+          onRoomState={(e) => tell(e.nativeEvent.state, e.nativeEvent.sharp ?? 'none', (e.nativeEvent as { deep?: boolean }).deep === true)}
           onLook={(e) => {
             const l = e.nativeEvent;
             look.put(l);
@@ -485,7 +497,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
             <Animated.View pointerEvents={bare ? 'none' : 'box-none'} style={[StyleSheet.absoluteFill, styles.top, { opacity: bars }]}>
               <Note
                 look={look} bottom={space.bottom + (usable && fits.controls ? LOW_HEIGHT : 0)} shown={shown && (!usable || fits.note)} more={fits.note ? stage.elsewhere : 0}
-                mode={usable ? mode : 'above'} sharp={usable ? sharp : 'none'} chosen={!!selected && selected.state !== 'unseen'} swipe={hint.swipe} old={hint.old}
+                mode={usable ? mode : 'above'} sharp={usable ? sharp : 'none'} chosen={!!selected && selected.state !== 'unseen'} metres={selected?.metres} swipe={hint.swipe} old={hint.old}
                 onRetry={() => void ask((v) => v.reload())} onPhoto={inside?.onPhoto}
               />
             </Animated.View>
@@ -578,13 +590,16 @@ const LINES: Record<NonNullable<Line>, string> = {
 };
 
 /**
- * The words under the picture, just above the panel or the controls. From above it always says that the walls are of an assumed
- * size (ROUND3 decision 6).
+ * The words under the picture, just above the panel or the controls. From above it always says that the shape is
+ * approximate: the walls are of an assumed size (ROUND3 decision 6), or guessed from the picture.
  */
-function Note({ look, bottom, shown, more, mode, sharp, chosen, swipe, old, onRetry, onPhoto }: {
+function Note({ look, bottom, shown, more, mode, sharp, chosen, metres, swipe, old, onRetry, onPhoto }: {
   look: LookStore; bottom: number; shown: boolean; more: number; mode: RoomMode; sharp: Sharp;
   /** a find, not a part that nobody saw */
-  chosen: boolean; swipe: boolean; old: boolean; onRetry: () => void; onPhoto?: () => void;
+  chosen: boolean;
+  /** how far the chosen one is, about */
+  metres?: number;
+  swipe: boolean; old: boolean; onRetry: () => void; onPhoto?: () => void;
 }) {
   const y = useSpringTo(-bottom, 'pnH');
   const line = useSyncExternalStore(look.subscribe, () => {
@@ -592,7 +607,7 @@ function Note({ look, bottom, shown, more, mode, sharp, chosen, swipe, old, onRe
     return lineOf({ mode, sharp, dark: look.dark(), limit: chosen && l !== null && atLimit(l), swipe: swipe && !l?.byHand, old });
   });
   if (!shown) return null;
-  const fixed = [...(mode === 'above' ? [BUILDING.approximate] : []), ...(more > 0 ? [SHELL.notMarked(more)] : [])].join('. ');
+  const fixed = [...(metres !== undefined ? [farWords(metres)] : []), ...(mode === 'above' ? [BUILDING.approximate] : []), ...(more > 0 ? [SHELL.notMarked(more)] : [])].join('. ');
   const action = line === 'failed' ? { label: COMMON.tryAgain, run: onRetry } : line === 'limit' && onPhoto ? { label: INSIDE.seePhoto, run: onPhoto } : null;
   return (
     <Animated.View pointerEvents="box-none" style={[styles.note, { transform: [{ translateY: y.value }] }]}>

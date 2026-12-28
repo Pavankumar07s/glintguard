@@ -13,7 +13,7 @@ import { currentFinds, type FindShown, scansOf, shownAs } from '../data/verdict.
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { clamp } from '../springMath.ts';
 
-/** A find in a direction. There is no distance: we can't measure one. */
+/** A find in a direction. How far it is, is at best an estimate. */
 export type StageMarker = {
   id: string;
   name: string;
@@ -28,6 +28,8 @@ export type StageMarker = {
    * the older picture are drawn from there.
    */
   seen?: { rel: number; elevation: number };
+  /** from where they stood, guessed from the picture (docs/ROOM3D.md, 4.3). Only ever said as "about". Left out = not known */
+  metres?: number;
 };
 
 export type MapSpot = {
@@ -72,9 +74,9 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
     // Not comparable: the way it was facing is no longer known. Leave it out rather than point somewhere.
     if (rel === null) return [];
     const mark: StageMarker = { id: f.id, name: f.label, state: shownAs(f), rel, elevation: seen.direction.elevation };
-    const at = picture ? seen.onPicture : undefined;
+    const at: { rel: number; elevation: number; metres?: number } | undefined = picture ? seen.onPicture : undefined;
     const onPicture = at ? turnToFind({ rel: at.rel, heading: seen.direction.heading }, zero) : null;
-    return [at && onPicture !== null ? { ...mark, rel: onPicture, elevation: at.elevation, seen: { rel, elevation: mark.elevation } } : mark];
+    return [at && onPicture !== null ? { ...mark, rel: onPicture, elevation: at.elevation, seen: { rel, elevation: mark.elevation }, ...(far(at.metres) ? { metres: at.metres } : {}) } : mark];
   });
 
   const from = room.pictureId ? (room.pictureFrom ?? null) : null;
@@ -85,7 +87,7 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
   /** The part that was left open there. Only of the newest scan, and only where a direction is known. */
   const gaps = gapsOf(rec, roomId);
   const openFrom = (scanId: string, spot: SpotKey, off: number): StageMarker[] => gaps.flatMap((g) =>
-    g.scanId === scanId && g.spot === spot && g.rel !== null ? [{ id: g.id, name: g.name, state: 'unseen', rel: turnBy(g.rel, -off), elevation: 0 }] : []);
+    g.scanId === scanId && g.from === spot && g.rel !== null ? [{ id: g.id, name: g.name, state: 'unseen', rel: turnBy(g.rel, -off), elevation: 0 }] : []);
 
   const newest = scans.find((s) => s.spots.some((v) => v.state === 'done')) ?? scans[0];
   const map = (newest?.spots ?? [])
@@ -99,6 +101,7 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
   };
 }
 
+const far = (m: number | undefined): m is number => typeof m === 'number' && Number.isFinite(m) && m > 0;
 const turnBy = (deg: number, by: number) => ((((deg + by + 180) % 360) + 360) % 360) - 180;
 
 /** One moment of "Replay the scan". `yaw`: the way the phone pointed, in the picture; null = the flat map of that spot instead. */
@@ -134,7 +137,8 @@ export const BOX = { half: 2, height: 2.6, eye: 1.5 } as const;
 
 /**
  * Where a direction meets the walls, floor or ceiling of the assumed room: the same as RoomPicture.place. NOT a measured
- * position, so never make a distance from it.
+ * position, so never make a distance from it. A picture with a distance map takes only the direction from it, and puts the mark
+ * on its own surface.
  */
 export function placeInRoom(rel: number, elevation: number): { x: number; y: number; z: number } {
   const b = (rel * Math.PI) / 180;

@@ -326,6 +326,28 @@ test('records and backups from before the field are read as they are, and stay t
   assert.deepEqual([plan.places, plan.unreadable, plan.skip], [1, 0, []]);
 });
 
+test('how far a mark is: about, never as if measured, and only with its place on the picture', () => {
+  assert.deepEqual([0.4, 0.8, 1.3, 1.8, 2.2, 2.6, 3.4, 7.6].map(L.farWords), [
+    'Less than 1 m', 'About 1 m', 'About 1.5 m', 'About 2 m', 'About 2 m', 'About 3 m', 'About 3 m', 'About 8 m',
+  ].map((x) => `${x} from where you stood`));
+  assert.equal(stageOf(record({ onPicture: { rel: 44, elevation: 7, metres: 2.9 } }), 'r').markers[0].metres, 2.9);
+  for (const metres of [undefined, null, NaN, 0]) assert.ok(!('metres' in stageOf(record({ onPicture: { rel: 44, elevation: 7, metres } }), 'r').markers[0]), String(metres));
+});
+
+test('after a scan the room is seen from above first, but only if its shape is known', () => {
+  const stage = source('r3/shell/RoomStage.tsx');
+  assert.match(stage, /useState<RoomMode>\(inside\?\.fresh \? 'above' : 'inside'\)/);
+  assert.match(stage, /const where = deep \? mode : 'inside';\s+setMode\(where\);\s+begin\(where\);/);
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomGlView.kt', import.meta.url), 'utf8');
+  assert.match(kt, /put\("deep", deep\)/);
+});
+
+test('a place that the scan itself asked for doesn’t count as missing', () => {
+  const panels = source('r3/screens/RoomPanels.tsx');
+  assert.match(panels, /STATUS\.spots\(done, spots\.length === 1 \|\| spots\.some\(\(v\) => v\.asked\) \? done : spots\.length\)/);
+  assert.equal(panels.match(/STATUS\.spots\(/g).length, 1, 'said in one place only');
+});
+
 // ---- what stays as it was ----
 
 test('only the room’s own page stands inside: Replay and "Check by hand" stay from above', () => {

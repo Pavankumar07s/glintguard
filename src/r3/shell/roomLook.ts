@@ -206,6 +206,13 @@ const STATE_WORDS: Record<StageMarker['state'], string> = { ...FIND_WORDS, confi
 /** "Glint 1, not sure" */
 export const markWords = (m: Pick<StageMarker, 'name' | 'state'>) => `${m.name}, ${STATE_WORDS[m.state].toLowerCase()}`;
 
+/** How far a mark is, never as if it had been measured: half metres when it is close, whole ones after that. */
+export function farWords(metres: number): string {
+  if (metres < 0.75) return 'Less than 1 m from where you stood';
+  const m = metres < 2.25 ? Math.round(metres * 2) / 2 : Math.round(metres);
+  return `About ${m} m from where you stood`;
+}
+
 /** The whole picture as one sentence for TalkBack. */
 export function pictureWords(mode: RoomMode, marks: readonly StageMarker[], look: Pick<Look, 'rel' | 'across'> | null): string {
   const at = look && mode === 'inside' ? facing(marks, look) : null;

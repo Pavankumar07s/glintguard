@@ -15,6 +15,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -88,8 +89,9 @@ internal object PanoView {
 }
 
 /**
- * The sharp picture of the user's own room (docs/ROOMVIEW.md, 5.4 and 7): the inside of the assumed box, each point coloured
- * by its direction from where the person stood. One picture for the view from inside and from above.
+ * The sharp picture of the user's own room (docs/ROOMVIEW.md, 5.4 and 7), each point coloured by its direction from where the
+ * person stood. With a distance map it lies on the real shape of the room, [RoomShape] (docs/ROOM3D.md, 4.5); without one on the
+ * inside of the assumed box. One picture for the view from inside and from above.
  *
  * The small preview is there first. The sharp tiles are decoded one at a time on the worker, sent to the graphics chip in
  * slices, one a frame, and fade in when all are there. Every other call comes on the GL thread.
@@ -107,6 +109,8 @@ internal class PanoBox(
     /** 0 = not seen, rising to 255 over [SOFT_EDGE] degrees inside the edge */
     val soft: ByteBuffer,
     val seen: BooleanArray, val seenW: Int, val seenH: Int,
+    /** from the distance map; null = the assumed box */
+    val shape: RoomShape?,
   )
 
   private var ready: Ready? = null
@@ -117,6 +121,9 @@ internal class PanoBox(
   private var sharp = 0
   private var mask = 0
   private var smallUp = false
+  private val surface = RoomSurface()
+  /** This phone can't draw a surface, or not this one: the box. */
+  private var boxOnly = false
 
   // ---- the sharp part
   private var turn = 0 // goes up when what the worker is doing is no longer wanted
@@ -138,9 +145,13 @@ internal class PanoBox(
   val open get() = ready != null && program != null
   /** There is one, but [created] hasn't been called in this context. */
   val waits get() = ready != null && program == null
+  /** The real shape of the room, when it is that what is drawn. */
+  val shape get() = if (program == null || boxOnly) null else ready?.shape
+  /** There is something to see. */
+  val up get() = open && smallUp && (shape == null || surface.ready)
   /** For onRoomState, once something is on the screen. */
   val state get() = when {
-    !open || !smallUp -> "none"
+    !up -> "none"
     failed -> "failed"
     whole -> "full"
     else -> "preview"
@@ -159,6 +170,8 @@ internal class PanoBox(
     }
     smallUp = false
     spare = null
+    surface.drop()
+    boxOnly = false
     ready = next
   }
 
@@ -189,11 +202,25 @@ internal class PanoBox(
     GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 24, 12)
     GLES30.glBindVertexArray(0)
     program = p
+    try {
+      surface.created()
+      boxOnly = false
+    } catch (e: Throwable) {
+      flatten(e)
+    }
+  }
+
+  /** The shape can't be drawn here: the box can. */
+  private fun flatten(e: Throwable) {
+    Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
+    boxOnly = true
+    surface.drop()
   }
 
   /** The context has gone, and everything in it. */
   fun gone() {
     program = null
+    surface.gone()
     smallUp = false
     small = 0; mask = 0; sharp = 0
     forgetSharp()
@@ -220,6 +247,15 @@ internal class PanoBox(
     if (!smallUp) {
       uploadSmall(r)
       smallUp = true
+    }
+    val s = shape
+    if (s != null && !surface.ready) {
+      try {
+        surface.send(s)
+        return true
+      } catch (e: Throwable) { // incl. OutOfMemoryError
+        flatten(e)
+      }
     }
     if (whole) {
       if (fade >= 1f) return false
@@ -368,18 +404,53 @@ internal class PanoBox(
     val above: Double,
   )
 
-  /** [cover]: how much parts that weren't turned past are hidden, from above only. */
-  fun draw(m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray) {
+  /** Into a view of [w] x [h] px. [cover]: how much parts that weren't turned past are hidden, from above only. */
+  fun draw(w: Int, h: Int, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray) {
     val r = ready ?: return
     val p = program ?: return
-    if (!smallUp) return
+    if (!up) return
+    val s = shape
+    if (s != null) {
+      try {
+        surface.draw(w, h) { q ->
+          look(q, r, m, c, reveal, layer, cover, opacity, coverage)
+          // Close to where the person stood everything is drawn; on the way out, what faces away from us goes
+          val out = sqrt((0..2).sumOf { (c.p[it] - m.eye[it]) * (c.p[it] - m.eye[it]) })
+          val x = ((out - LEAVE_FROM) / (LEAVE_TO - LEAVE_FROM)).coerceIn(0.0, 1.0)
+          q.set("Cl", x * x * (3 - 2 * x))
+          q.set("Ce", s.ceiling)
+          q.set("Lo", max(0.0, ln(r.previewH / BLUR_ROWS) / ln(2.0)))
+        }
+        return
+      } catch (e: Throwable) { // no frame of its own to be had
+        flatten(e)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, w, h)
+      }
+    }
     p.use()
+    look(p, r, m, c, reveal, layer, cover, opacity, coverage)
+    GLES30.glUniform3fv(p.at("Lo3"), 1, m.lo, 0)
+    GLES30.glUniform3fv(p.at("Hi3"), 1, m.hi, 0)
+    GLES30.glDisable(GLES30.GL_BLEND)
+    GLES30.glBindVertexArray(vao)
+    // Walls between us and the room are left out. From inside that is none, so nothing is ever drawn twice.
+    for (axis in 0..2) {
+      if (c.p[axis] > m.lo[axis]) GLES30.glDrawArrays(GLES30.GL_TRIANGLES, axis * 12, 6)
+      if (c.p[axis] < m.hi[axis]) GLES30.glDrawArrays(GLES30.GL_TRIANGLES, axis * 12 + 6, 6)
+    }
+    GLES30.glBindVertexArray(0)
+  }
+
+  /** What both shaders want to know. */
+  private fun look(
+    p: GlProgram, r: Ready, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray,
+  ) {
     bind(0, small, p, "Pv")
     bind(1, if (sharp != 0) sharp else small, p, "Sh")
     bind(2, mask, p, "Se")
     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-    GLES30.glUniform3fv(p.at("Lo3"), 1, m.lo, 0)
-    GLES30.glUniform3fv(p.at("Hi3"), 1, m.hi, 0)
     GLES30.glUniform3fv(p.at("Rc"), 1, m.eye, 0)
     p.set("P0", c.p[0], c.p[1], c.p[2])
     p.set("Yp", c.yaw, c.pitch)
@@ -397,14 +468,6 @@ internal class PanoBox(
     p.set("Ab", c.above)
     p.set("Op", opacity)
     p.set("Cv", coverage)
-    GLES30.glDisable(GLES30.GL_BLEND)
-    GLES30.glBindVertexArray(vao)
-    // Walls between us and the room are left out. From inside that is none, so nothing is ever drawn twice.
-    for (axis in 0..2) {
-      if (c.p[axis] > m.lo[axis]) GLES30.glDrawArrays(GLES30.GL_TRIANGLES, axis * 12, 6)
-      if (c.p[axis] < m.hi[axis]) GLES30.glDrawArrays(GLES30.GL_TRIANGLES, axis * 12 + 6, 6)
-    }
-    GLES30.glBindVertexArray(0)
   }
 
   private fun bind(unit: Int, texture: Int, p: GlProgram, name: String) {
@@ -430,6 +493,11 @@ internal class PanoBox(
     private const val SLICE = 256
     /** Degrees over which the picture fades into what nobody saw. */
     private const val SOFT_EDGE = 3.0
+    /** Metres from where the person stood: from here on, and from there on fully, what faces away from us is left out. The eye leans less than this. */
+    private const val LEAVE_FROM = 0.45
+    private const val LEAVE_TO = 1.0
+    /** Rows of the small picture that are left in the blur behind everything. */
+    private const val BLUR_ROWS = 11.0
 
     /** On the worker. Throws when it can't be shown: the caller goes on with the discs. */
     fun prepare(s: PanoSource): Ready {
@@ -437,7 +505,13 @@ internal class PanoBox(
       val p = decode(s.preview, 1, null)
       val b = decode(s.seen, 1, null)
       val seen = BooleanArray(b.w * b.h) { b.pixels.get(it * 4).toInt() != 0 }
-      return Ready(s, p.w, p.h, p.pixels, soften(seen, b.w, b.h, s.heightDeg.toDouble()), seen, b.w, b.h)
+      val shape = try {
+        s.depth?.let { RoomShape.of(s, it) }
+      } catch (e: Throwable) { // incl. OutOfMemoryError: the picture on the assumed box
+        Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
+        null
+      }
+      return Ready(s, p.w, p.h, p.pixels, soften(seen, b.w, b.h, s.heightDeg.toDouble()), seen, b.w, b.h, shape)
     }
 
     /** RGBA, top row first. The bitmap is given back at once: only the direct buffer stays, [old] if it is large enough. */

@@ -238,6 +238,16 @@ test('only finds seen from where the picture was made are marked on it; the rest
   assert.deepEqual(st.map.map((m) => [m.name, m.finds.map((f) => [f.id, f.rel])]), [['Middle of the room', [['f0', 40]]], ['Beside the bed', [['f1', 10]]]]);
 });
 
+test('a part that was hidden from the first place is marked there, though another place was to be stood at for it', () => {
+  const st = stageOf(record({
+    pictureFrom: { scanId: 's', spotKey: 'middle', heading: H(130) },
+    spots: [visit('middle', H(100)), { ...visit('bed', null, 0, 0, 'skipped'), asked: { why: 'hidden', rel: 90, metres: 2 } }],
+    seen: [],
+  }), 'r');
+  assert.deepEqual(st.markers.map((m) => [m.state, m.rel]), [['unseen', 60]], 'on the picture, from its own 0');
+  assert.deepEqual(st.map.map((m) => [m.key, m.finds.map((x) => x.rel)]), [['middle', [90]]]);
+});
+
 test('without knowing where a picture came from nothing is marked on it, and no coverage is shown', () => {
   const seen = [{ direction: dir(40, H(100)) }];
   const spots = [visit('middle', H(100))];

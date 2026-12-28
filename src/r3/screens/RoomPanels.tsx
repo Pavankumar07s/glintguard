@@ -70,6 +70,12 @@ export function RoomPanel({ rec, view, now, replay, gaps, onGap, onHistory, onMe
   );
 }
 
+/** "2 spots". Places the scan itself asked for don't count as missing: only those of a fixed list do. */
+function stoodAt({ spots }: Result): string {
+  const done = spots.filter((v) => v.state === 'done').length;
+  return STATUS.spots(done, spots.length === 1 || spots.some((v) => v.asked) ? done : spots.length);
+}
+
 /** 050 and 051: what the scan that just ended gives, and where it is kept. `low`: the tiles come first, for a panel that opens low. */
 export function ResultPanel({ view, result, next, low = false, onClose, onRoom, onPlace, onSpots, onSee, onCarryOn, onNext, onDone }: {
   view: RoomView; result: Result;
@@ -79,7 +85,6 @@ export function ResultPanel({ view, result, next, low = false, onClose, onRoom, 
   onClose: () => void; onRoom: (from: Anchor) => void; onPlace: (from: Anchor) => void; onSpots: () => void;
   onSee: () => void; onCarryOn: () => void; onNext: () => void; onDone: () => void;
 }) {
-  const done = result.spots.filter((v) => v.state === 'done').length;
   const goOn = result.unfinished;
   const items: Action[] = [
     ...(result.first ? [{ key: 'see', label: RESULT.see, icon: 'eye-sensitivity' as const, onPress: onSee }] : []),
@@ -103,7 +108,7 @@ export function ResultPanel({ view, result, next, low = false, onClose, onRoom, 
           <ValueRow title={RESULT.room} value={view.room.name} opens="menu" onPress={onRoom} />
           <ValueRow title={RESULT.savedIn} value={view.place.name} opens="menu" onPress={onPlace} />
           {result.spots.length > 0 ? (
-            <ValueRow title={RESULT.stoodAt} value={STATUS.spots(done, result.spots.length)} opens="page" onPress={onSpots} />
+            <ValueRow title={RESULT.stoodAt} value={stoodAt(result)} opens="page" onPress={onSpots} />
           ) : null}
         </Group>
         {low ? null : tiles}
@@ -114,10 +119,9 @@ export function ResultPanel({ view, result, next, low = false, onClose, onRoom, 
 
 /** Where they stood, and how far round they turned there. */
 export function SpotsPanel({ result, onBack }: { result: Result; onBack: () => void }) {
-  const done = result.spots.filter((v) => v.state === 'done').length;
   return (
     <>
-      <PanelHeader title={RESULT.stoodAt} sub={STATUS.spots(done, result.spots.length)} onBack={onBack} />
+      <PanelHeader title={RESULT.stoodAt} sub={stoodAt(result)} onBack={onBack} />
       {result.spots.map((v, i) => (
         <Row
           key={v.key} first={i === 0} title={v.name} sub={spotWords(v)} subColor={v.weak ? K.amberText : v.state === 'done' ? K.mint : K.text2} value={spotTurned(v)}

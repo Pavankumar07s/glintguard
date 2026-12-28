@@ -159,7 +159,7 @@ test('room view: the switch for sharp pictures is read natively, and the sensor 
 });
 
 test('room view: a picture of a home is never written to a file, and its words are never in the log', () => {
-  for (const f of ['PanoBox.kt', 'RoomGlView.kt', 'RoomMarks.kt', 'RoomMotion.kt']) {
+  for (const f of ['PanoBox.kt', 'RoomGlView.kt', 'RoomMesh.kt', 'RoomMarks.kt', 'RoomMotion.kt']) {
     assert.doesNotMatch(files[f], /FileOutputStream|cacheDir|filesDir|writeBytes|\.compress\(/, f);
     for (const line of all(files[f], /(Log\.\w\(.*)/g)) assert.doesNotMatch(line, /sourceKey|\.id\b|\.name\}/, line);
   }
