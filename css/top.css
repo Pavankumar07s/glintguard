@@ -1,0 +1,61 @@
+/* 1. TOP, and the fixed room that scenes 1 and 2 share */
+#bedroom{position:fixed;z-index:var(--z-room);inset:0 0 auto;height:100lvh;background:var(--night) center/cover no-repeat;pointer-events:none}
+#bedroom canvas{width:100%;height:100%;opacity:0}
+#bedroom.lit canvas{opacity:1}
+html:not(.move) #bedroom,.no-gl #bedroom,#bedroom.pic{background-image:url(../assets/photos/room-found.webp)}
+@media (max-aspect-ratio:9/10){html:not(.move) #bedroom,.no-gl #bedroom,#bedroom.pic{background-image:url(../assets/photos/room-found-tall.webp)}}
+#bedroom.pic canvas{display:none}
+#bedroom::before,#bedroom::after{content:"";position:absolute;inset:0;display:none}
+.no-gl #bedroom::before{display:block;background:var(--night) url(../assets/photos/alarm-clock.webp) 50% 56%/cover no-repeat;opacity:var(--clock,0)}
+.no-gl #bedroom.unlit::before{background:var(--night) url(../assets/features/dark-eye.webp) 50% 34%/min(74vmin,900px) auto no-repeat}
+.no-gl #bedroom::after{display:block;background:var(--green);clip-path:circle(calc(var(--in,0)*150vmax) at 50% 45%)}
+html:not(.move) #bedroom{position:absolute;height:100svh}
+
+#top{background:none;touch-action:pan-y;cursor:default}
+#top>.stage{padding:0;height:100svh;min-height:520px}
+.move #top:where(:not(.is-dead)){height:max(100lvh,520px)}
+#top .safe{position:absolute;inset:0;display:grid;grid-template:"bar bar" auto "title side" 1fr / minmax(0,1fr) minmax(280px,22vw);column-gap:4vw;align-items:end;padding:0 var(--side) clamp(28px,5.4svh,64px)}
+#top .safe>*{margin:0}
+
+.top-bar{grid-area:bar;align-self:start;display:flex;justify-content:space-between;align-items:center;height:52px;margin-top:max(16px,env(safe-area-inset-top))!important;font-weight:600;font-size:.9375rem;opacity:var(--said,1)}
+.top-bar a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+.top-bar a:hover{text-decoration:underline}
+.top-bar nav{display:flex;gap:26px}
+.wordmark{font:800 1.25rem/1 var(--display);letter-spacing:-.03em}
+
+.top-title{grid-area:title}
+#top h1{font-size:clamp(3.2rem,min(9.3vw,20svh),12.5rem);line-height:.86;letter-spacing:-.055em;max-width:9.2em;margin-left:-.045em}
+.top-side{grid-area:side;display:grid;gap:14px;padding-bottom:.5rem;opacity:var(--said,1)}
+.top-cue{position:relative;font:800 clamp(1.375rem,1.7vw,1.75rem)/1.12 var(--display);letter-spacing:-.025em}
+.top-cue span{display:block;transition:opacity .25s,transform .6s var(--spring)}
+.top-cue .cue-b{position:absolute;inset:0;opacity:0;transform:translateY(.6em)}
+html:not(.js) .cue-a{display:none}
+#top.found .cue-a{opacity:0;transform:translateY(-.6em)}
+#top.found .cue-b{opacity:1;transform:none;color:var(--orange-text)}
+.top-what{font-size:var(--t-body);line-height:1.45;color:#d6dedb;text-wrap:pretty}
+.top-go{display:flex;gap:10px;margin-top:8px}
+.top-count{display:flex;align-items:center;gap:12px;font-size:.8125rem;line-height:1.25;color:#d6dedb}
+.top-count strong{font:800 clamp(2.25rem,3vw,3rem)/1 var(--display);letter-spacing:-.03em;color:var(--green);font-variant-numeric:tabular-nums}
+.top-count .reel{display:flex}
+.top-count .reel i{display:block;height:1em;overflow:hidden;font-style:normal}
+.top-count .reel em{font-style:normal}
+.top-count .reel b{display:block;font-weight:inherit;white-space:pre;text-align:center;transition:transform 1.5s cubic-bezier(.2,.9,.2,1)}
+.top-ver{font-size:.8125rem;line-height:1.4;color:#b3bfb9;margin-top:-2px;text-wrap:pretty}
+.top-note{position:absolute;right:var(--side);bottom:12px;font-size:.75rem;opacity:var(--said,1)}
+html:not(.js) [data-show],.still [data-show],.no-gl [data-show]{display:none}
+
+@media (max-width:1120px){.top-bar nav{display:none}}
+@media (max-width:900px),(max-aspect-ratio:1/1){
+  #top .safe{grid-template:"bar" auto "title" 1fr "side" auto / minmax(0,1fr);row-gap:clamp(14px,2.4svh,28px);padding-bottom:max(34px,calc(env(safe-area-inset-bottom) + 30px))}
+  .top-bar{visibility:hidden}
+  #top h1{font-size:clamp(2.7rem,min(15.6vw,10.6svh),8rem);max-width:none}
+  .top-side{max-width:34rem;padding:0;gap:10px}
+  .top-note{right:auto;left:var(--side)}
+}
+/* a phone lying on its side: everything in one low band */
+@media (max-height:520px) and (orientation:landscape){
+  #top>.stage{min-height:0}.move #top:where(:not(.is-dead)){height:100lvh}
+  #top .safe{grid-template:"bar bar" auto "title side" 1fr / minmax(0,1fr) minmax(250px,34vw);padding-bottom:26px;row-gap:0}
+  #top h1{font-size:min(9vw,21svh)}.top-count strong{font-size:1.5rem}.top-what{font-size:.8125rem;line-height:1.35}.top-side{gap:6px}.top-go{margin-top:2px}.top-go .btn{min-height:44px;padding:0 18px;font-size:.9375rem}
+  .top-note{display:none}
+}

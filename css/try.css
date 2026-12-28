@@ -1,0 +1,69 @@
+/* 6. Four real things, one of them looks back. Plain version: pictures and the three rules. */
+#try .try-row{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:2rem}
+#try .try-thing{position:relative;display:block;width:100%;aspect-ratio:3/4;overflow:hidden;border-radius:28px;cursor:pointer;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#try .try-thing img{width:100%;height:100%;object-fit:cover;pointer-events:none}
+#try .try-thing:focus-visible{border-radius:28px;outline-width:4px}
+#try .try-tag{position:absolute;left:12px;bottom:12px;padding:9px 15px 10px;border-radius:20px;background:#fff;color:#0b110e;font:700 1rem/1.1 var(--body);opacity:0;transform:translateY(14px) scale(.85);transform-origin:0 100%;transition:transform .5s var(--spring),opacity .15s}
+#try .try-tag.on{opacity:1;transform:none}
+#try .try-tag.yes{background:var(--orange);color:var(--on-orange)}
+#try .try-bar,#try canvas{display:none}
+.js #try .try-bar{display:flex;align-items:center;gap:16px;margin-top:1.5rem}
+.js #try .try-rules{display:none}
+#try .try-rules{display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-top:2.5rem}
+.js:not(.no-gl) #try canvas{display:block;pointer-events:none}
+.js:not(.no-gl) #try.gl .try-thing img{visibility:hidden}
+
+#try .try-you{flex:1;min-width:0}
+#try input[type=range]{appearance:none;display:block;width:100%;height:64px;margin:0;background:none;cursor:grab;touch-action:pan-y}
+#try input[type=range]:active{cursor:grabbing}
+#try input[type=range]:focus-visible{border-radius:32px;outline-offset:0}
+#try input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--on-orange)}
+#try input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--on-orange)}
+#try input[type=range]::-webkit-slider-thumb{appearance:none;width:64px;height:64px;margin-top:-30px;border:0;border-radius:50%;background:var(--on-orange)}
+#try input[type=range]::-moz-range-thumb{width:64px;height:64px;border:0;border-radius:50%;background:var(--on-orange)}
+/* while the page moves, the Mark is the handle: it is you, holding the torch */
+.move #try:where(:not(.is-dead)) input[type=range]::-webkit-slider-thumb{background:var(--orange)}
+.move #try:where(:not(.is-dead)) input[type=range]::-moz-range-thumb{background:var(--orange)}
+#try .try-torch{flex:none;width:158px;padding:0}
+#try .try-torch svg{width:22px;height:22px;transition:transform .5s var(--spring)}
+#try .try-torch[aria-pressed=false]{background:none;color:var(--on-orange);box-shadow:inset 0 0 0 2.5px var(--on-orange)}
+#try .try-torch[aria-pressed=false] svg{transform:rotate(-155deg)}
+#try .try-torch[aria-pressed=false] .knob{stroke:var(--orange)}
+#try .try-again{flex:none;display:none}
+#try.told .try-again{display:inline-flex}
+
+.js #try.flat .try-bar{display:none}
+.js #try.flat .try-rules{display:grid}
+#try.flat .try-thing{cursor:default}
+.move #try:where(:not(.is-dead)).flat .try-rules{grid-column:1/-1;margin:0;gap:.5rem 2rem;grid-template-columns:repeat(3,1fr)}
+#try.flat .try-rules h3{font-size:clamp(1rem,1.7vw,1.6rem)}
+
+.move #try:where(:not(.is-dead)){--len:332;margin-top:calc(-100lvh - 48svh)}
+.move #try:where(:not(.is-dead)) .safe{display:grid;grid-template:auto 1fr auto/minmax(0,1.15fr) minmax(0,1fr);column-gap:48px;row-gap:min(3.4svh,30px);padding:calc(var(--top) + 1svh) var(--side) max(20px,3svh)}
+.move #try:where(:not(.is-dead)) h2{align-self:end;font-size:clamp(2.5rem,min(6vw,11.5svh),7rem);line-height:.92}
+.move #try:where(:not(.is-dead)) .try-say{align-self:end;max-width:23em;padding-bottom:.2em;font:600 clamp(1.2rem,min(1.85vw,3.6svh),2.1rem)/1.28 var(--body);letter-spacing:-.015em;text-wrap:pretty}
+.move #try:where(:not(.is-dead)) .try-row{grid-column:1/-1;margin:0;min-height:0}
+.move #try:where(:not(.is-dead)) .try-row li{min-height:0}
+.move #try:where(:not(.is-dead)) .try-thing{height:100%;aspect-ratio:auto}
+.move #try:where(:not(.is-dead)) .try-bar{grid-column:1/-1;margin:0}
+@media (max-width:899px) and (min-aspect-ratio:1/1){.move #try:where(:not(.is-dead)) .safe{column-gap:24px}}
+@media (max-width:899px),(max-aspect-ratio:1/1){
+  #try .try-row{grid-template-columns:1fr 1fr;gap:10px}
+  #try .try-thing,#try .try-thing:focus-visible{border-radius:24px}
+}
+@media (max-aspect-ratio:1/1){
+  .move #try:where(:not(.is-dead)) .safe{grid-template:auto auto 1fr auto/1fr;row-gap:12px}
+  .move #try:where(:not(.is-dead)) .try-row{grid-template-rows:1fr 1fr}
+  .move #try:where(:not(.is-dead)) .try-say{min-height:4.3em;align-self:start;padding:0;font-size:1.0625rem;line-height:1.4;text-wrap:pretty}
+  .move #try:where(:not(.is-dead)) .try-bar{gap:10px}
+  #try .try-torch{width:56px}#try .try-torch span{position:absolute;opacity:0}
+  #try .try-again{padding:0 20px}
+}
+@media (max-aspect-ratio:1/1) and (max-height:700px){.move #try:where(:not(.is-dead)) .try-say{min-height:3.9em;font-size:1rem;line-height:1.3}.move #try:where(:not(.is-dead)) .safe{row-gap:8px}}
+/* a phone on its side */
+@media (min-aspect-ratio:1/1) and (max-height:520px){
+  .move #try:where(:not(.is-dead)) .safe{padding-top:74px;row-gap:8px;padding-bottom:8px}.move #try:where(:not(.is-dead)) .try-row{grid-template-columns:repeat(4,1fr)}
+  .move #try:where(:not(.is-dead)) h2{font-size:2rem}.move #try:where(:not(.is-dead)) .try-say{font-size:.9375rem;line-height:1.25}
+  #try input[type=range]{height:52px}#try .try-bar .btn{min-height:46px}
+}
+#try.is-dead .try-bar{display:none}

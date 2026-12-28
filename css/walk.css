@@ -1,0 +1,13 @@
+/* 2. WALK */
+#walk{background:none;pointer-events:none}
+.move #walk:where(:not(.is-dead)){--len:520}
+.move #walk>.stage{background:none!important;pointer-events:none!important}
+#walk .beat{font:800 var(--t-giant)/.95 var(--display);letter-spacing:-.055em;text-wrap:balance}
+.move #walk:where(:not(.is-dead)) .beat{position:absolute;left:calc(var(--side) - .045em);right:var(--side);bottom:clamp(40px,8svh,96px);max-width:8.6em;font-size:clamp(3.2rem,min(10.2vw,20svh),13rem)}
+@media (max-width:900px){.move #walk:where(:not(.is-dead)) .beat{font-size:clamp(3rem,min(15.2vw,13svh),9rem);bottom:clamp(44px,9svh,96px)}}
+/* without movement: the clock, and the two lines that matter, as a spread */
+:is(html:not(.move) #walk,#walk.is-dead) .stage{min-height:100svh;display:grid;align-items:end;background:var(--night)}
+:is(html:not(.move) #walk,#walk.is-dead) .stage::before{content:"";position:absolute;inset:0;background:url(../assets/photos/alarm-clock.webp) 108% 50%/auto 175svh no-repeat;-webkit-mask:linear-gradient(90deg,#0000 46%,#000 74%);mask:linear-gradient(90deg,#0000 46%,#000 74%)}
+:is(html:not(.move) #walk,#walk.is-dead) .safe{position:relative}
+:is(html:not(.move) #walk,#walk.is-dead) .beat{font-size:var(--t-l)}
+@media (max-aspect-ratio:1/1){:is(html:not(.move) #walk,#walk.is-dead) .stage::before{background:url(../assets/photos/alarm-clock.webp) 50% -27svh/auto 110svh no-repeat;-webkit-mask:linear-gradient(#000 34%,#0000 60%);mask:linear-gradient(#000 34%,#0000 60%)}}

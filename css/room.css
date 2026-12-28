@@ -1,0 +1,77 @@
+/* 5. The room flies together. Plain version first: title, picture with marks, three notes. */
+#room .room-view{position:relative;height:min(74svh,100vw);margin-top:2rem}
+#room .room-still{width:100%;height:100%;object-fit:contain}
+#room .room-view canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.js:not(.no-gl) #room .room-still{display:none}
+.no-gl #room canvas{display:none}
+.js.no-gl #room .room-still{position:absolute;left:var(--rx,50%);top:var(--ry,50%);width:var(--rw,60vw);height:auto;transform:translate(-50%,-50%)}
+#room .room-pin,#room .room-lead,#room .room-turn{display:none}
+.js #room .room-pin{display:grid}
+#room .room-grab{position:absolute;inset:0;touch-action:pan-y;cursor:grab}
+#room .room-grab.on{cursor:grabbing}
+
+/* marks, drawn as in the app */
+#room .room-pin{position:absolute;left:0;top:0;width:64px;height:64px;margin:-32px 0 0 -32px;place-items:center;font:800 1.375rem/1 var(--display);border-radius:50%;isolation:isolate;touch-action:manipulation}
+#room .room-pin::before{content:"";position:absolute;inset:11px;z-index:-1;border-radius:50%;background:var(--p);box-shadow:0 0 0 2.5px #fff;transition:transform .5s var(--spring)}
+#room .room-pin:hover::before{transform:scale(1.1)}
+#room .room-pin[aria-expanded=true]::before{transform:scale(1.2)}
+#room .room-pin:focus-visible{border-radius:50%;outline-offset:0}
+#room .bad{--p:var(--orange);--t:var(--orange-text);color:var(--on-orange)}
+#room .ask{--p:var(--amber);--t:var(--amber);color:var(--on-amber)}
+#room .miss{--p:#0d3a27;--t:var(--green);color:var(--green)}
+#room .room-pin.miss::before{box-shadow:none;border:2px dashed var(--green)}
+
+/* what a mark has to say */
+#room .room-cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));margin-top:1.5rem}
+#room .room-cards li{overflow:hidden;border-radius:32px;background:var(--panel);color:#fff}
+#room .room-cards li>div{padding:22px 26px 26px}
+#room .room-cards img{width:100%;height:clamp(110px,21svh,210px);object-fit:cover}
+#room .room-cards .bad img{object-position:50% 56%}
+#room .room-cards .ask img{object-position:50% 45%}
+#room .room-cards p{color:#c6d1cb;text-wrap:pretty}
+#room .room-cards .st{margin:.25rem 0 .6rem;color:var(--t);font-weight:700}
+#room .room-note{margin-top:1.25rem}
+
+/* ---------- the moving scene ---------- */
+.move #room:where(:not(.is-dead)){--len:510;margin-top:calc(-100lvh - 54svh)}
+.move #room:where(:not(.is-dead)) .room-view{position:absolute;inset:0 0 auto;height:100lvh;margin:0;z-index:1}
+.move #room:where(:not(.is-dead)) .room-still{position:absolute;left:var(--rx,50%);top:var(--ry,50%);width:var(--rw,60vw);height:auto;transform:translate(-50%,-50%)}
+.move #room:where(:not(.is-dead)) h2{position:absolute;z-index:2;left:50%;top:47svh;width:min(92vw,8.6em);transform:translate(-50%,-50%);text-align:center;font-size:var(--t-giant);line-height:.88;letter-spacing:-.052em}
+.move #room:where(:not(.is-dead)) h2,.move #room:where(:not(.is-dead)) .room-line{pointer-events:none}
+.move #room:where(:not(.is-dead)) .room-line{position:absolute;z-index:2;left:var(--side);top:max(var(--top),50svh - 1.6em);max-width:min(6em,31vw);font-size:clamp(2.1rem,min(4.3vw,10svh),5.4rem);font-weight:800;line-height:1}
+.move #room:where(:not(.is-dead)) .room-lead{display:block;position:absolute;left:0;top:0;width:100px;height:2px;margin-top:-1px;background:var(--lc,#fff);transform-origin:0 50%}
+.move #room:where(:not(.is-dead)) .room-cards{position:absolute;z-index:3;left:var(--side);top:max(var(--top),52svh - 215px);width:clamp(260px,25vw,400px);display:block;margin:0}
+.move #room:where(:not(.is-dead)) .room-cards li{position:absolute;left:0;top:0;width:100%}
+.move #room:where(:not(.is-dead)) .room-turn{display:grid;justify-items:center;gap:0;position:absolute;z-index:3;left:62vw;bottom:22px;width:300px;margin-left:-150px;color:var(--text-2);font-size:var(--t-small)}
+.move #room:where(:not(.is-dead)) .room-note{position:absolute;z-index:3;left:var(--side);bottom:30px;margin:0}
+.move #room:where(:not(.is-dead)) .room-cards .st{padding-left:23px} /* the Mark is its bullet */
+#room input[type=range]{appearance:none;width:100%;height:44px;margin:0;background:none;cursor:ew-resize;touch-action:pan-y}
+#room input[type=range]::-webkit-slider-runnable-track{height:14px;background:repeating-linear-gradient(90deg,#ffffff4d 0 2px,transparent 2px 9.93px)}
+#room input[type=range]::-moz-range-track{height:14px;background:repeating-linear-gradient(90deg,#ffffff4d 0 2px,transparent 2px 9.93px)}
+#room input[type=range]::-webkit-slider-thumb{appearance:none;width:6px;height:30px;margin-top:-8px;border-radius:3px;background:#fff}
+#room input[type=range]::-moz-range-thumb{width:6px;height:30px;border:0;border-radius:3px;background:#fff}
+@media (max-aspect-ratio:1/1),(max-width:899px) and (min-height:521px){
+  .move #room:where(:not(.is-dead)) .room-line{left:0;right:0;top:auto;bottom:11svh;max-width:none;padding:0 var(--side);text-align:center}
+  .move #room:where(:not(.is-dead)) .room-cards{left:16px;right:16px;top:auto;bottom:102px;width:auto;max-width:460px;margin:auto}
+  .move #room:where(:not(.is-dead)) .room-cards li{top:auto;bottom:0;display:grid;grid-template-columns:104px 1fr;border-radius:28px}
+  .move #room:where(:not(.is-dead)) .room-cards li.miss{grid-template-columns:1fr}
+  .move #room:where(:not(.is-dead)) .room-cards img{height:100%;min-height:0;position:absolute;width:104px}
+  .move #room:where(:not(.is-dead)) .room-cards li>div{grid-column:-2;padding:16px 20px 18px}
+  .move #room:where(:not(.is-dead)) .room-cards h3{font-size:1.375rem}.move #room:where(:not(.is-dead)) .room-cards p{font-size:.9375rem;line-height:1.4}
+  .move #room:where(:not(.is-dead)) .room-cards .st{margin:.1rem 0 .35rem}
+  .move #room:where(:not(.is-dead)) .room-turn{left:50%;bottom:26px;width:260px;margin-left:-130px}
+  .move #room:where(:not(.is-dead)) .room-turn span{margin-bottom:-8px}
+  .move #room:where(:not(.is-dead)) .room-note{left:0;right:0;bottom:10px;text-align:center;font-size:.8125rem}
+}
+/* wide but very low, like a phone on its side */
+@media (max-height:520px) and (min-aspect-ratio:1/1){
+  .move #room:where(:not(.is-dead)) .room-cards{top:auto;bottom:16px;width:min(300px,38vw)}
+  .move #room:where(:not(.is-dead)) .room-cards li{top:auto;bottom:0}
+  .move #room:where(:not(.is-dead)) .room-cards img{height:70px}.move #room:where(:not(.is-dead)) .room-cards li>div{padding:12px 18px 14px}
+  .move #room:where(:not(.is-dead)) .room-cards h3{font-size:1.25rem}.move #room:where(:not(.is-dead)) .room-cards p{font-size:.875rem;line-height:1.35}.move #room:where(:not(.is-dead)) .room-cards .st{margin:0 0 .2rem}
+  .move #room:where(:not(.is-dead)) .room-note{left:auto;right:var(--side);bottom:12px}
+  .move #room:where(:not(.is-dead)) .room-turn{left:53vw;bottom:2px;width:160px;margin-left:-80px}.move #room:where(:not(.is-dead)) .room-turn span{position:absolute;opacity:0}
+}
+#room.is-dead .room-pin{display:none}
+#room.loading :is(.room-pin,.room-lead,.room-turn){opacity:0!important}
+.js:not(.no-gl) #room.is-dead .room-still{display:block;width:min(100%,520px);height:auto}

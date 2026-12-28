@@ -1,0 +1,140 @@
+/* scene: found. Someone may be scared here. Slow fades, nothing bounces, and help is always one tap away. */
+#found{--gap:clamp(24px,5svh,56px)}
+.move #found:where(:not(.is-dead)){--len:680}
+#found h2{font-size:var(--t-giant);line-height:.9;letter-spacing:-.05em}
+#found h3{font-size:var(--t-l);line-height:1;letter-spacing:-.036em}
+#found h4{margin:0;font:700 var(--t-m)/1.1 var(--display);letter-spacing:-.025em}
+#found .lead{max-width:27em}
+#found .fd-paper{display:none}
+#found .fd-photo{position:absolute;right:0;top:0;width:100%;height:100svh;overflow:hidden;pointer-events:none}
+#found .fd-photo img{position:absolute;right:-6vw;top:50%;width:auto;height:178svh;max-width:none;transform:translateY(-52%);opacity:.62;-webkit-mask:radial-gradient(closest-side,#000 30%,#0000 88%) 53% 41%/92% 62% no-repeat;mask:radial-gradient(closest-side,#000 30%,#0000 88%) 53% 41%/92% 62% no-repeat}
+#found .fd-6,#found .wave{display:none}
+#found ol{display:grid;gap:clamp(14px,2.6svh,26px)}
+#found ol p{margin-top:.2rem;color:var(--dim)}
+#found .fd-help{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#found .fd-help .note{flex-basis:100%;margin:2px 0 0}
+html:not(.js) #found [data-say]{display:none}
+
+/* without movement: one column of words, the phone beside them */
+:is(html:not(.move) #found,#found.is-dead) .safe{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:clamp(56px,11svh,110px) 6vw;align-items:start}
+:is(html:not(.move) #found,#found.is-dead) .safe>*{margin:0;grid-column:1}
+:is(html:not(.move) #found,#found.is-dead) .fd .lead{margin-top:1.2rem}
+:is(html:not(.move) #found,#found.is-dead) .fd-1{min-height:52svh}
+:is(html:not(.move) #found,#found.is-dead) .fd-ph{grid-column:2;grid-row:3/6;position:sticky;top:100px}
+html:not(.js) #found .fd-ph{display:none}
+:is(html:not(.move) #found,#found.is-dead) .p-leave,:is(html:not(.move) #found,#found.is-dead) .p-steps,:is(html:not(.move) #found,#found.is-dead) .rep{visibility:hidden}
+:is(html:not(.move) #found,#found.is-dead).go-leave .p-leave,:is(html:not(.move) #found,#found.is-dead).go-steps .p-steps{visibility:visible}
+:is(html:not(.move) #found,#found.is-dead).go-leave .p-safe,:is(html:not(.move) #found,#found.is-dead).go-steps .p-safe{visibility:hidden}
+
+/* staged */
+.move #found:where(:not(.is-dead)) .fd{position:absolute;left:var(--side);will-change:opacity,transform}
+.move #found:where(:not(.is-dead)) .fd-1{bottom:calc(var(--gap) + 118px)}
+.move #found:where(:not(.is-dead)) .fd-2{top:50svh;translate:0 -58%;right:var(--side)}
+.move #found:where(:not(.is-dead)) .fd-2 p{max-width:11em}
+.move #found:where(:not(.is-dead)) .wave{display:flex;align-items:center;gap:clamp(4px,.5vw,8px);height:16svh;margin-bottom:5svh}
+#found .wave i{flex:none;width:clamp(3px,.32vw,5px);height:100%;border-radius:3px;background:#fff;transform:scaleY(.03)}
+.move #found:where(:not(.is-dead)) .fd-3,.move #found:where(:not(.is-dead)) .fd-5{top:44svh;translate:0 -50%;width:min(46vw,760px)}
+.move #found:where(:not(.is-dead)) .fd-3 .lead,.move #found:where(:not(.is-dead)) .fd-5 .lead{margin-top:1.4rem}
+.move #found:where(:not(.is-dead)) .fd-4{top:44svh;translate:0 -50%;padding-left:46px;width:min(50vw,820px)}
+.move #found:where(:not(.is-dead)) .fd-6{display:block;top:44svh;translate:0 -50%;max-width:9.4em;color:var(--ink)}
+.move #found:where(:not(.is-dead)) .fd-6 .stop::before{background:var(--ink)}
+.move #found:where(:not(.is-dead)) .fd-ph{position:absolute;right:max(var(--side),13vw);top:50svh;translate:0 -47%}
+#found .phone{--pw:min(38svh,30vw)}
+.move #found:where(:not(.is-dead)) .fd-paper{display:block;position:absolute;z-index:1;left:0;top:0;width:100%;height:100lvh;background:var(--paper);opacity:0;pointer-events:none}
+.move #found:where(:not(.is-dead)) .fd-ph{z-index:2}
+.move #found:where(:not(.is-dead)) .safe{z-index:2}
+.move #found:where(:not(.is-dead)) .fd-6,.move #found:where(:not(.is-dead)) .fd-help{z-index:4}
+.move #found:where(:not(.is-dead)) .fd-help{position:absolute;left:0;right:0;bottom:0;padding:22px var(--side) var(--gap);transition:background-color .35s;pointer-events:none}
+#found .fd-help>*{pointer-events:auto}
+#found.strip .fd-help{background:var(--night)} /* help keeps its own dark ground until the page behind it is all white */
+#found .fd-help .btn{transition:background-color .2s,color .4s}
+#found .fd-help .btn:hover{transform:none;background:#5bf0ac}#found .fd-help .quiet:hover{background:#34413b}
+#found .fd-help .btn:active{transform:none}
+#found .fd-help .note{transition:color .5s}
+#found.on-paper .fd-help .note{color:var(--ink-2)}
+
+/* the app's own screens, 393 x 852 dp */
+#found .ui p{margin:0}
+#found .bar{position:absolute;left:calc(24*var(--u));top:calc(56*var(--u));color:var(--text-2);font-size:calc(13*var(--u));line-height:calc(17*var(--u))}
+#found .bar b{display:block;font:700 calc(17*var(--u))/calc(21*var(--u)) var(--display);color:#fff}
+#found .rm{position:absolute;left:calc(-46*var(--u));top:calc(206*var(--u));width:calc(490*var(--u))}
+#found .rm img{width:100%;height:auto}
+#found .mk{position:absolute;display:grid;place-items:center;width:calc(40*var(--u));height:calc(40*var(--u));margin:calc(-20*var(--u));border-radius:50%;font:800 calc(23*var(--u))/1 var(--display);font-style:normal;background:var(--orange);color:var(--on-orange);box-shadow:0 0 0 calc(3*var(--u)) #fff}
+#found .bad{left:54.7%;top:31.1%}#found .ask{left:41%;top:10.2%;scale:.72;background:var(--amber);color:var(--on-amber)}#found .ok{left:56.6%;top:12.9%;scale:.36;background:var(--green)}
+#found .pnl{position:absolute;left:calc(8*var(--u));right:calc(8*var(--u));bottom:calc(8*var(--u));padding:calc(20*var(--u)) calc(16*var(--u)) calc(22*var(--u));border-radius:calc(40*var(--u));background:#111815;box-shadow:inset 0 0 0 1px #ffffff1a}
+#found .pnl .h,#found .pnl .s{padding:0 calc(6*var(--u))}
+#found .ui .h{font:700 calc(23*var(--u))/calc(28*var(--u)) var(--display);letter-spacing:-.02em}
+#found .ui .s{font-size:calc(15*var(--u));line-height:calc(20*var(--u));color:var(--text-2)}
+#found .row{display:flex;gap:calc(8*var(--u));margin-top:calc(22*var(--u))}
+#found .row>*{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(4*var(--u));height:max(46px,calc(64*var(--u)));border-radius:calc(22*var(--u));background:#ffffff1a;color:#fff;font:600 max(11px,calc(14*var(--u)))/1.15 var(--body);text-decoration:none;white-space:nowrap;transition:background-color .2s}
+#found .row>.main{flex:1.2;background:var(--green);color:var(--on-green)}
+#found .row>:hover{background:#ffffff30}#found .row>.main:hover{background:#5bf0ac}
+#found .row svg,#found .x svg{width:calc(22*var(--u,1px));height:calc(22*var(--u,1px));fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#found .p-steps ul{display:grid;gap:calc(20*var(--u));margin:calc(24*var(--u)) calc(6*var(--u)) calc(14*var(--u));font:600 calc(17*var(--u))/calc(26*var(--u)) var(--body)}
+#found .p-steps li{position:relative;padding-left:calc(40*var(--u))}
+#found .p-steps li::before,#found .p-steps li::after{content:"";position:absolute;left:0;top:0;width:calc(26*var(--u));height:calc(26*var(--u));border-radius:50%;box-shadow:inset 0 0 0 calc(2*var(--u)) #6d7b74}
+#found .p-steps li::after{background:var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'%3E%3Cpath d='M6 11.400l3.4 3.300L16 7.8' fill='none' stroke='%2304240F' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/100%;box-shadow:none;opacity:0;transition:opacity .5s}
+#found .p-steps li.done::after{opacity:1}
+#found .rep{position:absolute;inset:0;background:var(--night)}
+#found .sheet{position:absolute;left:calc(14*var(--u));right:calc(14*var(--u));top:calc(58*var(--u));bottom:0;border-radius:calc(8*var(--u)) calc(8*var(--u)) 0 0;background:var(--paper);color:var(--ink);overflow:hidden}
+#found .in{padding:calc(24*var(--u)) calc(22*var(--u))}
+#found .lg{width:calc(28*var(--u));height:calc(28*var(--u));margin-bottom:calc(16*var(--u))}
+#found .in .s{color:var(--ink-2)}
+#found .pics{display:grid;grid-template-columns:1fr 1fr;gap:calc(8*var(--u));margin:calc(18*var(--u)) 0 calc(12*var(--u))}
+#found .pics img{width:100%;height:calc(190*var(--u));object-fit:cover;object-position:62% 49%;border-radius:calc(12*var(--u))}
+#found .pics img+img{object-position:20% 20%}
+#found dl>div{display:grid;grid-template-columns:calc(100*var(--u)) 1fr;padding:calc(11*var(--u)) 0;border-top:1px solid #12191622;font-size:calc(15*var(--u));line-height:calc(20*var(--u))}
+#found dt{color:var(--ink-2)}
+#found .in .f{padding-top:calc(14*var(--u));border-top:1px solid #12191622;font-size:calc(14*var(--u));color:var(--ink-2)}
+
+/* the message to hold up. It works here too */
+#found .msg{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:clamp(20px,4vw,56px);border:0;background:var(--paper);color:var(--ink);overscroll-behavior:contain}
+#found .msg[open]{display:flex;flex-direction:column;gap:3svh}
+#found .msg>p{flex:1;display:flex;align-items:center;margin:0;max-width:13em;font:700 clamp(2.4rem,min(8.6vw,11.5svh),7.5rem)/1.12 var(--display);letter-spacing:-.03em}
+#found .msg>p:lang(hi){line-height:1.35;letter-spacing:0}
+#found .msg .ft{display:grid;gap:18px}
+#found .msg .ft p{margin:0;color:var(--ink-2)}
+#found .msg [role=group]{display:flex;flex-wrap:wrap;gap:8px}
+#found .msg [role=group] button{min-height:48px;padding:0 20px;border-radius:24px;background:#e4e9e5;font-weight:600}
+#found .msg [aria-pressed=true]{background:var(--ink)!important;color:#fff}
+#found .x{flex:none;display:grid;place-items:center;width:56px;height:56px;margin:-6px;border-radius:50%;background:#e4e9e5}
+#found .x svg{--u:1px;width:26px;height:26px}
+
+@media (max-width:900px) and (max-aspect-ratio:13/10),(max-aspect-ratio:1/1){
+  #found .fd-photo img{right:50%;top:0;height:118svh;transform:translate(50%,-23svh)}
+  .move #found:where(:not(.is-dead)) .fd-1{bottom:calc(var(--gap) + 130px);right:var(--side)}
+  #found h2{font-size:clamp(3.4rem,min(20vw,14svh),10rem);max-width:5em}
+  #found h3{font-size:clamp(2rem,min(9.6vw,6svh),4.2rem)}
+  #found .lead{font-size:clamp(1rem,2.2vw,1.3rem)}
+  .move #found:where(:not(.is-dead)) .fd-3,.move #found:where(:not(.is-dead)) .fd-5{top:calc(var(--top) + 1svh);translate:none;width:auto;right:var(--side)}
+  .move #found:where(:not(.is-dead)) .fd-3 .lead,.move #found:where(:not(.is-dead)) .fd-5 .lead{margin-top:.8rem}
+  .move #found:where(:not(.is-dead)) .fd-4{top:calc(var(--top) + 3svh);translate:none;width:auto;right:var(--side);padding-left:32px}
+  #found h4{font-size:clamp(1.375rem,min(6.4vw,3.8svh),2.6rem)}
+  #found .rm{top:calc(262*var(--u))}
+  /* only the lower half of the phone: its answers stay big enough for a thumb */
+  .move #found:where(:not(.is-dead)) .fd-ph{left:0;right:0;top:auto;bottom:calc(var(--gap) + 116px);translate:none;height:calc(100svh - var(--gap) - 116px - 35svh);display:flex;justify-content:center;align-items:flex-end;overflow:hidden;-webkit-mask:linear-gradient(#0000,#000 22%);mask:linear-gradient(#0000,#000 22%)}
+  #found .phone{--pw:min(80vw,46svh);flex:none}
+  .move #found:where(:not(.is-dead)) .fd-help{padding:14px var(--side) max(20px,env(safe-area-inset-bottom))}
+  .move #found:where(:not(.is-dead)){--gap:20px}
+  #found .fd-help .btn{flex:1;padding:0 12px}
+  #found .fd-help .note{font-size:.8125rem}
+  :is(html:not(.move) #found,#found.is-dead) .safe{grid-template-columns:minmax(0,1fr)}
+  :is(html:not(.move) #found,#found.is-dead) .fd-ph{grid-column:1;grid-row:auto;position:static}
+}
+@media (max-height:700px) and (max-aspect-ratio:1/1){
+  #found .lead{font-size:.9375rem;line-height:1.36}
+  .move #found:where(:not(.is-dead)) .fd-ph{height:calc(100svh - var(--gap) - 116px - 43svh)}
+  #found .rm{top:calc(350*var(--u))}
+}
+@media (max-height:520px) and (orientation:landscape){
+  .move #found:where(:not(.is-dead)) .fd-help{flex-wrap:nowrap;padding:10px var(--side) 14px}#found .fd-help .btn{flex:none;min-height:46px;padding:0 20px;font-size:.9375rem}#found .fd-help .note{flex-basis:auto;font-size:.75rem;max-width:15em}
+  .move #found:where(:not(.is-dead)) .fd-1{bottom:84px}
+  #found h3{font-size:1.9rem}#found .lead{font-size:.875rem}
+  .move #found:where(:not(.is-dead)) .fd-3,.move #found:where(:not(.is-dead)) .fd-5,.move #found:where(:not(.is-dead)) .fd-4{top:62px;translate:none;width:52vw}
+  .move #found:where(:not(.is-dead)) .fd-3 .lead,.move #found:where(:not(.is-dead)) .fd-5 .lead{margin-top:.5rem}
+  #found ol{gap:7px}#found h4{font-size:1.125rem}#found ol p{font-size:.8125rem;margin:0}
+  .move #found:where(:not(.is-dead)) .fd-ph{left:auto;right:6vw;top:0;bottom:0;height:auto;width:34vw;-webkit-mask:none;mask:none}
+  #found .phone{--pw:min(30vw,260px)}
+  .move #found:where(:not(.is-dead)) .fd-3,.move #found:where(:not(.is-dead)) .fd-5,.move #found:where(:not(.is-dead)) .fd-4{top:80px}#found h3{font-size:1.6rem}#found .lead{line-height:1.36}
+}
+@media (forced-colors:active){#found .row>*,#found .pnl{border:1px solid}}
