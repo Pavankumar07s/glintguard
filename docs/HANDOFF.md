@@ -15,7 +15,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **On the A52s since 18:25 (commit 9e67eec):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
   room: no black gap, straight edges (`RoomSmall.kt`, `src/r3/shell/smallPictures.ts`). Rooms that are stored already get a new one in the background,
   once. Seen on the phone: both stored rooms were drawn from their real shape in 0.4 s each, no crash.
-- **Next build (29 Dec, evening; code done, device test pending):** two faults of that build are repaired. The room picture turns so that the most
+- **On the A52s since 22:30 (commit 49988b8), seen working:** two faults of the build before are repaired. The room picture turns so that the most
   important find is on it, and a report about another find makes its own (the webcam had no orange dot). The floor nobody saw takes its colour from
   real floor, not from a blanket (`docs/ROOMVIEW.md` 5.10). Log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
 - **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
