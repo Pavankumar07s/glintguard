@@ -28,6 +28,13 @@ APART_PX = 24.0      # full px: and this far apart in the same view they are two
 LOOK_LIKE = 0.60     # look closer: this much like a lens (Look.like, median over the views)
 STOP_LIKE = 0.75     # and to stop the person while turning: more, in STOP_VIEWS views
 STOP_VIEWS = 4
+# Surely like a lens in one view. A bright point alone gives 1 at most, so it has some colour of its own or a dark disc too. That is
+# little: on a nearly black thing a faint tint is enough (drawn: colour 0.07 gives 1.05). So it takes LENS_VIEWS views, and both
+# numbers rest on one webcam in one room: in 081338 its views were 1.06 to 1.55.
+LENS_LIKE = 1.0
+PART_LIKE = 0.30     # in one view: a little like a lens. The rim of our webcam's housing had 0.0 there when it lay APART_PX from the lens
+LENS_VIEWS = 3       # in so many views: look closer, whatever the detector says. The webcam had 4 to 7 such views, any other thing 1 at most
+NEXT_VIEW = 8.0      # degrees: views are taken every 5 or 6, so what the phone turned by less lies between neighbours
 UNKNOWN = 0.3        # likeness of what was only seen at the edge of the picture
 
 OLD = {**PARAMS, "persistence_in_frame": True}  # version 8
@@ -244,6 +251,15 @@ class Spot:
     photo: float = -1.0   # how good the view is that px, py, the direction and the crops come from
 
     @property
+    def clear(self) -> int:
+        return sum(1 for k in self.looks.values() if k)
+
+    @property
+    def sure(self) -> int:
+        """In how many views it is surely like a lens."""
+        return sum(1 for k in self.looks.values() if k and k.like >= LENS_LIKE)
+
+    @property
     def like(self) -> float:
         got = sorted(k.like for k in self.looks.values() if k)
         return UNKNOWN if not got else (got[(len(got) - 1) // 2] + got[len(got) // 2]) / 2
@@ -252,6 +268,11 @@ class Spot:
     def rank(self) -> float:
         """The score of the result, 0..1. The detector's own score is above 0.9 for half of everything in a room."""
         return 0.35 * self.score + 0.65 * min(1.0, self.like) if self.looks else self.score
+
+
+def as_lens(at: dict[int, tuple[float, float]], looks: dict[int, Look | None]) -> dict[int, tuple[float, float, float]]:
+    """view -> where it is there, and how much like a lens: only the views in which it is at least a little like one."""
+    return {k: (*at[k], one.like) for k, one in looks.items() if one and one.like >= PART_LIKE}
 
 
 @dataclass
@@ -321,7 +342,8 @@ class Sweep:
         looks = {window + c.view: self._look(window + c.view, c, s, views) for c in t.blobs} if self.rules["look"] else {}
         at = {window + c.view: (one.x, one.y) if (one := looks.get(window + c.view)) else (c.x * 2, c.y * 2) for c in t.blobs}
         if self.rules["same_view"]:
-            near = self._same(at)
+            lens, others = self._same_lens(as_lens(at, looks)) if any(one and one.like >= LENS_LIKE for one in looks.values()) else (None, [])
+            near = lens or self._same(at, others)
         else:
             near = min(self.spots, key=lambda q: angular_sep(q.bearing, q.elevation, b, el), default=None)
             if near and angular_sep(near.bearing, near.elevation, b, el) >= MERGE_DEG:
@@ -350,12 +372,53 @@ class Sweep:
             if self.rules["look"]:
                 self._photo(near, window + c.view, looks[window + c.view], c.x / s, c.y / s)
 
-    def _same(self, at: dict[int, tuple[float, float]]) -> Spot | None:
-        """Which spot is this? A near thing changes its direction while the arm turns (up to a degree per view), and a shine
+    def _same_lens(self, it: dict[int, tuple[float, float, float]]) -> tuple[Spot | None, list[Spot]]:
+        """One lens, however many glints the windows make of it: the rim of a housing beside it must not decide which spot it is.
+        So the views in which it is surely like a lens go first. -> the spot that is this lens, and the spots that are surely another one."""
+        lenses = [(self._apart(as_lens(q.at, q.looks), it), -q.sure, q) for q in self.spots if q.sure]
+        near = min((x for x in lenses if x[0] < MERGE_DEG), key=lambda x: x[:2], default=None)
+        return near and near[2], [q for d, _, q in lenses if d == math.inf]
+
+    def _apart(self, one: dict[int, tuple[float, float, float]], two: dict[int, tuple[float, float, float]]) -> float:
+        """Degrees between two lenses, by the views in which each is surely one (as_lens). In a view that both have, the picture
+        itself says it: the same point is one lens (0), two points are two (inf). Two points in a view are also two when they are
+        only like a lens there, but clearly apart: of two lenses side by side, each can be the brighter one from another side. The
+        rim of the webcam's housing is not like a lens, or nearer."""
+        both = [(math.dist(one[k][:2], two[k][:2]), min(one[k][2], two[k][2])) for k in two if k in one]
+        sure = [d for d, like in both if like >= LENS_LIKE]
+        if sure:
+            return 0.0 if min(sure) < SAME_PX else math.inf
+        if any(d >= APART_PX for d, _ in both):
+            return math.inf
+        one, two = ({k: v[:2] for k, v in x.items() if v[2] >= LENS_LIKE and self._ahead[k]} for x in (one, two))
+        if not one or not two:
+            return MERGE_DEG  # the phone's direction is not known: not to be told
+        places = {j: self._direction(j, *self._px(xy)) for j, xy in two.items()}
+        return min(angular_sep(*self._expected(one, j, at[0]), *at) for j, at in places.items())
+
+    def _expected(self, seen: dict[int, tuple[float, float]], j: int, bearing: float) -> tuple[float, float]:
+        """Where a lens that was seen in some views should be in view j. A near thing slides against the turn, because the arm
+        moves the phone (our webcam: 2 to 3 degrees per view, at most as much as the turn). It goes on as it did between the
+        views it was seen in; after a single view that is not known, and in the next one any slide will do: the one to `bearing`."""
+        turn = lambda a, b: angle_diff(self._ahead[a][0], self._ahead[b][0])  # noqa: E731
+        i = min(seen, key=lambda k: abs(turn(j, k)))
+        h = max(seen, key=lambda k: abs(turn(i, k)))
+        b, e = self._direction(i, *self._px(seen[i]))
+        slide = 0.0
+        if abs(turn(i, h)) > 1:
+            slide = angle_diff(b, self._direction(h, *self._px(seen[h]))[0]) / turn(i, h)
+        elif 1 < abs(turn(j, i)) <= NEXT_VIEW:
+            slide = angle_diff(bearing, b) / turn(j, i)
+        return b + min(0.0, max(-1.0, slide)) * turn(j, i), e
+
+    def _same(self, at: dict[int, tuple[float, float]], others: list[Spot]) -> Spot | None:
+        """Which spot is this? A near thing changes its direction while the arm turns, and a shine
         beside a lens has nearly its direction. So first by the views that both were seen in: the same place there = the same
         thing, clearly another place = another thing. Only without such views by direction, from where the phone pointed most alike."""
         best, best_d = None, 1.0
         for q in self.spots:
+            if any(q is o for o in others):
+                continue
             both = [math.dist(q.at[k], xy) for k, xy in at.items() if k in q.at]
             if both:
                 d = min(both) / SAME_PX * 0.5 if min(both) < SAME_PX else 0.5 + 0.5 * float(np.median(both)) / APART_PX
@@ -395,19 +458,29 @@ class Sweep:
     def _direction(self, view: int, x: float, y: float) -> tuple[float, float]:
         return pixel_to_angles(self.matrices[view], x, y, *self.size, self.focal)
 
+    def once(self) -> list[Spot]:
+        """The spots, each lens once: while the sweep ran, two could begin that only later views show to be one. The one known
+        from more views stays, or the first."""
+        lenses = [(q, as_lens(q.at, q.looks)) for q in sorted(self.spots, key=lambda q: -q.sure) if q.sure]
+        twice = {id(q) for i, (q, it) in enumerate(lenses) if any(self._apart(more, it) < MERGE_DEG for _, more in lenses[:i])}
+        return [q for q in self.spots if id(q) not in twice]
+
     def kept(self) -> list[Spot]:
         """Seen in one window only: mostly chance, unless it looks like a lens."""
-        return [q for q in self.spots if q.windows >= MIN_WINDOWS or len(self.windows) < MIN_WINDOWS or q.looks and q.like >= LOOK_LIKE]
+        return [q for q in self.once() if q.windows >= MIN_WINDOWS or len(self.windows) < MIN_WINDOWS or q.looks and q.like >= LOOK_LIKE]
 
     def strong(self) -> list[Spot]:
-        ok = [q for q in self.spots if q.windows >= MIN_WINDOWS and q.look_windows >= MIN_LOOK_WINDOWS and (not self.rules["look"] or q.like >= LOOK_LIKE)]
+        """Look closer: the detector says so in several windows and it is like a lens, or it is surely like a lens in several views.
+        The second way is for a lens that slides: no window sees it stay in its place, so the detector never says it."""
+        ok = [q for q in self.once() if q.windows >= MIN_WINDOWS and q.look_windows >= MIN_LOOK_WINDOWS or q.sure >= LENS_VIEWS]
+        ok = [q for q in ok if not self.rules["look"] or q.like >= LOOK_LIKE]
         return sorted(ok, key=lambda q: -q.rank)[:self.rules["max_look"]]
 
     def stops(self) -> list[Spot]:
         """What is worth stopping the person for, while the sweep runs."""
         if not self.rules["look"]:
             return self.strong()
-        return [q for q in self.strong() if q.like >= STOP_LIKE and sum(1 for k in q.looks.values() if k) >= STOP_VIEWS]
+        return [q for q in self.strong() if q.like >= STOP_LIKE and q.clear >= STOP_VIEWS]
 
     def listed(self) -> list[Spot]:
         """What the result holds, in its order. len(spots) - len(listed()) is said with it."""

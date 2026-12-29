@@ -867,6 +867,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       id: newId(), findId, scanId, spotKey, source: g.glow ? 'dark' : spotKey ? 'room' : 'object', at, score: g.score, band: g.band, direction: g.direction,
       reasons: g.reasons, features: g.features, windows: g.windows, torchOnPhotoId: null, torchOffPhotoId: null,
       ...(g.cropAt ? { cropAt: g.cropAt } : {}), ...(g.otherShine ? { otherShine: true } : {}),
+      ...(g.elsewhere ? { elsewhere: g.elsewhere } : {}),
       ...(g.onPicture ? { onPicture: g.onPicture } : {}),
     };
   }
@@ -915,7 +916,8 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       if (!find) return rec;
       roomId = find.roomId;
       // It gave off light by itself: that a torch finds no shine in it doesn't take that back
-      const keeps = g.verdict === 'fine' && glowed(rec.observations.filter((o) => o.findId === findId));
+      const keeps = g.elsewhere === 'beside' // that shine was not this find's
+        || (g.verdict === 'fine' && glowed(rec.observations.filter((o) => o.findId === findId)));
       return {
         ...rec, observations: [...rec.observations, seen],
         finds: rec.finds.map((f) => (f.id === findId ? { ...f, verdict: keeps ? f.verdict : afterCloseUp(f.verdict, g.verdict) } : f)),

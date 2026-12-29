@@ -6,9 +6,9 @@ import numpy as np  # noqa: E402
 
 from pipeline import PARAMS, analyze, brightness_baseline, flagged  # noqa: E402
 from pipeline import ROOM  # noqa: E402
-from room import LOOK_LIKE, MAX_LIST, RULES, Sweep, look_at  # noqa: E402
+from room import LENS_VIEWS, LOOK_LIKE, MAX_LIST, RULES, Look, Spot, Sweep, angles_to_pixel, look_at  # noqa: E402
 from room_recall import is_at, scene  # noqa: E402
-from synth import RF, make_scan  # noqa: E402
+from synth import RF, Glint, RoomScene, make_scan, pose  # noqa: E402
 
 R = 20  # px tolerance at full res
 
@@ -92,5 +92,57 @@ s = Sweep(views, RF, {**ROOM, "work_scale": 1.0}, RULES)
 mine = [i for i, q in enumerate(s.listed()) if is_at(q, where, 0)]
 check("a lens in a made-up room is in the list, once", len(mine) == 1, str(mine))
 check("the list is never longer than it may be", len(s.listed()) <= MAX_LIST)
+
+
+def lenses(seed: int, distance: float, apart: float, arm: float, barrel: float):
+    """A sweep over a white bed with one lens on it, or two that lie `apart` metres from each other -> (sweep, marks of each lens)."""
+    room = RoomScene(seed, 0.03, "white", arm=arm)
+    middle = np.array([0, arm, room.eye]) + pose(0, -42.0) @ np.array([0, 0, -1.0]) * distance
+    room.glints = [Glint(middle + np.array([x, 0, 0]), 90, True, barrel) for x in ((-apart / 2, apart / 2) if apart else (0,))]
+    views, where, _ = room.sweep([5.2 * k - 39 for k in range(16)])
+    s = Sweep(views, RF, {**ROOM, "work_scale": 1.0}, RULES)
+    return s, [[q for q in s.listed() if is_at(q, where, g)] for g in range(len(room.glints))]
+
+
+for seed in (3, 5):
+    s, (marks,) = lenses(seed, 0.7, 0, arm=0.6, barrel=0.012)
+    check("one near lens that slides 4 degrees per view has one mark", len(marks) == 1 and marks[0] is s.listed()[0], str([sorted(q.at) for q in marks]))
+for seed in (5, 8):
+    s, marks = lenses(seed, 1.2, 0.06, arm=0.45, barrel=0.02)
+    check("two lenses 6 cm apart have one mark each", [len(m) for m in marks] == [1, 1] and marks[0][0] is not marks[1][0],
+          str([[sorted(q.at) for q in m] for m in marks]))
+
+
+def spot(at: int, likes: list[float], look_windows: int, score: float = 0.9) -> Spot:
+    q = Spot(at, 0, score, 0, 0, 0, {}, [], 0, windows=3, look_windows=look_windows)
+    q.looks = {at + k: Look(like, min(1.0, like), 0, 10, 1, 1, 480, 640) for k, like in enumerate(likes)}
+    q.at = {k: (480.0, 640.0) for k in q.looks}
+    return q
+
+
+s = Sweep([], 1000.0)
+s.matrices = [pose(6 * k, 0).ravel() for k in range(60)]
+s._ahead, s.size = [(6.0 * k, 0.0) for k in range(60)], (960, 1280)
+other = spot(0, [0.9] * 8, 5)
+for name, likes, first in (("in several views goes first, whatever the detector says", [1.3] * LENS_VIEWS, True), ("in one view only is not enough", [1.5], False),
+                           ("in some views, when it mostly isn't like one, is not enough", [1.3] * LENS_VIEWS + [0.1] * 5, False)):
+    lens = spot(30, likes, 0, 0.8)
+    s.spots = [other, lens]
+    check(f"a strong lens signal {name}", [q is lens for q in s.strong()] == ([True, False] if first else [False]))
+
+# Side by side, each is the brighter one in half of the views: what is seen in the same view decides, not the direction
+def beside(px: float, weaker: float) -> list[Spot]:
+    two = [spot(0, [1.3] * 4 + [weaker] * 4, 0), spot(0, [weaker] * 4 + [1.3] * 4, 0)]
+    for k in two[0].at:  # a thing that stays in one direction while the phone turns
+        x, y = angles_to_pixel(s.matrices[k], 21, 0, *s.size, s.focal)
+        two[0].at[k], two[1].at[k] = (x, y), (x + px, y)
+    return two
+
+
+s.spots = beside(52, 0.4)
+new = {k: (*two, 1.3) for k, two in s.spots[1].at.items() if k > 5}
+check("two lenses that are bright in different views stay two", len(s.once()) == 2 and s._same_lens(new)[0] is s.spots[1])
+s.spots = beside(64, 0.0)
+check("a lens and the rim of its housing, which is not like a lens, are one", len(s.once()) == 1)
 print("ALL OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

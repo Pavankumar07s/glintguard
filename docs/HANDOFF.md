@@ -7,7 +7,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-29, 08:45): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-29, 13:00): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
 - **Version 9, build 6** (branch `room-view`, commit 6fea72e) is installed on the A52s as "GlintGuard R3".
@@ -23,6 +23,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   build copy only, not in this branch, until the name is decided.
 - **2.0.0 under the real name** (signed with the release key) went over v1.4.1 on the A52s on 29 Dec with adb: it starts, no crash, and the camera
   permission stayed. Still to look at: old scans, settings, AI model. The first try was refused (see the status log); `tools/release.sh` is repaired.
+- **First scan with 2.0.0 (29 Dec, 11:12)** showed four faults: the webcam was only 4th and 5th in the list (one thing, two marks), its close-up said
+  "no lens", and a photo of another thing was shown. All four are repaired in the code and pass on the laptop; device test pending. Details: status log.
 - **v1.4.1** is no longer on the A52s. Going back means uninstalling 2.0.0, which deletes its scans.
 - **CI/CD on GitHub** since 29 December: checks on every push, a test build, a release workflow that waits for the owner. See `docs/CICD.md`.
 - **New website:** live since 29 December. Its button still gives v1.2.
@@ -90,6 +92,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 npx tsc --noEmit
 npm test                           # 107 tests: 106 pass, 1 skipped (replay_real needs device traces not in git)
 python3 -I tools/test_pipeline.py  # ALL OK
+python3 -I tools/test_closeup.py   # ALL OK
 python3 -I tools/test_twolight.py  # ALL OK
 ```
 

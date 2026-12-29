@@ -360,3 +360,14 @@ Pending, in order:
   Laptop: 63 of 65 pairs of sightings in three real scans were matched for sure, none of them more than 12 px off. Phone: 0.9 s for 20 marks,
   and the webcam's ring is on its lens. When nothing matches, the old place stays.
 - **Photo of a find:** the torch on/off line rested on the thing itself. It now rests beside it, with a ring on the thing.
+
+### 2026-12-29 (midday): four faults of the first 2.0.0 scan repaired (device test pending)
+- **Order:** three clear lens-like views now also give "look closer" (`LENS_LIKE` 1.0, `LENS_VIEWS` 3 in `room.py` and `RoomProcessor.kt`).
+  The webcam is 1st, with one mark, in all four kept recordings, replayed 10 times each on the laptop (it was 1st, 3rd, 3rd and 4th).
+- **Double mark:** sightings that are surely a lens are joined first. Two points clearly apart in one view stay two things.
+- **Close-up:** a lens in its dark barrel is found, only in the close-up (`pipeline.py`, `GlintPipeline.kt`, new `tools/test_closeup.py`).
+  The three close-ups of the webcam all find it. When only something outside the corners shines, the app says "not inside the corners".
+- **Photo and report:** an unclear close-up no longer replaces a good one, and a later close-up says so in the sheet.
+- **Labelled scans** (used for tuning, so not a fair test): 10 of 10 lenses, 1.50 false alarms per scan, as before.
+- **Limits:** the evidence is one webcam in one room. Two lenses 7 to 9 cm apart can still share one mark (36 of 60 drawn scenes, 33 before).
+- **Next:** a full scan with this build, a close-up of the webcam, then the same with a second phone as the camera.

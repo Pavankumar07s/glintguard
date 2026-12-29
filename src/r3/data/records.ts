@@ -2,6 +2,8 @@
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { currentFinds, fainterFinds, type PlaceStatus, placeStatus, type RoomStatus, roomStatus, scansOf, shownAs } from './verdict.ts';
 // @ts-ignore TS5097
+import { REPORT } from './copy.ts';
+// @ts-ignore TS5097
 import { addLayout } from '../scan/plan.ts';
 // @ts-ignore TS5097
 import { offsetOf, short } from './scanMachine.ts';
@@ -308,9 +310,19 @@ export type FindView = {
   /** newest first */
   observations: Observation[];
   photos: Photo[];
-  /** for the torch on / torch off slider: from the newest look that has both */
+  /**
+   * for the torch on / torch off slider: from the newest look that has both. Once the user has confirmed it, from the first one:
+   * that is the photo in which it was marked, and a later look may show another thing
+   */
   torchOn: Photo | null;
   torchOff: Photo | null;
+  /** the whole picture of the look that those two are from, when that was a close-up */
+  wide: Photo | null;
+  /**
+   * the whole picture of the newest close-up, when that was another look: a further picture, never the main one. One in which
+   * the find could not be told from other things only when there is no other: it must not take the place of a good one
+   */
+  later: Photo | null;
   /** the newest one, open or closed */
   case: Case | null;
 };
@@ -320,13 +332,31 @@ export function findView(rec: PlaceRecord, findId: string): FindView | null {
   const room = rec.rooms.find((r) => r.id === find?.roomId);
   if (!find || !room) return null;
   const observations = rec.observations.filter((o) => o.findId === findId).sort((a, b) => b.at - a.at);
-  const pair = observations.find((o) => o.torchOnPhotoId && o.torchOffPhotoId) ?? observations.find((o) => o.torchOnPhotoId);
+  const pair = find.userVerdict === 'confirmed' ? observations.findLast((o) => o.torchOnPhotoId)
+    : (observations.find((o) => o.torchOnPhotoId && o.torchOffPhotoId) ?? observations.find((o) => o.torchOnPhotoId));
   const photo = (id: string | null | undefined) => rec.photos.find((p) => p.id === id) ?? null;
+  const wides = rec.photos.filter((p) => p.findId === findId && p.kind === 'closeUp' && p.blurredFrom === null).sort((a, b) => b.at - a.at);
+  const others = wides.filter((p) => p.at !== pair?.at);
+  const unclear = (p: Photo) => observations.some((o) => o.at === p.at && o.elsewhere);
   return {
     place: rec.place, room, find, observations, photos: rec.photos.filter((p) => p.findId === findId),
     torchOn: photo(pair?.torchOnPhotoId), torchOff: photo(pair?.torchOffPhotoId),
+    wide: wides.find((p) => p.at === pair?.at) ?? null, later: others.find((p) => !unclear(p)) ?? others[0] ?? null,
     case: rec.cases.filter((c) => c.findId === findId).sort((a, b) => b.openedAt - a.openedAt)[0] ?? null,
   };
+}
+
+/**
+ * What a photo is, in words. A close-up made after the find was marked says so: nobody has checked that it shows the same thing.
+ * The photos of a look have its time.
+ */
+export function photoLabel(rec: Pick<PlaceRecord, 'observations' | 'photos'>, p: Photo): string {
+  const at = rec.photos.find((x) => x.id === p.blurredFrom)?.at ?? p.at;
+  const looks = rec.observations.filter((o) => o.findId === p.findId);
+  const look = looks.find((o) => o.at === at && o.source === 'object');
+  if (!look || !looks.some((o) => o.at < at)) return REPORT.photoKinds[p.kind];
+  if (p.kind !== 'closeUp') return REPORT.laterKind(REPORT.photoKinds[p.kind]);
+  return look.elsewhere ? REPORT.laterElsewhere : REPORT.later;
 }
 
 // ---- names and lists ----

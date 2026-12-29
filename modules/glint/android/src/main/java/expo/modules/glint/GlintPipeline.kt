@@ -22,10 +22,14 @@ import org.opencv.imgproc.CLAHE
 import org.opencv.imgproc.Imgproc
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -84,6 +88,20 @@ object GlintPipeline {
     val crowdSameView: Boolean = false,
     /** false: one of a crowd is "uncertain" with the reason, not dropped */
     val crowdDrops: Boolean = true,
+    // Only for an object scan: a near lens in its barrel ([barrelFinds]). barrelMax 0 = off, as in a room sweep.
+    /** work-scale px: radius of the dark round barrel */
+    val barrelMin: Int = 10,
+    val barrelMax: Int = 32,
+    /** its inside is at most this bright, as a share of what is around it */
+    val barrelDark: Double = 0.5,
+    /** in so many of [BARREL_WAYS] directions it may be otherwise: a shine, a narrow housing */
+    val barrelMiss: Int = 3,
+    /** share of the radius: the point is at most this far from the middle */
+    val barrelMiddle: Double = 0.1,
+    /** area of the point / radius^2 at most: the print on a key is bigger */
+    val barrelPoint: Double = 0.2,
+    /** in at least so many views, and in all but one: the highlight on a round button wanders off */
+    val barrelViews: Int = 3,
   ) {
     /**
      * For a room sweep. On white cloth or a lit wall everything around a lens is above half the threshold, so the lens
@@ -92,7 +110,7 @@ object GlintPipeline {
      * [trackRadius]: it became one track per view, and those counted each other as a crowd. A real crowd is in the same view.
      * And a doubt about its neighbours must not take a lens away without a word: it goes down in the list, with the reason.
      */
-    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true, crowdDrops = false)
+    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true, crowdDrops = false, barrelMax = 0)
   }
 
   class Blob(
@@ -452,7 +470,11 @@ object GlintPipeline {
     val al = lits.map { equalised(clahe, it) }
     val Hs = chain(views.size) { a, b -> homographyToRef(al[a], al[b], p) }
     al.forEach { it.release() }
-    val (tracks, aligned) = judge(seen, Hs, w, h, p)
+    val (judged, aligned) = judge(seen, Hs, w, h, p)
+    val tracks = if (p.barrelMax > 0) {
+      val lit = lits.map { m -> ByteArray(w * h).also { m.get(0, 0, it) } }
+      addBarrels(judged, seen.indices.map { BarrelView(lit[it], seen[it].tophat, w, h, seen[it].blobs) }, Hs, p)
+    } else judged
 
     val baseline = if (withBaseline) brightnessBaseline(lits[0], p) else emptyList()
     (lits + unlits).forEach { it.release() }
@@ -582,6 +604,185 @@ object GlintPipeline {
     }
     tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
     return tracks to aligned
+  }
+
+  // ------------------------------------------------------------------ a near lens in its barrel (object scans only)
+  //
+  // The twin of barrel_finds in tools/pipeline.py, which says why. No OpenCV in here, so it can be run on a computer.
+
+  internal const val BARREL_WAYS = 16
+  private val BARREL_INSIDE = doubleArrayOf(0.72, 0.8, 0.88)
+  private val BARREL_AROUND = doubleArrayOf(1.1, 1.18)
+  private const val BARREL_STEP = 15.0
+  private const val BARREL_SAME = 1.3
+  private const val BARREL_MOVE = 3.0
+  private val WAY_X = DoubleArray(BARREL_WAYS) { cos(it * 2 * PI / BARREL_WAYS) }
+  private val WAY_Y = DoubleArray(BARREL_WAYS) { sin(it * 2 * PI / BARREL_WAYS) }
+
+  internal class BarrelView(val lit: ByteArray, val tophat: ByteArray, val w: Int, val h: Int, val blobs: List<Blob>) {
+    /** Outside the picture it is dark. */
+    fun at(x: Int, y: Int) = if (x < 0 || y < 0 || x >= w || y >= h) 0 else lit[y * w + x].toInt() and 0xFF
+  }
+
+  /** [x], [y]: its middle, work-scale coords in its own view. [point]: the glint in its middle, [px], [py] from the middle. */
+  internal class Barrel(val view: Int, val x: Double, val y: Double, val r: Int) {
+    var point: Blob? = null
+    var px = 0.0
+    var py = 0.0
+  }
+
+  /** The dark round disc whose middle is within 0.3 radii of (x, y), the darkest one against its surroundings. */
+  internal fun findBarrel(view: Int, v: BarrelView, x: Double, y: Double, p: Params): Barrel? {
+    var best = 1 - p.barrelDark
+    var found: Barrel? = null
+    val darker = DoubleArray(BARREL_WAYS)
+    fun light(cx: Double, cy: Double, way: Int, far: Double) =
+      v.at(floor(cx + WAY_X[way] * far + 0.5).toInt(), floor(cy + WAY_Y[way] * far + 0.5).toInt())
+    for (r in p.barrelMin..p.barrelMax) {
+      val reach = (0.3 * r).toInt()
+      for (dy in -reach..reach) for (dx in -reach..reach) {
+        if (dx * dx + dy * dy > 0.09 * r * r) continue
+        val cx = x + dx; val cy = y + dy
+        var misses = 0 // directions that are no better than the best disc so far: with too many of them this one can't be
+        var k = 0
+        while (k < BARREL_WAYS && misses <= p.barrelMiss) {
+          var inside = 0
+          for (f in BARREL_INSIDE) inside = max(inside, light(cx, cy, k, f * r))
+          var around = 0.0
+          for (f in BARREL_AROUND) around += light(cx, cy, k, f * r)
+          around /= BARREL_AROUND.size
+          darker[k] = if (around - inside >= BARREL_STEP) (around - inside) / max(around, 1.0) else 0.0
+          if (darker[k] <= best) misses++
+          k++
+        }
+        if (misses > p.barrelMiss) continue
+        best = darker.sortedArray()[p.barrelMiss]
+        found = Barrel(view, cx, cy, r)
+      }
+    }
+    return found
+  }
+
+  /** The brightest small peak of light in the middle of a barrel, if there is one: sets b.point. */
+  private fun pointIn(b: Barrel, v: BarrelView, p: Params) {
+    val far = max(1.5, p.barrelMiddle * b.r)
+    var best = -1
+    for (y in max(1, ceil(b.y - far).toInt())..min(v.h - 2, floor(b.y + far).toInt())) {
+      for (x in max(1, ceil(b.x - far).toInt())..min(v.w - 2, floor(b.x + far).toInt())) {
+        val light = v.at(x, y)
+        if (hypot(x - b.x, y - b.y) > far || light <= best || (v.tophat[y * v.w + x].toInt() and 0xFF) < p.minPeakLook) continue
+        var top = 0
+        for (yy in y - 1..y + 1) for (xx in x - 1..x + 1) top = max(top, v.at(xx, yy))
+        if (light < top) continue
+        // the glint that it belongs to: the lens's point and a shine on the glass are often one blob
+        val of = v.blobs.filter { hypot(it.x - x, it.y - y) <= it.half + 1 }.minByOrNull { hypot(it.x - x, it.y - y) }
+        if (of != null && of.area <= p.barrelPoint * b.r * b.r) {
+          best = light; b.point = of; b.px = x - b.x; b.py = y - b.y
+        }
+      }
+    }
+  }
+
+  /** All barrels of one view that have a glint in them, with or without one in the middle. */
+  internal fun barrelsIn(view: Int, v: BarrelView, p: Params): List<Barrel> {
+    val found = ArrayList<Barrel>()
+    for (q in v.blobs.sortedByDescending { it.peak }) {
+      if (q.peak < p.minPeakLook || found.any { hypot(q.x - it.x, q.y - it.y) < it.r }) continue
+      val b = findBarrel(view, v, q.x, q.y, p) ?: continue
+      pointIn(b, v, p)
+      found.add(b)
+    }
+    return found
+  }
+
+  /** Barrels that keep a point in their middle: one list for each, a barrel per view. */
+  internal fun barrelFinds(views: List<BarrelView>, Hs: List<DoubleArray?>, p: Params): List<List<Barrel>> {
+    val aligned = Hs.indices.filter { Hs[it] != null }
+    val rows = ArrayList<ArrayList<Barrel>>()
+    for (i in aligned) for (b in barrelsIn(i, views[i], p)) {
+      var best: ArrayList<Barrel>? = null; var bestD = 1.0
+      for (row in rows) {
+        val a = row.last()
+        if (a.view == i || max(a.r, b.r) > BARREL_SAME * min(a.r, b.r)) continue
+        // against what is behind it a near thing moves far from view to view, so not by trackRadius
+        val (x, y) = mapPt(Hs[i]!!, b.x, b.y); val (u, v) = mapPt(Hs[a.view]!!, a.x, a.y)
+        val d = hypot(x - u, y - v) / (BARREL_MOVE * a.r * (i - a.view))
+        if (d < bestD) { best = row; bestD = d }
+      }
+      if (best == null) rows.add(arrayListOf(b)) else best.add(b)
+    }
+    val need = max(p.barrelViews, aligned.size - 1)
+    return rows.filter { row -> row.count { it.point != null } >= need }
+  }
+
+  /** A barrel with a point in its middle as a track. null = the point is a light of its own. */
+  private fun barrelTrack(id: Int, row: List<Barrel>, Hs: List<DoubleArray?>, p: Params): Track? {
+    val s = p.workScale; val sq = s * s
+    val withPoint = row.filter { it.point != null }
+    val pts = withPoint.map { it.point!! }
+    val gain = median(pts.map { it.gain }); val area = median(pts.map { it.area.toDouble() }); val circ = median(pts.map { it.circularity })
+    val peak = median(pts.map { it.peak }); val region = median(pts.map { it.region.toDouble() })
+    val unlitLevel = median(pts.map { it.unlitMean }); val unlitNear = median(pts.map { it.unlitNear })
+    val inst = pts.map { it.instability }.filter { it >= 0 }
+    val instability = if (inst.isEmpty()) -1.0 else median(inst)
+    if (instability > p.maxInstability || unlitLevel >= 120 || unlitNear > p.maxUnlitNear) return null
+    // how far the point moves in its barrel, not on what is behind it
+    val mx = withPoint.map { it.px }.average(); val my = withPoint.map { it.py }.average()
+    val drift = withPoint.map { hypot(it.px - mx, it.py - my) }.average()
+    val total = Hs.count { it != null }
+    val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
+    val shape = 0.5 * circ + 0.5 * sizeTerm
+    val persistence = pts.size.toDouble() / total
+    val (x0, y0) = mapPt(Hs[row[0].view]!!, row[0].x, row[0].y) // where it is in view 0, not a mean: it moves far from view to view
+    val t = Track(id, x0, y0)
+    t.blobs.addAll(pts); t.seenViews.addAll(withPoint.map { it.view })
+    t.score = p.wGain * min(1.0, max(0.0, gain / p.gainNorm)) + p.wDrift * (1 - min(1.0, drift / p.driftNorm)) + p.wPersist * persistence + p.wShape * shape
+    t.features = mapOf(
+      "torchGain" to round1(gain),
+      "driftPx" to round1(drift / s),
+      "persistence" to round1(persistence * 100) / 100,
+      "viewsSeen" to pts.size,
+      "viewsTotal" to total,
+      "areaPx" to round1(area / sq),
+      "circularity" to round1(circ * 100) / 100,
+      "unlitLevel" to round1(unlitLevel),
+      "shape" to round1(shape * 100) / 100,
+      "regionPx" to round1(region / sq),
+      "peak" to round1(peak),
+      "isolation" to round1(region / max(area, 1.0)),
+      "instability" to round1(instability * 100) / 100,
+      "crowd" to 0,
+      "barrelPx" to round1(median(row.map { it.r.toDouble() }) / s),
+    )
+    t.reasons = listOf(
+      "Brightens by ${gain.roundToInt()}/255 with the torch on",
+      "Seen in ${pts.size} of $total views",
+      "Stays in the middle of a dark round disc while you move, as the point in a lens does",
+      if (shape > 0.7) "Small and round (${(area / sq).roundToInt()} px)" else "Large or irregular (${(area / sq).roundToInt()} px)",
+    )
+    t.band = when {
+      t.score >= p.bandLook && peak >= p.minPeakLook && area <= p.maxAreaLook -> "look_closer"
+      t.score >= p.bandUncertain -> "uncertain"
+      else -> "ordinary"
+    }
+    return t
+  }
+
+  /** Adds the near lenses that [judge] took for a part of their housing. What it already calls "look closer" stays as it is. */
+  internal fun addBarrels(judged: List<Track>, views: List<BarrelView>, Hs: List<DoubleArray?>, p: Params): List<Track> {
+    val rows = barrelFinds(views, Hs, p)
+    if (rows.isEmpty() || rows.size > p.maxCrowd + 1) return judged // many alike: rivets, a grille, a keyboard
+    var tracks = judged
+    for (row in rows) {
+      val at = row.associateBy { it.view }
+      fun inside(t: Track) = 2 * t.blobs.count { b -> at[b.view]?.let { hypot(b.x - it.x, b.y - it.y) < it.r } == true } > t.blobs.size
+      val mine = tracks.filter { inside(it) }
+      if (mine.any { it.band == "look_closer" }) continue
+      val new = barrelTrack(1 + (tracks.maxOfOrNull { it.id } ?: -1), row, Hs, p) ?: continue
+      if (new.band != "ordinary") tracks = tracks.filter { !inside(it) } + new
+    }
+    val bandRank = mapOf("look_closer" to 0, "uncertain" to 1, "ordinary" to 2)
+    return tracks.sortedWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
   }
 
   // ------------------------------------------------------------------ a room: each view once

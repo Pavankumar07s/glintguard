@@ -8,14 +8,16 @@ import type { Observation } from '../../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { spotTemplate } from '../../../lib/explain/core.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { AI, defaultFindName, FIND } from '../../data/copy.ts';
+import { AI, defaultFindName, FIND, REPORT } from '../../data/copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { photoLabel } from '../../data/records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { glowed, isDismissal, shownAs } from '../../data/verdict.ts';
 
 const shone = (o: Observation) => o.band !== 'none';
 
-/** The looks with the torch. What glowed in the dark was not one: it says nothing about a shine. */
-const torchLooks = <V extends Pick<FindView, 'observations'>>(v: V): V => ({ ...v, observations: v.observations.filter((o) => o.source !== 'dark') });
+/** The looks with the torch at this find. What glowed in the dark was not one, and neither was a shine that may be another thing's. */
+const torchLooks = <V extends Pick<FindView, 'observations'>>(v: V): V => ({ ...v, observations: v.observations.filter((o) => o.source !== 'dark' && !o.elsewhere) });
 
 /** The look the photos on the panel are from, or the newest one that was measured. */
 export function lookOf(v: Pick<FindView, 'observations' | 'torchOn'>): Observation | null {
@@ -23,7 +25,7 @@ export function lookOf(v: Pick<FindView, 'observations' | 'torchOn'>): Observati
   return (torchOn && all.find((o) => o.torchOnPhotoId === torchOn.id)) || all.find((o) => o.features !== null) || all[0] || null;
 }
 
-/** It shone back once, and did not when it was looked at last. */
+/** It shone back once, and did not when it was looked at last. `v`: torchLooks. */
 const missedLast = (v: Pick<FindView, 'observations'>) => v.observations.length > 0 && !shone(v.observations[0]) && v.observations.some(shone);
 
 /** In the last look something did shine back, but not like a lens. Then neither "No" nor "Sometimes" is true. */
@@ -41,13 +43,21 @@ function shinesBack(v: Pick<FindView, 'observations' | 'torchOn'>): string | nul
 /** Brightness the torch added, of 255: the same step as "clearly brighter" in lib/explain. */
 const CLEAR_GAIN = 60;
 
+/** Under the photos, when they are not from the look in which it was marked. Null = they are. */
+export function laterWords(v: Pick<FindView, 'observations' | 'photos' | 'torchOn' | 'torchOff'>): string | null {
+  const p = v.torchOn ?? v.torchOff;
+  return p && photoLabel(v, p) !== REPORT.photoKinds[p.kind] ? REPORT.later : null;
+}
+
 /** No distance, no size, no light level: none of them is measured or kept. */
 export function factsOf(all: Pick<FindView, 'observations' | 'torchOn'>): { label: string; value: string }[] {
   const v = torchLooks(all);
   const looks = v.observations;
   const dark = glowed(all.observations) ? [{ label: FIND.glowed, value: FIND.yes }] : [];
   if (looks.length === 0) return dark;
-  const shines = shinesBack(v);
+  const found = shinesBack(v);
+  // "No" would be too much: more than one thing shone back there, and it may have been one of them
+  const shines = found === FIND.no && all.observations.some((o) => o.elsewhere === 'several') ? null : found;
   return [
     ...dark,
     ...(shines ? [{ label: FIND.shines, value: shines }] : []),
@@ -85,8 +95,9 @@ export function measuredLines(v: FindView): Explained | null {
  * The standard words, with the facts from which the AI may write better ones. It never gets the score, and the facts say what
  * the panel says: "Not sure" is never called more than that.
  */
-export function explainFind(v: FindView): Explained | null {
-  const text = standardText(v);
+export function explainFind(all: FindView): Explained | null {
+  const text = standardText(all);
+  const v = torchLooks(all);
   const state = shownAs(v.find);
   // About a glow there is nothing measured to put into other words
   if (!text || text === FIND.glowText || (state !== 'likely' && state !== 'unsure')) return null;

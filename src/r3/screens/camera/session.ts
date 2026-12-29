@@ -95,6 +95,7 @@ export function createSession(start: Start) {
       cancel: async () => (await view()).cancelScan(),
     }),
     views: () => settings.get().views,
+    stage: () => hooks.stage,
     analyse: (id) => Glint.analyzeScan(id, { sensitivity: settings.get().sensitivity }),
     drop: (id) => Glint.dropScan(id),
     say: (text, about, quiet) => hooks.say(text, about, quiet),

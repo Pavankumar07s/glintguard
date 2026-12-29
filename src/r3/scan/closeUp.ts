@@ -13,12 +13,30 @@ import { CLOSE_UP, FIND, SCAN } from '../data/copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { glintOfCloseUp, type NewGlint } from '../data/glints.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findWords, type FindShown, glowed, shownAs } from '../data/verdict.ts';
+import { findWords, type FindShown, glowed, type Part, shownAs } from '../data/verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { createSweepDriver } from './sweepDriver.ts';
 
 /** Fewer views can't be compared at all (the Round 2 rule). */
 export const MIN_VIEWS = 2;
+
+/** The corners to fill with the thing (ObjectFrame), dp on a stage of this size. */
+export const cornersOn = ({ w, h }: Stage) => ({ left: 31, top: h * 0.292, width: w - 62, height: Math.min(h * 0.437, h * 0.708 - 230) });
+type Stage = { w: number; h: number };
+
+/**
+ * The inside of the corners, in px of view 0. The preview fills the stage and is cut evenly at the sides (GlintView.fitPreview).
+ * Only view 0 counts: it is taken before the first step, and Spot.x and y are its px. In the later views the thing has slid
+ * to the left, by about 400 to 530 of 960 px in the three close-ups of 2026-12-29. Null = the stage is not known.
+ */
+export function askedPart(stage: Stage, r: Pick<AnalysisResult, 'width' | 'height'>): Part | null {
+  const c = cornersOn(stage);
+  const dp = Math.max(stage.w / r.width, stage.h / r.height); // for each px
+  if (!(dp > 0 && c.width > 0 && c.height > 0)) return null;
+  const x = (v: number) => (v - stage.w / 2) / dp + r.width / 2;
+  const y = (v: number) => (v - stage.h / 2) / dp + r.height / 2;
+  return { x0: x(c.left), y0: y(c.top), x1: x(c.left + c.width), y1: y(c.top + c.height) };
+}
 
 export type CloseUpAnswer = {
   scanId: string;
@@ -56,6 +74,8 @@ export type CloseUpDeps = {
   kept?: (t: Target, findId: string) => void;
   camera: (views: number) => SweepCamera;
   views: () => number;
+  /** the size of what the preview fills, dp */
+  stage: () => Stage;
   analyse: (scanId: string) => Promise<AnalysisResult>;
   /** frees the frames */
   drop: (scanId: string) => void;
@@ -103,7 +123,7 @@ export function createCloseUp(deps: CloseUpDeps) {
     if (about) {
       const t = target.get();
       const ok = t !== null && db.addCloseUp(t.placeId, about, g) !== null;
-      if (ok) deps.kept?.(t, about);
+      if (ok && !g.elsewhere) deps.kept?.(t, about); // else it has no answer yet
       return { findId: ok ? about : null, saved: ok };
     }
     const t = db.getPlaces().state === 'ready' ? target.ensure() : null;
@@ -119,12 +139,12 @@ export function createCloseUp(deps: CloseUpDeps) {
     try {
       const analysis = await deps.analyse(scanId);
       if (mine !== turn || over) return;
-      const seen = glintOfCloseUp(analysis);
+      const seen = glintOfCloseUp(analysis, about ? askedPart(deps.stage(), analysis) : null);
       // Without a torch that shows, no lens could have shone back: that is not "No lens seen"
       const glint = weak && seen?.verdict === 'fine' ? null : seen;
       const seenBefore = about ? db.getPlace(target.get()?.placeId ?? '').rec?.observations.filter((o) => o.findId === about) : undefined;
       put({ phase: 'answer', answer: { scanId, glint, analysis, torchWeak: weak, glowed: !!seenBefore && glowed(seenBefore), ...store(glint) } });
-      if (!glint) deps.fx('no', 'other');
+      if (!glint || glint.elsewhere) deps.fx('no', 'other');
       else if (glint.verdict === 'fine') deps.fx('done', 'other');
       else deps.fx('found', 'find');
     } catch {
@@ -219,6 +239,6 @@ export function answerWords(a: Pick<CloseUpAnswer, 'glint'> & Partial<Pick<Close
   if (!a.glint) return { title: FIND.couldNotTell, text: a.torchWeak ? CLOSE_UP.torchWeak : '', state: null };
   const f = find ?? { verdict: a.glint.verdict, userVerdict: 'none' as const };
   const state = shownAs(f);
-  const text = f.userVerdict !== 'none' ? '' : state === 'likely' ? FIND.because : state === 'unsure' ? (a.glowed && a.glint.band === 'none' ? CLOSE_UP.glowStays : FIND.unsureText) : a.glint.otherShine ? FIND.otherShine : FIND.fineText;
+  const text = a.glint.elsewhere ? CLOSE_UP.elsewhere[a.glint.elsewhere] : f.userVerdict !== 'none' ? '' : state === 'likely' ? FIND.because : state === 'unsure' ? (a.glowed && a.glint.band === 'none' ? CLOSE_UP.glowStays : FIND.unsureText) : a.glint.otherShine ? FIND.otherShine : FIND.fineText;
   return { title: findWords(f), text, state };
 }

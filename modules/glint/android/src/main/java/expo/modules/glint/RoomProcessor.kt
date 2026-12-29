@@ -8,6 +8,7 @@ import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -49,6 +50,18 @@ class RoomProcessor(
     /** To stop the person while turning: more, and in [STOP_VIEWS] views. */
     const val STOP_LIKE = 0.75
     const val STOP_VIEWS = 4
+    /**
+     * Surely like a lens in one view. A bright point alone gives 1 at most, so it has some colour of its own or a dark disc too.
+     * That is little: on a nearly black thing a faint tint is enough (drawn: colour 0.07 gives 1.05). So it takes [LENS_VIEWS]
+     * views, and both numbers rest on one webcam in one room: in 081338 its views were 1.06 to 1.55.
+     */
+    const val LENS_LIKE = 1.0
+    /** In one view: a little like a lens. The rim of our webcam's housing had 0.0 there when it lay [APART_PX] from the lens. */
+    const val PART_LIKE = 0.30
+    /** In so many views: look closer, whatever the detector says. The webcam had 4 to 7 such views, any other thing 1 at most. */
+    const val LENS_VIEWS = 3
+    /** degrees: views are taken every 5 or 6, so what the phone turned by less lies between neighbours */
+    const val NEXT_VIEW = 8.0
     /** Likeness of what was only seen at the edge of the picture. */
     const val UNKNOWN = 0.3
     /** full px: two windows that point here in the same view mean the same thing */
@@ -205,6 +218,8 @@ class RoomProcessor(
     /** it lies in a dark round disc, as a lens does in its housing */
     val disc: Double get() = middle { it.disc } ?: 0.0
     val clearViews: Int get() = looks.values.count { it != null }
+    /** in how many views it is surely like a lens */
+    val sure: Int get() = looks.values.count { it != null && it.like >= LENS_LIKE }
     /** The score of the result, 0..1. The detector's own [score] is above 0.9 for half of everything in a room. */
     val rank: Double get() = 0.35 * score + 0.65 * minOf(1.0, like)
   }
@@ -291,13 +306,27 @@ class RoomProcessor(
     }
   }
 
+  /**
+   * The spots, each lens once: while the sweep ran, two could begin that only later views show to be one. The one known from
+   * more views stays, or the first.
+   */
+  private fun once(): List<Spot> {
+    val lenses = spots.filter { it.sure > 0 }.sortedByDescending { it.sure }.map { it to asLens(it.at, it.looks) }
+    val twice = lenses.filterIndexed { i, (_, it) -> lenses.take(i).any { (_, more) -> apart(more, it) < MERGE_DEG } }.map { it.first }.toSet()
+    return spots.filter { it !in twice }
+  }
+
   /** Seen in one window only: mostly chance, unless it looks like a lens. */
   private fun kept(): List<Spot> =
-    spots.filter { it.windows >= MIN_WINDOWS || windowsDone < MIN_WINDOWS || it.like >= LOOK_LIKE }
+    once().filter { it.windows >= MIN_WINDOWS || windowsDone < MIN_WINDOWS || it.like >= LOOK_LIKE }
 
-  /** What the result calls "look closer". */
+  /**
+   * What the result calls "look closer": the detector says so in several windows and it is like a lens, or it is surely like a
+   * lens in several views. The second way is for a lens that slides: no window sees it stay in its place, so the detector never says it.
+   */
   private fun strong(): List<Spot> =
-    spots.filter { it.windows >= MIN_WINDOWS && it.lookWindows >= MIN_LOOK_WINDOWS && it.like >= LOOK_LIKE }
+    once().filter { it.windows >= MIN_WINDOWS && it.lookWindows >= MIN_LOOK_WINDOWS || it.sure >= LENS_VIEWS }
+      .filter { it.like >= LOOK_LIKE }
       .sortedByDescending { it.rank }.take(MAX_LOOK)
 
   /** What is worth stopping the person for, while the sweep runs. */
@@ -335,13 +364,71 @@ class RoomProcessor(
   private fun alike(a: FloatArray, b: FloatArray): Float = a[2] * b[2] + a[5] * b[5] + a[8] * b[8]
 
   /**
-   * Which spot is this? A near thing changes its direction while the arm turns (up to a degree per view), and a shine beside a
-   * lens has nearly its direction. So first by the views that both were seen in: the same place there = the same thing, clearly
-   * another place = another thing. Only without such views by direction, from where the phone pointed most alike.
+   * One lens, however many glints the windows make of it: the rim of a housing beside it must not decide which spot it is. So the
+   * views in which it is surely like a lens go first. -> the spot that is this lens, and the spots that are surely another one.
    */
-  private fun same(at: Map<Int, DoubleArray>): Spot? {
+  private fun sameLens(it: Map<Int, DoubleArray>): Pair<Spot?, Set<Spot>> {
+    class Lens(val d: Double, val views: Int, val q: Spot)
+    val lenses = spots.mapNotNull { q -> q.sure.let { n -> if (n == 0) null else Lens(apart(asLens(q.at, q.looks), it), n, q) } }
+    val near = lenses.filter { x -> x.d < MERGE_DEG }.minWithOrNull(compareBy<Lens>({ x -> x.d }, { x -> -x.views }))
+    return near?.q to lenses.filter { x -> x.d == Double.POSITIVE_INFINITY }.map { x -> x.q }.toSet()
+  }
+
+  /** view -> where it is there, and how much like a lens: only the views in which it is at least a little like one. */
+  private fun asLens(at: Map<Int, DoubleArray>, looks: Map<Int, LensLook?>): Map<Int, DoubleArray> =
+    at.mapNotNull { (k, xy) -> looks[k]?.takeIf { it.like >= PART_LIKE }?.let { k to doubleArrayOf(xy[0], xy[1], it.like) } }.toMap()
+
+  /**
+   * Degrees between two lenses, by the views in which each is surely one ([asLens]). In a view that both have, the picture itself
+   * says it: the same point is one lens (0), two points are two (infinite). Two points in a view are also two when they are only
+   * a little like a lens there, but clearly apart: of two lenses side by side, each can be the brighter one from another side.
+   */
+  private fun apart(a: Map<Int, DoubleArray>, b: Map<Int, DoubleArray>): Double {
+    val both = b.keys.filter { it in a }.map { k ->
+      val one = a.getValue(k); val two = b.getValue(k)
+      hypot(one[0] - two[0], one[1] - two[1]) to minOf(one[2], two[2])
+    }
+    val sure = both.filter { it.second >= LENS_LIKE }.map { it.first }
+    if (sure.isNotEmpty()) return if (sure.min() < SAME_PX) 0.0 else Double.POSITIVE_INFINITY
+    if (both.any { it.first >= APART_PX }) return Double.POSITIVE_INFINITY
+    val one = a.filter { (k, v) -> v[2] >= LENS_LIKE && k in matrices }; val two = b.filter { (k, v) -> v[2] >= LENS_LIKE && k in matrices }
+    if (one.isEmpty() || two.isEmpty()) return MERGE_DEG // the phone's direction is not known: not to be told
+    return two.minOf { (j, xy) ->
+      val (bearing, elevation) = direction(j, xy[0], xy[1])!!
+      val (be, ee) = expected(one, j, bearing)
+      angularSep(be, ee, bearing, elevation)
+    }
+  }
+
+  /**
+   * Where a lens that was seen in some views should be in view [j]. A near thing slides against the turn, because the arm moves
+   * the phone (our webcam: 2 to 3 degrees per view, at most as much as the turn). It goes on as it did between the views it was
+   * seen in; after a single view that is not known, and in the next one any slide will do: the one to [bearing].
+   */
+  private fun expected(seen: Map<Int, DoubleArray>, j: Int, bearing: Double): Pair<Double, Double> {
+    fun turn(a: Int, b: Int) =
+      OrientationTracker.angleDiff(OrientationTracker.forward(matrices.getValue(a)).first, OrientationTracker.forward(matrices.getValue(b)).first)
+    fun of(k: Int) = direction(k, seen.getValue(k)[0], seen.getValue(k)[1])!!
+    val i = seen.keys.minBy { abs(turn(j, it)) }
+    val h = seen.keys.maxBy { abs(turn(i, it)) }
+    val (b, e) = of(i)
+    val slide = when {
+      abs(turn(i, h)) > 1 -> OrientationTracker.angleDiff(b, of(h).first) / turn(i, h)
+      abs(turn(j, i)).let { it > 1 && it <= NEXT_VIEW } -> OrientationTracker.angleDiff(bearing, b) / turn(j, i)
+      else -> 0.0
+    }
+    return b + slide.coerceIn(-1.0, 0.0) * turn(j, i) to e
+  }
+
+  /**
+   * Which spot is this? A near thing changes its direction while the arm turns, and a shine beside a lens has nearly its
+   * direction. So first by the views that both were seen in: the same place there = the same thing, clearly another place =
+   * another thing. Only without such views by direction, from where the phone pointed most alike.
+   */
+  private fun same(at: Map<Int, DoubleArray>, others: Set<Spot>): Spot? {
     var best: Spot? = null; var bestD = 1.0
     for (q in spots) {
+      if (q in others) continue
       val both = at.keys.filter { it in q.at }.map { k -> hypot(q.at.getValue(k)[0] - at.getValue(k)[0], q.at.getValue(k)[1] - at.getValue(k)[1]) }.sorted()
       val d = if (both.isNotEmpty()) {
         if (both[0] < SAME_PX) both[0] / SAME_PX * 0.5
@@ -380,7 +467,9 @@ class RoomProcessor(
       at[k] = if (one != null) doubleArrayOf(one.x, one.y) else doubleArrayOf(c.x / scale, c.y / scale)
     }
 
-    var q = same(at)
+    val sure = looks.values.any { it != null && it.like >= LENS_LIKE }
+    val (lens, others) = if (sure) sameLens(asLens(at, looks)) else null to emptySet()
+    var q = lens ?: same(at, others)
     if (q == null) {
       q = Spot(b, el, t.score, t.features, t.reasons, null, null, window, window + top.view, top.x / scale, top.y / scale)
       if (look) q.lookWindows = 1

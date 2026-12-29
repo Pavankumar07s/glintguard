@@ -223,7 +223,7 @@ def explain(r: Recording, view: int | None, x: float, y: float, to, old: bool) -
             step = f"left out: the list ends at {sweep.rules['max_list']}, this is number {1 + sorted(sweep.kept(), key=lambda k: -k.rank).index(q)} by rank"
         if q.looks and q.like < LOOK_LIKE:
             step += f"; its likeness to a lens is {q.like:.2f}, look closer needs {LOOK_LIKE}"
-        if q.look_windows < MIN_LOOK_WINDOWS:
+        if q.look_windows < MIN_LOOK_WINDOWS and q not in sweep.strong():
             step += f"; {q.look_windows} windows said look closer, {MIN_LOOK_WINDOWS} are needed for that"
         if away is None or away > 2 * REACH / s:
             step += "; its mark is on something stronger next to it"

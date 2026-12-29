@@ -10,9 +10,9 @@ import { ROOM_PICTURE } from './db.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { clock, dateRange, fullMoment, longDate, zoneText } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findView, sortRooms } from './records.ts';
+import { findView, photoLabel, sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { findWords, foundNothing, glowed, isDismissal, roomStatus, type RoomStatus } from './verdict.ts';
+import { findWords, foundNothing, glowed, isDismissal, roomStatus, type RoomStatus, saidLikely } from './verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { checkLines } from './checks.ts';
 
@@ -108,13 +108,12 @@ export function findForOthers(rec: PlaceRecord, f: Find): string {
 
 // ---- one find ----
 
-/** What the pictures of a find show: the torch pair, the newest close-up, and what glowed in the dark. A blurred copy stands in for its original. */
+/** What the pictures of a find show: the torch pair, the whole picture it is from, the newest later close-up, and what glowed in the dark. A blurred copy stands in for its original. */
 function photosOf(rec: PlaceRecord, find: Find): { shown: Photo; original: Photo }[] {
   const v = findView(rec, find.id);
   if (!v) return [];
-  const closeUp = v.photos.filter((p) => p.kind === 'closeUp' && p.blurredFrom === null).sort((a, b) => b.at - a.at)[0];
   const dark = v.photos.find((p) => p.kind === 'dark' && p.blurredFrom === null);
-  return [v.torchOn, v.torchOff, closeUp, dark].flatMap((p) => {
+  return [v.torchOn, v.torchOff, v.wide, v.later, dark].flatMap((p) => {
     if (!p) return [];
     const original = p.blurredFrom ? (rec.photos.find((x) => x.id === p.blurredFrom) ?? p) : p;
     return [{ original, shown: rec.photos.find((x) => x.blurredFrom === original.id) ?? p }];
@@ -155,17 +154,22 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
     : REPORT.notConfirmed;
   const summary = n.text(o.summary?.trim() ?? '');
   const glow = onlyGlowed(v.observations);
+  // The words are about the photo that is shown. If that look didn't say "likely", a later close-up did, and it may show another thing
+  const look = v.observations.find((x) => x.torchOnPhotoId !== null && x.torchOnPhotoId === v.torchOn?.id);
+  const raised = find.userVerdict === 'confirmed' && find.verdict === 'likely' && look !== undefined && !saidLikely(look) && look !== v.observations[0];
+  // It never shone back by itself: only a close-up in which more than one thing did
+  const several = v.observations.some((x) => x.elsewhere === 'several') && !v.observations.some((x) => x.band !== 'none');
   return {
     title: find.userVerdict === 'confirmed' ? REPORT.byTheGuest : find.verdict === 'likely' ? REPORT.possible : glow ? REPORT.glowed : REPORT.unsure,
     subtitle, note: REPORT.about,
     date: longDate(find.at, find.zone),
     pictures: [
       ...roomPicture,
-      ...photos.map(({ shown }): ReportPicture => ({ pictureId: shown.pictureId, what: 'photo', caption: REPORT.photoKinds[shown.kind], mark: null })),
+      ...photos.map(({ shown }): ReportPicture => ({ pictureId: shown.pictureId, what: 'photo', caption: photoLabel(rec, shown), mark: null })),
     ],
     rows: [
       found, where,
-      [REPORT.why, { likely: REPORT.whyLikely, unsure: glow ? REPORT.whyGlowed : REPORT.whyUnsure, fine: REPORT.whyFine }[find.verdict]],
+      [REPORT.why, { likely: REPORT.whyLikely, unsure: glow ? REPORT.whyGlowed : several ? REPORT.whySeveral : REPORT.whyUnsure, fine: REPORT.whyFine }[raised ? 'unsure' : find.verdict]],
       [REPORT.checkedFrom, checkedFrom(rec, find)],
       ...scannedWith(rec.scans.find((s) => s.id === find.firstSeenScanId), o.made),
       [REPORT.sinceThen, confirmed],
@@ -175,7 +179,7 @@ export function reportOfFind(rec: PlaceRecord, findId: string, o: ReportOptions 
     checks: [],
     footnote: foot([photos.length > 0 && REPORT.photosNote, REPORT.notProof], o.made),
     hashes: photos.map(({ shown, original }) => ({
-      pictureId: shown.pictureId, label: `${REPORT.photoKinds[original.kind]}, ${longDate(original.at, original.zone)}, ${clock(original.at, original.zone)}`, sha256: original.sha256,
+      pictureId: shown.pictureId, label: `${photoLabel(rec, original)}, ${longDate(original.at, original.zone)}, ${clock(original.at, original.zone)}`, sha256: original.sha256,
     })),
     record: { kind: 'find', caseId: c?.id ?? null, findId, hidesUnit: hide, replacesReportId: null },
   };

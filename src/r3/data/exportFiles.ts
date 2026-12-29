@@ -10,7 +10,7 @@ import { EXPORT } from './copySettings.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { dateRange, fullMoment } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { sortRooms } from './records.ts';
+import { photoLabel, sortRooms } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { findForOthers, roomForOthers } from './report.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -56,7 +56,7 @@ function findLines(rec: PlaceRecord, f: Find): string[] {
     ...(f.decidedAt === null ? [] : line(REPORT.sinceThen, `${findForOthers(rec, f)}, ${fullMoment(f.decidedAt, c?.zone ?? f.zone)}`)),
     ...(c ? line(EXPORT.steps, STEPS.list.filter((_, i) => c.steps[i]).map((s) => s.title).join(', ')) : []),
     ...line(REPORT.policeRef, c?.policeRef ?? ''),
-    ...photos.map((p) => `${EXPORT.photo}: ${REPORT.photoKinds[p.kind]}, ${fullMoment(p.at, p.zone)}, ${EXPORT.fingerprint} ${p.sha256}`),
+    ...photos.map((p) => `${EXPORT.photo}: ${photoLabel(rec, p)}, ${fullMoment(p.at, p.zone)}, ${EXPORT.fingerprint} ${p.sha256}`),
   ];
 }
 
@@ -95,7 +95,7 @@ export function exportEntries(places: readonly PlaceRecord[]): ExportEntry[] {
           // The 3D picture isn't an image that other apps can open; the small one is
           ...(r.thumbId ? [{ name: name(room, EXPORT.roomPicture, EXPORT.roomPicture), image: r.thumbId }] : []),
           ...rec.photos.filter((p) => p.roomId === r.id).sort((a, b) => a.at - b.at).map((p) => ({
-            name: name(room, [labels.get(p.findId ?? ''), REPORT.photoKinds[p.kind].toLowerCase()].filter(Boolean).join(', '), EXPORT.photo), image: p.pictureId,
+            name: name(room, [labels.get(p.findId ?? ''), photoLabel(rec, p).toLowerCase()].filter(Boolean).join(', '), EXPORT.photo), image: p.pictureId,
           })),
         ];
       }),

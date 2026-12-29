@@ -5,7 +5,7 @@ import type { Direction, Heading, Observation, PhotoKind, Verdict } from './type
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { cutAt } from '../photoMath.ts';
 // @ts-ignore TS5097: the same
-import { closeUpVerdict, verdictsOf } from './verdict.ts';
+import { closeUpVerdict, type Part, verdictsOf } from './verdict.ts';
 
 /** One thing to store. Pictures are data URIs until the vault has them. */
 export type NewGlint = Pick<Observation, 'score' | 'band' | 'direction' | 'reasons' | 'features' | 'windows'> & {
@@ -13,6 +13,7 @@ export type NewGlint = Pick<Observation, 'score' | 'band' | 'direction' | 'reaso
   photos: { kind: PhotoKind; uri: string }[];
   cropAt?: Observation['cropAt'];
   otherShine?: Observation['otherShine'];
+  elsewhere?: Observation['elsewhere'];
   onPicture?: Observation['onPicture'];
   /** it gave off light by itself, in the dark sweep */
   glow?: true;
@@ -46,12 +47,16 @@ export function glintsOfSweep(r: RoomResult, heading: Heading | null, spot0: Hea
 const known = (x: number | null | undefined): x is number => typeof x === 'number' && Number.isFinite(x);
 const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 
-/** The answer of a close-up of one thing. Null = it could not be judged: say so (FIND.couldNotTell), store nothing. */
-export function glintOfCloseUp(r: AnalysisResult): NewGlint | null {
-  const { verdict, spotId } = closeUpVerdict(r);
+/**
+ * The answer of a close-up of one thing. Null = it could not be judged: say so (FIND.couldNotTell), store nothing. `asked`: see
+ * closeUpVerdict. When what shone back can't be said to be the find, only the whole picture is kept.
+ */
+export function glintOfCloseUp(r: AnalysisResult, asked: Part | null = null): NewGlint | null {
+  const { verdict, spotId, elsewhere } = closeUpVerdict(r, asked);
   if (verdict === null) return null;
   const s = r.spots.find((x) => x.id === spotId);
   const wide: NewGlint['photos'] = r.overview ? [{ kind: 'closeUp', uri: r.overview }] : [];
+  if (elsewhere) return { verdict, score: 0, band: 'none', direction: null, reasons: [], features: null, windows: null, photos: wide, elsewhere };
   if (!s) {
     // Something may still have shone back: the detector judged it, and it wasn't like a lens
     const other = r.spots.length > 0 || (r.ignoredCount ?? 0) > 0;

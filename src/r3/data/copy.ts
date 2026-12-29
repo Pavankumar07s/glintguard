@@ -373,6 +373,11 @@ export const CLOSE_UP = {
   failed: 'That check didn’t work. Try it again',
   torchWeak: 'The torch barely shows. Move a little closer',
   photo: 'What the camera saw',
+  /** a known find, and something shone back that can't be said to be it */
+  elsewhere: {
+    beside: 'Something shone back, but not inside the corners. It may be another thing, so nothing has changed here. Hold this one in the middle and check again.',
+    several: 'More than one thing shone back there, so I can’t tell which is this one. Go closer, until only this one is inside the corners.',
+  },
   /** a find that glowed in the dark, and has no shine */
   glowStays: 'Nothing shone back from close up, but it did glow in the dark. A remote, a charger or a motion sensor does that too.',
 };
@@ -1005,6 +1010,11 @@ export const REPORT = {
   notScanned: 'Not scanned',
   timeZone: 'Time zone',
   photoKinds: { torchOn: 'Torch on', torchOff: 'Torch off', closeUp: 'Close up', wide: 'From further back', dark: 'In the dark' } satisfies Record<PhotoKind, string>,
+  /** from a close-up that was made after it was marked: nobody has checked that it shows the same thing */
+  laterKind: (kind: string) => `${kind}, later close-up`,
+  later: 'Later close-up',
+  laterElsewhere: 'Later close-up, something else may have shone back',
+  whySeveral: 'More than one thing shone back there from close up. It is not clear if this was one of them.',
   photosNote: 'The fingerprints are of the photos as the app saved them.',
   notProof: 'A mark is a reason to look, not proof.',
   notAPromise: '“Nothing found” does not show that there is no camera.',
@@ -1079,6 +1089,11 @@ export const REWORDED: Record<string, string> = {
   'Show fewer': 'new: folds them again',
   'I can lead you only to things from a room scan.': 'new: why "Take me there" is greyed out',
   'Close-up scan': 'new: says what "Look closer" does',
+  'Something shone back, but not inside the corners. It may be another thing, so nothing has changed here. Hold this one in the middle and check again.': 'new: a close-up of a webcam took the shine of a can beside it for the find',
+  'More than one thing shone back there, so I can’t tell which is this one. Go closer, until only this one is inside the corners.': 'new: the same',
+  'Later close-up': 'new: a further photo of a find, made after it was marked',
+  'Later close-up, something else may have shone back': 'new: the same',
+  'More than one thing shone back there from close up. It is not clear if this was one of them.': 'new: the report said that this one shone back',
   'Marked because a point this small and bright, seen only with the torch, can be a lens. Glass and metal can do it too.': 'was "is usually a lens": our own scans do not show that',
   'It could be a screw or a bit of glass. A closer look usually settles it.': 'was "A second look from the side": the button is called Look closer now',
   'Nearly there. Follow the green arrow.': 'was "Keep turning": after a full circle that does not say where to',

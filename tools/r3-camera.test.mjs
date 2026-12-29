@@ -2,13 +2,14 @@
 // every way to leave it, the close-up and its answer, and "Take me there". Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { CLOSE_UP, FIND, GUIDE, ROUND, SCAN, WAY } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { replayOf } from '../src/r3/data/replay.ts';
 import { newScan, next, viewOf, wayToPlace } from '../src/r3/data/scanMachine.ts';
-import { answerWords, closeUpPill, createCloseUp } from '../src/r3/scan/closeUp.ts';
+import { answerWords, askedPart, closeUpPill, cornersOn, createCloseUp } from '../src/r3/scan/closeUp.ts';
 import * as G from '../src/r3/scan/guide.ts';
 import { bearingOf, dirFromBearing, inCamera, projectDir, stageToDir } from '../src/lib/findRing.ts';
 import { offersDepth } from '../src/r3/scan/depth.ts';
@@ -1221,8 +1222,10 @@ test('the pill says what is happening: hold still while it measures, then turn, 
 
 // ---- the close-up ----
 
-const analysis = (spots, o = {}) => ({ scanId: 'scan_1', enoughViews: true, spots, overview: 'wide', ...o });
-const glint = (id, score, band = 'look_closer') => ({ id, x: 0, y: 0, score, band, dropped: null, reasons: [], features: {}, cropLit: 'lit', cropUnlit: 'dark' });
+const analysis = (spots, o = {}) => ({ scanId: 'scan_1', enoughViews: true, spots, overview: 'wide', width: 960, height: 1280, ...o });
+const STAGE = { w: 411, h: 914 };
+/** In the middle of the corners. */
+const glint = (id, score, band = 'look_closer') => ({ id, x: 480, y: 640, score, band, dropped: null, reasons: [], features: {}, cropLit: 'lit', cropUnlit: 'dark' });
 
 async function closeUp(answer, o = {}) {
   const time = fakeTime();
@@ -1238,7 +1241,7 @@ async function closeUp(answer, o = {}) {
   }
   const log = [];
   const scan = createCloseUp({
-    db, target, findId, after: time.after, views: () => 5, analyse: async () => { if (answer instanceof Error) throw answer; return answer; },
+    db, target, findId, after: time.after, views: () => 5, stage: () => STAGE, kept: o.kept, analyse: async () => { if (answer instanceof Error) throw answer; return answer; },
     camera: (views) => ({ start: async () => { log.push(`start ${views}`); }, finish: async () => {}, cancel: async () => { log.push('cancel'); } }),
     drop: (id) => log.push(`drop ${id}`), fx: (name) => log.push(`fx ${name}`), say: () => {},
   });
@@ -1334,6 +1337,90 @@ test('close-up of a find: added to it, and what the user decided is what it is c
   const mine = await closeUp(analysis([glint(0, 0.95)]), { find: 'mine' });
   await mine.go();
   assert.equal(answerWords(mine.scan.get().answer, mine.rec().finds[0]).title, 'Yours');
+});
+
+test('close-up: the inside of the corners, in px of the first view', () => {
+  const p = askedPart(STAGE, { width: 960, height: 1280 });
+  assert.deepEqual(Object.values(p).map(Math.round), [236, 374, 724, 933]);
+  // On a wide window the picture is cut above and below, not at the sides
+  const wide = askedPart({ w: 800, h: 900 }, { width: 960, height: 1280 });
+  assert.deepEqual([Math.round(wide.x0), Math.round(wide.x1)], [37, 923]);
+  assert.ok(wide.y0 > 374 && wide.y1 < 933);
+  assert.equal(askedPart({ w: 0, h: 0 }, { width: 960, height: 1280 }), null, 'not laid out yet');
+  const screen = readFileSync(new URL('../src/r3/screens/CameraScreen.tsx', import.meta.url), 'utf8');
+  assert.match(screen, /<ObjectFrame [^\n]*cornersOn\(stage\)/, 'the corners on the screen are the ones that count');
+  assert.equal(cornersOn(STAGE).left, 31);
+  const session = readFileSync(new URL('../src/r3/screens/camera/session.ts', import.meta.url), 'utf8');
+  assert.match(session, /stage: \(\) => hooks\.stage,/, 'and the close-up is told how big the screen is');
+});
+
+const at = (id, score, x, y) => ({ ...glint(id, score), x, y });
+
+test('close-up of a find: a shine outside the corners is not its answer, and changes nothing', async () => {
+  // Also with a faint one inside: a clear one beside it means that the thing was not held in the corners
+  const faint = { ...at(1, 0.71, 405, 900), band: 'uncertain' };
+  for (const [find, more] of [['unsure', []], ['confirmed', []], ['unsure', [faint]]]) {
+    const c = await closeUp(analysis([at(0, 0.95, 900, 640), ...more]), { find });
+    await c.go();
+    const { answer } = c.scan.get();
+    const [f] = c.rec().finds;
+    assert.deepEqual([f.verdict, f.userVerdict], ['unsure', find === 'unsure' ? 'none' : 'confirmed']);
+    assert.deepEqual([answer.glint.elsewhere, answer.glint.photos.map((p) => p.kind)], ['beside', ['closeUp']], 'the whole picture, not the cut-out of the other thing');
+    assert.deepEqual(answerWords(answer, f).text, CLOSE_UP.elsewhere.beside, 'also when it is confirmed already');
+    assert.deepEqual([c.rec().observations.length, c.rec().observations[1].elsewhere, c.rec().observations[1].band], [2, 'beside', 'none']);
+    assert.ok(!c.log.includes('fx found'));
+  }
+});
+
+test('close-up of a find: two things inside the corners shone back, so neither is taken for it', async () => {
+  const c = await closeUp(analysis([at(0, 0.91, 620, 500), at(1, 0.81, 660, 790)]), { find: 'unsure' });
+  await c.go();
+  const { answer } = c.scan.get();
+  assert.deepEqual([answer.glint.elsewhere, c.rec().finds[0].verdict, answer.glint.photos.length], ['several', 'unsure', 1]);
+  assert.equal(answerWords(answer, c.rec().finds[0]).text, CLOSE_UP.elsewhere.several);
+  // Two marks on one thing are one, and what is outside doesn't count against it
+  const one = await closeUp(analysis([at(0, 0.95, 500, 600), at(1, 0.8, 520, 625), at(2, 0.9, 900, 300)]), { find: 'unsure' });
+  await one.go();
+  assert.deepEqual([one.scan.get().answer.glint.elsewhere, one.rec().finds[0].verdict], [undefined, 'likely']);
+  // Neither does a weak one beside a clear one; of two weak ones nobody can tell
+  const faint = async (score, band) => {
+    const x = await closeUp(analysis([{ ...at(0, score, 500, 600), band }, { ...at(1, 0.4, 660, 790), band: 'uncertain' }]), { find: 'unsure' });
+    await x.go();
+    return x.scan.get().answer.glint.elsewhere;
+  };
+  assert.deepEqual([await faint(0.95, 'look_closer'), await faint(0.5, 'uncertain')], [undefined, 'several']);
+  // The strongest of the picture is outside: the measured rule for "Likely" was only ever about the strongest
+  const second = await closeUp(analysis([at(0, 0.9, 500, 600), at(1, 0.95, 900, 300)]), { find: 'unsure' });
+  await second.go();
+  assert.equal(second.rec().finds[0].verdict, 'unsure');
+});
+
+test('close-up of a find: a lens in its barrel goes before other shines inside the corners', async () => {
+  const lens = (x) => ({ ...x, features: { barrelPx: 40 } });
+  const go = async (spots) => {
+    const c = await closeUp(analysis(spots), { find: 'unsure' });
+    await c.go();
+    return [c.scan.get().answer.glint.elsewhere, c.rec().finds[0].verdict];
+  };
+  const can = at(1, 0.91, 614, 507);
+  assert.deepEqual(await go([lens(at(0, 0.97, 646, 627)), can]), [undefined, 'likely']);
+  assert.deepEqual(await go([lens(at(0, 0.9, 646, 627)), { ...can, score: 0.95 }]), ['several', 'unsure'], 'only when it is the strongest too');
+  assert.deepEqual(await go([lens(at(0, 0.97, 646, 627)), lens(can)]), ['several', 'unsure'], 'two of them');
+});
+
+test('close-up of a find: told to the way back only when it has an answer', async () => {
+  for (const [x, kept] of [[480, 1], [900, 0]]) {
+    const calls = [];
+    const c = await closeUp(analysis([at(0, 0.95, x, 640)]), { find: 'unsure', kept: (_, id) => calls.push(id) });
+    await c.go();
+    assert.equal(calls.length, kept);
+  }
+});
+
+test('close-up of something new: it has no place yet, so the strongest shine is it, wherever it is', async () => {
+  const c = await closeUp(analysis([at(0, 0.95, 900, 300), at(1, 0.8, 480, 640)]));
+  await c.go();
+  assert.deepEqual([c.scan.get().answer.glint.verdict, c.rec().finds[0].verdict], ['likely', 'likely']);
 });
 
 test('close-up: stopped while it runs or while it is analysed: no answer comes later', async () => {

@@ -319,11 +319,11 @@ test('a glow is never explained as a shine: not on its panel, not to the AI, not
 });
 
 test('a close-up without a shine doesn’t clear a glow; one with a shine counts', async () => {
-  for (const [spots, verdict] of [[[], 'unsure'], [[{ id: 1, score: 0.95, band: 'look_closer', dropped: null, reasons: [], features: { torchGain: 90 }, cropLit: 'lit', cropUnlit: 'off' }], 'likely']]) {
+  for (const [spots, verdict] of [[[], 'unsure'], [[{ id: 1, x: 480, y: 640, score: 0.95, band: 'look_closer', dropped: null, reasons: [], features: { torchGain: 90 }, cropLit: 'lit', cropUnlit: 'off' }], 'likely']]) {
     const g = await glow();
     const scan = createCloseUp({
-      db: g.db, target: g.target, findId: g.findId, after: g.time.after, views: () => 5, drop: () => {}, fx: () => {}, say: () => {},
-      analyse: async () => ({ scanId: 's', enoughViews: true, spots, overview: 'wide', ignoredCount: 0 }),
+      db: g.db, target: g.target, findId: g.findId, after: g.time.after, views: () => 5, stage: () => ({ w: 411, h: 914 }), drop: () => {}, fx: () => {}, say: () => {},
+      analyse: async () => ({ scanId: 's', width: 960, height: 1280, enoughViews: true, spots, overview: 'wide', ignoredCount: 0 }),
       camera: () => ({ start: async () => {}, finish: async () => {}, cancel: async () => {} }),
     });
     scan.start();

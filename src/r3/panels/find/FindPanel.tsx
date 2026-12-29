@@ -5,9 +5,9 @@ import { Image, StyleSheet, View } from 'react-native';
 import { useExplanation } from '@/lib/explain';
 import { useSettings } from '@/lib/settings';
 
-import { COMMON, FIND, REPORT, STEPS, TESTS } from '../../data/copy';
+import { COMMON, FIND, STEPS, TESTS } from '../../data/copy';
 import { db, findWords, isComparable, shownAs, useFind, usePicture } from '../../data';
-import type { FindView } from '../../data/records';
+import { type FindView, photoLabel } from '../../data/records';
 import type { CloseWhy, UserVerdict } from '../../data/types';
 import { fx } from '../../fx';
 import {
@@ -18,7 +18,7 @@ import { canLead, goalOf } from '../../scan/guide';
 import { sayNotSaved } from '../../screens/common';
 import { links, openCamera } from '../../screens/links';
 import { K, R } from '../../tokens';
-import { actionsOf, aiNote, explainFind, factsOf, type FindAction, standardText } from './about';
+import { actionsOf, aiNote, explainFind, factsOf, type FindAction, laterWords, standardText } from './about';
 import { AiLine } from './AiLine';
 
 /** A menu that a panel wants to open: the page draws it, over everything. */
@@ -68,6 +68,8 @@ const TILE: Record<FindAction, { label: string; icon: IconName }> = {
 function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, onSteps, onCorrect, view }: FindPanelProps & { view: FindView }) {
   const { find, room, torchOn, torchOff } = view;
   const other = [...view.photos].sort((a, b) => b.at - a.at)[0]; // a close-up without a shine has only its own photo
+  const later = torchOn || torchOff ? view.later : null; // a further photo, never in the place of the one it was marked in
+  const wordsOf = (p: FindView['photos'][number]) => photoLabel(view, p);
   // Also with a direction that is over, when the room has a picture to know it by
   const goal = goalOf(view.observations, room);
   const way = canLead(goal, isComparable(goal?.direction.heading));
@@ -129,7 +131,9 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
       <View style={styles.body}>
         {torchOn || torchOff || !other
           ? <TorchPhotos on={torchOn?.pictureId ?? null} off={torchOff?.pictureId ?? null} name={find.label} thing={thing} />
-          : <OnePhoto pictureId={other.pictureId} name={find.label} words={REPORT.photoKinds[other.kind]} />}
+          : <OnePhoto pictureId={other.pictureId} name={find.label} words={wordsOf(other)} />}
+        {laterWords(view) ? <Txt t="hint" color={K.text2} style={styles.words}>{laterWords(view)}</Txt> : null}
+        {later ? <OnePhoto pictureId={later.pictureId} name={find.label} words={wordsOf(later)} /> : null}
         <FactStrip facts={factsOf(view)} />
         <Because view={view} />
         {rows.length > 0 ? (

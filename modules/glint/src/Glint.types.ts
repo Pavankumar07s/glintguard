@@ -391,6 +391,8 @@ export type Spot = {
     /** the detector's own score. `score` of a room spot is only the order of the list */
     detector?: number;
     instability: number; // -1 when unknown
+    /** close-ups: it stayed in the middle of a dark round disc of this radius while the phone moved, as the point in a lens does */
+    barrelPx?: number;
   };
   cropLit: string | null; // data: URI
   cropUnlit: string | null;

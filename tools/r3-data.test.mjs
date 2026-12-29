@@ -10,6 +10,7 @@ import * as Dates from '../src/r3/data/dates.ts';
 import { createDb, UNDO_MS } from '../src/r3/data/db.ts';
 import { glintOfCloseUp, glintsOfSweep } from '../src/r3/data/glints.ts';
 import * as Rec from '../src/r3/data/records.ts';
+import { exportEntries } from '../src/r3/data/exportFiles.ts';
 import { hideUnits, reportOfFind, reportOfPlace, toSpec } from '../src/r3/data/report.ts';
 import * as V from '../src/r3/data/verdict.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
@@ -913,6 +914,89 @@ test('report of a find: only what is known', async () => {
   assert.match(c['Since then'], /The guest says it wasn’t touched\.$/);
   assert.deepEqual([c['Police report number'], c.Summary], ['KA-1', 'It shone.']);
   assert.equal(reportOfFind(recOf(s.db, s.placeId), 'nope'), null);
+});
+
+test('a confirmed find keeps the photo it was marked in; a later close-up is a further picture and says so', async () => {
+  const s = await opened();
+  const p = scanned(s.db, { finds: [], spots: ['done', 'done', 'skipped'] });
+  const a = s.db.addFinds(p.placeId, p.roomId, { scanId: p.scanId, spotKey: 'middle' }, [glint('unsure', 0.9, PAIR)]);
+  await a.photos;
+  const [findId] = a.findIds;
+  const view = () => Rec.findView(recOf(s.db, p.placeId), findId);
+  // As an earlier version stored it: the cut-out of another thing as this find's own
+  const other = [{ kind: 'torchOn', uri: 'can-on' }, { kind: 'torchOff', uri: 'can-off' }, { kind: 'closeUp', uri: 'whole' }];
+  s.time.pass(60_000);
+  await s.db.addCloseUp(p.placeId, findId, { ...glint('likely', 0.91, other), windows: null }).photos;
+  assert.equal(view().torchOn.sha256, 'sha-can-on', 'not decided: the newest look');
+  s.db.decide(p.placeId, findId, 'confirmed');
+  assert.deepEqual([view().torchOn.sha256, view().torchOff.sha256, view().wide, view().later.sha256], ['sha-on', 'sha-off', null, 'sha-whole']);
+  const r = reportOfFind(recOf(s.db, p.placeId), findId);
+  assert.deepEqual(r.pictures.map((x) => x.caption), ['Torch on', 'Torch off', 'Later close-up']);
+  assert.deepEqual(r.hashes.map((x) => x.sha256), ['sha-on', 'sha-off', 'sha-whole']);
+  assert.equal(rows(r).Why, Copy.REPORT.whyUnsure, 'about the photo that is shown, not about the other thing');
+  // Nothing is deleted, and the list of photos says which are from later
+  const rec = recOf(s.db, p.placeId);
+  assert.deepEqual(rec.photos.map((x) => Rec.photoLabel(rec, x)), ['Torch on', 'Torch off', 'Torch on, later close-up', 'Torch off, later close-up', 'Later close-up']);
+  // A look that couldn't tell which it was does not take the place of one that could
+  s.time.pass(60_000);
+  await s.db.addCloseUp(p.placeId, findId, { ...glint('unsure', 0, [{ kind: 'closeUp', uri: 'whole2' }]), band: 'none', windows: null, elsewhere: 'several' }).photos;
+  assert.deepEqual([view().torchOn.sha256, reportOfFind(recOf(s.db, p.placeId), findId).pictures.at(-1).caption], ['sha-on', Copy.REPORT.later]);
+  assert.equal(view().later.sha256, 'sha-whole');
+  // The files for other apps use the same words, in the text and in the names
+  const files = exportEntries([recOf(s.db, p.placeId)]);
+  const [{ text }] = files;
+  const names = files.map((x) => x.name).join('\n');
+  for (const words of [Copy.REPORT.later, Copy.REPORT.laterElsewhere]) {
+    assert.ok(text.includes(`: ${words}, `), words);
+    assert.ok(names.includes(words.toLowerCase()), words);
+  }
+});
+
+test('a look that may show another thing: beside changes no verdict, several only takes "No lens seen" back', async () => {
+  const s = await opened();
+  const p = scanned(s.db, { finds: [] });
+  const none = { ...glint('fine', 0, [{ kind: 'closeUp', uri: 'whole1' }]), band: 'none', windows: null };
+  const a = s.db.addFinds(p.placeId, p.roomId, { scanId: null, spotKey: null }, [none]);
+  await a.photos;
+  const [id] = a.findIds;
+  const look = async (elsewhere, uri) => {
+    s.time.pass(60_000);
+    await s.db.addCloseUp(p.placeId, id, { ...none, verdict: 'unsure', elsewhere, photos: [{ kind: 'closeUp', uri }] }).photos;
+    return Rec.findView(recOf(s.db, p.placeId), id);
+  };
+  const beside = await look('beside', 'whole2');
+  assert.deepEqual([beside.find.verdict, beside.later.sha256], ['fine', 'sha-whole1'], 'the look with an answer is the one to show');
+  assert.equal((await look('several', 'whole3')).find.verdict, 'unsure');
+  assert.equal(rows(reportOfFind(recOf(s.db, p.placeId), id)).Why, Copy.REPORT.whySeveral, 'not that this one shone back');
+});
+
+test('a find that began as an unsure close-up: the words stay those of its photo when a later one said "likely"', async () => {
+  const s = await opened();
+  const p = scanned(s.db, { finds: [] });
+  const pair = (n) => [{ kind: 'torchOn', uri: `on${n}` }, { kind: 'torchOff', uri: `off${n}` }];
+  const a = s.db.addFinds(p.placeId, p.roomId, { scanId: null, spotKey: null }, [{ ...glint('unsure', 0.6, pair(1)), windows: null }]);
+  await a.photos;
+  s.time.pass(60_000);
+  await s.db.addCloseUp(p.placeId, a.findIds[0], { ...glint('likely', 0.95, pair(2)), windows: null }).photos;
+  const why = () => rows(reportOfFind(recOf(s.db, p.placeId), a.findIds[0])).Why;
+  assert.equal(why(), Copy.REPORT.whyLikely, 'not decided: the photo is that of the later look');
+  s.db.decide(p.placeId, a.findIds[0], 'confirmed');
+  assert.equal(why(), Copy.REPORT.whyUnsure);
+});
+
+test('a find from a close-up keeps its first photo too, with the whole picture it is from', async () => {
+  const s = await opened();
+  const p = scanned(s.db, { finds: [] });
+  const of = (n) => [{ kind: 'torchOn', uri: `on${n}` }, { kind: 'torchOff', uri: `off${n}` }, { kind: 'closeUp', uri: `whole${n}` }];
+  const a = s.db.addFinds(p.placeId, p.roomId, { scanId: null, spotKey: null }, [{ ...glint('likely', 0.9, of(1)), windows: null }]);
+  await a.photos;
+  s.time.pass(60_000);
+  await s.db.addCloseUp(p.placeId, a.findIds[0], { ...glint('likely', 0.95, of(2)), windows: null }).photos;
+  s.db.decide(p.placeId, a.findIds[0], 'confirmed');
+  const r = reportOfFind(recOf(s.db, p.placeId), a.findIds[0]);
+  assert.deepEqual(r.hashes.map((x) => x.sha256), ['sha-on1', 'sha-off1', 'sha-whole1', 'sha-whole2']);
+  assert.deepEqual(r.pictures.map((x) => x.caption), ['Torch on', 'Torch off', 'Close up', 'Later close-up']);
+  assert.equal(rows(r).Why, Copy.REPORT.whyLikely);
 });
 
 test('report: a "Not sure" is not called a possible camera; a blurred copy hides its original', async () => {

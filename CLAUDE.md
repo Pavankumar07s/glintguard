@@ -42,7 +42,7 @@ Keep `docs/HANDOFF.md` current. When a step finishes, tick it off there and add 
 - **Build on a low-RAM laptop.** Use these Gradle flags, and run builds in the background:
   `cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" nice -n 10 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m"`
 - **Don't download AI model files to the laptop.** The app downloads the model on the phone.
-- **Before saying "done":** `npx tsc --noEmit`, `npm test`, `python3 -I tools/test_pipeline.py` and
-  `python3 -I tools/test_twolight.py` all pass.
+- **Before saying "done":** `npx tsc --noEmit`, `npm test`, `python3 -I tools/test_pipeline.py`,
+  `python3 -I tools/test_closeup.py` and `python3 -I tools/test_twolight.py` all pass.
 - **Commits:** small, with clear messages. Don't commit `data/` (photos of real rooms), `dist/` or `android/`
   (generated).

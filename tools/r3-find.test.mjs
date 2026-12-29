@@ -2,9 +2,10 @@
 // the buttons of every state, the way back between the panels, and the number to call. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { buildPrompt, validate } from '../src/lib/explain/core.ts';
-import { AI, FIND } from '../src/r3/data/copy.ts';
+import { AI, FIND, REPORT } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
 import { findView } from '../src/r3/data/records.ts';
 import * as A from '../src/r3/panels/find/about.ts';
@@ -48,6 +49,34 @@ test('facts: only what was measured, and a later look without a shine is not hid
   assert.deepEqual(facts(clean.view()), { 'Shines back': 'No', 'Seen from': '1 side' });
   assert.equal(A.standardText(clean.view()), FIND.fineText);
   assert.deepEqual(A.factsOf({ observations: [], torchOn: null }), []);
+});
+
+test('a look in which another thing may have shone back says nothing about the find', async () => {
+  const s = await made(glint('unsure'));
+  const before = [facts(s.view()), A.standardText(s.view())];
+  await s.look({ ...NONE, verdict: 'unsure', elsewhere: 'beside' });
+  assert.deepEqual([facts(s.view()), A.standardText(s.view())], before);
+  assert.equal(s.view().find.verdict, 'unsure');
+  assert.doesNotMatch(buildPrompt(A.explainFind(s.view()).facts), /not in the last one/);
+  assert.deepEqual([s.view().torchOn.sha256, s.view().later.kind], ['sha-on', 'closeUp']);
+});
+
+test('more than one thing shone back: then "Shines back: No" is not said', async () => {
+  const s = await made(NONE, { spotKey: null });
+  await s.look({ ...NONE, verdict: 'unsure', elsewhere: 'several' });
+  assert.deepEqual([s.view().find.verdict, facts(s.view())], ['unsure', { 'Seen from': '1 side' }]);
+});
+
+test('the panel says when its photos are from a later close-up', async () => {
+  const s = await made(glint('unsure'));
+  assert.equal(A.laterWords(s.view()), null);
+  await s.look(glint('unsure', { windows: null, photos: [{ kind: 'torchOn', uri: 'on2' }, { kind: 'torchOff', uri: 'off2' }, { kind: 'closeUp', uri: 'wide2' }] }));
+  assert.equal(A.laterWords(s.view()), REPORT.later);
+  s.db.decide(s.placeId, s.id, 'confirmed');
+  assert.deepEqual([A.laterWords(s.view()), s.view().later.sha256], [null, 'sha-wide2'], 'the first photo again, and the other one as a further picture');
+  const panel = readFileSync(new URL('../src/r3/panels/find/FindPanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /laterWords\(view\) \? <Txt/);
+  assert.match(panel, /\{later \? <OnePhoto pictureId=\{later\.pictureId\}/);
 });
 
 test('something that shone back but not like a lens: neither "No" nor "Nothing in it caught the light"', async () => {

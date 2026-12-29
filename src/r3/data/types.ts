@@ -175,9 +175,17 @@ export type Observation = {
   torchOffPhotoId: string | null;
   /** `band` is 'none', but something did shine back; it just wasn't like a lens. Missing = nothing did */
   otherShine?: true;
+  /**
+   * A close-up of a known find in which something shone back that can't be said to be this find. beside: not where the person was
+   * told to hold it, so nothing changes. several: more than one thing there, and it may be one of them: "No lens seen" goes back to
+   * "Not sure". Neither says that this find shone back. Missing = neither
+   */
+  elsewhere?: Elsewhere;
   /** the glint inside the torch-on photo, px: what "Take me there" looks for. Missing = its middle */
   cropAt?: [number, number] | null;
 };
+
+export type Elsewhere = 'beside' | 'several';
 
 /** dark: what the camera saw in the dark sweep, the torch off */
 export type PhotoKind = 'torchOn' | 'torchOff' | 'wide' | 'closeUp' | 'dark';

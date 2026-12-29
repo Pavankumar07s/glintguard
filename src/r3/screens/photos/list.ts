@@ -3,7 +3,9 @@
 import type { FindState } from '../../parts/Marker';
 import type { Photo, PhotoKind, PlaceRecord } from '../../data/types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { REPORT, ROOM_NAMES } from '../../data/copy.ts';
+import { ROOM_NAMES } from '../../data/copy.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { photoLabel } from '../../data/records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { findWords, shownAs } from '../../data/verdict.ts';
 
@@ -35,7 +37,7 @@ export function photoItems(rec: PlaceRecord): PhotoItem[] {
       const room = rooms.get(photo.roomId);
       return {
         photo, name: f?.label ?? room?.name ?? ROOM_NAMES.other, state: f ? shownAs(f) : null, words: f ? findWords(f) : '',
-        kind: REPORT.photoKinds[photo.kind].toLowerCase(),
+        kind: photoLabel(rec, photo).toLowerCase(),
       };
     });
 }

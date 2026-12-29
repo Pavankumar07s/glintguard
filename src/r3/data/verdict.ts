@@ -9,11 +9,17 @@ import { DECIDED_WORDS, FIND_WORDS, STATUS } from './copy.ts';
 import { degreesOf, neededSlices } from './scanMachine.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { missedPart } from '../scan/plan.ts';
-import type { Find, PlaceRecord, Scan, UserVerdict, Verdict } from './types';
+import type { Elsewhere, Find, PlaceRecord, Scan, UserVerdict, Verdict } from './types';
 
 export const LIKELY_MIN_SCORE = 0.85;
 
-export type Judged = { id: number; score: number; band: SpotBand; dropped?: string | null };
+export type Judged = { id: number; score: number; band: SpotBand; dropped?: string | null; /** px of view 0 */ x?: number; y?: number; features?: { barrelPx?: number } };
+
+/** A part of view 0, px. */
+export type Part = { x0: number; y0: number; x1: number; y1: number };
+
+/** Two shines this near are one thing, px of a 960 x 1280 view: the distance that tools/eval.py also counts as "the same spot". */
+export const SAME_THING = 40;
 
 /**
  * The one place that turns detector output into a verdict. Only spots worth keeping are in the answer: an ordinary or
@@ -36,15 +42,39 @@ export type CloseUp = {
   verdict: Verdict | null;
   /** the spot to show, if any was flagged */
   spotId: number | null;
+  /** something shone back, and it can't be said to be the thing that was asked about */
+  elsewhere?: Elsewhere;
 };
 
-/** The answer of a close-up scan of one thing. */
-export function closeUpVerdict(r: { spots: readonly Judged[]; enoughViews: boolean }): CloseUp {
+/**
+ * The answer of a close-up scan of one thing. `asked`: the thing is known already, and this is where the person was told to hold
+ * it. Then only a shine there can be its own, and only if no other one there is as clear: in a close-up of a webcam (2026-12-29)
+ * the lens gave no mark, and two other things inside the corners did. Which of two it is, nobody can tell from their places.
+ * One in a dark round barrel is clearer than one without (barrelPx): in two of our webcam's close-ups the lens was the strongest
+ * mark, and two other things shone inside the corners too. That is one webcam; a shiny round knob can have a barrel as well.
+ * And one inside that is not good enough for "likely" is not the answer while a clearer one lies outside: then the thing was
+ * not held in the corners (two of our labelled scans).
+ */
+export function closeUpVerdict(r: { spots: readonly Judged[]; enoughViews: boolean }, asked: Part | null = null): CloseUp {
   if (!r.enoughViews) return { verdict: null, spotId: null };
   const verdicts = verdictsOf('object', r.spots);
-  const top = strongest(r.spots.filter((s) => verdicts.has(s.id)));
+  const flagged = r.spots.filter((s) => verdicts.has(s.id));
+  const there = asked ? flagged.filter((s) => isIn(asked, s)) : flagged;
+  const top = strongest(there);
+  const weak = top !== null && !(isClear(top) && top.score >= LIKELY_MIN_SCORE);
+  if (flagged.length > 0 && (!top || (weak && flagged.some((s) => isClear(s) && s.score > top.score && !there.includes(s))))) return { verdict: 'unsure', spotId: null, elsewhere: 'beside' };
+  const rivals = there.filter((s) => (top && inBarrel(top) ? inBarrel(s) : isClear(s) || !(top && isClear(top))));
+  if (asked && top && rivals.some((s) => Math.hypot(s.x! - top.x!, s.y! - top.y!) > SAME_THING)) return { verdict: 'unsure', spotId: null, elsewhere: 'several' };
   return top ? { verdict: verdicts.get(top.id) ?? 'unsure', spotId: top.id } : { verdict: 'fine', spotId: null };
 }
+
+const isClear = (s: Judged) => s.band === 'look_closer';
+const inBarrel = (s: Judged) => isClear(s) && s.features?.barrelPx !== undefined;
+const isIn = (p: Part, { x = NaN, y = NaN }: Pick<Judged, 'x' | 'y'>) => x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1;
+
+/** Did this one look say "likely"? A sweep never does (verdictsOf). */
+export const saidLikely = (o: Pick<PlaceRecord['observations'][number], 'source' | 'band' | 'score'>) =>
+  o.source === 'object' && o.band === 'look_closer' && o.score >= LIKELY_MIN_SCORE;
 
 /**
  * A find that is looked at again. A lens only shines back within a few degrees of the way it faces, so one look without a

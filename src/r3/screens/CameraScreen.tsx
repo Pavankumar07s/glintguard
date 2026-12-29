@@ -17,7 +17,7 @@ import type { Find, HandThing, PlaceType, RoomKind } from '../data/types';
 import { notice } from '../outside';
 import { liveScan } from '../outside/live';
 import { CameraPill, Chip, Chips, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
-import { type CloseUpAnswer, closeUpPill } from '../scan/closeUp';
+import { type CloseUpAnswer, closeUpPill, cornersOn } from '../scan/closeUp';
 import { darkPlan, looksForGlow } from '../scan/dark';
 import { offersDepth } from '../scan/depth';
 import { depthNow } from '../scan/depthNow';
@@ -371,7 +371,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
         {st.grid && granted && !building && !over ? <Grid /> : null}
         {paused || building || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: m.phase === 'lost' ? 'rgba(20,22,21,0.62)' : 'rgba(0,0,0,0.42)' }]} /> : null}
         <Fades strong={building} />
-        {mode === 'object' && granted ? <ObjectFrame shown={close.phase !== 'answer'} style={[styles.frame, { top: stage.h * 0.292, height: Math.min(stage.h * 0.437, stage.h * 0.708 - 230) }]} /> : null}
+        {mode === 'object' && granted ? <ObjectFrame shown={close.phase !== 'answer'} style={[styles.frame, cornersOn(stage)]} /> : null}
         {isRoom && m.phase === 'holdStill' ? <Candidate session={session} m={m} /> : null}
         {isRoom && scan.sweep === 'running' && (m.phase === 'scanning' || m.phase === 'holdStill') ? <Points session={session} marks={scan.marks} /> : null}
         {isRoom && m.phase === 'scanning' && scan.sweep === 'running' ? <WayOn session={session} /> : null}
@@ -680,7 +680,7 @@ const POINT_SIZE = 18;
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: K.black },
   middle: { alignItems: 'center', justifyContent: 'center' },
-  frame: { position: 'absolute', left: 31, right: 31 },
+  frame: { position: 'absolute' },
   tabs: { marginBottom: 20 },
   caption: { minHeight: 26, marginBottom: 50, marginHorizontal: 40 },
   card: { marginHorizontal: S.side, marginBottom: 28 },
