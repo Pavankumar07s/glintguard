@@ -50,6 +50,24 @@ export type Room = {
   pictureFrom?: PictureFrom | null;
   /** vault image id of the small picture of it, for lists. Missing = none: show an icon */
   thumbId?: string | null;
+  /** how that small picture was drawn. Missing = as before 29 December 2026, always from the same place (report/mark.ts) */
+  thumbLook?: ThumbLook;
+  /** the picture has got its distances since the small one was made: make it again */
+  thumbOld?: true;
+  /** how often making it again went wrong, or gave the box again (ThumbLook.again) */
+  thumbTries?: number;
+};
+
+/** Of a small room picture: what RoomSmall.kt says about it. */
+export type ThumbLook = {
+  /** RoomSmall.VERSION */
+  v: number;
+  /** shape: the room as it is measured. box: the assumed one */
+  from: 'shape' | 'box';
+  /** the box, although the room is measured: there was no time or no graphics for the shape. Make it again, but not for ever (thumbTries) */
+  again?: boolean;
+  /** directions on the big picture (degrees) and where they are on the small one, 0..1 from its upper left corner; -1, -1 = not to be seen in it */
+  marks: [rel: number, elevation: number, x: number, y: number][];
 };
 
 /** A room picture is made by one sweep, from one spot. Only what was seen from there has a place in it. */

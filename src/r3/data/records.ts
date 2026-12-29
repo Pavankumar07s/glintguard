@@ -7,8 +7,10 @@ import { REPORT } from './copy.ts';
 import { addLayout } from '../scan/plan.ts';
 // @ts-ignore TS5097
 import { offsetOf, short } from './scanMachine.ts';
+// @ts-ignore TS5097
+import { type StageData, stageOf } from '../shell/stage.ts';
 import type { RoomShapeEvent } from '@glint';
-import type { Case, Find, KeepFor, Observation, OtherCheck, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, Zone } from './types';
+import type { Case, Find, KeepFor, Observation, OtherCheck, Photo, Place, PlaceRecord, Report, Room, Scan, SpotKey, ThumbLook, Zone } from './types';
 
 /** Raise it when PlaceRecord changes, and add the step from the old number to MIGRATIONS. */
 export const SCHEMA = 1;
@@ -252,7 +254,43 @@ export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
 
 // ---- views ----
 
-export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId' | 'thumbId'> & { status: RoomStatus };
+/** RoomSmall.VERSION: small room pictures with a lower one, or none, are made again once (shell/smallPictures.ts). */
+export const SMALL_PICTURE = 2;
+/** After so many failures the old one stays for good. */
+export const SMALL_TRIES = 3;
+function smallDone(rec: PlaceRecord, r: Room): boolean {
+  if ((r.thumbTries ?? 0) >= SMALL_TRIES) return true;
+  const look = r.thumbLook;
+  if (r.thumbOld || !look || look.v < SMALL_PICTURE || look.again) return false;
+  // A find that was added after the picture was made, or before its sweep: nobody worked out yet where it is on it
+  return drawnMarks(stageOf(rec, r.id)).every(([rel, elevation]) => placeOn(look, rel, elevation) !== null);
+}
+
+/** What a small picture is asked the place of: every find that has one on the big picture. */
+export const drawnMarks = (stage: StageData): [rel: number, elevation: number][] =>
+  stage.markers.filter((m) => m.state !== 'unseen').map((m) => [m.rel, m.elevation]);
+
+/** Degrees between a find and the direction it was drawn for: they are the same number, but for rounding. */
+const SAME = 0.5;
+
+/** x and y on the small picture, -1 = not to be seen in it. Null = nobody worked out where it is. */
+export function placeOn(look: ThumbLook, rel: number, elevation: number): [x: number, y: number] | null {
+  const off = (m: ThumbLook['marks'][number]) => Math.max(Math.abs(((((m[0] - rel + 180) % 360) + 360) % 360) - 180), Math.abs(m[1] - elevation));
+  const best = [...look.marks].sort((a, b) => off(a) - off(b))[0];
+  return best && off(best) <= SAME ? [best[2], best[3]] : null;
+}
+
+/** A room whose picture was replaced: nothing that was known about the small one is true of the new one. */
+export function withoutSmall(room: Room): Room {
+  const { thumbId: _, thumbLook: _l, thumbOld: _o, thumbTries: _t, ...rest } = room;
+  return rest;
+}
+
+export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId' | 'thumbId'> & {
+  status: RoomStatus;
+  /** its small picture is as good as it gets. Missing = look whether it has to be made again */
+  smallDone?: true;
+};
 /** What lists need, kept in the index so they don't have to open every place. */
 export type PlaceSummary = Place & {
   rooms: RoomSummary[];
@@ -268,8 +306,10 @@ export const sortRooms = <T extends Pick<Room, 'order' | 'id'>>(rooms: readonly 
   [...rooms].sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 
 export function summarise(rec: PlaceRecord): PlaceSummary {
-  const rooms = sortRooms(rec.rooms).map(({ id, name, kind, floor, unit, order, pictureId, thumbId }) =>
-    ({ id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), status: roomStatus(rec, id) }));
+  const rooms = sortRooms(rec.rooms).map((r) => {
+    const { id, name, kind, floor, unit, order, pictureId, thumbId } = r;
+    return { id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), ...(smallDone(rec, r) ? { smallDone: true as const } : {}), status: roomStatus(rec, id) };
+  });
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
   return {

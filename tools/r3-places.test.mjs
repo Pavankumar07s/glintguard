@@ -4,12 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createDb } from '../src/r3/data/db.ts';
-import { roomView } from '../src/r3/data/records.ts';
+import { roomView, SMALL_PICTURE, SMALL_TRIES } from '../src/r3/data/records.ts';
 import * as Copy from '../src/r3/data/copy.ts';
 import { createOpeners } from '../src/r3/panels/find/openers.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { summaryOfPlace } from '../src/r3/report/summary.ts';
 import * as L from '../src/r3/screens/lists.ts';
+import { BUSY_MS, createSmallPictures, GAP_MS } from '../src/r3/shell/smallPictures.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
 const zone = () => ({ name: 'Asia/Kolkata', offsetMin: 330 });
@@ -423,4 +424,178 @@ test('a room that was too warm to be measured gets its shape later: its place, t
   assert.equal(rec.scans[0].spots[0].layout.slices[2].wall, 3); // turned by 10 degrees, as the coverage is
   assert.equal(rec.observations[0].onPicture.metres, 2.4);
   assert.notEqual(words('roompic.a'), Copy.RESULT.later);
+});
+
+// ---- small room pictures, made again (src/r3/shell/smallPictures.ts) ----
+
+const LOOK = { v: SMALL_PICTURE, from: 'shape', marks: [] };
+const HEAD = { bearing: 0, session: 'a:1' };
+const settle = async (s) => { for (let i = 0; i < 12; i++) { await new Promise((r) => setImmediate(r)); await s.db.flush(); } };
+/** A place with `n` rooms whose small pictures are of the old kind. */
+async function oldRooms(n = 2) {
+  const s = await opened();
+  const p = s.db.createPlace({ type: 'hotel', name: 'A', rooms: Array.from({ length: n }, () => ({ kind: 'bedroom' })) });
+  for (const [i, roomId] of p.roomIds.entries()) {
+    s.memory.entries.set(`roompic.${i}`, 'x');
+    await s.db.linkRoomPicture(p.placeId, roomId, `roompic.${i}`, { scanId: 's', spotKey: 'middle', heading: HEAD }, `old${i}`);
+  }
+  await s.db.flush();
+  return { ...s, ...p };
+}
+/** The app started again on what is stored. `make` as Glint.roomThumb. */
+async function again(memory, make) {
+  const s = await opened(new Memory(memory));
+  const calls = [];
+  const small = createSmallPictures({ db: s.db, after: s.time.after, make: async (id, marks) => { calls.push(id); return make(id, marks); } });
+  const images = () => [...s.memory.images.values()].sort();
+  const thumbs = () => s.db.getPlaces().places.flatMap((p) => p.rooms.map((r) => s.memory.images.get(r.thumbId)));
+  return { ...s, calls, small, images, thumbs };
+}
+const good = async (id) => ({ thumb: `new-${id}`, look: LOOK });
+
+test('small pictures: old ones are made again once, one at a time, and the old one stays until then', async () => {
+  const a = await oldRooms(2);
+  let now = 0;
+  const s = await again(a.memory, async (id) => {
+    assert.equal(++now, 1, 'one at a time');
+    assert.ok(s.thumbs().every((t) => t), 'no empty card meanwhile');
+    await null;
+    now--;
+    return good(id);
+  });
+  void s.small.run();
+  void s.small.run();
+  await settle(s);
+  assert.deepEqual(s.calls, ['roompic.0']);
+  assert.deepEqual(s.thumbs(), ['new-roompic.0', 'old1']);
+  s.time.pass(GAP_MS);
+  await settle(s);
+  s.time.pass(GAP_MS);
+  await settle(s);
+  assert.deepEqual([s.calls, s.images()], [['roompic.0', 'roompic.1'], ['new-roompic.0', 'new-roompic.1']], 'and the old ones are deleted');
+  const next = await again(s.memory, good); // this start still looks at the place that was changed
+  await settle(next);
+  const t = await again(next.memory, good);
+  await t.small.run();
+  assert.deepEqual([next.calls, t.calls], [[], []], 'not at every start');
+  assert.equal(t.db.getPlace(a.placeId).state, 'loading', 'nor is any place opened to find that out');
+});
+
+test('small pictures: a room picture that is gone keeps the old one for good; one that fails is tried at three starts', async () => {
+  const a = await oldRooms(1);
+  const gone = await again(a.memory, async () => null);
+  await gone.small.run();
+  await settle(gone);
+  assert.deepEqual(gone.images(), ['old0']);
+  const after = await again(gone.memory, good);
+  await after.small.run();
+  assert.deepEqual(after.calls, []);
+
+  let memory = a.memory;
+  for (let i = 0; i <= SMALL_TRIES; i++) {
+    const s = await again(memory, async () => { throw new Error('no'); });
+    await s.small.run();
+    await settle(s);
+    s.time.pass(GAP_MS);
+    await settle(s);
+    assert.deepEqual([s.calls.length, s.thumbs()], [i < SMALL_TRIES ? 1 : 0, ['old0']]);
+    memory = s.memory;
+  }
+});
+
+test('small pictures: no space, or killed at any moment: a room always has one, and nothing is left behind', async () => {
+  const a = await oldRooms(1);
+  const full = await again(a.memory, good);
+  full.memory.fail = (op) => (op === 'putImage' ? 'E_VAULT_FULL' : null);
+  await full.small.run();
+  await settle(full);
+  assert.deepEqual([full.thumbs(), full.images(), full.db.getPlaces().saveError], [['old0'], ['old0'], null]);
+
+  const s = await again(a.memory, good);
+  await s.small.run();
+  await settle(s);
+  for (const h of s.memory.history) {
+    const t = await opened(new Memory(h));
+    const [room] = t.db.getPlaces().places[0].rooms;
+    assert.ok(['old0', 'new-roompic.0'].includes(t.memory.images.get(room.thumbId)), `after ${h.op} ${h.name}`);
+    // between storing an image and noting its id nobody knows of it, as with every photo
+    if (h.op !== 'putImage') assert.equal(t.memory.images.size, 1, `after ${h.op} ${h.name}`);
+  }
+});
+
+test('small pictures: they wait for the camera, and distances that come later make it again', async () => {
+  const a = await oldRooms(1);
+  let busy = true;
+  const s = await again(a.memory, async (id) => {
+    if (busy) throw Object.assign(new Error('busy'), { code: 'E_ROOM_BUSY' });
+    return good(`${id}-${s.calls.length}`);
+  });
+  await s.small.run();
+  await settle(s);
+  busy = false;
+  s.time.pass(BUSY_MS);
+  await settle(s);
+  assert.deepEqual(s.images(), ['new-roompic.0-2'], 'busy is not a failure');
+  s.time.pass(GAP_MS);
+  await settle(s);
+  s.small.shaped('roompic.0');
+  assert.equal(s.db.smallPicturesToMake().length, 1);
+  await settle(s);
+  assert.deepEqual([s.calls.length, s.images()], [3, ['new-roompic.0-3']]);
+  assert.equal(s.db.smallPicturesToMake().length, 0);
+  // the distances were there before the room had the picture
+  s.memory.entries.set('roompic.9', 'x');
+  s.small.shaped('roompic.9');
+  await s.db.linkRoomPicture(a.placeId, a.roomIds[0], 'roompic.9', { scanId: 's', spotKey: 'middle', heading: HEAD }, 'flat', LOOK);
+  assert.equal(s.db.smallPicturesToMake()[0].pictureId, 'roompic.9');
+});
+
+test('small pictures: the box of a measured room is not the last word, but it is tried only three times', async () => {
+  const BOX = { ...LOOK, from: 'box', again: true };
+  const a = await oldRooms(1);
+  const link = (id, look) => a.db.linkRoomPicture(a.placeId, a.roomIds[0], id, { scanId: 's', spotKey: 'middle', heading: HEAD }, `thumb-${id}`, look);
+  a.memory.entries.set('roompic.box', 'x');
+  await link('roompic.box', { ...BOX, again: false });
+  assert.equal(a.db.smallPicturesToMake().length, 0, 'a room without distances has nothing better');
+  a.memory.entries.set('roompic.new', 'x');
+  await link('roompic.new', BOX);
+  await a.db.flush();
+  let memory = a.memory;
+  const start = async (make) => {
+    const s = await again(memory, make);
+    await s.small.run();
+    await settle(s);
+    s.time.pass(GAP_MS);
+    await settle(s);
+    memory = s.memory;
+    return s;
+  };
+  for (let i = 0; i <= SMALL_TRIES; i++) {
+    const s = await start(async () => ({ thumb: `box${i}`, look: BOX }));
+    assert.deepEqual([s.calls.length, s.images()], [i < SMALL_TRIES ? 1 : 0, [`box${Math.min(i, SMALL_TRIES - 1)}`]], `start ${i}`);
+  }
+  memory = a.memory;
+  await start(async () => ({ thumb: 'box', look: BOX }));
+  const s = await start(good);
+  assert.deepEqual([s.images(), s.db.smallPicturesToMake()], [['new-roompic.new'], []], 'the shape ends it');
+  s.small.shaped('roompic.new');
+  await settle(s);
+  const t = await again(s.memory, async () => ({ thumb: 'worse', look: BOX }));
+  t.small.shaped('roompic.new');
+  await settle(t);
+  await t.small.run();
+  await settle(t);
+  assert.deepEqual(t.images(), ['new-roompic.new'], 'a box never takes the place of a shape');
+});
+
+test('small pictures: another scan while one is being made: that one is thrown away', async () => {
+  const a = await oldRooms(1);
+  const s = await again(a.memory, async (id) => {
+    s.memory.entries.set('roompic.next', 'x');
+    await s.db.linkRoomPicture(a.placeId, a.roomIds[0], 'roompic.next', { scanId: 's', spotKey: 'middle', heading: HEAD }, 'next', LOOK);
+    return good(id);
+  });
+  await s.small.run();
+  await settle(s);
+  assert.deepEqual([s.thumbs(), s.images()], [['next'], ['next']]);
 });

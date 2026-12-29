@@ -23,7 +23,9 @@ def constants(source):
 
 
 BOX, VIEW, MOTION, MESH = text("PanoBox.kt"), text("RoomGlView.kt"), text("RoomMotion.kt"), text("RoomMesh.kt")
+SMALL, PICTURE = text("RoomSmall.kt"), text("RoomPicture.kt")
 C, V, M, S = constants(BOX), constants(VIEW), constants(MOTION), constants(MESH)
+L, P = constants(SMALL), constants(PICTURE)
 
 
 HOME_YAW = V["YAW"]
@@ -687,7 +689,9 @@ class Shape:
         thing = ~(wall | low | top | self.hung)
         # single cells don't count, and what is small hangs in the air: it is laid onto the wall
         count = sum(cell(thing.astype(int), y, x) for y in (-1, 0, 1) for x in (-1, 0, 1))
-        thing = count >= 5
+        # where no picture is the distance is only a guess from the sides: nothing is said to stand there
+        self.shown = self.fine()[..., 3] > 0.5
+        thing = (count >= 5) & self.shown
         one = np.arange(q.size).reshape(q.shape)
         x, y = thing & cell(thing, 0, 1), thing & cell(thing, 1, 0)
         size, mark = joined(np.r_[one[x], one[:-1][y[:-1]]], np.r_[cell(one, 0, 1)[x], one[1:][y[:-1]]], q.size)
@@ -778,6 +782,7 @@ class Shape:
         """
         Things from above. Only the side that faces the eye was seen, so each stands there as a block on the floor: as high as what
         was seen of it, closed where one thing hides a piece of another, with the picture where it fits and a plain tone elsewhere.
+        Where no picture looked there is none.
         """
         step, h, w = S["BLOCK"], *self.map.shape
         c, s = math.cos(self.axis), math.sin(self.axis)
@@ -792,7 +797,9 @@ class Shape:
         i, j = np.clip(((u - u0) / step).astype(int), 0, W - 1), np.clip(((v - v0) / step).astype(int), 0, H - 1)
         side = (np.arange(w) + 0.5) * self.gw / w
         side, thing = side.astype(int), self.up
-        up = thing & (z > S["BLOCK_LOW"])
+        jj = np.minimum((np.arange(h) + 0.5) * (self.gh - 1) / h + 0.5, self.gh - 1).astype(int)
+        shown = self.shown[jj][:, side]
+        up = thing & (z > S["BLOCK_LOW"]) & shown
         cy, cx = (np.arange(H) + 0.5) * step + v0, (np.arange(W) + 0.5) * step + u0
         cu, cv = np.meshgrid(cx, cy)
         x, y = cu * c + cv * s, -cu * s + cv * c
@@ -800,7 +807,7 @@ class Shape:
         inside = np.hypot(x, y) < self.outline[col]
         high, low = np.zeros((H, W)), np.zeros((H, W), bool)
         np.maximum.at(high, (j[up], i[up]), z[up])
-        flat = ~thing & (z < 0.03)
+        flat = ~thing & (z < 0.03) & shown
         low[j[flat], i[flat]] = True
         on = high > 0
         # closed over what is hidden; the walls count as full, so what stands at a wall reaches it
@@ -840,7 +847,7 @@ class Shape:
         self.on, self.block = on, np.where(on, np.minimum(high, self.cut - self.ground - 0.05), 0)
         # its tone: that of what was seen there
         t, n = np.zeros((H, W, 3)), np.zeros((H, W))
-        jj, ii = (np.minimum((np.arange(h) + 0.5) * (self.gh - 1) / h + 0.5, self.gh - 1)).astype(int)[:, None] + 0 * j, side[None] + 0 * i
+        jj, ii = jj[:, None] + 0 * j, side[None] + 0 * i
         np.add.at(t, (j[up], i[up]), self.tone[jj[up], ii[up]])
         np.add.at(n, (j[up], i[up]), 1)
         t = plain_of(t, n, self.tone[self.thing].mean(0) if self.thing.any() else np.full(3, 0.4), False)
@@ -848,14 +855,17 @@ class Shape:
             t = soften(t)
         self.block_tone = t
 
-    def colour(self):
-        """What is drawn where no picture is: the tone of the wall or the floor next to it, without any detail."""
-        gw, gh, p = self.gw, self.gh, self.at()
+    def fine(self):
+        """The picture at each cell, RGB and whether it is seen there."""
         img, seen = self.img if self.img is not None else np.full((64, 128, 3), 0.5), self.seen if self.seen is not None else np.ones((64, 128), bool)
         if self.seen is None:
             seen = np.ones(img.shape[:2], bool)
-        fine = cv_rows(img, seen, gw, gh)
-        known = fine[..., 3] > 0.5
+        return cv_rows(img, seen, self.gw, self.gh)
+
+    def colour(self):
+        """What is drawn where no picture is: the tone of the wall or the floor next to it, without any detail."""
+        gw, gh, p = self.gw, self.gh, self.at()
+        fine, known = self.fine(), self.shown
         # the floor, from above
         N, (lo_, hi_) = int(S["PLAN"]), (np.minimum(self.lo[:2], self.middle - self.round) - 0.1, np.maximum(self.hi[:2], self.middle + self.round) + 0.1)
         self.box = lo_, hi_ - lo_
@@ -1330,6 +1340,129 @@ class Camera:
     def onto(self, p):
         q = self.see(p)
         return self.w / 2 + q[:, 0] / q[:, 1] * self.focal, self.cy - q[:, 2] / q[:, 1] * self.focal
+
+
+class SmallCamera:
+    """RoomSmall.kt: from where a small room picture is drawn. `x`, `y`: the outline of what is drawn, from `low` to `high`."""
+    a, b = math.radians(L["YAW"]), math.radians(L["PITCH"])
+    forward = np.array([math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), -math.sin(b)])
+    right = np.array([math.cos(a), -math.sin(a), 0])
+    up = np.array([math.sin(a) * math.sin(b), math.cos(a) * math.sin(b), math.cos(b)])
+    yaw, pitch, above, lift = a, -b, 1, P["LIFT"]
+
+    def __init__(self, x, y, low, high, size=1):
+        q = np.array([(u, v, z) for u, v in zip(x, y) for z in (low, high)], float)
+        at, far = (q.min(0) + q.max(0)) / 2, 3 * max(np.ptp(x), np.ptp(y))
+        for _ in range(int(L["STEPS"])):
+            v = q - at
+            ahead = np.maximum(0.1, v @ self.forward + far)
+            u, w = v @ self.right / ahead, v @ self.up / ahead
+            at = at + (self.right * (u.min() + u.max()) + self.up * (w.min() + w.max())) / 2 * far
+            far *= max(np.ptp(u), np.ptp(w)) * L["LONG"] / (1 - 2 * L["MARGIN"])
+        self.p, self.w, self.h = at - self.forward * far, size, size
+        self.focal, self.cy = L["LONG"] * size, size / 2
+
+    @classmethod
+    def of(cls, shape, size=1):
+        x, y = shape.outer(S["WALL_THICK"]).T
+        return cls(x, y, shape.ground - S["PLATE_THICK"], shape.cut, size)
+
+    def onto(self, q):
+        """0..1 of the picture, from its upper left corner."""
+        v = np.asarray(q, float) - self.p
+        return np.stack([0.5 + v @ self.right / (v @ self.forward) * L["LONG"], 0.5 - v @ self.up / (v @ self.forward) * L["LONG"]], -1)
+
+
+def on_box(rel, el):
+    """RoomPicture.place, from the eye: where a direction meets the assumed room."""
+    a, e = np.radians(rel), np.radians(el)
+    d = np.stack([np.cos(e) * np.sin(a), np.cos(e) * np.cos(a), np.sin(e)], -1)
+    far = np.maximum(np.abs(d), 1e-9)
+    room = np.stack([np.full(np.shape(a), P["HALF"])] * 2 + [np.where(d[..., 2] > 0, P["HEIGHT"] - P["EYE"], P["EYE"])], -1)
+    return d * (room / far).min(-1)[..., None]
+
+
+def bilinear(img, u, t):
+    """Between the middles of four px, round from left to right; u and t are 0..1."""
+    h, w = img.shape[:2]
+    x, y = u * w - 0.5, np.clip(t * h - 0.5, 0, h - 1.001)
+    i, j = np.floor(x).astype(int), y.astype(int)
+    f, g = (x - i)[..., None], (y - j)[..., None]
+    at = lambda a, b: img[a, b % w]
+    return (at(j, i) * (1 - f) + at(j, i + 1) * f) * (1 - g) + (at(j + 1, i) * (1 - f) + at(j + 1, i + 1) * f) * g
+
+
+def small_box(img, soft, top, high):
+    """RoomSmall.box: the picture of a room without a map of distances. RGBA, 0..1, premultiplied, with every px that is drawn; and its camera.
+
+    `img`: the band without black (cover), `soft`: how much of it counts (fade)."""
+    half, thick, plate = P["HALF"], S["WALL_THICK"], S["PLATE_THICK"]
+    outer, low = half + thick, -P["EYE"]
+    cut, size = low + L["BOX_CUT"], int(L["SIZE"] * L["FINE"])
+    cam = SmallCamera((-outer, outer, outer, -outer), (-outer, -outer, outer, outer), low - plate, cut)
+    # tones
+    h, w = soft.shape
+    t, u = np.meshgrid((np.arange(h) + 0.5) / h, (np.arange(w) + 0.5) / w, indexing="ij")
+    ok = soft >= 128 / 255
+    c, q = bilinear(img, u, t)[ok], on_box(u[ok] * 360, top - t[ok] * high)
+
+    def plain(c):
+        """One plain tone from what was seen there: the middle one of the half with the least colour."""
+        if len(c) <= L["FEW"]:
+            return None
+        light, middle = c.sum(1), lambda v: np.sort(v)[len(v) // 2]
+        c = c[light >= L["DARK"] * middle(light)]
+        c = c[np.ptp(c, 1) <= middle(np.ptp(c, 1))]
+        return quiet(np.array([middle(c[:, k]) for k in range(3)]))
+    wall = plain(c[(q[:, 2] >= low + 0.01) & (q[:, 2] < low + P["HEIGHT"] - 0.01)])
+    # the floor: one tone too, the mean of what lies along the lower edge of the picture, with less colour
+    last = np.where(ok.any(0), h - 1 - ok[::-1].argmax(0), 0)
+    use = ok & ((last - np.arange(h)[:, None]) * high / h < L["NEXT_TO"]) & (on_box(u * 360, top - t * high)[..., 2] < low + 0.01)
+    floor = bilinear(img, u, t)[use].mean(0) if use.sum() > L["FEW"] else None
+    wall = wall if wall is not None else floor if floor is not None else np.full(3, 0.4)
+    floor = floor if floor is not None else wall * L["DARK"]
+    floor = (lambda g: g + (floor - g) * L["CALM"])(floor @ (0.3, 0.6, 0.1))
+    # the looks
+    sx, sy = np.meshgrid((np.arange(size) + 0.5) / size - 0.5, 0.5 - (np.arange(size) + 0.5) / size)
+    way = cam.forward + (sx[..., None] * cam.right + sy[..., None] * cam.up) / L["LONG"]
+    out, done = np.zeros((size, size, 4)), np.zeros((size, size), bool)
+
+    def paint(where, colour):
+        where = where & ~done
+        out[where] = np.concatenate([np.broadcast_to(colour, (*done.shape, 3))[where], np.ones((where.sum(), 1))], 1)
+        done[where] = True
+    lifted = lambda v: np.clip(v, 0, 1) ** P["LIFT"]
+    on = lambda z: cam.p + way * ((z - cam.p[2]) / way[..., 2])[..., None]
+    e = on(cut)
+    x, y = e[..., 0], e[..., 1]
+    far = np.maximum(np.abs(x), np.abs(y))
+    paint((far >= half) & (far <= outer) & np.where(np.abs(x) > np.abs(y), x < 0, y > 0), lifted(S["CAP"]) * 0.93)
+    v = np.where(np.abs(way) < 1e-9, 1e-9, way)
+    one, two = (np.array([-half, -half, low]) - cam.p) / v, (np.array([half, half, cut]) - cam.p) / v
+    enter, leave = np.minimum(one, two).max(-1), np.maximum(one, two).min(-1)
+    side, inside = np.maximum(one, two).argmin(-1), leave > np.maximum(enter, 0)
+    q = cam.p + way * leave[..., None]
+    x, y, z = np.moveaxis(q, -1, 0)
+    u, t = np.arctan2(x, y) / (2 * np.pi) % 1, (top - np.degrees(np.arctan2(z, np.hypot(x, y)))) / high
+    s = bilinear(soft[..., None], u, np.clip(t, 0, 1))
+    s = np.where(((t < 0) | (t > 1))[..., None], 0, s * s * (3 - 2 * s))
+    f = (z - low) / P["HEIGHT"]
+    tone = np.where((side == 2)[..., None], floor, wall)
+    light = np.where(side == 2, 1, (S["LOW_LIGHT"] + (1 - S["LOW_LIGHT"]) * np.minimum(1, f * 3)) * np.where(side == 0, 0.926, 0.878))
+    paint(inside, lifted(tone * (1 - s) + bilinear(img, u, np.clip(t, 0, 1)) * s) * light[..., None])
+    e = on(low)
+    paint(np.abs(e[..., :2]).max(-1) <= outer, lifted(S["PLATE"] * 1.5))
+    for k, end in ((0, outer), (1, -outer)):
+        e = cam.p + way * ((end - cam.p[k]) / way[..., k])[..., None]
+        paint((e[..., 2] <= low) & (e[..., 2] >= low - plate) & (np.abs(e[..., 1 - k]) <= outer), lifted(S["PLATE"]) * 0.85)
+    return out, cam
+
+
+def small(big):
+    """What is stored: FINE x FINE px of a premultiplied picture made into one. RGBA, not premultiplied."""
+    n, m = int(L["SIZE"]), int(L["FINE"])
+    q = np.asarray(big, float).reshape(n, m, n, m, 4).mean((1, 3))
+    return np.concatenate([np.where(q[..., 3:] > 1e-3, q[..., :3] / np.maximum(q[..., 3:], 1e-3), 0), q[..., 3:]], -1)
 
 
 def raster(shape, cam):

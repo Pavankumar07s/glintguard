@@ -8,7 +8,7 @@ import type { ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } 
 
 import type { Db } from '../data/db';
 import type { DeviceCheck, Effect, Machine, ScanEvent, Swept } from '../data/scanMachine';
-import type { Heading, Observation, RoomKind, Scan, SpotKey, SweepTrail } from '../data/types';
+import type { Heading, Observation, RoomKind, Scan, SpotKey, SweepTrail, ThumbLook } from '../data/types';
 import type { NewGlint } from '../data/glints';
 import type { FxName } from '../tokens';
 import type { DepthWhy } from './depth';
@@ -110,7 +110,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
    */
   let kept: { views: number; swept: Swept; finds: Map<number, string | null>; planned: boolean } | null = null;
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
-  let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null } | null = null;
+  let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null; look: ThumbLook | null } | null = null;
   let hasPicture = false;
   /** how far round the picture of this visit was turned; null = there is none */
   let bestDegrees: number | null = null;
@@ -282,7 +282,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         db.setFlat(t.placeId, scanId, r.depthWhy === undefined ? flatWhy(measured, depth, deps.depth) : flatOf(measured, r.depthWhy));
       }
     }
-    if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
+    if (good && r.pictureId && !skip) keepPicture(r.pictureId, r.thumb ?? null, r.thumbLook ?? null, at, heading, degreesOf(r.coverage.flatMap((c) => (c ? [1, 1] : [0, 0]))));
     else drop();
     send({ type: 'sweepDone', ok: r !== null && !r.error, views: r?.views ?? 0, reason: e.reason, ...swept });
     driver.next();
@@ -389,7 +389,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     return { degrees: visit ? degreesOf(visit.coverage) : 0, ours: from?.scanId === scanId };
   }
 
-  function keepPicture(id: string, thumb: string | null, at: number, heading: Heading | null, degrees: number) {
+  function keepPicture(id: string, thumb: string | null, look: ThumbLook | null, at: number, heading: Heading | null, degrees: number) {
     const had = hadPicture();
     if (!betterPicture(degrees, bestDegrees ?? had.degrees)) {
       deps.dropPicture(id).catch(() => undefined);
@@ -397,7 +397,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     }
     bestDegrees = degrees;
     if (waiting) deps.dropPicture(waiting.id).catch(() => undefined);
-    waiting = { id, spot: machine.visits[at].key, heading, thumb };
+    waiting = { id, spot: machine.visits[at].key, heading, thumb, look };
     hasPicture = true;
     // An earlier scan's picture stays until this scan is kept: Discard must bring everything back as it was.
     // The same when a spot of an earlier scan is finished: nothing is replaced before that is kept.
@@ -409,7 +409,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     if (!waiting || !t || !scanId) return;
     const p = waiting;
     waiting = null;
-    linking = db.linkRoomPicture(t.placeId, t.roomId, p.id, { scanId, spotKey: p.spot, heading: p.heading }, p.thumb).then((ok) => {
+    linking = db.linkRoomPicture(t.placeId, t.roomId, p.id, { scanId, spotKey: p.spot, heading: p.heading }, p.thumb, p.look).then((ok) => {
       if (!ok) hasPicture = false;
     });
   }

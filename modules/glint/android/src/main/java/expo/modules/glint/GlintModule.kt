@@ -388,6 +388,19 @@ class GlintModule : Module() {
       withContext(Dispatchers.IO) { RoomRebuild.run(context, id, options.toOptions()) }
     }
 
+    // The small picture of a stored room, made again (RoomSmall.kt). marks: (rel, elevation) on its picture, degrees.
+    // Null = that picture can't be read any more. One at a time; not while a camera is open.
+    AsyncFunction("roomThumb") Coroutine { id: String, marks: List<List<Double>> ->
+      withContext(Dispatchers.IO) {
+        try {
+          RoomSmall.stored(context, id, marks.filter { it.size == 2 }.map { it.toDoubleArray() }) { GlintCamera.inUse == null }
+            ?.let { mapOf("thumb" to it.thumb, "look" to it.look) }
+        } catch (e: RoomSmall.Busy) {
+          throw CodedException("E_ROOM_BUSY", e.message, e)
+        }
+      }
+    }
+
     // Exported-scan root on this device (for adb push/pull).
     Function("scansDir") { java.io.File(context.getExternalFilesDir(null), "scans").absolutePath }
 

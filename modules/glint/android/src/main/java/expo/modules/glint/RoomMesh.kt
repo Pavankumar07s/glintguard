@@ -81,6 +81,9 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   private var lineX = DoubleArray(0)
   private var lineY = DoubleArray(0)
   private var lineHid = BooleanArray(0)
+  /** the outer edge of the walls as they are drawn from above, a point for each of the line: [SmallCamera] frames it */
+  var rimX = FloatArray(0); private set
+  var rimY = FloatArray(0); private set
   /** the middle of the plan, and half of its diagonal: what the camera from above goes by */
   var middleX = 0.0; private set
   var middleY = 0.0; private set
@@ -92,6 +95,8 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   /** what stands or lies in the room, and what hangs on a wall and is laid onto it */
   private val thing = BooleanArray(gw * gh)
   private val hung = BooleanArray(gw * gh)
+  /** a picture shows this cell. Where none does the distance is only a guess from the sides: nothing is said to stand there */
+  private val shown = BooleanArray(gw * gh)
   /** how much [even] changed each direction */
   private val sizes = FloatArray(gw) { 1f }
   /** the surfaces of things, ln(1 / metres), not a number = none; and where there are two of them */
@@ -329,6 +334,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
         dy[k] = (cos(a) * cos(e)).toFloat()
         dz[k] = sin(e).toFloat()
         near[k] = full[y * w + ((i + 0.5) * w / gw).toInt()]
+        shown[k] = picture.sees(((i + 0.5) * picture.w / gw).toInt(), min(j * picture.h / (gh - 1), picture.h - 1))
       }
     }
     calm()
@@ -1178,7 +1184,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     for (j in 0 until gh) for (i in 0 until gw) {
       var n = 0
       for (y in -1..1) for (x in -1..1) if (maybe[at(j + y, i + x)]) n++
-      thing[j * gw + i] = n >= 5
+      thing[j * gw + i] = n >= 5 && shown[j * gw + i]
     }
     val (piece, size) = pieces(thing, gw, true)
     for (k in thing.indices) {
@@ -1343,6 +1349,7 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   /**
    * Things from above. Only the side that faces the eye was seen, so each stands there as a block on the floor: as high as what
    * was seen of it, closed where one thing hides a piece of another, with the picture where it fits and a plain tone elsewhere.
+   * Where no picture looked there is none.
    */
   private fun blocks() {
     val c = cos(axis)
@@ -1368,6 +1375,8 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       val row = min(((y + 0.5) * (gh - 1) / truthH + 0.5).toInt(), gh - 1)
       for (x in 0 until truthW) {
         val k = y * truthW + x
+        val m = row * gw + ((x + 0.5) * gw / truthW).toInt()
+        if (!shown[m]) continue
         val r = metres[k]
         val z = (up * r - ground).toFloat()
         val rises = standing[k] && z > BLOCK_LOW
@@ -1379,7 +1388,6 @@ internal class RoomShape private constructor(private val topDeg: Double, private
         if (!rises) { low[o] = true; continue }
         high[o] = max(high[o], z)
         n[o]++
-        val m = row * gw + ((x + 0.5) * gw / truthW).toInt()
         for (t in 0..2) sum[t][o] += own[t][m]
       }
     }
@@ -1557,13 +1565,12 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     val cells = gw * gh
     // the picture at each cell
     val fine = Array(3) { FloatArray(cells) }
-    val known = BooleanArray(cells)
+    val known = shown
     val light = FloatArray(cells)
     for (j in 0 until gh) for (i in 0 until gw) {
       val y = min(j * p.h / (gh - 1), p.h - 1)
       val x = ((i + 0.5) * p.w / gw).toInt()
       val k = j * gw + i
-      known[k] = p.sees(x, y)
       for (c in 0..2) { fine[c][k] = p.colour(x, y, c); light[k] += fine[c][k] / 3 }
     }
     val height = FloatArray(cells) { (dz[it] / near[it] - ground).toFloat() }
@@ -1943,6 +1950,8 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       outX[s] = x[s] + u * by
       outY[s] = y[s] + v * by
     }
+    rimX = outX
+    rimY = outY
     /** Rows of points, joined all the way round, or only those of [on]. The first point of the last row. */
     fun strip(rows: Int, on: IntArray?, ring: (Int, Int) -> Unit): Int {
       var was = 0
@@ -2133,15 +2142,15 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     private const val PLAN = 48
     /** Seen from above: how much darker the floor is next to things, and how light the foot of a wall is. */
     private const val CONTACT = 0.45f
-    private const val LOW_LIGHT = 0.82f
+    const val LOW_LIGHT = 0.82f
     /** What nobody saw: this light, and this part of the colour. */
-    private const val QUIET = 0.97f
-    private const val QUIET_COLOUR = 0.92f
+    const val QUIET = 0.97f
+    const val QUIET_COLOUR = 0.92f
     /** The cut edge of the walls and the plate, metres and grey. */
-    private const val WALL_THICK = 0.08f
-    private const val CAP = 0.66f
-    private const val PLATE = 0.12f
-    private const val PLATE_THICK = 0.09f
+    const val WALL_THICK = 0.08f
+    const val CAP = 0.66f
+    const val PLATE = 0.12f
+    const val PLATE_THICK = 0.09f
     /** Cells an edge is long at least, and how many are cut in all: 9 vertices each. */
     private const val TEAR_LEAST = 12.0
     private const val TEARS_MOST = 1200

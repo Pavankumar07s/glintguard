@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from roommesh import HOME_YAW, BOX, MESH, MOTION, VIEW, C, M, S, V, Camera, Shape, blur, cell, clamp, cover, cross, fade, places, raster, unit, ways
+from roommesh import HOME_YAW, BOX, L, MESH, MOTION, P, PICTURE, SMALL, VIEW, C, M, S, V, Camera, Shape, SmallCamera, on_box, small, small_box, blur, cell, clamp, cover, cross, fade, places, raster, unit, ways
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KT = os.path.join(ROOT, "modules/glint/android/src/main/java/expo/modules/glint")
@@ -828,6 +828,107 @@ for w, h in ((360, 700), (411, 873)):
     low.append(tilts(17.9, 67.5, half)[0] + 40)
 check("a find low in the picture comes well into view at 2x", max(low) < 0.5 * half, f"at -40 it is {max(low):.0f} degrees below the middle, the view ends at {half:.0f}")
 check("nobody looks far past the pictures", worst <= C["PAST_EDGE"] + 1e-6, f"at most {worst:.0f} degrees at 1x and closer")
+
+# ---------------------------------------------------------------------------------- the small picture of a room, RoomSmall.kt
+
+same(
+    SMALL,
+    "for (k in 0..2) at[k] += (right[k] * (left + most) + up[k] * (down + top)) / 2 * far",
+    "far *= max(most - left, top - down) * LONG / (1 - 2 * MARGIN)",
+    "return doubleArrayOf(0.5 + v[0] / v[1] * LONG, 0.5 - v[2] / v[1] * LONG)",
+    "Math.toRadians(SmallCamera.YAW), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)",
+)
+# These lines are copied in small_box and small, or say what a dot and a stand-in are. Nothing else in the repo looks at them
+same(
+    SMALL,
+    "val cam = SmallCamera.of(floatArrayOf(-o, o, o, -o), floatArrayOf(-o, -o, o, o), low - RoomShape.PLATE_THICK, high)",
+    "if ((last - y) * band.high / band.softH >= NEXT_TO) continue",
+    "val wall = plain(onWalls, walls) ?: below ?: FloatArray(3) { 0.4f }",
+    "val ground = below ?: FloatArray(3) { wall[it] * DARK }",
+    "val grey = ground[0] * 0.3f + ground[1] * 0.6f + ground[2] * 0.1f",
+    "for (k in 0..2) ground[k] = grey + (ground[k] - grey) * CALM",
+    "val cap = lifted(RoomShape.CAP) * 0.93f",
+    "for (k in 0..2) dir[k] = SmallCamera.forward[k] + (SmallCamera.right[k] * sx + SmallCamera.up[k] * sy) / SmallCamera.LONG",
+    "in half..outer && (if (abs(ex) > abs(ey)) ex < 0 else ey > 0)) return add(cap)",
+    "val c = if (side == 2) ground else wall",
+    "min(1.0, (z - low) / RoomPicture.HEIGHT * 3).toFloat()) * (if (side == 0) 0.926f else 0.878f)",
+    "sum[k] += lifted(if (s > 0f) c[k] * (1 - s) + band.colour(u, t, k) * s else c[k]) * light",
+    "return byte(a / (FINE * FINE)) shl 24 or (byte(sum[0] / a) shl 16) or (byte(sum[1] / a) shl 8) or byte(sum[2] / a)",
+    # the dots: the shape, then the box
+    "if (on[2] > shape.cut || shape.turnedAway(on, c.p) || shape.hides(on, c.p, shape.cut)) null else c.onto(on[0], on[1], on[2])",
+    "val near = q[0] > half - 1e-6 || q[1] < -half + 1e-6",
+    "if (near || q[2] > BOX_CUT) null else cam.onto(q[0], q[1], q[2] - RoomPicture.EYE)",
+    "listOf(m[0], m[1], at?.let { round(it[0]) } ?: -1.0, at?.let { round(it[1]) } ?: -1.0)",
+    # the box always gets its time, and says so when it stands for a shape
+    "return within(ms - BOX_MS) { shape(pano, lift, marks, free) }",
+    "s.topDeg.toDouble(), s.heightDeg.toDouble()), lift, marks, real)",
+)
+same(PICTURE, "min(SMALL_MS, deadlineMs - SystemClock.elapsedRealtime() - KEEP_MS)")
+check("storing has its time whatever the small picture does", P["KEEP_MS"] >= 2000 and P["SMALL_MS"] + P["KEEP_MS"] > P["STORE_MS"] >= P["KEEP_MS"] + L["BOX_MS"] + L["SHAPE_LEAST_MS"])
+same(VIEW, "val unit = width / density / 393.0", "camera(DoubleArray(3), az, -el, 880 * unit, cy, 1.0)")
+check("it looks as the opened room does", L["YAW"] == HOME_YAW and L["PITCH"] == S["PITCH"] and abs(L["LONG"] - 880 / 393) < 1e-4 and abs(P["HEIGHT"] - L["BOX_CUT"] - 0.07) < 1e-9)
+edges = []
+rng = np.random.default_rng(4)
+for k in range(200):  # rooms of 1.5 to 12 m, square or not, the eye anywhere in them, 1 to 4 m high
+    a = np.sort(rng.uniform(0, 2 * math.pi, 9)) if k % 2 else np.arange(4) * math.pi / 2 + 0.7
+    x, y = np.cos(a) * rng.uniform(0.75, 6) + rng.uniform(-3, 3), np.sin(a) * rng.uniform(0.75, 6) + rng.uniform(-3, 3)
+    low, high = -1.6, rng.uniform(-0.6, 2.4)
+    at = SmallCamera(x, y, low, high).onto([(u, v, z) for u, v in zip(x, y) for z in (low, high)])
+    edges.append((at.min(), at.max(), np.ptp(at, 0).max(), abs(at.min(0) + at.max(0) - 1).max()))
+edges = np.array(edges)
+check("every room is whole in it, in the middle, with a small margin", edges[:, 0].min() > L["MARGIN"] - 0.002 and edges[:, 1].max() < 1 - L["MARGIN"] + 0.002
+      and abs(edges[:, 2] - 1 + 2 * L["MARGIN"]).max() < 0.004 and edges[:, 3].max() < 0.004, f"{edges[:, 0].min():.3f} to {edges[:, 1].max():.3f}")
+
+h, w = 384, 2048  # a room without distances: a band from +20 to -45 degrees with a ragged part that nobody saw, and a red thing at (20, 0)
+rel, el = np.meshgrid((np.arange(w) + 0.5) * 360 / w, 20 - (np.arange(h) + 0.5) * 65 / h)
+img = np.where((on_box(rel, el)[..., 2] < -P["EYE"] + 0.01)[..., None], (0.4, 0.35, 0.3), (0.7, 0.72, 0.66))
+img = np.where(((abs(rel - 20) < 4) & (abs(el) < 4))[..., None], (0.9, 0.05, 0.05), img)
+seen = np.ones((96, 512), bool)
+seen[:30, 330:420] = seen[60:, 440:470] = seen[:, 100:140] = False
+img = np.where(seen[np.arange(h) * 96 // h][:, np.arange(w) * 512 // w][..., None], img, 0)
+big, cam = small_box(cover(img, seen), fade(seen, 65), 20, 65)
+pic = small(big)
+drawn = pic[..., 3] > 0.5
+out = np.zeros_like(drawn)  # what hangs together with the edge of the picture: everything that isn't drawn must
+out[0] = True
+while True:
+    p = np.pad(out, 1)
+    more = (p[1:-1, 1:-1] | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:]) & ~drawn
+    if (more == out).all():
+        break
+    out = more
+one = (out | drawn).all()
+check("without distances: a whole box, no hole in it and nothing black", one and drawn.mean() > 0.4 and pic[drawn][:, :3].max(-1).min() > 0.1 and not pic[[0, -1], :, 3].any() and not pic[:, [0, -1], 3].any(),
+      f"{100 * drawn.mean():.0f}% of the picture, darkest {pic[drawn][:, :3].max(-1).min():.2f}")
+red = np.argwhere(drawn & (pic[..., 0] > 2 * pic[..., 1])).mean(0)[::-1] + 0.5
+to = cam.onto(on_box(20.0, 0.0)) * L["SIZE"]
+check("the dot is on the thing", np.hypot(*(red - to)) < 3, f"{np.hypot(*(red - to)):.1f} px beside its middle")
+nothing = small(small_box(cover(img * 0, seen & False), fade(seen & False, 65), 20, 65)[0])
+check("nothing seen at all: still a plain box", nothing[nothing[..., 3] > 0.5][:, :3].max(-1).min() > 0.1)
+
+# With distances, but only a part of the circle was turned past: 0 in the map, black in the picture. It is filled in from the sides, and
+# what stands at both ends must not go on through the part that nobody saw
+same(
+    MESH,
+    "shown[k] = picture.sees(((i + 0.5) * picture.w / gw).toInt(), min(j * picture.h / (gh - 1), picture.h - 1))",
+    "thing[j * gw + i] = n >= 5 && shown[j * gw + i]",
+    "if (!shown[m]) continue",
+)
+things = [((-1.9, 0.9, -1.5), (-0.9, 1.9, -0.7), (0.5, 0.3, 0.2)), ((-1.9, -1.9, -1.5), (-1.1, -0.9, -0.6), (0.3, 0.3, 0.5)), ((1.2, -1, -1.5), (1.9, 1, -0.8), (0.6, 0.55, 0.4))]
+r, c = standing(things)
+for wide, middle in ((120, 90), (200, 180), (280, 180)):
+    ok = np.abs((np.arange(1024) + 0.5) * 360 / 1024 - middle) < wide / 2
+    seen = np.tile(ok, (194, 1))
+    s = Shape(np.where(seen, np.round(1000 * r), 0).astype(np.uint16), 18.0, 68.0, img=np.where(seen[..., None], c, 0), seen=seen, floor=-1.5)
+    a, b = math.cos(s.axis), math.sin(s.axis)
+    j, i = np.nonzero(s.on)
+    u, v = (i + 0.5) * S["BLOCK"] + s.grid[0], (j + 0.5) * S["BLOCK"] + s.grid[1]
+    way = np.degrees(np.arctan2(u * a + v * b, -u * b + v * a)) % 360
+    past = np.array([np.abs((way - e + 180) % 360 - 180) for e in ((np.nonzero(ok)[0][[0, -1]] + 0.5) * 360 / 1024)]).min(0)
+    blind = ~ok[(way * 1024 / 360).astype(int) % 1024]
+    tones = np.concatenate([t for _, _, t in s.block_faces()])[:, :3]
+    check(f"{wide} degrees seen: nothing stands where nobody looked, and nothing is black", len(j) > 40 and (past[blind].max() if blind.any() else 0) < 12 and tones.max(-1).min() > 0.1,
+          f"{len(j)} cells, at most {past[blind].max() if blind.any() else 0:.0f} degrees past the edge, darkest {tones.max(-1).min():.2f}")
 
 print("ALL OK" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

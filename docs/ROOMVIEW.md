@@ -154,8 +154,8 @@ No file is in two hands. A file not listed is not touched.
 
 ### 5.1 Directions, used by all
 `rel` = degrees from the start of the scan, positive to the right, -180 to 180. `elevation` = degrees above the horizon. The box (HALF, HEIGHT, EYE in
-`RoomPicture.kt`): x right, y ahead (= start), z up, the eye at (0, 0, EYE). `RoomPicture.place(rel, elevation)` stays. The tests `r3-shell` and
-`r3-report` read these constants and the thumbnail camera (yaw -34, pitch -33, back 9, look-at 0.86, focal 1.45) from the Kotlin text: **keep those lines.**
+`RoomPicture.kt`): x right, y ahead (= start), z up, the eye at (0, 0, EYE). `RoomPicture.place(rel, elevation)` stays. The test `r3-shell` reads these
+constants from the Kotlin text: **keep those lines.** The old thumbnail camera lives on only in `src/r3/report/mark.ts`, for pictures made with it.
 
 ### 5.2 D to A: the spot knows its pixel
 `RoomProcessor.Spot` gets `var view: Int, var px: Double, var py: Double`: absolute view index and the glint's place in the upright lit frame, px. Set in
@@ -248,6 +248,22 @@ export type GlintRoomViewRef = {
 - `RoomPano.freeBytes` is set just before `finish`.
 - Fonts come only from the native folder now: run `expo prebuild` before a build, or the text falls back to the phone's font.
 
+### 5.10 The small room picture (29 December)
+- `RoomSmall.kt`: the opened room from above (yaw -34, pitch 54), 384 px WebP, transparent round the room. With a map of distances it is one frame of `PanoBox` in an
+  offscreen EGL surface, so the same `RoomShape` and shaders as the opened room, and no copy of them to keep in step. No map, no time or any error: the assumed box,
+  worked out in software, with one plain tone for the walls and one for the floor where nobody saw anything.
+- **Time after a sweep:** 5 s at most, and never of the 2.5 s that are kept for storing the room (`SMALL_MS`, `KEEP_MS`). The box has 1.5 s of that, the shape what is
+  left. Each runs on a thread of its own that is left alone when it is late, so a graphics driver that hangs costs the small picture its shape and nothing else.
+- Where no picture looked nothing stands: `RoomShape` fills the map from the sides there, for the walls, but makes no thing of it. That holds for the opened room too.
+- `SmallCamera` moves back until the whole room is in the picture with 3% to spare. As that differs for each room, the picture comes with `look`: where each find is on it
+  (`Room.thumbLook`). `report/mark.ts` uses that; a picture without it is an old one, and its fixed camera still holds.
+- `shell/smallPictures.ts` makes a picture again, one at a time, from 4 s after a start: an older kind, after `onRoomShape`, a box that stands for a measured room
+  (`look.again`), and one that doesn't know a find that was added since. Not while a camera is open: that is asked before reading, before the shape, before the frame and
+  before the box, but a part that has begun goes on. The old picture is deleted only after the place is saved with the new one. Three failures or boxes, or a room picture
+  that can't be read, and what is there stays for good.
+- The large card and the room tiles show it without a ground. The small pictures in lists keep their dark rounded tile, and the report its dark box, as for photos.
+- Raise `RoomSmall.VERSION` and `SMALL_PICTURE` (`records.ts`) together to have all made again. Look at it with `tools/room_bench.py --small`. Not yet tried on a phone.
+
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
 C adds both to the Developer part of `settings.tsx`.
@@ -264,7 +280,7 @@ C adds both to the Developer part of `settings.tsx`.
 5. Warp: for direction d, sample view i along `d - rho * h_i`. Strip borders from **one** shared list of whole columns (the lab rounds twice and leaves a black
    column). Cross-fade over the middle 12%. One gain for the picture, as `build()` does. No inpainting, no sharpening, no invented pixels.
 6. Width 8192; 6144 under 1.5 GB `availMem`; 4096 if `lowMemory`; never more than 1.2 x 360 x ppd. Preview q80, tiles q90. Release every `Mat`; warp and encode one tile at a time.
-7. Thumbnail from the band with the same camera as today; discs built as today and put into the same entry.
+7. The small picture is made by `RoomSmall.kt` (5.10); discs built as today and put into the same entry.
 8. **Time, from the end of the analysis:** band until 8 s, then it is dropped; discs about 1 s; storing up to 2 s; 12 s in all, as today. Skip works as today.
 9. Log one line, tag `GlintPano`, numbers only: ms per step, views, corners per pair, seam step median and 90%, rhoMedian, bytes, W x H. In `Vault`: bytes and ms of seal
    and open, no names.

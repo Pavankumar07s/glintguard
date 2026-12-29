@@ -139,6 +139,8 @@ export type ProgressEvent = {
 };
 /** ProgressEvent.roomPlan. The fields are those of RoomResult */
 export type RoomPlan = { coverage: boolean[]; startBearing: number; epoch: number; views: number; layout: RoomLayout | null };
+/** How a small room picture was drawn (RoomSmall.kt): ThumbLook in src/r3/data/types.ts says what is what. */
+export type SmallLook = { v: number; from: 'shape' | 'box'; again?: boolean; marks: [number, number, number, number][] };
 /** With a layout the stored picture has its map: load it again. Without one the room stays as it is, and depthWhy says why. */
 export type RoomShapeEvent = RoomPlan & {
   pictureId: string;
@@ -226,8 +228,10 @@ export type RoomResult = {
   depthWhy?: string | null;
   /** room picture for GlintRoomView {kind:'vault', id}. A vault entry: Glint.vaultDelete(pictureId) removes it. Missing = no picture */
   pictureId?: string;
-  /** small JPEG of it (data URI), not stored */
-  thumb?: string;
+  /** small picture of it (data URI), not stored. null or missing = it could not be made now: roomThumb() can later */
+  thumb?: string | null;
+  /** where the spots are on it */
+  thumbLook?: SmallLook | null;
   /** views the picture was made from */
   pictureViews?: number;
   /** the picture can be stood in. false = discs only, or no picture */

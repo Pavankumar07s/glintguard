@@ -12,14 +12,14 @@
 import type { NewGlint } from './glints';
 import type {
   Case, CloseWhy, Find, KeepFor, NewCheck, Observation, OtherCheck, PauseWhy, Photo, PhotoKind, PictureFrom, Place, PlaceRecord, PlaceType, Report, Room, RoomKind,
-  FlatWhy, Scan, SpotKey, SpotVisit, UserVerdict, Zone,
+  FlatWhy, Scan, SpotKey, SpotVisit, ThumbLook, UserVerdict, Zone,
 } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { defaultFindName, ROOM_NAMES } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { zoneAt } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutVisit, withShape } from './records.ts';
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, SMALL_TRIES, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutSmall, withoutVisit, withShape } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { afterCloseUp, glowed, shownAs } from './verdict.ts';
 
@@ -796,9 +796,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   /**
    * Gives a room the 3D picture that a sweep made (RoomResult.pictureId), instead of the one it had. False = the room is
    * gone or it could not be saved; the picture is then deleted, now or at the next start. `thumb` is RoomResult.thumb, the
-   * small picture for lists: if only that can't be saved, the room keeps the big one and lists show an icon.
+   * small picture for lists: if only that can't be saved, the room keeps the big one and lists show an icon until it is made
+   * again (smallPicturesToMake). `look` is RoomResult.thumbLook.
    */
-  function linkRoomPicture(placeId: string, roomId: string, pictureId: string, from: PictureFrom, thumb?: string | null): Promise<boolean> {
+  function linkRoomPicture(placeId: string, roomId: string, pictureId: string, from: PictureFrom, thumb?: string | null, look?: ThumbLook | null): Promise<boolean> {
     return job(async () => {
       const slot = slots.get(placeId);
       if (wiping || !pictureId.startsWith(ROOM_PICTURE)) return false;
@@ -812,7 +813,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       let linked = false;
       change(placeId, (rec) => {
         linked = rec.rooms.some((r) => r.id === roomId);
-        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId, pictureFrom: from, thumbId } : r)) } : rec;
+        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? {
+          ...withoutSmall(r), pictureId, pictureFrom: from, thumbId, ...(thumbId && look ? { thumbLook: look } : {}),
+          ...(shapedLater.has(pictureId) ? { thumbOld: true as const } : {}),
+        } : r)) } : rec;
       });
       if (!linked) await removePictures(slot, thumbId ? [pictureId, thumbId] : [pictureId]);
       return linked;
@@ -820,6 +824,64 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       failed(e);
       return false;
     });
+  }
+
+  // ---- small room pictures, made again (shell/smallPictures.ts) ----
+
+  /** room pictures that got their distances since the start: that can be before their room has them */
+  const shapedLater = new Set<string>();
+
+  /** Rooms whose small picture is of an older kind, or is missing, or was made before the distances were there. */
+  const smallPicturesToMake = (): { placeId: string; roomId: string; pictureId: string }[] =>
+    (state !== 'ready' || wiping ? [] : getPlaces().places).filter((p) => !p.problem).flatMap((p) => p.rooms.flatMap((r) =>
+      r.pictureId?.startsWith(ROOM_PICTURE) && !r.smallDone ? [{ placeId: p.id, roomId: r.id, pictureId: r.pictureId }] : []));
+
+  /** A change of the room that has this picture. False = there is none any more, or its place isn't open. */
+  function changePictured(placeId: string, roomId: string, pictureId: string, f: (r: Room) => Room): boolean {
+    let found = false;
+    change(placeId, (rec) => {
+      found = rec.rooms.some((r) => r.id === roomId && r.pictureId === pictureId);
+      return found ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? f(r) : r)) } : rec;
+    });
+    return found;
+  }
+
+  /**
+   * Another small picture for the same room picture. The old one is deleted after the place was saved with the new one, as every
+   * picture (change). False = it could not be kept, or the room has another picture by now: then all is as it was. One that has to be
+   * made again (ThumbLook.again) counts as a try, and never takes the place of a real shape.
+   */
+  function renewThumb(placeId: string, roomId: string, pictureId: string, made: { thumb: string; look: ThumbLook }): Promise<boolean> {
+    return job(async () => {
+      const slot = slots.get(placeId);
+      const room = slot?.rec?.rooms.find((r) => r.id === roomId && r.pictureId === pictureId);
+      if (wiping || !slot || !room) return false;
+      if (made.look.again && room.thumbId && room.thumbLook?.from === 'shape') {
+        thumbFailed(placeId, roomId, pictureId, false);
+        return false;
+      }
+      await touch(slot);
+      const thumbId = await storeThumb(slot, made.thumb);
+      if (!thumbId) return false;
+      const linked = changePictured(placeId, roomId, pictureId, (r) => ({
+        ...withoutSmall(r), thumbId, thumbLook: made.look, ...(made.look.again ? { thumbTries: (r.thumbTries ?? 0) + 1 } : {}),
+      }));
+      if (!linked) await removePictures(slot, [thumbId]);
+      return linked;
+    }).catch(() => false); // nobody asked for it: no "could not be saved" on the screen
+  }
+
+  /** It could not be made. `forGood`: the room picture can't be read any more, so don't try again. */
+  const thumbFailed = (placeId: string, roomId: string, pictureId: string, forGood: boolean): boolean =>
+    changePictured(placeId, roomId, pictureId, (r) => ({ ...r, thumbTries: forGood ? SMALL_TRIES : (r.thumbTries ?? 0) + 1 }));
+
+  /** The room picture has its distances now (event onRoomShape), so the small one is out of date. */
+  function thumbStale(pictureId: string): void {
+    shapedLater.add(pictureId);
+    for (const [placeId, slot] of slots) {
+      const room = slot.rec?.rooms.find((r) => r.pictureId === pictureId);
+      if (room) changePictured(placeId, room.id, pictureId, ({ thumbTries: _, ...r }) => ({ ...r, thumbOld: true }));
+    }
   }
 
   /**
@@ -853,7 +915,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
       let linked = false;
       change(home, (rec) => {
         linked = rec.rooms.some((r) => r.id === roomId);
-        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...r, pictureId, pictureFrom: null, thumbId: null } : r)) } : rec;
+        return linked ? { ...rec, rooms: rec.rooms.map((r) => (r.id === roomId ? { ...withoutSmall(r), pictureId, pictureFrom: null, thumbId: null } : r)) } : rec;
       });
       return linked;
     };
@@ -1103,6 +1165,7 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     open, load, flush, retry, cleanUp, wipe, outside, getPlaces, getPlace,
     createPlace, updatePlace, changeUnit, deletePlace: (placeId: string) => toTrash('p', placeId, placeId),
     addRoom, updateRoom, moveRoom, deleteRoom, setRoomPicture, linkRoomPicture, removeStrayRoomPictures,
+    smallPicturesToMake, renewThumb, thumbFailed, thumbStale,
     startScan, setScanState, setFlat, shapeRoom, startSpot, saveSpot, dropOldLook, discardScan, takeBackSpots,
     addFinds, placeFinds, addCloseUp, renameFind, decide, flagAgain,
     addPhoto, deletePhoto: (placeId: string, photoId: string) => (getPlace(placeId).rec?.photos.some((p) => p.id === photoId) ? toTrash('f', placeId, photoId) : null),

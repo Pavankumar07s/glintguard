@@ -7,10 +7,11 @@ import { readFileSync } from 'node:fs';
 import { buildPrompt, validate } from '../src/lib/explain/core.ts';
 import { AI } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
+import { drawnMarks, SMALL_PICTURE } from '../src/r3/data/records.ts';
 import { reportOfFind, reportOfPlace, toSpec } from '../src/r3/data/report.ts';
 import * as M from '../src/r3/report/mark.ts';
 import * as S from '../src/r3/report/summary.ts';
-import { placeInRoom } from '../src/r3/shell/stage.ts';
+import { placeInRoom, stageOf } from '../src/r3/shell/stage.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
 const zone = () => ({ name: 'Asia/Kolkata', offsetMin: 330 });
@@ -42,17 +43,46 @@ async function place(rooms = [{ kind: 'bedroom' }], unit = 'Room 71') {
 }
 
 test('the dot is where the small room picture shows that direction', () => {
-  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomPicture.kt', import.meta.url), 'utf8');
-  const v = M.THUMB_VIEW;
-  for (const line of [`toRadians(${v.yaw.toFixed(1)})`, `toRadians(${v.pitch.toFixed(1)})`, `val back = ${v.back.toFixed(1)}`, `THUMB * ${v.focal}`, `val cz = ${v.lookAt} -`]) {
-    assert.ok(kt.includes(line), `RoomPicture.kt has changed: ${line}`);
-  }
+  // The old pictures: they can still be on a phone, so these never change
+  assert.deepEqual(M.THUMB_VIEW, { yaw: -34, pitch: -33, back: 9, lookAt: 0.86, focal: 1.45 });
   const at = (rel, el) => M.onThumb(placeInRoom(rel, el));
   const [ahead, left, floor] = [at(0, 0), at(-90, 0), at(0, -80)];
   assert.ok(ahead[0] > 0.5 && ahead[1] < 0.5, 'the wall ahead is at the back, on the right');
   assert.ok(left[0] < 0.5 && left[1] < 0.5, 'the left wall is on the left');
   assert.ok(floor[1] > ahead[1], 'the floor is lower');
   for (const [rel, el] of [[90, 0], [180, 0], [0, 80]]) assert.equal(at(rel, el), null, 'that wall, or the ceiling, is not in the picture');
+});
+
+test('the dot on a new small picture is where the picture itself says', async () => {
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomSmall.kt', import.meta.url), 'utf8');
+  assert.equal(Number(/const val VERSION = (\d+)/.exec(kt)[1]), SMALL_PICTURE, 'RoomSmall.kt and records.ts go up together');
+  const look = { v: SMALL_PICTURE, from: 'shape', marks: [[359.9, 0.1, 0.4, 0.3], [90, -10, -1, -1], [2, 0, 0.6, 0.6]] };
+  assert.deepEqual(M.onLook(look, 0, 0), [0.4, 0.3], 'the nearest, also across the 0');
+  assert.equal(M.onLook(look, 90, -10), null, 'hidden in the picture');
+  assert.equal(M.onLook(look, 45, 0), null, 'nobody worked it out: no dot rather than a wrong one');
+  assert.equal(M.onLook({ ...look, marks: [] }, 0, 0), null);
+  const s = await place();
+  const [roomId] = s.roomIds;
+  const scanId = s.scan(roomId);
+  const { findIds: [id], photos } = s.db.addFinds(s.placeId, roomId, { scanId, spotKey: 'middle' }, [glint()]);
+  await photos;
+  const from = { scanId, spotKey: 'middle', heading: HERE };
+  s.memory.entries.set('roompic.1', 'x');
+  await s.db.linkRoomPicture(s.placeId, roomId, 'roompic.1', from, 'small', look);
+  assert.deepEqual(M.markOf(s.rec(), id), [0.4, 0.3]);
+  assert.deepEqual(s.db.smallPicturesToMake(), []);
+  // Another find from the same spot, of a turn whose picture was not kept: its dot is missing until the picture is made again
+  const more = s.db.addFinds(s.placeId, roomId, { scanId, spotKey: 'middle' }, [glint({ direction: { rel: -40, elevation: 5, heading: HERE } })]);
+  await more.photos;
+  assert.equal(M.markOf(s.rec(), more.findIds[0]), null);
+  assert.deepEqual(s.db.smallPicturesToMake().map((r) => r.pictureId), ['roompic.1']);
+  const marks = drawnMarks(stageOf(s.rec(), roomId));
+  assert.equal(marks.length, 2);
+  await s.db.renewThumb(s.placeId, roomId, 'roompic.1', { thumb: 'again', look: { ...look, marks: marks.map(([r, e], i) => [r, e, i ? -1 : 0.2, i ? -1 : 0.7]) } });
+  assert.deepEqual([M.markOf(s.rec(), id), M.markOf(s.rec(), more.findIds[0]), s.db.smallPicturesToMake()], [[0.2, 0.7], null, []], 'one that is hidden in it is no reason to go on');
+  s.memory.entries.set('roompic.2', 'x');
+  await s.db.linkRoomPicture(s.placeId, roomId, 'roompic.2', from, 'small');
+  assert.deepEqual(M.markOf(s.rec(), id), M.onThumb(placeInRoom(0, 0)), 'another picture, without places: nothing is left of the first');
 });
 
 test('the room picture of a report: the small one with a dot, or none', async () => {

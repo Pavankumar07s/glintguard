@@ -9,6 +9,7 @@ window, as large as on a phone. OUT must be outside the repo. The numbers say ho
 few rooms. They are not how good it is in a home.
 
   python3 -I tools/room_bench.py --real FOLDER DATA OUT      only pictures, of a room kept by the debug build of the app
+  python3 -I tools/room_bench.py --small FOLDER,FOLDER DATA OUT      the small picture of such rooms, as RoomSmall.kt makes it, beside the one before it
 """
 import ctypes as c
 import glob
@@ -381,7 +382,7 @@ class Gl:
         g.glUniform2f(at("Bd"), *f(math.radians(self.topd), math.radians(self.high)))
         out = np.linalg.norm(cam.p)
         x = T.clamp((out - T.C["LEAVE_FROM"]) / (T.C["LEAVE_TO"] - T.C["LEAVE_FROM"]), 0, 1)
-        for n, q in dict(Fo=cam.focal, Cy=cam.cy, Eg=T.C["SOFT_EDGE"] / self.high, Fd=1, Rv=40, Ex=0.92, Ly=0, Cu=0, Ab=cam.above, Op=1, Cl=x * x * (3 - 2 * x),
+        for n, q in dict(Fo=cam.focal, Cy=cam.cy, Eg=T.C["SOFT_EDGE"] / self.high, Fd=1, Rv=40, Ex=getattr(cam, "lift", 0.92), Ly=0, Cu=0, Ab=cam.above, Op=1, Cl=x * x * (3 - 2 * x),
                          Ce=self.shape.cut + (1 - cam.above) * (self.shape.ceiling + 0.6 - self.shape.cut) if hasattr(self.shape, "cut") else self.shape.ceiling, Lo=max(0, math.log2(self.preview / T.C.get("BLUR_ROWS", 11.0)))).items():
             g.glUniform1f(at(n), *f(q))
         g.glUniform1fv(at("Cv"), 72, np.ones(72, np.float32).ctypes.data_as(c.c_void_p))
@@ -486,6 +487,73 @@ def real(gl, folder, out, tag):
               f"{int(shape.jump[0].sum() + shape.jump[1].sum())} edges, {1000 * t:.0f} ms")
 
 
+def before(room):
+    """The small picture as it was until 29 December 2026: the band on the assumed box, black where nobody saw anything."""
+    n, back = 288, 9.0
+    yaw, pitch = math.radians(-34), math.radians(-33)
+    f = np.array([math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), math.sin(pitch)])
+    right, up = np.array([math.cos(yaw), -math.sin(yaw), 0]), np.array([-math.sin(pitch) * math.sin(yaw), -math.sin(pitch) * math.cos(yaw), math.cos(pitch)])
+    p = np.array([0, 0, 0.86]) - f * back
+    k = (np.arange(2 * n) + 0.5) / 2
+    x, y = np.meshgrid(k, k)
+    way = f + ((x - n / 2)[..., None] * right + (n / 2 - y)[..., None] * up) / (n * 1.45)
+    a, b = (np.array([-2, -2, 0]) - p) / way, (np.array([2, 2, 2.6]) - p) / way
+    enter, leave = np.minimum(a, b).max(-1), np.maximum(a, b).min(-1)
+    q = p + way * leave[..., None] - (0, 0, 1.5)
+    t = (room["top"] - np.degrees(np.arctan2(q[..., 2], np.hypot(q[..., 0], q[..., 1])))) / room["high"]
+    u = np.arctan2(q[..., 0], q[..., 1]) / (2 * np.pi) % 1
+    h, w = room["seen"].shape
+    j, i = np.clip((t * h).astype(int), 0, h - 1), np.clip((u * w).astype(int), 0, w - 1)
+    ok = (leave > enter) & (t >= 0) & (t < 1) & room["seen"][j, i]
+    out = np.where(ok[..., None], room["img"][j, i] ** T.P["LIFT"], np.array([5, 8, 7]) / 255)
+    return out.reshape(n, 2, n, 2, 3).mean((1, 3))
+
+
+GROUNDS = {"page": (5, 8, 7), "row": (19, 22, 21), "report": (11, 18, 16), "paper": (251, 252, 250)}
+
+
+def framed(img, side, ground, edge, corner):
+    """As the app shows it where it doesn't stand on the page itself: `side` px in a rounded box of its own."""
+    tile = cv2.resize(img[..., :3] * img[..., 3:] * 255 + (1 - img[..., 3:]) * np.array(ground, float), (side, side), interpolation=cv2.INTER_AREA if side < len(img) else cv2.INTER_LINEAR)
+    y, x = np.abs(np.mgrid[:side, :side] + 0.5 - side / 2) - (side / 2 - corner)
+    m = np.clip(corner + 0.5 - np.hypot(np.maximum(x, 0), np.maximum(y, 0)), 0, 1)[..., None]
+    return np.uint8(np.round(tile * m + (1 - m) * np.array(edge)))
+
+
+def small_sheet(rooms, out):
+    """Old, new, and the box that is there without distances, on the page; new in a report; and all three in a row of a list, 64 and 42 dp."""
+    global W, H
+    W = H = int(T.L["SIZE"] * T.L["FINE"])
+    gl, rows = Gl(), []
+    on = lambda img, ground: np.uint8(np.round(img[..., :3] * img[..., 3:] * 255 + (1 - img[..., 3:]) * np.array(ground)))
+    for name, room in rooms:
+        h, w = room["seen"].shape
+        seen = cv2.resize(room["seen"].astype(np.uint8), (512, 96), interpolation=cv2.INTER_NEAREST) > 0
+        t = time.time()
+        shape = T.Shape(np.uint16(np.clip(room["far"] * 1000, 0, 65535)), room["top"], room["high"], img=room["img"], seen=room["seen"], floor=room["floor"])
+        cam = T.SmallCamera.of(shape, W)
+        gl.room(room, shape)
+        real = T.small(gl.shot(cam) / 255.0)
+        t1 = time.time()
+        box, _ = T.small_box(T.cover(room["img"], seen), T.fade(seen, room["high"]), room["top"], room["high"])
+        box = T.small(box)
+        cells = [cv2.resize(np.uint8(before(room) * 255), (384, 384), interpolation=cv2.INTER_LINEAR)]
+        for img in (real, box):
+            packed = cv2.imdecode(cv2.imencode(".webp", np.uint8(np.round(img * 255))[..., [2, 1, 0, 3]], [cv2.IMWRITE_WEBP_QUALITY, 88])[1], -1)
+            img = packed[..., [2, 1, 0, 3]] / 255.0
+            cells.append(on(img, GROUNDS["page"]))
+        side = np.full((384, 200, 3), GROUNDS["row"], np.uint8)
+        for k, img in enumerate((np.dstack([cells[0] / 255.0, np.ones((384, 384))]), real, box)):  # RoomPicture: radius 24 and 11 dp, here 1.7 px a dp
+            side[8 + 126 * k:117 + 126 * k, 6:115] = framed(img, 109, GROUNDS["page"], GROUNDS["row"], 41)
+            side[26 + 126 * k:97 + 126 * k, 122:193] = framed(img, 71, GROUNDS["page"], GROUNDS["row"], 19)
+        paper = np.full((384, 384, 3), GROUNDS["paper"], np.uint8)
+        paper[22:362, 22:362] = framed(real, 340, GROUNDS["report"], GROUNDS["paper"], 20)
+        rows.append(np.hstack([*cells, paper, side]))
+        a = np.nonzero(real[..., 3] > 0.02)
+        print(f"{name}: shape and frame {1000 * (t1 - t):.0f} ms, drawn from {a[1].min()},{a[0].min()} to {a[1].max()},{a[0].max()} of {len(real)}")
+    cv2.imwrite(os.path.join(out, "sheet.png"), np.vstack(rows)[..., ::-1])
+
+
 def main():
     data, out = [os.path.abspath(a) for k, a in enumerate(sys.argv) if k and not a.startswith("--") and not sys.argv[k - 1].startswith("--")][:2]
     assert not out.startswith(os.path.dirname(HERE) + os.sep), "not into the repo"
@@ -500,6 +568,9 @@ def main():
     for name in POLY:
         if (not only or only in name) and os.path.exists(f"{data}/poly/{name}.jpg"):
             rooms[name] = poly(data + "/poly", name)
+    if arg("--small"):
+        folders = arg("--small").split(",")
+        return small_sheet([(os.path.basename(f), kept(f)) for f in folders if f != "free"] + list(rooms.items()), out)
     gl, table = Gl(), {}
     if arg("--real"):
         return real(gl, arg("--real"), out, tag)

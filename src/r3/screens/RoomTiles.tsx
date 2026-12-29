@@ -58,7 +58,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row' },
   tile: { flex: 1, minWidth: 0, alignItems: 'center' },
   centre: { alignItems: 'center', justifyContent: 'center' },
-  bare: { borderRadius: 0 }, // its background is the page's own colour
+  bare: { borderRadius: 0, backgroundColor: 'transparent' }, // it stands on the page
   plus: { borderRadius: 24, borderWidth: 1.5, borderStyle: 'dashed', borderColor: 'rgba(255,255,255,0.36)' },
   name: { minHeight: 30, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6 },
   words: { flexShrink: 1 },

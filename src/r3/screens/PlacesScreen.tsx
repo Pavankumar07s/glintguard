@@ -170,12 +170,12 @@ const wordsOf = (p: ListedPlace) => ({
 /** The stay of the last 48 hours. */
 function CurrentCard({ place, width, onPress }: { place: ListedPlace; width: number; onPress: (id: string) => void }) {
   const w = wordsOf(place);
-  const thumbs = place.rooms.flatMap((r) => (r.thumbId ? [r.thumbId] : [])).slice(0, 2);
+  const thumbs = place.rooms.filter((r) => r.thumbId).slice(0, 2);
   const size = Math.min(210, Math.round(width / Math.max(1, thumbs.length)) - 4);
   return (
     <Press label={[w.name, w.line, w.status].filter(Boolean).join(', ')} inList small={0.98} onPress={() => onPress(place.id)} style={styles.card}>
       {thumbs.length > 0 ? (
-        <View style={styles.pictures}>{thumbs.map((id) => <RoomPicture key={id} thumbId={id} size={size} style={styles.bare} />)}</View>
+        <View style={styles.pictures}>{thumbs.map((r) => <RoomPicture key={r.id} thumbId={r.thumbId} size={size} style={styles.bare} />)}</View>
       ) : <View style={styles.iconOnly}><RoomPicture thumbId={null} icon={PLACE_ICON[place.type]} size={64} /></View>}
       <View style={styles.cardWords}>
         <Txt t="cardTitle">{w.name}</Txt>
@@ -194,7 +194,7 @@ function CurrentCard({ place, width, onPress }: { place: ListedPlace; width: num
 function PlaceRow({ place, now, first, last, onPress }: { place: ListedPlace; now: number; first: boolean; last: boolean; onPress: (id: string) => void }) {
   const w = wordsOf(place);
   const when = placeDates(place, now);
-  const thumbs = place.rooms.flatMap((r) => (r.thumbId ? [r.thumbId] : [])).slice(0, 3);
+  const thumbs = place.rooms.filter((r) => r.thumbId).slice(0, 3);
   return (
     <Press
       label={[w.name, w.line, w.status, when].filter(Boolean).join(', ')} inList small={1} onPress={() => onPress(place.id)}
@@ -205,7 +205,7 @@ function PlaceRow({ place, now, first, last, onPress }: { place: ListedPlace; no
           {first ? null : <View style={styles.line} />}
           <View style={styles.stack}>
             {thumbs.length > 0
-              ? thumbs.map((id, i) => <RoomPicture key={id} thumbId={id} size={thumbs.length === 1 ? 64 : 48} style={[styles.stacked, { marginLeft: i > 0 ? -22 : 0, zIndex: 3 - i }]} />)
+              ? thumbs.map((r, i) => <RoomPicture key={r.id} thumbId={r.thumbId} size={thumbs.length === 1 ? 64 : 48} style={[styles.stacked, { marginLeft: i > 0 ? -22 : 0, zIndex: 3 - i }]} />)
               : <RoomPicture thumbId={null} icon={PLACE_ICON[place.type]} size={48} />}
           </View>
           <View style={styles.rowWords}>
@@ -229,9 +229,9 @@ const styles = StyleSheet.create({
   note: { paddingHorizontal: 32, paddingTop: 4 },
   empty: { alignItems: 'center', paddingTop: 90 },
   card: { marginHorizontal: S.side, marginBottom: 24, borderRadius: R.card, overflow: 'hidden', backgroundColor: K.night, boxShadow: EDGE.panel },
-  pictures: { flexDirection: 'row', justifyContent: 'center' },
+  pictures: { flexDirection: 'row', justifyContent: 'center', paddingTop: 12 }, // clear of the line round the card
   iconOnly: { paddingTop: 24, paddingHorizontal: 20 },
-  bare: { borderRadius: 0 }, // its background is the card's own colour
+  bare: { borderRadius: 0, backgroundColor: 'transparent' }, // it stands on the card
   cardWords: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 18 },
   cardLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 6 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },

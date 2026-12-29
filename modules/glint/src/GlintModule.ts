@@ -22,6 +22,7 @@ import {
   SaveSource,
   ScanPausedNotice,
   UnlockResult,
+  SmallLook,
   VaultImageRef,
   WidgetContent,
 } from './Glint.types';
@@ -135,6 +136,11 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
   /** null = no such picture; rejects like vaultRead */
   vaultImage(id: string): Promise<string | null>;
   vaultDeleteImage(id: string): Promise<void>;
+  /**
+   * The small picture of a stored room picture, made again. marks: (rel, elevation) on it, degrees. null = the room picture can't be read
+   * any more. Rejects with E_ROOM_BUSY while a camera is open. Takes a second or more.
+   */
+  roomThumb(pictureId: string, marks: [number, number][]): Promise<{ thumb: string; look: SmallLook } | null>;
   /** everything in the vault and its keys; false = something could not be deleted */
   vaultWipe(): Promise<boolean>;
 

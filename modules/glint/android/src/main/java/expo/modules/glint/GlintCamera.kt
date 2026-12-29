@@ -288,6 +288,7 @@ class GlintCamera(
             }
             device = d
             isOpen = true
+            inUse = this@GlintCamera
             createSession(myGen)
           }
           override fun onDisconnected(d: CameraDevice) {
@@ -361,6 +362,7 @@ class GlintCamera(
     runCatching { device?.close() }
     device = null
     isOpen = false
+    if (inUse === this) inUse = null
     // review 13 / dark review 12: the test modes count as busy too
     val busy = mode == "metering" || mode == "scanning" || mode.startsWith("tl_") || mode.startsWith("dark")
     val wasScan = mode == "metering" || mode == "scanning"
@@ -1138,7 +1140,13 @@ class GlintCamera(
     }
     // A band that took long must not cost the room its picture: storing it always gets its own time
     val now = SystemClock.elapsedRealtime()
-    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS)) { told(before + it) }
+    // For the dots of a report: where each find will be on the picture, as below
+    val marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
+      val m = s as Map<*, *>
+      (if (band != null) RoomRecorder.mark(m)?.let { sharp.place(it) } else null)
+        ?: doubleArrayOf((m["relBearing"] as Number).toDouble(), (m["elevation"] as Number).toDouble())
+    }
+    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS), marks) { told(before + it) }
     made(pic, sharp)
     if (p == null) return without
     val spots = (result["spots"] as? List<*>).orEmpty().map { s ->
@@ -1156,7 +1164,7 @@ class GlintCamera(
         (if (on != null) mapOf("picRel" to on[0], "picElevation" to on[1]) else emptyMap())
     }
     return result + mapOf(
-      "spots" to spots, "pictureId" to p.id, "thumb" to p.thumb, "pictureViews" to p.views, "pictureSharp" to p.sharp)
+      "spots" to spots, "pictureId" to p.id, "thumb" to p.small?.thumb, "thumbLook" to p.small?.look, "pictureViews" to p.views, "pictureSharp" to p.sharp)
   }
 
   // ------------------------------------------------------------------ Lights-off test (docs/DARK_TRIGGER.md §4)
@@ -2155,6 +2163,8 @@ class GlintCamera(
   private fun tlLog(event: String, o: JSONObject) = twoLightLog(event, o.toString())
 
   companion object {
+    /** The view whose camera is open: small pictures of old rooms wait until there is none. */
+    @Volatile var inUse: GlintCamera? = null; private set
     /**
      * The sharp picture that is being joined after a sweep: a new scan needs the phone for itself. Shared, because the new
      * scan can come from a new camera page.

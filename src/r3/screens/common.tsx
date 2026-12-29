@@ -72,10 +72,14 @@ export function RoomPicture({ thumbId, size, icon = 'layer-room', style }: {
 }) {
   const { uri, failed } = usePicture(thumbId ?? null);
   const none = !thumbId || failed;
+  // When a room gets another small picture the one before stays until that is drawn. The keys keep each in its own view
+  const [last, setLast] = useState<{ id: string; uri: string } | null>(null);
+  const shown = none ? [] : [...(last && last.id !== thumbId ? [last] : []), ...(uri ? [{ id: thumbId, uri }] : [])];
   const box = { width: size, height: size, borderRadius: size > 60 ? R.photo : R.thumb };
   return (
     <View style={[styles.picture, box, none && { backgroundColor: K.tile }, style]}>
-      {uri ? <Image source={{ uri }} style={styles.fill} resizeMode="cover" fadeDuration={0} /> : !none ? null : <Icon name={icon} size={Math.min(56, size * 0.5)} color={size > 60 ? K.text2 : K.text} />}
+      {shown.map((p) => <Image key={p.id} source={{ uri: p.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" fadeDuration={0} onLoad={() => { if (p.id === thumbId) setLast(p); }} />)}
+      {none ? <Icon name={icon} size={Math.min(56, size * 0.5)} color={size > 60 ? K.text2 : K.text} /> : null}
     </View>
   );
 }
@@ -173,7 +177,6 @@ export function useKeyboardLift(below: number, on = true): { lift: Spring; open:
 
 const styles = StyleSheet.create({
   picture: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: K.night },
-  fill: { width: '100%', height: '100%' },
   space: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center' },
   notice: { alignItems: 'center', gap: 8, paddingHorizontal: 40, maxWidth: 460 },
   actions: { alignSelf: 'stretch', gap: 8, marginTop: 12, minWidth: 220 },
