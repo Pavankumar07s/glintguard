@@ -23,6 +23,8 @@ export type ReportPicture = {
   caption: string;
   /** orange dot, 0..1 of the picture */
   mark: [number, number] | null;
+  /** a data URI that takes the place of the stored picture: made for this page (report/roomPicture.ts), and never stored */
+  uri?: string;
 };
 
 export type ReportView = {
@@ -259,7 +261,7 @@ export function toSpec(v: ReportView, images: ReadonlyMap<string, string>): Repo
   return {
     title: v.title, subtitle: text(v.subtitle), note: text(v.note), date: text(v.date),
     images: v.pictures.flatMap((p) => {
-      const uri = images.get(p.pictureId);
+      const uri = p.uri ?? images.get(p.pictureId);
       return uri ? [{ uri, caption: text(p.caption), mark: p.mark ?? undefined, fit: p.what === 'room' ? 'contain' as const : 'cover' as const }] : [];
     }),
     rows: v.rows, checks: v.checks, footnote: text(footnote),

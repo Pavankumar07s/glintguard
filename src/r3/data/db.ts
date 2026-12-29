@@ -19,7 +19,7 @@ import { defaultFindName, ROOM_NAMES } from './copy.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { zoneAt } from './dates.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
-import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, SMALL_TRIES, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutSmall, withoutVisit, withShape } from './records.ts';
+import { cleanName, emptyRecord, moveRoomBetween, parseRecord, pauseCutOff, photoFamily, picturesOf, type PlaceSummary, type Problem, sameName, SMALL_PICTURE, SMALL_TRIES, summarise, takeRoom, withoutOld, withoutOldLook, withoutPhotos, withoutScan, withoutSmall, withoutVisit, withShape } from './records.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { afterCloseUp, glowed, shownAs } from './verdict.ts';
 
@@ -831,10 +831,10 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   /** room pictures that got their distances since the start: that can be before their room has them */
   const shapedLater = new Set<string>();
 
-  /** Rooms whose small picture is of an older kind, or is missing, or was made before the distances were there. */
+  /** Rooms whose small picture is of an older kind, or is missing, was made before the distances were there, or doesn't show the first find. */
   const smallPicturesToMake = (): { placeId: string; roomId: string; pictureId: string }[] =>
     (state !== 'ready' || wiping ? [] : getPlaces().places).filter((p) => !p.problem).flatMap((p) => p.rooms.flatMap((r) =>
-      r.pictureId?.startsWith(ROOM_PICTURE) && !r.smallDone ? [{ placeId: p.id, roomId: r.id, pictureId: r.pictureId }] : []));
+      r.pictureId?.startsWith(ROOM_PICTURE) && r.smallDone !== SMALL_PICTURE ? [{ placeId: p.id, roomId: r.id, pictureId: r.pictureId }] : []));
 
   /** A change of the room that has this picture. False = there is none any more, or its place isn't open. */
   function changePictured(placeId: string, roomId: string, pictureId: string, f: (r: Room) => Room): boolean {
@@ -849,22 +849,22 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
   /**
    * Another small picture for the same room picture. The old one is deleted after the place was saved with the new one, as every
    * picture (change). False = it could not be kept, or the room has another picture by now: then all is as it was. One that has to be
-   * made again (ThumbLook.again) counts as a try, and never takes the place of a real shape.
+   * made again (ThumbLook.again) counts as a try unless `counts` is false, and never takes the place of a real shape.
    */
-  function renewThumb(placeId: string, roomId: string, pictureId: string, made: { thumb: string; look: ThumbLook }): Promise<boolean> {
+  function renewThumb(placeId: string, roomId: string, pictureId: string, made: { thumb: string; look: ThumbLook }, counts = true): Promise<boolean> {
     return job(async () => {
       const slot = slots.get(placeId);
       const room = slot?.rec?.rooms.find((r) => r.id === roomId && r.pictureId === pictureId);
       if (wiping || !slot || !room) return false;
       if (made.look.again && room.thumbId && room.thumbLook?.from === 'shape') {
-        thumbFailed(placeId, roomId, pictureId, false);
+        if (counts) thumbFailed(placeId, roomId, pictureId, false);
         return false;
       }
       await touch(slot);
       const thumbId = await storeThumb(slot, made.thumb);
       if (!thumbId) return false;
       const linked = changePictured(placeId, roomId, pictureId, (r) => ({
-        ...withoutSmall(r), thumbId, thumbLook: made.look, ...(made.look.again ? { thumbTries: (r.thumbTries ?? 0) + 1 } : {}),
+        ...withoutSmall(r), thumbId, thumbLook: made.look, ...(made.look.again ? { thumbTries: (r.thumbTries ?? 0) + (counts ? 1 : 0) } : {}),
       }));
       if (!linked) await removePictures(slot, [thumbId]);
       return linked;

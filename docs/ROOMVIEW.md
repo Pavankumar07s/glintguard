@@ -249,7 +249,7 @@ export type GlintRoomViewRef = {
 - Fonts come only from the native folder now: run `expo prebuild` before a build, or the text falls back to the phone's font.
 
 ### 5.10 The small room picture (29 December)
-- `RoomSmall.kt`: the opened room from above (yaw -34, pitch 54), 384 px WebP, transparent round the room. With a map of distances it is one frame of `PanoBox` in an
+- `RoomSmall.kt`: the opened room from above (pitch 54, yaw -34 unless a find needs another), 384 px WebP, transparent round the room. With a map of distances it is one frame of `PanoBox` in an
   offscreen EGL surface, so the same `RoomShape` and shaders as the opened room, and no copy of them to keep in step. No map, no time or any error: the assumed box,
   worked out in software, with one plain tone for the walls and one for the floor where nobody saw anything.
 - **Time after a sweep:** 5 s at most, and never of the 2.5 s that are kept for storing the room (`SMALL_MS`, `KEEP_MS`). The box has 1.5 s of that, the shape what is
@@ -257,10 +257,35 @@ export type GlintRoomViewRef = {
 - Where no picture looked nothing stands: `RoomShape` fills the map from the sides there, for the walls, but makes no thing of it. That holds for the opened room too.
 - `SmallCamera` moves back until the whole room is in the picture with 3% to spare. As that differs for each room, the picture comes with `look`: where each find is on it
   (`Room.thumbLook`). `report/mark.ts` uses that; a picture without it is an old one, and its fixed camera still holds.
+- **Which side it is taken from (version 3, `SmallCamera.choose`).** Always from -34, the wall towards us is cut away, and a camera that hangs there had no dot. Now
+  72 yaws are tried. Each find that counts (confirmed, likely, not sure, strongest first; never "not a camera" or one where no lens was seen) takes away those that
+  don't show it, unless none would be left. Of the rest the one nearest to -34 is taken. "Shows" = not cut, not on a wall that is left out, not behind something
+  (`hides`, and `covered` for the blocks as they are drawn), 6% from the edge, and still so 25 degrees to either side: a wall seen edge-on is a line with a dot on it. The
+  opened room turns right up to the find; the card only as far as it has to. No side shows it: no dot. In 12 rooms on the laptop, 72 directions each as
+  the only find: 531 of 864 had a dot from -34, 862 have one now.
+- **On the ceiling, or high on a wall** (a smoke detector): nothing is drawn above the cut, so the dot is at that height straight below the find (`RoomShape.underCut`,
+  `BOX_CUT` for the box). Nothing is drawn round it there, so what is behind it says where it is: the picture is taken from the side where that is the nearest wall
+  (`cutAway`, `inTheAir`). From over the wall it would be the floor, as if the find lay there. The opened room still puts such a mark at its real height.
+- **When it is turned again:** when another find has become the first and is not on the picture (`smallDone`), once; `look.open` says how many finds decided, so the same is
+  never asked twice. A picture that shows the first find stays, whatever else changed.
+- **A report about any other find** (`report/roomPicture.ts`): when the stored picture doesn't show it, the page has one made for itself as it opens, turned to that find.
+  Page and PDF use the same picture and dot (`withOwn`). It is held while the page is open and never stored: one for each find would grow with every scan and have to be
+  deleted with every room, and turning the stored one would change the lists behind the report, and again for the next. Until it is there the frame shows that it is
+  loading; after 8 s it is the stored one without a dot. If the background turns the stored one to another find while the page is
+  open, the page asks for its own then (`stillOwn`). Sending waits for it. It and the background take turns (`inTurn`).
+- The list of places remembers the version a small picture is done for (`smallDone: 3`), not only that it is done: that list outlives an update of the app.
+- **The floor nobody saw (`RoomShape.floorTone`, also in the opened room).** Its tone went out from all that was seen at the height of the floor. Where hardly any floor was in
+  the pictures, the front of a bed that the map puts at that height made all of it wine red. Now: cells two away from any thing; the colour that most places of the
+  plan agree on, a calm one before a loud one; what differs is left out. A map can also put the real floor a little too high. So with under 0.4 m2 at the height of the
+  floor, flat places up to 0.45 m above it count too; that can be the top of a bed, so there a red, violet or blue that wins is not believed (`FLOOR_CLOTH`). Still
+  under 0.4 m2, or less than 65% agree: it goes over to the middle tone of the picture, darker and with a third of its colour. Mean distance to the floor that was really
+  seen (CIE Lab): 19 full turns 8.4 before, 5.6 now, none more than 1 worse; 226 parts of them (120, 200, 280 degrees) 10.3 before, 7.1 now, 24 more than 1 worse. The worst
+  is a third of a turn in tumroom (18.9 to 25.9), where something white and low is taken for the floor. Three of the recordings use a borrowed map of distances.
+  The assumed box keeps its own tone: this rule was better there in most rooms, but far worse in three.
 - `shell/smallPictures.ts` makes a picture again, one at a time, from 4 s after a start: an older kind, after `onRoomShape`, a box that stands for a measured room
   (`look.again`), and one that doesn't know a find that was added since. Not while a camera is open: that is asked before reading, before the shape, before the frame and
-  before the box, but a part that has begun goes on. The old picture is deleted only after the place is saved with the new one. Three failures or boxes, or a room picture
-  that can't be read, and what is there stays for good.
+  before the box, but a part that has begun goes on. The old picture is deleted only after the place is saved with the new one. Three failures or boxes (one for
+  each start of the app counts), or a room picture that can't be read, and what is there stays for good.
 - The large card and the room tiles show it without a ground. The small pictures in lists keep their dark rounded tile, and the report its dark box, as for photos.
 - Raise `RoomSmall.VERSION` and `SMALL_PICTURE` (`records.ts`) together to have all made again. Look at it with `tools/room_bench.py --small`. Not yet tried on a phone.
 

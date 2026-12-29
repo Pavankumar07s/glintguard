@@ -453,11 +453,11 @@ class RoomPicture(private val focalPx: Double) {
   /**
    * Builds and stores the picture. Blocks: call it off the camera and main threads. [onStep] gets (done, [STEPS]) as each
    * real step ends. Null = too little was seen, [deadlineMs] (SystemClock.elapsedRealtime) has passed, or it failed; the
-   * scan's finds don't depend on it. [pano] goes into the same entry. [marks]: directions on it, for [RoomSmall.of].
+   * scan's finds don't depend on it. [pano] goes into the same entry. [marks]: directions on it, the first [open] of them decide: [RoomSmall.of].
    */
-  fun finish(ctx: Context, pano: RoomPano.Result?, deadlineMs: Long, marks: List<DoubleArray> = emptyList(), onStep: (Int) -> Unit): Result? {
+  fun finish(ctx: Context, pano: RoomPano.Result?, deadlineMs: Long, marks: List<DoubleArray> = emptyList(), open: Int = 0, onStep: (Int) -> Unit): Result? {
     val f = try {
-      exec.submit(Callable { build(ctx, pano, deadlineMs, marks, onStep) })
+      exec.submit(Callable { build(ctx, pano, deadlineMs, marks, open, onStep) })
     } catch (e: Exception) {
       return null
     }
@@ -589,7 +589,7 @@ class RoomPicture(private val focalPx: Double) {
     return out
   }
 
-  private fun build(ctx: Context, pano: RoomPano.Result?, deadlineMs: Long, marks: List<DoubleArray>, onStep: (Int) -> Unit): Result? {
+  private fun build(ctx: Context, pano: RoomPano.Result?, deadlineMs: Long, marks: List<DoubleArray>, open: Int, onStep: (Int) -> Unit): Result? {
     // the sweep is over and the user is waiting
     Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     val b = box ?: return null
@@ -634,7 +634,7 @@ class RoomPicture(private val focalPx: Double) {
     }
     onStep(2)
 
-    val made = small(b, seen, colours, pano, marks, min(SMALL_MS, deadlineMs - SystemClock.elapsedRealtime() - KEEP_MS))
+    val made = small(b, seen, colours, pano, marks, open, min(SMALL_MS, deadlineMs - SystemClock.elapsedRealtime() - KEEP_MS))
     onStep(3)
     if (cancelled) return null
     val stored = RoomFiles.store(ctx, seen.size, lo, hi, floatArrayOf(0f, 0f, EYE.toFloat()), LIFT, rgb, pano, ::keep) ?: return null
@@ -645,7 +645,7 @@ class RoomPicture(private val focalPx: Double) {
   }
 
   /** Never stops the picture itself: null = it didn't work, or not within [ms]. */
-  private fun small(b: Box, seen: IntArray, colours: IntArray, pano: RoomPano.Result?, marks: List<DoubleArray>, ms: Long): RoomSmall.Made? {
+  private fun small(b: Box, seen: IntArray, colours: IntArray, pano: RoomPano.Result?, marks: List<DoubleArray>, open: Int, ms: Long): RoomSmall.Made? {
     val until = SystemClock.elapsedRealtime() + ms
     fun made(from: String, run: () -> RoomSmall.Made): RoomSmall.Made? = try {
       RoomSmall.within(until - SystemClock.elapsedRealtime(), run)
@@ -653,11 +653,11 @@ class RoomPicture(private val focalPx: Double) {
       Log.w(TAG, "no small picture from the $from: ${e.javaClass.simpleName}")
       null
     }
-    val sharp = if (pano == null) null else made("band") { RoomSmall.of(pano.source, LIFT, marks, ms) }
+    val sharp = if (pano == null) null else made("band") { RoomSmall.of(pano.source, LIFT, marks, open, ms) }
     if (sharp != null || cancelled) return sharp
     return made("discs") {
       val place = FloatArray(seen.size * 3) { b.pos[seen[it / 3] * 3 + it % 3] - (if (it % 3 == 2) EYE.toFloat() else 0f) }
-      RoomSmall.ofDiscs(seen.size, place, colours, LIFT, marks, pano != null)
+      RoomSmall.ofDiscs(seen.size, place, colours, LIFT, marks, open, pano != null)
     }
   }
 

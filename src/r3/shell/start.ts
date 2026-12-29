@@ -3,13 +3,15 @@ import Glint from '@glint';
 import { settings } from '@/lib/settings';
 
 import { db } from '../data';
-import { createSmallPictures } from './smallPictures';
+import { createSmallPictures, inTurn } from './smallPictures';
 
 /** After a start the first screen comes first. */
 const SMALL_AFTER_MS = 4000;
-const small = createSmallPictures({ db, make: (id, marks) => Glint.roomThumb(id, marks) });
+/** The small picture of a room, taken so that the first `open` marks are on it. Rejects with E_ROOM_BUSY while a camera is open. */
+export const makeSmall = inTurn((id, marks, open) => Glint.roomThumb(id, marks, open));
+const small = createSmallPictures({ db, make: makeSmall });
 /** False = an older native part */
-const canMake = () => typeof Glint.roomThumb === 'function';
+export const canMake = () => typeof Glint.roomThumb === 'function';
 
 let started = false;
 let tidied = false;

@@ -140,7 +140,7 @@ export type ProgressEvent = {
 /** ProgressEvent.roomPlan. The fields are those of RoomResult */
 export type RoomPlan = { coverage: boolean[]; startBearing: number; epoch: number; views: number; layout: RoomLayout | null };
 /** How a small room picture was drawn (RoomSmall.kt): ThumbLook in src/r3/data/types.ts says what is what. */
-export type SmallLook = { v: number; from: 'shape' | 'box'; again?: boolean; marks: [number, number, number, number][] };
+export type SmallLook = { v: number; from: 'shape' | 'box'; again?: boolean; open?: number; marks: [number, number, number, number][] };
 /** With a layout the stored picture has its map: load it again. Without one the room stays as it is, and depthWhy says why. */
 export type RoomShapeEvent = RoomPlan & {
   pictureId: string;

@@ -76,9 +76,9 @@ test('the dot on a new small picture is where the picture itself says', async ()
   await more.photos;
   assert.equal(M.markOf(s.rec(), more.findIds[0]), null);
   assert.deepEqual(s.db.smallPicturesToMake().map((r) => r.pictureId), ['roompic.1']);
-  const marks = drawnMarks(stageOf(s.rec(), roomId));
-  assert.equal(marks.length, 2);
-  await s.db.renewThumb(s.placeId, roomId, 'roompic.1', { thumb: 'again', look: { ...look, marks: marks.map(([r, e], i) => [r, e, i ? -1 : 0.2, i ? -1 : 0.7]) } });
+  const { marks, open } = drawnMarks(stageOf(s.rec(), roomId));
+  assert.deepEqual([marks.length, open], [2, 2]);
+  await s.db.renewThumb(s.placeId, roomId, 'roompic.1', { thumb: 'again', look: { ...look, open, marks: marks.map(([r, e], i) => [r, e, i ? -1 : 0.2, i ? -1 : 0.7]) } });
   assert.deepEqual([M.markOf(s.rec(), id), M.markOf(s.rec(), more.findIds[0]), s.db.smallPicturesToMake()], [[0.2, 0.7], null, []], 'one that is hidden in it is no reason to go on');
   s.memory.entries.set('roompic.2', 'x');
   await s.db.linkRoomPicture(s.placeId, roomId, 'roompic.2', from, 'small');
@@ -102,6 +102,85 @@ test('the room picture of a report: the small one with a dot, or none', async ()
   assert.equal(M.markOf(s.rec(), id), null, 'not comparable: no dot rather than a wrong one');
   await s.db.linkRoomPicture(s.placeId, roomId, 'roompic.1', { scanId, spotKey: 'middle', heading: HERE }, null);
   assert.ok(reportOfFind(s.rec(), id).pictures.every((p) => p.what === 'photo'));
+});
+
+/** A room with three finds from one spot, and a small picture that shows only what `shows` says. */
+async function threeFinds(shows) {
+  const s = await place();
+  const [roomId] = s.roomIds;
+  const scanId = s.scan(roomId);
+  const at = (rel, score) => glint({ score, direction: { rel, elevation: 0, heading: HERE } });
+  const { findIds, photos } = s.db.addFinds(s.placeId, roomId, { scanId, spotKey: 'middle' }, [at(0, 0.9), at(90, 0.8), at(170, 0.7)]);
+  await photos;
+  s.memory.entries.set('roompic.1', 'x');
+  const look = (marks, open) => ({ v: SMALL_PICTURE, from: 'shape', open, marks: marks.map(([r, e]) => [r, e, ...(shows(r) ? [0.4, 0.3] : [-1, -1])]) });
+  await s.db.linkRoomPicture(s.placeId, roomId, 'roompic.1', { scanId, spotKey: 'middle', heading: HERE }, 'small', look([[0, 0], [90, 0], [170, 0]], 3));
+  return { ...s, roomId, findIds, look, asks: () => drawnMarks(stageOf(s.rec(), roomId)) };
+}
+
+test('the most important find decides from which side the picture is taken, and one that is not a camera never does', async () => {
+  const s = await threeFinds((rel) => rel === 0);
+  const [a, b, c] = s.findIds;
+  assert.deepEqual(s.asks(), { marks: [[0, 0], [90, 0], [170, 0]], open: 3 }, 'the strongest first');
+  assert.deepEqual(s.db.smallPicturesToMake(), [], 'the first is on it: nothing to do for the others');
+  s.db.decide(s.placeId, c, 'confirmed');
+  assert.deepEqual(s.asks(), { marks: [[170, 0], [0, 0], [90, 0]], open: 3 });
+  assert.equal(s.db.smallPicturesToMake().length, 1, 'the confirmed camera is not on its picture: turn it');
+  // no side shows it: that was tried, and once is enough
+  await s.db.renewThumb(s.placeId, s.roomId, 'roompic.1', { thumb: 'turned', look: s.look(s.asks().marks, 3) });
+  assert.deepEqual([M.markOf(s.rec(), c), s.db.smallPicturesToMake()], [null, []]);
+  s.db.decide(s.placeId, c, 'notCamera');
+  assert.deepEqual(s.asks(), { marks: [[0, 0], [90, 0], [170, 0]], open: 2 }, 'not a camera: still has its place, but does not decide');
+  assert.deepEqual(s.db.smallPicturesToMake(), [], 'the first one is on it as it is');
+  s.db.decide(s.placeId, a, 'notCamera');
+  assert.deepEqual([s.asks().marks[0], s.db.smallPicturesToMake().length], [[90, 0], 1], 'now another one is the first');
+  s.db.decide(s.placeId, b, 'notCamera');
+  assert.deepEqual([s.asks().open, s.db.smallPicturesToMake()], [0, []], 'none that counts: no reason to turn it');
+});
+
+test('a report about a find that is not on the stored picture gets one of its own, the same on the page and in the PDF', async () => {
+  const s = await threeFinds((rel) => rel === 0);
+  const [a, b] = s.findIds;
+  const thumbId = s.rec().rooms[0].thumbId;
+  assert.equal(M.ownRoomOf(s.rec(), a), null, 'the stored one shows it');
+  const of = M.ownRoomOf(s.rec(), b);
+  assert.deepEqual(of, { pictureId: 'roompic.1', rel: 90, elevation: 0 });
+  const made = { thumb: 'data:own', look: { v: SMALL_PICTURE, from: 'shape', open: 1, marks: [[90, 0, 0.7, 0.2]] } };
+  const own = M.ownPicture(made, of);
+  assert.deepEqual(own, { uri: 'data:own', mark: [0.7, 0.2] });
+  const before = s.rec();
+  const view = M.withOwn(reportOfFind(s.rec(), b, { mark: M.markOf(s.rec(), b) }), own);
+  assert.deepEqual([view.pictures[0].uri, view.pictures[0].mark], ['data:own', [0.7, 0.2]], 'on the page');
+  assert.ok(view.pictures.slice(1).every((p) => !p.uri && !p.mark), 'the photos are as they were');
+  const spec = toSpec(view, new Map([[thumbId, 'data:stored'], ...view.pictures.slice(1).map((p) => [p.pictureId, 'data:photo'])]));
+  assert.deepEqual([spec.images[0].uri, spec.images[0].mark], ['data:own', [0.7, 0.2]], 'and in the PDF, never the stored one with that dot');
+  assert.equal(s.rec(), before, 'nothing of it is stored');
+  // It can't be made, or no side shows the find: the stored one without a dot
+  for (const none of [null, { ...made, look: { ...made.look, marks: [[90, 0, -1, -1]] } }]) assert.equal(M.ownPicture(none, of), null);
+  assert.equal(M.withOwn(reportOfFind(s.rec(), b), null).pictures[0].mark, null);
+  const corrected = { ...view, record: { ...view.record, kind: 'corrected' } };
+  assert.equal(M.withOwn(corrected, { uri: 'data:other', mark: [0.1, 0.1] }), corrected, 'a corrected report has no dot: it keeps what it has');
+  // The stored one was turned to it already and doesn't show it: don't ask again for each report
+  const t = await threeFinds(() => false);
+  assert.equal(M.ownRoomOf(t.rec(), t.findIds[0]), null);
+  assert.notEqual(M.ownRoomOf(t.rec(), t.findIds[1]), null, 'nobody turned it to that one yet');
+});
+
+test('an open report whose find was on the stored picture asks for its own when that is turned to another find', async () => {
+  const s = await threeFinds((rel) => rel !== 170); // the third one, on the other side, is not on it
+  const [, b, c] = s.findIds;
+  let of = M.stillOwn(null, s.rec(), b);
+  assert.deepEqual([of, M.markOf(s.rec(), b)], [null, [0.4, 0.3]], 'as the page opens');
+  // the background turns it to the confirmed camera, and b is no longer on it
+  s.db.decide(s.placeId, c, 'confirmed');
+  await s.db.renewThumb(s.placeId, s.roomId, 'roompic.1', { thumb: 'turned', look: { v: SMALL_PICTURE, from: 'shape', open: 3, marks: s.asks().marks.map(([r, e]) => [r, e, ...(r === 170 ? [0.5, 0.5] : [-1, -1])]) } });
+  assert.equal(M.markOf(s.rec(), b), null);
+  of = M.stillOwn(of, s.rec(), b);
+  assert.deepEqual(of, { pictureId: 'roompic.1', rel: 90, elevation: 0 });
+  // and turned back: the page keeps what it asked for, so nothing is made twice
+  await s.db.renewThumb(s.placeId, s.roomId, 'roompic.1', { thumb: 'back', look: s.look(s.asks().marks, 3) });
+  assert.equal(M.stillOwn(of, s.rec(), b), of);
+  assert.equal(M.stillOwn(null, s.rec(), null), null, 'a report about the whole place has no dot');
 });
 
 const NEVER = /\bsafe\b|\bclear\b|camera-free|\byou\b|guarantee|LOOK CLOSER|score/i;

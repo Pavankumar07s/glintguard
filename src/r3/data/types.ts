@@ -66,7 +66,9 @@ export type ThumbLook = {
   from: 'shape' | 'box';
   /** the box, although the room is measured: there was no time or no graphics for the shape. Make it again, but not for ever (thumbTries) */
   again?: boolean;
-  /** directions on the big picture (degrees) and where they are on the small one, 0..1 from its upper left corner; -1, -1 = not to be seen in it */
+  /** so many of the marks, the first ones, decided from which side it was taken. Missing = version 2 or older, always from the same side */
+  open?: number;
+  /** directions on the big picture (degrees) and where they are on the small one, 0..1 from its upper left corner; -1, -1 = not to be seen in it. The most important one first */
   marks: [rel: number, elevation: number, x: number, y: number][];
 };
 

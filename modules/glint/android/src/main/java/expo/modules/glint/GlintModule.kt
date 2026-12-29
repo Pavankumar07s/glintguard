@@ -388,12 +388,12 @@ class GlintModule : Module() {
       withContext(Dispatchers.IO) { RoomRebuild.run(context, id, options.toOptions()) }
     }
 
-    // The small picture of a stored room, made again (RoomSmall.kt). marks: (rel, elevation) on its picture, degrees.
-    // Null = that picture can't be read any more. One at a time; not while a camera is open.
-    AsyncFunction("roomThumb") Coroutine { id: String, marks: List<List<Double>> ->
+    // The small picture of a stored room, made again (RoomSmall.kt). marks: (rel, elevation) on its picture, degrees; the first `open` of
+    // them, the most important one first, decide from which side it is taken. Null = that picture can't be read any more. One at a time; not while a camera is open.
+    AsyncFunction("roomThumb") Coroutine { id: String, marks: List<List<Double>>, open: Int ->
       withContext(Dispatchers.IO) {
         try {
-          RoomSmall.stored(context, id, marks.filter { it.size == 2 }.map { it.toDoubleArray() }) { GlintCamera.inUse == null }
+          RoomSmall.stored(context, id, marks.filter { it.size == 2 }.map { it.toDoubleArray() }, open.coerceIn(0, marks.size)) { GlintCamera.inUse == null }
             ?.let { mapOf("thumb" to it.thumb, "look" to it.look) }
         } catch (e: RoomSmall.Busy) {
           throw CodedException("E_ROOM_BUSY", e.message, e)

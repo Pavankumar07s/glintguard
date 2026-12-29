@@ -1145,13 +1145,14 @@ class GlintCamera(
     }
     // A band that took long must not cost the room its picture: storing it always gets its own time
     val now = SystemClock.elapsedRealtime()
-    // For the dots of a report: where each find will be on the picture, as below
+    // For the dots of a report: where each find will be on the picture, as below. Nobody has judged them yet: they decide in the order
+    // of the result, the strongest first. An older find of this room that counts for more makes JS ask again (records.ts, smallDone)
     val marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
       val m = s as Map<*, *>
       (if (band != null) RoomRecorder.mark(m)?.let { sharp.place(it) } else null)
         ?: doubleArrayOf((m["relBearing"] as Number).toDouble(), (m["elevation"] as Number).toDouble())
     }
-    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS), marks) { told(before + it) }
+    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS), marks, marks.size) { told(before + it) }
     made(pic, sharp)
     if (p == null) return without
     val spots = (result["spots"] as? List<*>).orEmpty().map { s ->

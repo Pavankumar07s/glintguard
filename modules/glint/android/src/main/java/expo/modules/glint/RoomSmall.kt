@@ -33,10 +33,22 @@ import kotlin.math.sin
 
 /**
  * The camera of a small room picture: it looks at the room as the page of a room does when it opens, and stands just so far back
- * that all of it is in the picture, in the middle, with the same small edge on every room. Metres from the eye, z up. Pure, and
+ * that all of it is in the picture, in the middle, with the same small edge on every room. [yaw]: degrees. Metres from the eye, z up. Pure, and
  * copied in tools/roommesh.py (SmallCamera).
  */
-internal class SmallCamera private constructor(val p: DoubleArray) {
+internal class SmallCamera private constructor(val yaw: Double) {
+  val p = DoubleArray(3)
+  private val ca = cos(Math.toRadians(yaw))
+  private val sa = sin(Math.toRadians(yaw))
+  val forward = doubleArrayOf(sa * CB, ca * CB, -SB)
+  val right = doubleArrayOf(ca, -sa, 0.0)
+  val up = doubleArrayOf(sa * SB, ca * SB, CB)
+
+  /** To the right, ahead, up. */
+  private fun see(x: Double, y: Double, z: Double) = doubleArrayOf(
+    x * right[0] + y * right[1], x * forward[0] + y * forward[1] + z * forward[2], x * up[0] + y * up[1] + z * up[2],
+  )
+
   /** 0..1 of the picture, from its upper left corner. */
   fun onto(x: Double, y: Double, z: Double): DoubleArray {
     val v = see(x - p[0], y - p[1], z - p[2])
@@ -44,7 +56,7 @@ internal class SmallCamera private constructor(val p: DoubleArray) {
   }
 
   companion object {
-    /** Degrees, as in GlintRoomView. */
+    /** Degrees, as in GlintRoomView. The usual one: [choose] turns it to the finds. */
     const val YAW = -34.0
     const val PITCH = 54.0
     /** The focal length, for a picture of width 1: that of GlintRoomView, 880 / 393. */
@@ -53,21 +65,50 @@ internal class SmallCamera private constructor(val p: DoubleArray) {
     const val MARGIN = 0.03
     private const val STEPS = 24
 
-    private val ca = cos(Math.toRadians(YAW))
-    private val sa = sin(Math.toRadians(YAW))
-    private val cb = cos(Math.toRadians(PITCH))
-    private val sb = sin(Math.toRadians(PITCH))
-    val forward = doubleArrayOf(sa * cb, ca * cb, -sb)
-    val right = doubleArrayOf(ca, -sa, 0.0)
-    val up = doubleArrayOf(sa * sb, ca * sb, cb)
+    private val CB = cos(Math.toRadians(PITCH))
+    private val SB = sin(Math.toRadians(PITCH))
+    /** Degrees from one yaw that is tried to the next. */
+    const val TURN = 5
+    /** So many of them to either side a find has to be seen as well. */
+    const val ROUND = 5
+    /** A dot nearer to the edge than this part of the picture is only taken when there is no better place. */
+    const val EDGE = 0.06
+    /** To choose, every so many points of the outline are enough. */
+    private const val THIN = 4
 
-    /** To the right, ahead, up. */
-    private fun see(x: Double, y: Double, z: Double) = doubleArrayOf(
-      x * right[0] + y * right[1], x * forward[0] + y * forward[1] + z * forward[2], x * up[0] + y * up[1] + z * up[2],
-    )
+    /**
+     * From which side the picture is taken: from the usual one, unless a find is not to be seen from there. [marks] are the finds that
+     * decide, the most important first. Each of them takes away the yaws that don't show it, unless none would be left, so the first
+     * one always gets its place if there is any; of what is left the yaw nearest to the usual one is taken. The opened room turns
+     * to the first find for the same reason. "Shows" means that it is also seen when the picture is turned by [ROUND] to
+     * either side, and not at the edge: a wall that is seen almost from its side is a line with a dot on it. Only where no yaw is as good
+     * as that, one that shows it with its neighbours will do, and then one that just shows it. [at]:
+     * where a mark is on the picture of such a camera, null = on a wall that is left out, or behind something.
+     */
+    fun choose(
+      x: FloatArray, y: FloatArray, low: Double, high: Double, marks: List<DoubleArray>, at: (SmallCamera, DoubleArray) -> DoubleArray?,
+    ): SmallCamera {
+      var left = (0 until 360 / TURN).toList()
+      if (marks.isNotEmpty()) {
+        val some = x.indices.filter { it % THIN == 0 || x.size < 40 }
+        val sx = FloatArray(some.size) { x[some[it]] }
+        val sy = FloatArray(some.size) { y[some[it]] }
+        val cams = left.map { of(sx, sy, low, high, YAW + it * TURN) }
+        for (m in marks) {
+          val on = cams.map { at(it, m) }
+          fun shows(k: Int) = on[Math.floorMod(k, on.size)] != null
+          val well = left.filter { k -> on[k]?.all { it in EDGE..1 - EDGE } == true && shows(k - 1) && shows(k + 1) }
+          val seen = well.filter { shows(it - ROUND) && shows(it + ROUND) }.ifEmpty { well }.ifEmpty { left.filter { shows(it) } }
+          if (seen.isNotEmpty()) left = seen
+        }
+      }
+      val k = left.minBy { min(it, 360 / TURN - it) }
+      return of(x, y, low, high, YAW + k * TURN)
+    }
 
     /** ([x], [y]) = the outline of what is drawn, from [low] to [high]. */
-    fun of(x: FloatArray, y: FloatArray, low: Double, high: Double): SmallCamera {
+    fun of(x: FloatArray, y: FloatArray, low: Double, high: Double, yaw: Double): SmallCamera {
+      val c = SmallCamera(yaw)
       val at = doubleArrayOf((x.min() + x.max()) / 2.0, (y.min() + y.max()) / 2.0, (low + high) / 2)
       var far = 3.0 * max(x.max() - x.min(), y.max() - y.min())
       repeat(STEPS) {
@@ -76,15 +117,16 @@ internal class SmallCamera private constructor(val p: DoubleArray) {
         var down = 1e9
         var top = -1e9
         for (k in x.indices) for (z in doubleArrayOf(low, high)) {
-          val v = see(x[k] - at[0], y[k] - at[1], z - at[2])
+          val v = c.see(x[k] - at[0], y[k] - at[1], z - at[2])
           val ahead = max(0.1, v[1] + far)
           left = min(left, v[0] / ahead); most = max(most, v[0] / ahead)
           down = min(down, v[2] / ahead); top = max(top, v[2] / ahead)
         }
-        for (k in 0..2) at[k] += (right[k] * (left + most) + up[k] * (down + top)) / 2 * far
+        for (k in 0..2) at[k] += (c.right[k] * (left + most) + c.up[k] * (down + top)) / 2 * far
         far *= max(most - left, top - down) * LONG / (1 - 2 * MARGIN)
       }
-      return SmallCamera(DoubleArray(3) { at[it] - forward[it] * far })
+      for (k in 0..2) c.p[k] = at[k] - c.forward[k] * far
+      return c
     }
   }
 }
@@ -100,7 +142,7 @@ internal class SmallCamera private constructor(val p: DoubleArray) {
 internal object RoomSmall {
   private const val TAG = "GlintSmall"
   /** Goes up when all small pictures have to be made again: SMALL_PICTURE in src/r3/data/records.ts is the same number. */
-  const val VERSION = 2
+  const val VERSION = 3
   /** px of the picture, and how many are drawn for each of them, both ways */
   const val SIZE = 384
   const val FINE = 2
@@ -135,17 +177,18 @@ internal object RoomSmall {
   class Busy : Exception("A camera is open")
 
   /**
-   * [marks]: directions on the sharp picture, (rel, elevation) in degrees; [Made.look] says where each of them is. [ms]: how long it may
+   * [marks]: directions on the sharp picture, (rel, elevation) in degrees; [Made.look] says where each of them is. The first [open] of
+   * them, the most important one first, decide from which side the picture is taken: [SmallCamera.choose]. [ms]: how long it may
    * take. The box always gets its part of that, so the real shape has to be there before; a box that stands for a shape says "again".
    * [free] is asked before each long part: false = [Busy]. Throws when it can't be made at all, also OutOfMemoryError.
    */
-  fun of(pano: PanoSource, lift: Double, marks: List<DoubleArray>, ms: Long, free: () -> Boolean = { true }): Made {
+  fun of(pano: PanoSource, lift: Double, marks: List<DoubleArray>, open: Int, ms: Long, free: () -> Boolean = { true }): Made {
     val t = SystemClock.elapsedRealtime()
     val real = pano.depth != null
     if (real) {
       try {
         if (ms - BOX_MS < SHAPE_LEAST_MS) error("no time")
-        return within(ms - BOX_MS) { shape(pano, lift, marks, free) }.also { Log.i(TAG, "the real shape in ${SystemClock.elapsedRealtime() - t} ms") }
+        return within(ms - BOX_MS) { shape(pano, lift, marks, open, free) }.also { Log.i(TAG, "the real shape in ${SystemClock.elapsedRealtime() - t} ms") }
       } catch (e: Throwable) { // incl. OutOfMemoryError and TimeoutException: the box needs neither
         if (e is Busy || e is InterruptedException) throw e
         Log.w(TAG, "the box instead: ${e.message ?: e.javaClass.simpleName}")
@@ -155,24 +198,28 @@ internal object RoomSmall {
     // Decoded again: the thread of the shape may still have the other one
     val s = pano.run { PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles) }
     val r = PanoBox.prepare(s)
-    return box(Band(r.preview, r.previewW, r.previewH, r.soft, r.seenW, r.seenH, s.topDeg.toDouble(), s.heightDeg.toDouble()), lift, marks, real)
+    return box(Band(r.preview, r.previewW, r.previewH, r.soft, r.seenW, r.seenH, s.topDeg.toDouble(), s.heightDeg.toDouble()), lift, marks, open, real)
       .also { Log.i(TAG, "the box in ${SystemClock.elapsedRealtime() - t} ms") }
   }
 
-  private fun shape(pano: PanoSource, lift: Double, marks: List<DoubleArray>, free: () -> Boolean): Made {
+  private fun shape(pano: PanoSource, lift: Double, marks: List<DoubleArray>, open: Int, free: () -> Boolean): Made {
     if (!free()) throw Busy()
     val r = PanoBox.prepare(pano)
     val shape = r.shape ?: error("no shape")
     if (!free()) throw Busy()
-    val c = SmallCamera.of(shape.rimX, shape.rimY, shape.ground - RoomShape.PLATE_THICK, shape.cut)
-    return Made(pack(draw(r, lift, c)), look("shape", false, marks) { rel, up ->
-      val on = shape.place(rel, up)
-      if (on[2] > shape.cut || shape.turnedAway(on, c.p) || shape.hides(on, c.p, shape.cut)) null else c.onto(on[0], on[1], on[2])
-    })
+    fun at(c: SmallCamera, m: DoubleArray): DoubleArray? {
+      val place = shape.place(m[0], m[1])
+      val on = shape.underCut(place)
+      val away = if (place[2] > shape.cut) shape.cutAway(on, c.p) else shape.turnedAway(on, c.p)
+      val gone = away || shape.hides(on, c.p, shape.cut) || shape.covered(on, c.p)
+      return if (gone) null else c.onto(on[0], on[1], on[2])
+    }
+    val c = SmallCamera.choose(shape.rimX, shape.rimY, shape.ground - RoomShape.PLATE_THICK, shape.cut, marks.take(open), ::at)
+    return Made(pack(draw(r, lift, c)), look("shape", false, marks, open) { at(c, it) })
   }
 
   /** Without a sharp picture; [again]: there is one, but not now. [place]: x, y, z of each disc from the eye; [colour]: 0xrrggbb, before the lift. */
-  fun ofDiscs(count: Int, place: FloatArray, colour: IntArray, lift: Double, marks: List<DoubleArray>, again: Boolean = false): Made {
+  fun ofDiscs(count: Int, place: FloatArray, colour: IntArray, lift: Double, marks: List<DoubleArray>, open: Int, again: Boolean = false): Made {
     val n = IntArray(DISC_W * DISC_H)
     val sum = Array(3) { IntArray(DISC_W * DISC_H) }
     for (i in 0 until count) {
@@ -191,14 +238,14 @@ internal object RoomSmall {
       px.put(k * 4 + 3, -1)
     }
     PanoBox.cover(px, DISC_W, DISC_H, 0, DISC_W, seen, DISC_W, DISC_H)
-    return box(Band(px, DISC_W, DISC_H, PanoBox.soften(seen, DISC_W, DISC_H, 180.0), DISC_W, DISC_H, 90.0, 180.0), lift, marks, again)
+    return box(Band(px, DISC_W, DISC_H, PanoBox.soften(seen, DISC_W, DISC_H, 180.0), DISC_W, DISC_H, 90.0, 180.0), lift, marks, open, again)
   }
 
   /**
    * For a room that is stored already. Null = its picture is gone, damaged or from a newer version, and trying again won't help.
    * Throws like Vault.read, and [Busy], see [of]. Slow, and never on the vault's thread.
    */
-  fun stored(ctx: Context, id: String, marks: List<DoubleArray>, free: () -> Boolean): Made? = within(STORED_MS) {
+  fun stored(ctx: Context, id: String, marks: List<DoubleArray>, open: Int, free: () -> Boolean): Made? = within(STORED_MS) {
     Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) // of a thread of its own: nobody waits for this
     if (!free()) throw Busy()
     val m = try {
@@ -213,7 +260,7 @@ internal object RoomSmall {
     m?.let { room ->
       val pano = room.pano
       try {
-        if (pano != null) return@within of(pano, room.lift, marks, STORED_MS / 2, free)
+        if (pano != null) return@within of(pano, room.lift, marks, open, STORED_MS / 2, free)
       } catch (e: Exception) { // the band can't be read: the discs are in the same entry
         if (e is Busy) throw e
         Log.w(TAG, "from the discs: ${e.javaClass.simpleName}")
@@ -224,7 +271,7 @@ internal object RoomSmall {
         fun part(c: Int) = room.pixels.get(o + c).toInt() and 0xFF
         part(0) shl 16 or (part(1) shl 8) or part(2)
       }
-      ofDiscs(room.count, place, colour, room.lift, marks)
+      ofDiscs(room.count, place, colour, room.lift, marks, open)
     }
   }
 
@@ -244,11 +291,16 @@ internal object RoomSmall {
     }
   }
 
-  /** x and y are 0..1 of the picture, or -1 when that place is not to be seen in it. [again]: something better can be made of this room. */
-  private fun look(from: String, again: Boolean, marks: List<DoubleArray>, onto: (Double, Double) -> DoubleArray?): Map<String, Any?> = mapOf(
-    "v" to VERSION, "from" to from, "again" to again,
+  /**
+   * x and y are 0..1 of the picture, or -1 when that place is not to be seen in it: behind something from every side, or a less
+   * important find that the chosen side doesn't show. Then there is no dot, never one in a wrong place. What is on the ceiling has its dot at
+   * the height of the cut, straight below: nothing is drawn above that. [again]: something
+   * better can be made of this room. "open" says how many of the marks decided, so that JS doesn't ask for the same again.
+   */
+  private fun look(from: String, again: Boolean, marks: List<DoubleArray>, open: Int, onto: (DoubleArray) -> DoubleArray?): Map<String, Any?> = mapOf(
+    "v" to VERSION, "from" to from, "again" to again, "open" to min(open, marks.size),
     "marks" to marks.map { m ->
-      val at = onto(m[0], m[1])?.takeIf { a -> a.all { it in 0.0..1.0 } }
+      val at = onto(m)?.takeIf { a -> a.all { it in 0.0..1.0 } }
       listOf(m[0], m[1], at?.let { round(it[0]) } ?: -1.0, at?.let { round(it[1]) } ?: -1.0)
     },
   )
@@ -291,7 +343,7 @@ internal object RoomSmall {
       val eye = floatArrayOf(0f, 0f, RoomPicture.EYE.toFloat())
       val m = RoomModel(0, FloatArray(3), FloatArray(3), eye, FloatArray(3), 1.0, lift, 1, 1, ByteBuffer.allocateDirect(4))
       val at = DoubleArray(3) { c.p[it] + eye[it] }
-      val camera = PanoBox.Camera(at, Math.toRadians(SmallCamera.YAW), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)
+      val camera = PanoBox.Camera(at, Math.toRadians(c.yaw), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)
       box.draw(side, side, m, camera, WHOLE, 0.0, 0.0, 1.0, FloatArray(72) { 1f })
       if (box.shape == null) error("not drawn") // it fell back to a box of its own
       return read(side)
@@ -393,13 +445,21 @@ internal object RoomSmall {
     return FloatArray(3) { (g + (c[it] - g) * RoomShape.QUIET_COLOUR) * RoomShape.QUIET }
   }
 
-  private fun box(band: Band, lift: Double, marks: List<DoubleArray>, again: Boolean): Made {
+  private fun box(band: Band, lift: Double, marks: List<DoubleArray>, open: Int, again: Boolean): Made {
     val half = RoomPicture.HALF
     val outer = half + RoomShape.WALL_THICK
     val low = -RoomPicture.EYE
     val high = low + BOX_CUT
     val o = outer.toFloat()
-    val cam = SmallCamera.of(floatArrayOf(-o, o, o, -o), floatArrayOf(-o, -o, o, o), low - RoomShape.PLATE_THICK, high)
+    /** The wall at +[k] or -[k] (0 = x, 1 = y) is left out when we are behind it. */
+    fun leftOut(c: SmallCamera, k: Int, plus: Boolean) = if (plus) c.p[k] >= half else c.p[k] <= -half
+    fun at(c: SmallCamera, m: DoubleArray): DoubleArray? {
+      val q = RoomPicture.place(m[0], m[1])
+      val away = (0..1).any { k -> abs(q[k]) > half - 1e-6 && leftOut(c, k, q[k] > 0) }
+      val air = q[2] > BOX_CUT && RoomShape.inTheAir(q, c.p, half - max(abs(q[0]), abs(q[1])))
+      return if (away || air) null else c.onto(q[0], q[1], min(q[2], BOX_CUT) - RoomPicture.EYE) // as RoomShape.underCut
+    }
+    val cam = SmallCamera.choose(floatArrayOf(-o, o, o, -o), floatArrayOf(-o, -o, o, o), low - RoomShape.PLATE_THICK, high, marks.take(open), ::at)
 
     // One tone for the walls, and one for the floor: the mean of what lies along the lower edge of the picture, with less colour
     val onWalls = FloatArray(band.softW * band.softH * 3)
@@ -438,14 +498,14 @@ internal object RoomSmall {
     fun add(v: Float) { for (k in 0..2) sum[k] += v; sum[3] += 1f }
     val from = cam.p
     val dir = DoubleArray(3)
-    // What one look meets. The two walls between us and the room are left out: ours are those at +x and -y, SmallCamera.YAW
+    // What one look meets. The walls between us and the room are left out
     fun ray(sx: Double, sy: Double) {
-      for (k in 0..2) dir[k] = SmallCamera.forward[k] + (SmallCamera.right[k] * sx + SmallCamera.up[k] * sy) / SmallCamera.LONG
+      for (k in 0..2) dir[k] = cam.forward[k] + (cam.right[k] * sx + cam.up[k] * sy) / SmallCamera.LONG
       // the cut edge of the walls
       val a = (high - from[2]) / dir[2]
       val ex = from[0] + dir[0] * a
       val ey = from[1] + dir[1] * a
-      if (max(abs(ex), abs(ey)) in half..outer && (if (abs(ex) > abs(ey)) ex < 0 else ey > 0)) return add(cap)
+      if (max(abs(ex), abs(ey)) in half..outer && !(if (abs(ex) > abs(ey)) leftOut(cam, 0, ex > 0) else leftOut(cam, 1, ey > 0))) return add(cap)
       // the inside of the box: where the look leaves it
       var enter = 0.0
       var leave = 1e9
@@ -473,11 +533,12 @@ internal object RoomSmall {
         sum[3] += 1f
         return
       }
-      // the plate it stands on: its rim, and its two sides that look at us
+      // the plate it stands on: its rim, and its sides that look at us
       val b = (low - from[2]) / dir[2]
       if (max(abs(from[0] + dir[0] * b), abs(from[1] + dir[1] * b)) <= outer) return add(rim)
       for (k in 0..1) {
-        val e = ((if (k == 0) outer else -outer) - from[k]) / dir[k]
+        if (abs(from[k]) <= outer) continue
+        val e = ((if (from[k] > 0) outer else -outer) - from[k]) / dir[k]
         val z = from[2] + dir[2] * e
         if (e > 0 && z <= low && z >= low - RoomShape.PLATE_THICK && abs(from[1 - k] + dir[1 - k] * e) <= outer) return add(plate)
       }
@@ -489,10 +550,6 @@ internal object RoomSmall {
       for (b in 0 until FINE) for (a in 0 until FINE) ray((x * FINE + a + 0.5) / side - 0.5, 0.5 - (y * FINE + b + 0.5) / side)
       px[y * SIZE + x] = mean(sum)
     }
-    return Made(pack(px), look("box", again, marks) { rel, up ->
-      val q = RoomPicture.place(rel, up)
-      val near = q[0] > half - 1e-6 || q[1] < -half + 1e-6
-      if (near || q[2] > BOX_CUT) null else cam.onto(q[0], q[1], q[2] - RoomPicture.EYE)
-    })
+    return Made(pack(px), look("box", again, marks, open) { at(cam, it) })
   }
 }

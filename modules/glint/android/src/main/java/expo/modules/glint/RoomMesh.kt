@@ -247,6 +247,30 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     return false
   }
 
+  /**
+   * Do the [blocks], as things are drawn from above, stand between the mark at [mark] and [from]? They are fuller than what was seen of
+   * the thing, which is all that [hides] knows. A mark on a thing begins a little inside its own block: that covers nothing.
+   */
+  fun covered(mark: DoubleArray, from: DoubleArray): Boolean {
+    val c = cos(axis)
+    val s = sin(axis)
+    val way = DoubleArray(3) { from[it] - mark[it] }
+    val long = sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])
+    var inside = 0
+    var t = COVER_STEP / 2
+    while (t < min(long, COVER_FAR)) {
+      val x = mark[0] + way[0] / long * t
+      val y = mark[1] + way[1] / long * t
+      val i = floor((x * c - y * s - planU) / BLOCK).toInt()
+      val j = floor((x * s + y * c - planV) / BLOCK).toInt()
+      if (i in 0 until planW && j in 0 until planH && blockOn[j * planW + i] && mark[2] + way[2] / long * t - ground < blockHigh[j * planW + i]) {
+        if (++inside * COVER_STEP > COVER_MOST + 1e-9) return true
+      }
+      t += COVER_STEP
+    }
+    return false
+  }
+
   /** z the camera from above looks at, over the middle of the plan. */
   val aim get() = ground + AIM * (cut - ground)
 
@@ -298,6 +322,21 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   fun turnedAway(mark: DoubleArray, from: DoubleArray): Boolean {
     val k = cellAt(mark)
     return part[k] > 0.92f && nx[k] * (from[0] - mark[0]) + ny[k] * (from[1] - mark[1]) + nz[k] * (from[2] - mark[2]) < 0
+  }
+
+  /**
+   * For a picture from above, where nothing higher than [cut] is drawn: the place at the cut straight below a mark that is higher, on
+   * the ceiling or at the top of a wall. Any other mark stays where it is.
+   */
+  fun underCut(mark: DoubleArray) = if (mark[2] <= cut) mark else doubleArrayOf(mark[0], mark[1], cut)
+
+  /** [turnedAway] for a place at the cut: on a wall that is left out, or [inTheAir]. */
+  fun cutAway(place: DoubleArray, from: DoubleArray): Boolean {
+    val k = cellAt(place)
+    val gap = outline[k % gw] - hypot(place[0], place[1])
+    if (inTheAir(place, from, gap)) return true
+    val wall = part[k] > 0.92f && hypot(nx[k], ny[k]) > UPRIGHT && gap < NEAR_WALL
+    return wall && nx[k] * (from[0] - place[0]) + ny[k] * (from[1] - place[1]) < 0
   }
 
   /**
@@ -1591,18 +1630,30 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     val floorLight = median(some, m)
     val count = IntArray(PLAN * PLAN)
     val ok = BooleanArray(cells)
+    fun planAt(k: Int) =
+      ((dy[k] / near[k] - boxY) / boxH * PLAN).toInt().coerceIn(0, PLAN - 1) * PLAN + ((dx[k] / near[k] - boxX) / boxW * PLAN).toInt().coerceIn(0, PLAN - 1)
     for (k in 0 until cells) {
       val px = dx[k] / near[k]
       val py = dy[k] / near[k]
-      val at = ((py - boxY) / boxH * PLAN).toInt().coerceIn(0, PLAN - 1) * PLAN + ((px - boxX) / boxW * PLAN).toInt().coerceIn(0, PLAN - 1)
-      ok[k] = !thing[k] && height[k] < 0.02f && known[k] && light[k] > DARK * floorLight && hypot(px, py) < outline[k % gw] * 0.95f
+      val at = planAt(k)
+      ok[k] = !thing[k] && height[k] < 0.02f && known[k] && light[k] > DARK * floorLight && hypot(px, py) < outline[k % gw] * 0.95f &&
+        (-FLOOR_AWAY..FLOOR_AWAY).all { y -> (-FLOOR_AWAY..FLOOR_AWAY).all { x -> !thing[at(k / gw + y, k % gw + x)] } }
       if (ok[k]) { count[at]++; for (c in 0..2) low[c][at] += fine[c][k] }
       if (thing[k] && height[k] > 0.15f && height[k] < 1.3f) low[3][at] = 1f
     }
-    for (c in 0..2) {
-      plainOf(low[c], count, PLAN, PLAN, usual(c, ok))
-      repeat(3) { low[c] = soften(low[c], PLAN, PLAN) }
+    // A map can put the real floor a little too high, and then nearly nothing is at its height: what is flat and low counts as well
+    val raised = count.count { it > 0 } * boxW * boxH / count.size < FLOOR_AREA
+    if (raised) {
+      for (k in 0 until cells) {
+        if (!known[k] || nz[k] <= FLOOR_FLAT || height[k] < 0.02f || height[k] >= FLOOR_RAISED) continue
+        val at = planAt(k)
+        count[at]++
+        for (c in 0..2) low[c][at] += fine[c][k]
+      }
     }
+    val none = BooleanArray(cells)
+    floorTone(count, FloatArray(3) { usual(it, none) }, raised)
+    for (c in 0..2) repeat(3) { low[c] = soften(low[c], PLAN, PLAN) }
     repeat(2) { low[3] = soften(low[3], PLAN, PLAN) }
     // the walls, by direction and height. A dark thing on them, or a window at night, doesn't go on beyond itself
     m = 0
@@ -1663,6 +1714,57 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       var t = FloatArray(cells) { if (known[it]) fine[c][it] else 0f }
       repeat(4) { t = soften(t, gw, gh) }
       for (k in 0 until cells) own[c][k] = t[k] / max(w[k], 1e-3f) * min(1f, w[k] * 1e3f)
+    }
+  }
+
+  /**
+   * The plain tone of the floor, from the sums in [low] and how many cells are in each. A floor has one colour and shows it in many
+   * places: so that colour counts that most places of the plan agree on, a calm one rather than a loud one, and what differs from it is
+   * something that lies there. The front of a bed that the map puts at the height of the floor is such a thing: until 29 December 2026
+   * its red went on over the whole floor, because next to nothing of the real one was seen. The less floor was seen, and the less it
+   * agrees, the more it becomes [every], the middle tone of the whole picture, darker and with little colour. [raised]: flat places above the
+   * floor were counted too. That can be the top of a bed, so a colour that cloth has and floors hardly ever, red, violet or blue, is not believed.
+   */
+  private fun floorTone(count: IntArray, every: FloatArray, raised: Boolean) {
+    val g = every[0] * 0.3f + every[1] * 0.6f + every[2] * 0.1f
+    val other = FloatArray(3) { (g + (every[it] - g) * FLOOR_CALM) * DARK }
+    val at = count.indices.filter { count[it] > 0 }.toIntArray()
+    if (at.isEmpty()) { for (c in 0..2) low[c].fill(other[c]); return }
+    val c = Array(3) { m -> FloatArray(at.size) { low[m][at[it]] / count[at[it]] } }
+    val light = FloatArray(at.size) { (c[0][it] + c[1][it] + c[2][it]) / 3 }
+    val warm = FloatArray(at.size) { (c[0][it] - c[1][it]) / max(light[it], 0.02f) }
+    val cold = FloatArray(at.size) { (c[1][it] - c[2][it]) / max(light[it], 0.02f) }
+    fun off(a: Int, b: Int): Float {
+      val x = warm[a] - warm[b]
+      val y = cold[a] - cold[b]
+      return (x * x + y * y) / (FLOOR_SAME * FLOOR_SAME)
+    }
+    var best = 0
+    var most = -1f
+    for (a in at.indices) {
+      var votes = 0f
+      for (b in at.indices) votes += max(0f, 1 - off(a, b))
+      val top = max(c[0][a], max(c[1][a], c[2][a]))
+      votes *= 1 - FLOOR_MILD * (top - min(c[0][a], min(c[1][a], c[2][a]))) / max(top, 0.02f)
+      if (votes > most) { most = votes; best = a }
+    }
+    val mine = at.indices.filter { off(best, it) < 1 }
+    val some = FloatArray(mine.size)
+    fun middle(v: FloatArray): Float { for (k in mine.indices) some[k] = v[mine[k]]; return median(some, mine.size) }
+    val one = FloatArray(3) { middle(c[it]) }
+    val usual = middle(light)
+    val area = (mine.size * boxW * boxH / count.size).toFloat()
+    val cloth = if (raised) ((one[0] + one[2]) / 2 - one[1]) / max(one.max(), 0.02f) else 0f
+    val sure = min(1f, area / FLOOR_AREA) * ((mine.size / at.size.toFloat() - FLOOR_LEAST) / (FLOOR_MOST - FLOOR_LEAST)).coerceIn(0f, 1f) *
+      (2 - cloth / FLOOR_CLOTH).coerceIn(0f, 1f)
+    val use = mine.filter { light[it] > DARK * usual && light[it] < usual / DARK }
+    val kept = IntArray(count.size)
+    for (k in use) kept[at[k]] = 1
+    for (m in 0..2) {
+      low[m].fill(0f)
+      for (k in use) low[m][at[k]] = c[m][k]
+      plainOf(low[m], kept, PLAN, PLAN, one[m])
+      for (k in low[m].indices) low[m][k] = (low[m][k] + one[m]) / 2 * sure + other[m] * (1 - sure)
     }
   }
 
@@ -2092,6 +2194,23 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     private const val BLOCK_PIT = 7
     /** Part of the usual brightness of the walls or the floor: what is darker gives no tone to places that nobody saw. */
     private const val DARK = 0.6f
+    /**
+     * The tone of the floor. Cells to the next thing. How far the colour of two places may be apart, as (red - green, green - blue) for a
+     * light of 1, and what a place loses for being all colour. m2 of one colour, and the part of all that is at the height of the floor:
+     * with less than the least nobody saw the floor. And the colour that is left then.
+     */
+    private const val FLOOR_AWAY = 2
+    private const val FLOOR_SAME = 0.35f
+    private const val FLOOR_MILD = 0.5f
+    private const val FLOOR_AREA = 0.4f
+    /** With less than that at the height of the floor: up to so many metres above it, what looks up at least this much. */
+    private const val FLOOR_RAISED = 0.45f
+    private const val FLOOR_FLAT = 0.85f
+    /** Part of its light by which green is less than red and blue there: up to this it can be a floor, at twice as much it is cloth. */
+    private const val FLOOR_CLOTH = 0.1f
+    private const val FLOOR_LEAST = 0.35f
+    private const val FLOOR_MOST = 0.65f
+    private const val FLOOR_CALM = 0.35f
     private const val BLOCK_ROUND = 4
     private const val WALL_SOFT = 4
     private const val TOP_LIGHT = 0.95f
@@ -2186,6 +2305,15 @@ internal class RoomShape private constructor(private val topDeg: Double, private
     /** Metres. */
     private const val HIDE_STEP = 0.05
     private const val HIDE_LEAST = 0.04
+    /** Metres: the steps of [covered], how far it looks, and how much of the way may be inside a block. */
+    private const val COVER_STEP = 0.02
+    private const val COVER_FAR = 5.0
+    private const val COVER_MOST = 0.3
+    /** Of [cutAway]: how much a wall looks to the side, and metres from the wall to what still belongs to it. */
+    private const val UPRIGHT = 0.5
+    private const val NEAR_WALL = 0.5
+    /** Metres: so far ahead a look from above, 54 degrees down, comes from the cut to the floor. */
+    private const val BEFORE_WALL = 1.7
 
     /** On the worker. Throws when there is no room in it: the picture is then shown on the assumed box, as before. */
     fun of(s: PanoSource, d: RoomDepth, picture: Picture): RoomShape {
@@ -2198,6 +2326,13 @@ internal class RoomShape private constructor(private val topDeg: Double, private
       Log.i(TAG, "${shape.vertexCount} vertices, ${shape.indexCount / 3} triangles, ${shape.planes.size} planes, built in ${SystemClock.elapsedRealtime() - t} ms")
       return shape
     }
+
+    /**
+     * Nothing is drawn round a place under the ceiling, [gap] metres from the wall, so what is behind it says where it is. From the
+     * middle of the room that is this wall; from over the wall it would be the floor, as if it lay there. Far from the wall it always is.
+     */
+    fun inTheAir(place: DoubleArray, from: DoubleArray, gap: Double) =
+      gap < BEFORE_WALL && place[0] * (from[0] - place[0]) + place[1] * (from[1] - place[1]) > 0
 
     fun unit(rel: Double, elevation: Double): DoubleArray {
       val a = Math.toRadians(rel)

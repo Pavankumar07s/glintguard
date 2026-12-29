@@ -10,7 +10,7 @@ const LINE = 'rgba(18,25,22,0.14)';
 const PICTURE = '#0B1210';
 
 /** The paper of 070, 073 and 074: the same words, pictures and order as in the PDF (ReportPdf.kt). */
-export function ReportPage({ view }: { view: ReportView }) {
+export function ReportPage({ view, waiting }: { view: ReportView; /** its room picture is still being made */ waiting?: boolean }) {
   const [first, ...rest] = view.pictures;
   const pairs = rest.flatMap((_, i) => (i % 2 === 0 ? [rest.slice(i, i + 2)] : []));
   return (
@@ -24,7 +24,7 @@ export function ReportPage({ view }: { view: ReportView }) {
       <Txt t="rowText" color={K.ink} style={styles.about}>{view.note}</Txt>
       {first ? (
         <View style={styles.pictures}>
-          <Picture picture={first} large />
+          <Picture picture={first} large waiting={waiting} />
           {pairs.map((pair) => (
             <View key={pair[0].pictureId} style={styles.pair}>
               {pair.map((p) => <View key={p.pictureId} style={styles.half}><Picture picture={p} /></View>)}
@@ -57,9 +57,12 @@ function Line({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Picture({ picture, large }: { picture: ReportPicture; large?: boolean }) {
-  const { uri, failed } = usePicture(picture.pictureId);
+function Picture({ picture, large, waiting }: { picture: ReportPicture; large?: boolean; waiting?: boolean }) {
   const room = picture.what === 'room';
+  const wait = room && waiting === true;
+  const stored = usePicture(wait || picture.uri ? null : picture.pictureId);
+  const uri = wait ? null : (picture.uri ?? stored.uri);
+  const failed = !wait && stored.failed;
   return (
     <View accessible accessibilityRole="image" accessibilityLabel={failed ? FIND.photoFailed : picture.caption}>
       <View style={[styles.picture, large ? styles.large : styles.little]}>

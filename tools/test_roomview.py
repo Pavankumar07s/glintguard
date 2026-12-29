@@ -15,7 +15,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from roommesh import HOME_YAW, BOX, L, MESH, MOTION, P, PICTURE, SMALL, VIEW, C, M, S, V, Camera, Shape, SmallCamera, on_box, small, small_box, blur, cell, clamp, cover, cross, fade, places, raster, unit, ways
+from roommesh import HOME_YAW, dot_on_box, BOX, L, MESH, MOTION, P, PICTURE, SMALL, VIEW, C, M, S, V, Camera, Shape, SmallCamera, on_box, small, small_box, blur, cell, clamp, cover, cross, fade, places, raster, text, unit, ways
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KT = os.path.join(ROOT, "modules/glint/android/src/main/java/expo/modules/glint")
@@ -833,36 +833,50 @@ check("nobody looks far past the pictures", worst <= C["PAST_EDGE"] + 1e-6, f"at
 
 same(
     SMALL,
-    "for (k in 0..2) at[k] += (right[k] * (left + most) + up[k] * (down + top)) / 2 * far",
+    "for (k in 0..2) at[k] += (c.right[k] * (left + most) + c.up[k] * (down + top)) / 2 * far",
     "far *= max(most - left, top - down) * LONG / (1 - 2 * MARGIN)",
     "return doubleArrayOf(0.5 + v[0] / v[1] * LONG, 0.5 - v[2] / v[1] * LONG)",
-    "Math.toRadians(SmallCamera.YAW), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)",
+    "Math.toRadians(c.yaw), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)",
 )
 # These lines are copied in small_box and small, or say what a dot and a stand-in are. Nothing else in the repo looks at them
 same(
     SMALL,
-    "val cam = SmallCamera.of(floatArrayOf(-o, o, o, -o), floatArrayOf(-o, -o, o, o), low - RoomShape.PLATE_THICK, high)",
+    "val cam = SmallCamera.choose(floatArrayOf(-o, o, o, -o), floatArrayOf(-o, -o, o, o), low - RoomShape.PLATE_THICK, high, marks.take(open), ::at)",
+    "fun leftOut(c: SmallCamera, k: Int, plus: Boolean) = if (plus) c.p[k] >= half else c.p[k] <= -half",
     "if ((last - y) * band.high / band.softH >= NEXT_TO) continue",
     "val wall = plain(onWalls, walls) ?: below ?: FloatArray(3) { 0.4f }",
     "val ground = below ?: FloatArray(3) { wall[it] * DARK }",
     "val grey = ground[0] * 0.3f + ground[1] * 0.6f + ground[2] * 0.1f",
     "for (k in 0..2) ground[k] = grey + (ground[k] - grey) * CALM",
     "val cap = lifted(RoomShape.CAP) * 0.93f",
-    "for (k in 0..2) dir[k] = SmallCamera.forward[k] + (SmallCamera.right[k] * sx + SmallCamera.up[k] * sy) / SmallCamera.LONG",
-    "in half..outer && (if (abs(ex) > abs(ey)) ex < 0 else ey > 0)) return add(cap)",
+    "for (k in 0..2) dir[k] = cam.forward[k] + (cam.right[k] * sx + cam.up[k] * sy) / SmallCamera.LONG",
+    "in half..outer && !(if (abs(ex) > abs(ey)) leftOut(cam, 0, ex > 0) else leftOut(cam, 1, ey > 0))) return add(cap)",
+    "if (abs(from[k]) <= outer) continue",
     "val c = if (side == 2) ground else wall",
     "min(1.0, (z - low) / RoomPicture.HEIGHT * 3).toFloat()) * (if (side == 0) 0.926f else 0.878f)",
     "sum[k] += lifted(if (s > 0f) c[k] * (1 - s) + band.colour(u, t, k) * s else c[k]) * light",
     "return byte(a / (FINE * FINE)) shl 24 or (byte(sum[0] / a) shl 16) or (byte(sum[1] / a) shl 8) or byte(sum[2] / a)",
     # the dots: the shape, then the box
-    "if (on[2] > shape.cut || shape.turnedAway(on, c.p) || shape.hides(on, c.p, shape.cut)) null else c.onto(on[0], on[1], on[2])",
-    "val near = q[0] > half - 1e-6 || q[1] < -half + 1e-6",
-    "if (near || q[2] > BOX_CUT) null else cam.onto(q[0], q[1], q[2] - RoomPicture.EYE)",
+    "val on = shape.underCut(place)",
+    "val away = if (place[2] > shape.cut) shape.cutAway(on, c.p) else shape.turnedAway(on, c.p)",
+    "val gone = away || shape.hides(on, c.p, shape.cut) || shape.covered(on, c.p)",
+    "return if (gone) null else c.onto(on[0], on[1], on[2])",
+    "val away = (0..1).any { k -> abs(q[k]) > half - 1e-6 && leftOut(c, k, q[k] > 0) }",
+    "val air = q[2] > BOX_CUT && RoomShape.inTheAir(q, c.p, half - max(abs(q[0]), abs(q[1])))",
+    "return if (away || air) null else c.onto(q[0], q[1], min(q[2], BOX_CUT) - RoomPicture.EYE)",
+    # from which side
+    "val well = left.filter { k -> on[k]?.all { it in EDGE..1 - EDGE } == true && shows(k - 1) && shows(k + 1) }",
+    "val seen = well.filter { shows(it - ROUND) && shows(it + ROUND) }.ifEmpty { well }.ifEmpty { left.filter { shows(it) } }",
+    "val some = x.indices.filter { it % THIN == 0 || x.size < 40 }",
+    "val k = left.minBy { min(it, 360 / TURN - it) }",
     "listOf(m[0], m[1], at?.let { round(it[0]) } ?: -1.0, at?.let { round(it[1]) } ?: -1.0)",
     # the box always gets its time, and says so when it stands for a shape
-    "return within(ms - BOX_MS) { shape(pano, lift, marks, free) }",
-    "s.topDeg.toDouble(), s.heightDeg.toDouble()), lift, marks, real)",
+    "return within(ms - BOX_MS) { shape(pano, lift, marks, open, free) }",
+    "s.topDeg.toDouble(), s.heightDeg.toDouble()), lift, marks, open, real)",
 )
+# How many finds decide has to come through to there: with 0 every picture would be taken from the usual side again
+same(text("GlintModule.kt"), "RoomSmall.stored(context, id, marks.filter { it.size == 2 }.map { it.toDoubleArray() }, open.coerceIn(0, marks.size))")
+same(text("GlintCamera.kt"), "marks, marks.size) { told(before + it) }")
 same(PICTURE, "min(SMALL_MS, deadlineMs - SystemClock.elapsedRealtime() - KEEP_MS)")
 check("storing has its time whatever the small picture does", P["KEEP_MS"] >= 2000 and P["SMALL_MS"] + P["KEEP_MS"] > P["STORE_MS"] >= P["KEEP_MS"] + L["BOX_MS"] + L["SHAPE_LEAST_MS"])
 same(VIEW, "val unit = width / density / 393.0", "camera(DoubleArray(3), az, -el, 880 * unit, cy, 1.0)")
@@ -905,6 +919,123 @@ to = cam.onto(on_box(20.0, 0.0)) * L["SIZE"]
 check("the dot is on the thing", np.hypot(*(red - to)) < 3, f"{np.hypot(*(red - to)):.1f} px beside its middle")
 nothing = small(small_box(cover(img * 0, seen & False), fade(seen & False, 65), 20, 65)[0])
 check("nothing seen at all: still a plain box", nothing[nothing[..., 3] > 0.5][:, :3].max(-1).min() > 0.1)
+
+# The picture turns so that the finds are on it, the most important first
+size, empty = int(L["SIZE"]), clean
+
+
+def seen_at(turn_to, room=None):
+    """The box or a real shape turned to `turn_to`: the camera, and where the first of them is."""
+    if room is not None:
+        c = SmallCamera.of(room, size, turn_to)
+        return c, c.dot(room, turn_to[0])
+    pic, c = small_box(cover(img, seen), fade(seen, 65), 20, 65, turn_to)
+    return c, dot_on_box(c, turn_to[0]), small(pic)
+
+
+check("no find that counts: from the usual side", SmallCamera.of(empty).turn == L["YAW"] and small_box(cover(img, seen), fade(seen, 65), 20, 65)[1].turn == L["YAW"])
+usual = SmallCamera.of(empty, size)
+ways_ = [(rel, el) for rel in range(3, 360, 24) for el in (-30, 0, 12)]
+was = [usual.dot(empty, m) is not None for m in ways_]
+turned = [SmallCamera.of(empty, size, [m]) for m in ways_]
+check("a find on any wall gets its dot; from the usual side many did not", not all(was) and all(c.dot(empty, m) is not None for c, m in zip(turned, ways_)), f"{sum(was)} of {len(was)} before")
+check("and it stays inside the picture", all(L["EDGE"] <= min(c.dot(empty, m)) and max(c.dot(empty, m)) <= 1 - L["EDGE"] for c, m in zip(turned, ways_)))
+for m in ((120.0, 0.0), (180.0, 5.0)):  # walls that the usual side leaves out
+    lone = np.where(((abs((rel - m[0] + 180) % 360 - 180) < 4) & (abs(el - m[1]) < 4))[..., None], (0.9, 0.05, 0.05), np.where((abs(rel - 20) < 6)[..., None], (0.7, 0.72, 0.66), img))
+    pic, c = small_box(cover(lone, seen), fade(seen, 65), 20, 65, [m])
+    pic, at = small(pic), dot_on_box(c, m)
+    red = np.argwhere((pic[..., 3] > 0.5) & (pic[..., 0] > 2 * pic[..., 1])).mean(0)[::-1] + 0.5
+    check(f"without distances too, a find at {m[0]:.0f} degrees: the dot is on the thing", dot_on_box(SmallCamera((-2.1, 2.1, 2.1, -2.1), (-2.1, -2.1, 2.1, 2.1), -1.6, 1.03), m) is None
+          and np.hypot(*(red - np.array(at) * size)) < 3, f"yaw {c.turn:.0f}, {np.hypot(*(red - np.array(at) * size)):.1f} px beside its middle")
+a, b = (150.0, 0.0), (-20.0, 0.0)  # on opposite walls: no side shows both
+ab, ba = SmallCamera.of(empty, size, [a, b]), SmallCamera.of(empty, size, [b, a])
+check("two that can't both be seen: the first one decides", ab.dot(empty, a) is not None and ba.dot(empty, b) is not None and ab.turn != ba.turn)
+a, b = (100.0, 0.0), (190.0, 0.0)
+both = SmallCamera.of(empty, size, [a, b])
+check("two that can: both are on it", both.dot(empty, a) is not None and both.dot(empty, b) is not None and SmallCamera.of(empty, size, [a]).dot(empty, b) is None, f"yaw {both.turn:.0f}")
+# Nothing is drawn above the cut. A find on the ceiling, a smoke detector, has its dot at that height, straight below it
+same(
+    MESH,
+    "fun underCut(mark: DoubleArray) = if (mark[2] <= cut) mark else doubleArrayOf(mark[0], mark[1], cut)",
+    "if (inTheAir(place, from, gap)) return true",
+    "gap < BEFORE_WALL && place[0] * (from[0] - place[0]) + place[1] * (from[1] - place[1]) > 0",
+    "val wall = part[k] > 0.92f && hypot(nx[k], ny[k]) > UPRIGHT && gap < NEAR_WALL",
+    "return wall && nx[k] * (from[0] - place[0]) + ny[k] * (from[1] - place[1]) < 0",
+)
+for m in ((100.0, 60.0), (100.0, 26.0), (200.0, 40.0), (180.0, 28.0)):  # the ceiling over the room; high on its walls, or beyond the picture
+    c, at = seen_at([m], empty)
+    p = empty.place(*m)
+    check(f"a find at {m[0]:.0f}, {m[1]:.0f} degrees, {p[2] - empty.cut:.2f} m above the cut, has its dot below it",
+          p[2] > empty.cut and at is not None and np.allclose(at, c.onto((p[0], p[1], empty.cut))) and L["EDGE"] <= min(at) and max(at) <= 1 - L["EDGE"], f"yaw {c.turn:.0f}")
+top_wall = (180.0, 28.0)
+check("high on a wall that is left out it has none: the picture turns", usual.dot(empty, top_wall) is None and seen_at([top_wall], empty)[0].turn != L["YAW"])
+check("right over the middle any side will do", seen_at([(100.0, 80.0)], empty)[0].turn == L["YAW"])
+for m in ((100.0, 45.0), (200.0, 40.0), (150.0, 50.0)):
+    c, at = seen_at([m], empty)
+    p = empty.under_cut(empty.place(*m))
+    way = (p - c.p) / np.linalg.norm(p - c.p)
+    end = p + way * (empty.ground - p[2]) / way[2]
+    check(f"under the ceiling at {m[0]:.0f}, {m[1]:.0f} degrees: a wall is behind the dot, not the floor", np.abs(end[:2]).max() > 2, f"yaw {c.turn:.0f}, the look comes down {np.abs(end[:2]).max():.2f} m from the middle")
+for m in ((180.0, 60.0), (180.0, 28.0)):
+    c, at, _ = seen_at([m])
+    q = on_box(*m)
+    check(f"without distances too, at {m[1]:.0f} degrees", at is not None and np.allclose(at, c.onto((q[0], q[1], min(q[2], L["BOX_CUT"] - P["EYE"])))) and 0 < min(at) and max(at) < 1, f"yaw {c.turn:.0f}")
+high = room_of(*standing([((-0.4, 1.1, -1.5), (0.6, 1.5, 0.1), (0.5, 0.3, 0.2))]))  # a chest of drawers in front of the wall ahead
+one = next((m for m in [(float(k), -20.0) for k in range(-60, 60, 4)] if any(high.covered(high.place(*m), SmallCamera(*high.outer(S["WALL_THICK"]).T, high.ground, high.cut, 1, t).p) for t in range(0, 360, 15))), None)
+check("behind a thing it is not to be seen, and the picture turns until it is", one is not None and SmallCamera.of(high, size, [one]).dot(high, one) is not None, str(one))
+
+# The floor nobody saw. In the recording of 29 December 2026 the front of a bed at the height of the floor made all of it wine red
+same(
+    MESH,
+    "val other = FloatArray(3) { (g + (every[it] - g) * FLOOR_CALM) * DARK }",
+    "return (x * x + y * y) / (FLOOR_SAME * FLOOR_SAME)",
+    "votes *= 1 - FLOOR_MILD * (top - min(c[0][a], min(c[1][a], c[2][a]))) / max(top, 0.02f)",
+    "val sure = min(1f, area / FLOOR_AREA) * ((mine.size / at.size.toFloat() - FLOOR_LEAST) / (FLOOR_MOST - FLOOR_LEAST)).coerceIn(0f, 1f) *",
+    "(2 - cloth / FLOOR_CLOTH).coerceIn(0f, 1f)",
+    "val cloth = if (raised) ((one[0] + one[2]) / 2 - one[1]) / max(one.max(), 0.02f) else 0f",
+    "val use = mine.filter { light[it] > DARK * usual && light[it] < usual / DARK }",
+    "low[m][k] = (low[m][k] + one[m]) / 2 * sure + other[m] * (1 - sure)",
+    "(-FLOOR_AWAY..FLOOR_AWAY).all { y -> (-FLOOR_AWAY..FLOOR_AWAY).all { x -> !thing[at(k / gw + y, k % gw + x)] } }",
+    "if (++inside * COVER_STEP > COVER_MOST + 1e-9) return true",
+    "val raised = count.count { it > 0 } * boxW * boxH / count.size < FLOOR_AREA",
+    "if (!known[k] || nz[k] <= FLOOR_FLAT || height[k] < 0.02f || height[k] >= FLOOR_RAISED) continue",
+)
+
+
+def floor_of(tone, spot=None, wide=0, lowest=-45.0):
+    """The tones of the floor of a room whose floor has the colour `tone`, with `spot` on `wide` degrees of it, seen down to `lowest`."""
+    r, c = standing([])
+    a, e = np.degrees(np.arctan2(D[:, 0], D[:, 1])).reshape(194, 1024), np.degrees(np.arcsin(D[:, 2])).reshape(194, 1024)
+    low = (D * r.reshape(-1, 1))[:, 2].reshape(194, 1024) < -1.49
+    c = np.where(low[..., None], tone, c)
+    if spot is not None:
+        c = np.where((low & (np.abs(a) < wide / 2))[..., None], spot, c)
+    seen = e > lowest
+    s = Shape(np.where(seen, np.round(1000 * r), 0).astype(np.uint16), 18.0, 68.0, img=np.where(seen[..., None], c, 0), seen=seen, floor=-1.5)
+    return s, np.asarray(s.low[..., :3]).reshape(-1, 3)
+
+
+grey, wine, wood = np.array([0.34, 0.34, 0.34]), np.array([0.42, 0.14, 0.3]), np.array([0.6, 0.42, 0.26])
+colour = lambda q: float(np.ptp(q, axis=-1).max())
+s, low = floor_of(grey, wine, 120)
+check("a red blanket at the height of the floor stays where it is: the floor keeps its own tone", colour(low) < 0.06 and np.abs(np.median(low, 0) - grey).max() < 0.03, f"most colour {colour(low):.2f}")
+s, low = floor_of(wood)
+check("a floor of wood that was seen well keeps its colour", np.abs(low - wood).max() < 0.03 and s.sure == 1, f"off by {np.abs(low - wood).max():.3f}")
+s, low = floor_of(wine)
+check("also a loud one", np.abs(low - wine).max() < 0.03 and s.sure == 1)
+s, low = floor_of(grey, wine, 360, lowest=-38.0)
+check("hardly any floor seen: a calm, darker tone, never black", s.sure < 1 and colour(low) < 0.6 * np.ptp(wine) and 0.2 < low.min() and low.max() < 0.6, f"sure {s.sure:.2f}, most colour {colour(low):.2f}")
+
+# A third of a turn, and a map that puts the floor 25 cm too high: it was clearly seen, so its colour counts, not a dark grey beside it
+r, c = standing([])
+raised = -1.25 / np.minimum(D[:, 2], -1e-3).reshape(194, 1024)
+c = np.where((D[:, 2].reshape(194, 1024) < 0)[..., None] & (raised < r)[..., None], wood, c)
+r = np.where(D[:, 2].reshape(194, 1024) < 0, np.minimum(raised, r), r)
+seen = np.abs(np.degrees(np.arctan2(D[:, 0], D[:, 1])).reshape(194, 1024)) <= 60
+s = Shape(np.where(seen, np.round(1000 * r), 0).astype(np.uint16), 18.0, 68.0, img=np.where(seen[..., None], c, 0), seen=seen, floor=-1.5)
+low = np.asarray(s.low[..., :3]).reshape(-1, 3)
+at_floor = (s.shown & ~s.thing & (s.at()[..., 2] - s.ground < 0.02)).sum()
+check("a floor that the map puts 25 cm too high keeps its colour", at_floor == 0 and np.abs(low - wood).max() < 0.05 and s.sure == 1, f"sure {s.sure:.2f}, off by {np.abs(low - wood).max():.3f}")
 
 # With distances, but only a part of the circle was turned past: 0 in the map, black in the picture. It is filled in from the sides, and
 # what stands at both ends must not go on through the part that nobody saw

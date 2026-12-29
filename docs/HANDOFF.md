@@ -14,7 +14,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   Scan of 29 Dec, 13:33: the webcam was 1st with one mark, Pavan called the scan perfect.
 - **Next build (18:20, code done, device test pending):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
   room: no black gap, straight edges (`RoomSmall.kt`, `src/r3/shell/smallPictures.ts`). Rooms that are stored already get a new one in the background,
-  once. After the install look at the log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
+  once. They turn so that the most important find is on them, a report about another find makes its own, and the floor nobody saw no longer takes
+  the colour of a blanket (`docs/ROOMVIEW.md` 5.10). After the install look at the log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
 - **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
   Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
   rules missed. Its model file and pictures are not in this repo.

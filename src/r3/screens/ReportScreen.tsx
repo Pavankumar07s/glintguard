@@ -14,8 +14,9 @@ import type { PlaceRecord } from '../data/types';
 import { fx } from '../fx';
 import { ActionTiles, MainButton, message, PanelHeader, Press, Icon, Txt } from '../parts';
 import { AiLine, aiNote } from '../panels/find';
-import { markOf } from '../report/mark';
+import { markOf, type OwnPicture, withOwn } from '../report/mark';
 import { ReportPage } from '../report/ReportPage';
+import { useOwnRoom } from '../report/roomPicture';
 import { summaryOfFind, summaryOfPlace, summaryText } from '../report/summary';
 import { PanelScreen, ToggleRow, usePanels } from '../shell';
 import { K, S } from '../tokens';
@@ -68,7 +69,9 @@ function Report({ rec, findId }: { rec: PlaceRecord; findId: string | null }) {
     [rec, findId, hideUnit, summary, made],
   );
   const note = !ai.template || (ai.source === 'model' && !byAi) ? null : aiNote(ai);
-  const { busy, send } = useSend(rec.place.id, view, inFront);
+  // A corrected report has no dot. Its picture is the stored one
+  const room = useOwnRoom(rec, bare && bare.record.kind !== 'corrected' ? findId : null);
+  const { busy, send } = useSend(rec.place.id, view, inFront, room.ready);
 
   return (
     <PanelScreen<Panels>
@@ -89,7 +92,7 @@ function Report({ rec, findId }: { rec: PlaceRecord; findId: string | null }) {
             style={StyleSheet.absoluteFill} showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingTop: space.top + 14, paddingBottom: space.bottom + 24, paddingHorizontal: 24, gap: 10 }}
           >
-            <ReportPage view={view} />
+            <ReportPage view={withOwn(view, room.own)} waiting={room.waiting} />
             <AiLine note={note} />
           </ScrollView>
           {/* The page slides away under the title */}
@@ -132,7 +135,7 @@ function Report({ rec, findId }: { rec: PlaceRecord; findId: string | null }) {
  * before the user chooses an app there. "Try again" makes it afresh from what the page shows then, so that a room number that
  * was hidden in the meantime stays hidden.
  */
-function useSend(placeId: string, view: ReportView | null, inFront: boolean): { busy: boolean; send: () => void } {
+function useSend(placeId: string, view: ReportView | null, inFront: boolean, ownRoom: () => Promise<OwnPicture | null>): { busy: boolean; send: () => void } {
   const [busy, setBusy] = useState(false);
   const now = useRef({ view, inFront, busy: false, here: true });
   useEffect(() => {
@@ -147,15 +150,18 @@ function useSend(placeId: string, view: ReportView | null, inFront: boolean): { 
 
   const send = async () => {
     const live = now.current;
-    const page = live.view;
-    if (!page || live.busy || !live.here) return;
+    if (!live.view || live.busy || !live.here) return;
     live.busy = true;
     setBusy(true);
     fx('tick');
     const doing = message.show({ text: REPORT.making, icon: 'work', stay: true });
     try {
+      const own = await ownRoom();
+      const page = withOwn(live.view, own);
+      if (!page) return message.hide(doing);
       const images = new Map<string, string>();
-      for (const { pictureId } of page.pictures) {
+      for (const { pictureId, uri: made } of page.pictures) {
+        if (made) continue;
         const uri = await readPicture(pictureId).catch(() => null);
         if (uri) images.set(pictureId, uri);
       }

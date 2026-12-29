@@ -876,12 +876,22 @@ class Shape:
         flat_ = ~self.thing & (z < 0.02) & known
         floor_light = np.median(light[flat_]) if flat_.any() else 0
         ok = flat_ & (light > S["DARK"] * floor_light) & (np.linalg.norm(p[..., :2], axis=-1) < self.outline * 0.95)
+        away = int(S["FLOOR_AWAY"])
+        for y in range(-away, away + 1):
+            for x in range(-away, away + 1):
+                ok &= ~cell(self.thing, y, x)
         np.add.at(total, (at[ok][:, 1], at[ok][:, 0]), fine[ok][:, :3])
         np.add.at(n, (at[ok][:, 1], at[ok][:, 0]), 1)
+        # a map can put the real floor a little too high, and then nearly nothing is at its height: what is flat and low counts as well
+        low_ = (n > 0).sum() * self.box[1][0] * self.box[1][1] / n.size < S["FLOOR_AREA"]
+        if low_:
+            raised = known & (self.n[..., 2] > S["FLOOR_FLAT"]) & (z >= 0.02) & (z < S["FLOOR_RAISED"])
+            np.add.at(total, (at[raised][:, 1], at[raised][:, 0]), fine[raised][:, :3])
+            np.add.at(n, (at[raised][:, 1], at[raised][:, 0]), 1)
         up = self.thing & (z > 0.15) & (z < 1.3)
         things[at[up][:, 1], at[up][:, 0]] = 1
         usual = lambda m: np.median(fine[m][:, :3], 0) if m.sum() > 12 else (np.median(fine[known][:, :3], 0) if known.any() else np.full(3, 0.4))
-        low = plain_of(total, n, usual(ok), False)
+        low = self.floor_tone(total, n, usual(np.zeros_like(ok)), low_)
         for _ in range(3):
             low = soften(low)
         for _ in range(2):
@@ -929,6 +939,38 @@ class Shape:
         self.shade = S["LOW_LIGHT"] + (1 - S["LOW_LIGHT"]) * lift * (2 - lift)
         self.part = np.where(self.thing, 0.85, 1.0)
 
+    def floor_tone(self, total, n, every, raised=False):
+        """
+        A floor has one colour and shows it in many places: so that colour counts that most places of the plan agree on, a calm one rather
+        than a loud one, and what differs from it is something that lies there. The less floor was seen, and the less it agrees, the more
+        it becomes the middle tone of the whole picture, darker and with little colour. `every` is that middle tone.
+        `raised`: flat places above the floor were counted too; the top of a bed is one, so red, violet or blue is not believed there.
+        """
+        def calm(c):
+            g = c @ np.array([0.3, 0.6, 0.1])
+            return (g + (c - g) * S["FLOOR_CALM"])
+        flat, i = n.ravel(), np.nonzero(n.ravel())[0]
+        other = calm(every) * S["DARK"]
+        self.sure = 0.0
+        if len(i) == 0:
+            return np.tile(other, n.shape + (1,))
+        c = total.reshape(-1, 3)[i] / flat[i, None]
+        light = c.mean(1)
+        hue = np.stack([c[:, 0] - c[:, 1], c[:, 1] - c[:, 2]], 1) / np.maximum(light, 0.02)[:, None]
+        off = ((hue[:, None] - hue[None]) ** 2).sum(-1) / S["FLOOR_SAME"] ** 2
+        votes = np.maximum(0, 1 - off).sum(1) * (1 - S["FLOOR_MILD"] * np.ptp(c, 1) / np.maximum(c.max(1), 0.02))
+        mine = off[votes.argmax()] < 1
+        one, usual = np.median(c[mine], 0), np.median(light[mine])
+        area = mine.sum() * self.box[1][0] * self.box[1][1] / n.size
+        self.sure = min(1, area / S["FLOOR_AREA"]) * clamp((mine.mean() - S["FLOOR_LEAST"]) / (S["FLOOR_MOST"] - S["FLOOR_LEAST"]), 0, 1)
+        if raised:
+            self.sure *= clamp(2 - ((one[0] + one[2]) / 2 - one[1]) / max(one.max(), 0.02) / S["FLOOR_CLOTH"], 0, 1)
+        use = mine & (light > S["DARK"] * usual) & (light < usual / S["DARK"])
+        kept, sums = np.zeros(n.size), np.zeros((n.size, 3))
+        kept[i[use]], sums[i[use]] = 1, c[use]
+        low = (plain_of(sums.reshape(*n.shape, 3), kept.reshape(n.shape), one, False) + one) / 2
+        return low * self.sure + other * (1 - self.sure)
+
     def over(self, xy):
         """Colour of the floor and how close things are, at a place."""
         N = len(self.low)
@@ -969,6 +1011,8 @@ class Shape:
 
     def place(self, rel, el):
         j, i = round((self.top - el) / self.high * (self.gh - 1)), int((rel / 360) % 1 * self.gw)
+        if not 0 <= (self.top - el) / self.high * (self.gh - 1) <= self.gh - 1:
+            return unit(rel, el) * self.far(rel, el)
         return unit(rel, el) / np.sort([self.q[clamp(j + y, 0, self.gh - 1), (i + x) % self.gw] for y in range(-2, 3) for x in range(-2, 3)])[12]
 
     def behind(self, p):
@@ -1016,10 +1060,43 @@ class Shape:
                 hi = m
         return hi
 
+    def cell_at(self, p):
+        j = clamp(round((self.top - math.degrees(math.atan2(p[2], math.hypot(p[0], p[1])))) / self.high * (self.gh - 1)), 0, self.gh - 1)
+        return j, int((math.degrees(math.atan2(p[0], p[1])) / 360) % 1 * self.gw) % self.gw
+
     def solid(self, p):
         """Is it drawn from behind as well?"""
-        j = clamp(round((self.top - math.degrees(math.atan2(p[2], math.hypot(p[0], p[1])))) / self.high * (self.gh - 1)), 0, self.gh - 1)
-        return self.part[j, int((math.degrees(math.atan2(p[0], p[1])) / 360) % 1 * self.gw) % self.gw] < 0.92
+        return self.part[self.cell_at(p)] < 0.92
+
+    def turned_away(self, mark, start):
+        """The wall at `mark` looks away from `start`, so from above it is left out."""
+        k = self.cell_at(mark)
+        return self.part[k] > 0.92 and self.n[k] @ (start - mark) < 0
+
+    def under_cut(self, mark):
+        """The place at the cut straight below a mark that is higher, on the ceiling or at the top of a wall. Any other mark stays."""
+        return mark if mark[2] <= self.cut else np.array([mark[0], mark[1], self.cut])
+
+    def cut_away(self, place, start):
+        """turned_away for a place at the cut: on a wall that is left out, or in_the_air."""
+        k = self.cell_at(place)
+        gap = self.outline[k[1]] - np.hypot(*place[:2])
+        if in_the_air(place, start, gap):
+            return True
+        wall = self.part[k] > 0.92 and np.hypot(*self.n[k][:2]) > S["UPRIGHT"] and gap < S["NEAR_WALL"]
+        return wall and self.n[k][:2] @ (start - place)[:2] < 0
+
+    def covered(self, mark, start):
+        """Do the blocks, as things are drawn from above, stand between the mark and `start`? A mark on a thing begins a little inside its own."""
+        way = start - mark
+        long, step = np.linalg.norm(way), S["COVER_STEP"]
+        t = np.arange(step / 2, min(long, S["COVER_FAR"]), step)
+        x, y, z = (mark + way / long * t[:, None]).T
+        c, s = math.cos(self.axis), math.sin(self.axis)
+        i, j = (np.floor((q - o) / S["BLOCK"]).astype(int) for q, o in ((x * c - y * s, self.grid[0]), (x * s + y * c, self.grid[1])))
+        ok = (i >= 0) & (j >= 0) & (i < self.on.shape[1]) & (j < self.on.shape[0])
+        i, j, z = i[ok], j[ok], z[ok]
+        return (self.on[j, i] & (z - self.ground < self.block[j, i])).sum() * step > S["COVER_MOST"] + 1e-9
 
     def hides(self, mark, start, top=1e3):
         way = start - mark
@@ -1307,6 +1384,11 @@ def plain_of(total, n, other, round_):
     return np.stack([fill(np.where(n > 0, np.maximum(total[..., k] / np.maximum(n, 1), 1e-3), 0)) for k in range(3)], -1)
 
 
+def in_the_air(place, start, gap):
+    """Under the ceiling, `gap` metres from the wall, and `start` is over that wall: behind it is the floor, as if it lay there."""
+    return gap < S["BEFORE_WALL"] and np.dot(place[:2], start[:2] - place[:2]) > 0
+
+
 def unit(rel, el):
     a, e = math.radians(rel), math.radians(el)
     return np.array([math.sin(a) * math.cos(e), math.cos(a) * math.cos(e), math.sin(e)])
@@ -1343,14 +1425,15 @@ class Camera:
 
 
 class SmallCamera:
-    """RoomSmall.kt: from where a small room picture is drawn. `x`, `y`: the outline of what is drawn, from `low` to `high`."""
-    a, b = math.radians(L["YAW"]), math.radians(L["PITCH"])
-    forward = np.array([math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), -math.sin(b)])
-    right = np.array([math.cos(a), -math.sin(a), 0])
-    up = np.array([math.sin(a) * math.sin(b), math.cos(a) * math.sin(b), math.cos(b)])
-    yaw, pitch, above, lift = a, -b, 1, P["LIFT"]
+    """RoomSmall.kt: from where a small room picture is drawn. `x`, `y`: the outline of what is drawn, from `low` to `high`; `turn`: its yaw, degrees."""
+    above, lift = 1, P["LIFT"]
 
-    def __init__(self, x, y, low, high, size=1):
+    def __init__(self, x, y, low, high, size=1, turn=L["YAW"]):
+        a, b = math.radians(turn), math.radians(L["PITCH"])
+        self.turn, self.yaw, self.pitch = turn, a, -b
+        self.forward = np.array([math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), -math.sin(b)])
+        self.right = np.array([math.cos(a), -math.sin(a), 0])
+        self.up = np.array([math.sin(a) * math.sin(b), math.cos(a) * math.sin(b), math.cos(b)])
         q = np.array([(u, v, z) for u, v in zip(x, y) for z in (low, high)], float)
         at, far = (q.min(0) + q.max(0)) / 2, 3 * max(np.ptp(x), np.ptp(y))
         for _ in range(int(L["STEPS"])):
@@ -1363,9 +1446,33 @@ class SmallCamera:
         self.focal, self.cy = L["LONG"] * size, size / 2
 
     @classmethod
-    def of(cls, shape, size=1):
+    def of(cls, shape, size=1, marks=()):
+        """Of a real shape, turned to `marks`: (rel, elevation), the most important first."""
         x, y = shape.outer(S["WALL_THICK"]).T
-        return cls(x, y, shape.ground - S["PLATE_THICK"], shape.cut, size)
+        return cls.choose(x, y, shape.ground - S["PLATE_THICK"], shape.cut, marks, lambda c, m: c.dot(shape, m), size)
+
+    @classmethod
+    def choose(cls, x, y, low, high, marks, at, size=1):
+        """From which side: each mark in turn takes away the yaws that don't show it, unless none would be left; then the nearest to the usual one."""
+        n, turn, edge = int(360 / L["TURN"]), L["TURN"], L["EDGE"]
+        left = list(range(n))
+        if len(marks):
+            some = [i for i in range(len(x)) if i % int(L["THIN"]) == 0 or len(x) < 40]
+            cams = [cls(np.asarray(x)[some], np.asarray(y)[some], low, high, 1, L["YAW"] + k * turn) for k in left]
+            for m in marks:
+                on = [at(c, m) for c in cams]
+                shows, far = lambda k: on[k % n] is not None, int(L["ROUND"])
+                well = [k for k in left if shows(k) and min(on[k]) >= edge and max(on[k]) <= 1 - edge and shows(k - 1) and shows(k + 1)]
+                left = [k for k in well if shows(k - far) and shows(k + far)] or well or [k for k in left if shows(k)] or left
+        return cls(x, y, low, high, size, L["YAW"] + min(left, key=lambda k: min(k, n - k)) * turn)
+
+    def dot(self, shape, mark):
+        """Where a find is on the picture of a real shape. None = on a wall that is left out, or behind something."""
+        place = shape.place(*mark)
+        on = shape.under_cut(place)
+        away = shape.cut_away(on, self.p) if place[2] > shape.cut else shape.turned_away(on, self.p)
+        gone = away or shape.hides(on, self.p, shape.cut) or shape.covered(on, self.p)
+        return None if gone else self.onto(on)
 
     def onto(self, q):
         """0..1 of the picture, from its upper left corner."""
@@ -1382,6 +1489,14 @@ def on_box(rel, el):
     return d * (room / far).min(-1)[..., None]
 
 
+def dot_on_box(cam, mark):
+    """Where a find is on the picture of the assumed room. None = on a wall that is left out because we are behind it."""
+    q = on_box(*mark)
+    away = any(abs(q[k]) > P["HALF"] - 1e-6 and (cam.p[k] >= P["HALF"] if q[k] > 0 else cam.p[k] <= -P["HALF"]) for k in (0, 1))
+    air = q[2] + P["EYE"] > L["BOX_CUT"] and in_the_air(q, cam.p, P["HALF"] - max(abs(q[0]), abs(q[1])))
+    return None if away or air else cam.onto((q[0], q[1], min(q[2], L["BOX_CUT"] - P["EYE"])))
+
+
 def bilinear(img, u, t):
     """Between the middles of four px, round from left to right; u and t are 0..1."""
     h, w = img.shape[:2]
@@ -1392,14 +1507,15 @@ def bilinear(img, u, t):
     return (at(j, i) * (1 - f) + at(j, i + 1) * f) * (1 - g) + (at(j + 1, i) * (1 - f) + at(j + 1, i + 1) * f) * g
 
 
-def small_box(img, soft, top, high):
+def small_box(img, soft, top, high, marks=()):
     """RoomSmall.box: the picture of a room without a map of distances. RGBA, 0..1, premultiplied, with every px that is drawn; and its camera.
 
-    `img`: the band without black (cover), `soft`: how much of it counts (fade)."""
+    `marks`: the finds it turns to, as SmallCamera.of. `img`: the band without black (cover), `soft`: how much of it counts (fade)."""
     half, thick, plate = P["HALF"], S["WALL_THICK"], S["PLATE_THICK"]
     outer, low = half + thick, -P["EYE"]
     cut, size = low + L["BOX_CUT"], int(L["SIZE"] * L["FINE"])
-    cam = SmallCamera((-outer, outer, outer, -outer), (-outer, -outer, outer, outer), low - plate, cut)
+    left_out = lambda c, k, plus: c.p[k] >= half if plus else c.p[k] <= -half
+    cam = SmallCamera.choose((-outer, outer, outer, -outer), (-outer, -outer, outer, outer), low - plate, cut, marks, dot_on_box)
     # tones
     h, w = soft.shape
     t, u = np.meshgrid((np.arange(h) + 0.5) / h, (np.arange(w) + 0.5) / w, indexing="ij")
@@ -1436,7 +1552,7 @@ def small_box(img, soft, top, high):
     e = on(cut)
     x, y = e[..., 0], e[..., 1]
     far = np.maximum(np.abs(x), np.abs(y))
-    paint((far >= half) & (far <= outer) & np.where(np.abs(x) > np.abs(y), x < 0, y > 0), lifted(S["CAP"]) * 0.93)
+    paint((far >= half) & (far <= outer) & ~np.where(np.abs(x) > np.abs(y), np.where(x > 0, left_out(cam, 0, True), left_out(cam, 0, False)), np.where(y > 0, left_out(cam, 1, True), left_out(cam, 1, False))), lifted(S["CAP"]) * 0.93)
     v = np.where(np.abs(way) < 1e-9, 1e-9, way)
     one, two = (np.array([-half, -half, low]) - cam.p) / v, (np.array([half, half, cut]) - cam.p) / v
     enter, leave = np.minimum(one, two).max(-1), np.maximum(one, two).min(-1)
@@ -1452,7 +1568,10 @@ def small_box(img, soft, top, high):
     paint(inside, lifted(tone * (1 - s) + bilinear(img, u, np.clip(t, 0, 1)) * s) * light[..., None])
     e = on(low)
     paint(np.abs(e[..., :2]).max(-1) <= outer, lifted(S["PLATE"] * 1.5))
-    for k, end in ((0, outer), (1, -outer)):
+    for k in (0, 1):
+        if abs(cam.p[k]) <= outer:
+            continue
+        end = math.copysign(outer, cam.p[k])
         e = cam.p + way * ((end - cam.p[k]) / way[..., k])[..., None]
         paint((e[..., 2] <= low) & (e[..., 2] >= low - plate) & (np.abs(e[..., 1 - k]) <= outer), lifted(S["PLATE"]) * 0.85)
     return out, cam

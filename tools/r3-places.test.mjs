@@ -10,7 +10,7 @@ import { createOpeners } from '../src/r3/panels/find/openers.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { summaryOfPlace } from '../src/r3/report/summary.ts';
 import * as L from '../src/r3/screens/lists.ts';
-import { BUSY_MS, createSmallPictures, GAP_MS } from '../src/r3/shell/smallPictures.ts';
+import { BUSY_MS, createSmallPictures, inTurn, GAP_MS } from '../src/r3/shell/smallPictures.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
 const zone = () => ({ name: 'Asia/Kolkata', offsetMin: 330 });
@@ -446,7 +446,7 @@ async function oldRooms(n = 2) {
 async function again(memory, make) {
   const s = await opened(new Memory(memory));
   const calls = [];
-  const small = createSmallPictures({ db: s.db, after: s.time.after, make: async (id, marks) => { calls.push(id); return make(id, marks); } });
+  const small = createSmallPictures({ db: s.db, after: s.time.after, make: async (id, marks, open) => { calls.push(id); return make(id, marks, open); } });
   const images = () => [...s.memory.images.values()].sort();
   const thumbs = () => s.db.getPlaces().places.flatMap((p) => p.rooms.map((r) => s.memory.images.get(r.thumbId)));
   return { ...s, calls, small, images, thumbs };
@@ -586,6 +586,101 @@ test('small pictures: the box of a measured room is not the last word, but it is
   await t.small.run();
   await settle(t);
   assert.deepEqual(t.images(), ['new-roompic.new'], 'a box never takes the place of a shape');
+});
+
+test('small pictures: after an update the list of places does not say that the old kind is done', async () => {
+  const a = await oldRooms(1);
+  const s = await again(a.memory, good);
+  await s.small.run();
+  await settle(s);
+  // Two more starts, so that the list no longer names the place as one to be read afresh: only then its word counts
+  let { memory } = s;
+  for (let i = 0; i < 2; i++) {
+    const quiet = await opened(new Memory(memory));
+    memory = quiet.memory;
+  }
+  assert.deepEqual(JSON.parse(memory.entries.get('index')).touched, []);
+  // what version 2 left behind: its picture, and a list that said "done" about it
+  const old = new Memory(memory);
+  for (const [name, text] of old.entries) {
+    if (name.startsWith('place-')) old.entries.set(name, text.replace(`"v":${SMALL_PICTURE},"from"`, '"v":2,"from"'));
+    if (name === 'index') old.entries.set(name, text.replace(`"smallDone":${SMALL_PICTURE}`, '"smallDone":true'));
+  }
+  assert.match(old.entries.get('index'), /"smallDone":true/);
+  const next = await again(old, good);
+  await next.small.run();
+  await settle(next);
+  assert.deepEqual(next.calls, ['roompic.0']);
+  assert.equal(next.db.smallPicturesToMake().length, 0, 'once');
+});
+
+test('small pictures: when another find becomes the first, the picture is turned to it once, in the same run of the app', async () => {
+  const a = await oldRooms(1);
+  const [roomId] = a.roomIds;
+  const at = (rel, score) => ({
+    verdict: 'unsure', score, band: 'look_closer', reasons: [], features: {}, windows: 2, photos: [], direction: { rel, elevation: 0, heading: HEAD },
+  });
+  const { findIds, photos } = a.db.addFinds(a.placeId, roomId, { scanId: 's', spotKey: 'middle' }, [at(0, 0.9), at(170, 0.8)]);
+  await photos;
+  await a.db.flush();
+  // it shows the first one only: they hang on opposite walls
+  const seen = [];
+  const s = await again(a.memory, async (id, marks, open) => {
+    seen.push([marks[0][0], open]);
+    return { thumb: `new-${seen.length}`, look: { ...LOOK, open, marks: marks.map(([r, e], i) => [r, e, ...(i ? [-1, -1] : [0.5, 0.5])]) } };
+  });
+  await s.db.load(a.placeId);
+  const go = async () => { for (let i = 0; i < 4; i++) { await s.small.run(); await settle(s); s.time.pass(GAP_MS); await settle(s); } };
+  await go();
+  assert.deepEqual(seen, [[0, 2]]);
+  s.db.decide(a.placeId, findIds[1], 'confirmed');
+  await go();
+  assert.deepEqual([seen, s.images()], [[[0, 2], [170, 2]], ['new-2']], 'once, and the one before is deleted');
+  s.db.decide(a.placeId, findIds[1], 'notCamera');
+  await go();
+  assert.deepEqual([seen, s.images()], [[[0, 2], [170, 2], [0, 1]], ['new-3']]);
+  await go();
+  assert.equal(seen.length, 3, 'and then it is quiet');
+});
+
+test('small pictures: failures count once for each start, however often another find becomes the first', async () => {
+  const a = await oldRooms(1);
+  const at = (rel, score) => ({
+    verdict: 'unsure', score, band: 'look_closer', reasons: [], features: {}, windows: 2, photos: [], direction: { rel, elevation: 0, heading: HEAD },
+  });
+  const { findIds, photos } = a.db.addFinds(a.placeId, a.roomIds[0], { scanId: 's', spotKey: 'middle' }, [at(0, 0.9), at(170, 0.8)]);
+  await photos;
+  await a.db.flush();
+  const box = async (id, marks, open) => ({ thumb: 'box', look: { v: SMALL_PICTURE, from: 'box', again: true, open, marks: marks.map(([r, e]) => [r, e, -1, -1]) } });
+  for (const make of [async () => { throw new Error('no'); }, box]) {
+    const s = await again(a.memory, make);
+    await s.db.load(a.placeId);
+    const go = async () => { for (let i = 0; i < 4; i++) { await s.small.run(); await settle(s); s.time.pass(GAP_MS); await settle(s); } };
+    await go();
+    for (let i = 0; i < 6; i++) {
+      s.db.decide(a.placeId, findIds[1], i % 2 ? 'notCamera' : 'confirmed');
+      await go();
+    }
+    assert.ok(s.calls.length > SMALL_TRIES, `${s.calls.length}`);
+    assert.equal(s.db.getPlace(a.placeId).rec.rooms[0].thumbTries, 1);
+    const next = await again(s.memory, good);
+    await next.small.run();
+    await settle(next);
+    assert.deepEqual([next.calls.length, next.images()], [1, ['new-roompic.0']], 'the next start can still make it');
+  }
+});
+
+test('small pictures: a report and the background never make two at the same time', async () => {
+  let now = 0;
+  const make = inTurn(async (id) => {
+    assert.equal(++now, 1);
+    await null;
+    now--;
+    if (id === 'bad') throw new Error('no');
+    return id;
+  });
+  const all = await Promise.allSettled([make('a', [], 0), make('bad', [], 0), make('c', [], 0)]);
+  assert.deepEqual(all.map((x) => x.value ?? x.reason.message), ['a', 'no', 'c'], 'one that fails stops nobody');
 });
 
 test('small pictures: another scan while one is being made: that one is thrown away', async () => {

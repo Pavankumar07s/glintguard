@@ -255,7 +255,7 @@ export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
 // ---- views ----
 
 /** RoomSmall.VERSION: small room pictures with a lower one, or none, are made again once (shell/smallPictures.ts). */
-export const SMALL_PICTURE = 2;
+export const SMALL_PICTURE = 3;
 /** After so many failures the old one stays for good. */
 export const SMALL_TRIES = 3;
 function smallDone(rec: PlaceRecord, r: Room): boolean {
@@ -263,22 +263,35 @@ function smallDone(rec: PlaceRecord, r: Room): boolean {
   const look = r.thumbLook;
   if (r.thumbOld || !look || look.v < SMALL_PICTURE || look.again) return false;
   // A find that was added after the picture was made, or before its sweep: nobody worked out yet where it is on it
-  return drawnMarks(stageOf(rec, r.id)).every(([rel, elevation]) => placeOn(look, rel, elevation) !== null);
+  const { marks, open } = drawnMarks(stageOf(rec, r.id));
+  if (!marks.every(([rel, elevation]) => placeOn(look, rel, elevation) !== null)) return false;
+  // The most important find belongs on it. When another one has become that and is not to be seen: turn the picture to it, once.
+  // Where it was the first already and still isn't there, no side shows it. A picture that shows it stays, whatever else changed
+  if (open === 0 || placeOn(look, ...marks[0])![0] >= 0) return true;
+  return (look.open ?? 0) > 0 && isAt(look.marks[0], ...marks[0]);
 }
 
-/** What a small picture is asked the place of: every find that has one on the big picture. */
-export const drawnMarks = (stage: StageData): [rel: number, elevation: number][] =>
-  stage.markers.filter((m) => m.state !== 'unseen').map((m) => [m.rel, m.elevation]);
+/**
+ * What a small picture is asked the place of: every find that has one on the big picture, the most important first (sortFinds). The
+ * first `open` of them decide from which side it is taken; one that is "not a camera", or where no lens was seen, never does.
+ */
+export function drawnMarks(stage: StageData): { marks: [rel: number, elevation: number][]; open: number } {
+  const on = stage.markers.filter((m) => m.state !== 'unseen');
+  const [open, fine] = [on.filter((m) => m.state !== 'fine'), on.filter((m) => m.state === 'fine')];
+  return { marks: [...open, ...fine].map((m) => [m.rel, m.elevation]), open: open.length };
+}
 
 /** Degrees between a find and the direction it was drawn for: they are the same number, but for rounding. */
 const SAME = 0.5;
 
 /** x and y on the small picture, -1 = not to be seen in it. Null = nobody worked out where it is. */
 export function placeOn(look: ThumbLook, rel: number, elevation: number): [x: number, y: number] | null {
-  const off = (m: ThumbLook['marks'][number]) => Math.max(Math.abs(((((m[0] - rel + 180) % 360) + 360) % 360) - 180), Math.abs(m[1] - elevation));
-  const best = [...look.marks].sort((a, b) => off(a) - off(b))[0];
-  return best && off(best) <= SAME ? [best[2], best[3]] : null;
+  const best = [...look.marks].sort((a, b) => off(a, rel, elevation) - off(b, rel, elevation))[0];
+  return isAt(best, rel, elevation) ? [best[2], best[3]] : null;
 }
+const off = (m: ThumbLook['marks'][number], rel: number, elevation: number) =>
+  Math.max(Math.abs(((((m[0] - rel + 180) % 360) + 360) % 360) - 180), Math.abs(m[1] - elevation));
+const isAt = (m: ThumbLook['marks'][number] | undefined, rel: number, elevation: number) => m !== undefined && off(m, rel, elevation) <= SAME;
 
 /** A room whose picture was replaced: nothing that was known about the small one is true of the new one. */
 export function withoutSmall(room: Room): Room {
@@ -288,8 +301,11 @@ export function withoutSmall(room: Room): Room {
 
 export type RoomSummary = Pick<Room, 'id' | 'name' | 'kind' | 'floor' | 'unit' | 'order' | 'pictureId' | 'thumbId'> & {
   status: RoomStatus;
-  /** its small picture is as good as it gets. Missing = look whether it has to be made again */
-  smallDone?: true;
+  /**
+   * SMALL_PICTURE: its small picture is as good as it gets. Anything else, or missing = look whether it has to be made again. A number,
+   * because the index outlives an update: one that only said "done" would mean the pictures of the version before
+   */
+  smallDone?: number;
 };
 /** What lists need, kept in the index so they don't have to open every place. */
 export type PlaceSummary = Place & {
@@ -308,7 +324,7 @@ export const sortRooms = <T extends Pick<Room, 'order' | 'id'>>(rooms: readonly 
 export function summarise(rec: PlaceRecord): PlaceSummary {
   const rooms = sortRooms(rec.rooms).map((r) => {
     const { id, name, kind, floor, unit, order, pictureId, thumbId } = r;
-    return { id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), ...(smallDone(rec, r) ? { smallDone: true as const } : {}), status: roomStatus(rec, id) };
+    return { id, name, kind, floor, unit, order, pictureId, ...(thumbId ? { thumbId } : {}), ...(smallDone(rec, r) ? { smallDone: SMALL_PICTURE } : {}), status: roomStatus(rec, id) };
   });
   const scans = [...rec.scans].sort((a, b) => a.startedAt - b.startedAt);
   const last = scans.at(-1);
