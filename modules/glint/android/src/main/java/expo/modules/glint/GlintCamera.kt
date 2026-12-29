@@ -145,6 +145,8 @@ class GlintCamera(
   private var lastViewBearing: Double? = null
   /** Focal length in px for the 1280-wide sensor stream (same for the upright frame). */
   @Volatile private var focalPx = 1000.0
+  /** False = this phone didn't say what focalPx is made of, so it is a guess: a close-up then stores none. */
+  private var focalKnown = false
 
   private var chars: CameraCharacteristics? = null
   private var cameraId: String? = null
@@ -254,6 +256,7 @@ class GlintCamera(
         run {
           val fmm = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
           val phys = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+          focalKnown = fmm != null && phys != null && phys.width > 0
           if (fmm != null && phys != null && phys.width > 0) focalPx = (fmm / phys.width * frameSize.width).toDouble()
         }
         texture.setDefaultBufferSize(frameSize.width, frameSize.height)
@@ -676,6 +679,7 @@ class GlintCamera(
       sc.info.put("runLength", R)
       sc.info.put("dropFirst", opts.dropFirst)
       sc.info.put("zoomRatio", opts.zoomRatio.toDouble())
+      if (focalKnown) sc.info.put("focalPx", focalPx * opts.zoomRatio) // zoom included, as in recordRoom(); tools/lens_memory.py cuts by it
       sc.info.put("sensorOrientation", sensorOrientation)
     }
     frameIdx = 0; lag = -1; lastPh = -1
@@ -755,6 +759,7 @@ class GlintCamera(
         .put("stabilisation", r.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE) ?: -1))
       info.put("usedBoost", r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1)
       info.put("activeLens", lens ?: "unknown")
+      r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { info.put("lensFocalMm", it.toDouble()) }
     }
     if (lens != null && activeLens != null && lens != activeLens) {
       lensSwitches++

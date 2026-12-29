@@ -368,6 +368,6 @@ Pending, in order:
 - **Close-up:** a lens in its dark barrel is found, only in the close-up (`pipeline.py`, `GlintPipeline.kt`, new `tools/test_closeup.py`).
   The three close-ups of the webcam all find it. When only something outside the corners shines, the app says "not inside the corners".
 - **Photo and report:** an unclear close-up no longer replaces a good one, and a later close-up says so in the sheet.
-- **Labelled scans** (used for tuning, so not a fair test): 10 of 10 lenses, 1.50 false alarms per scan, as before.
+- **Labelled scans** (used for tuning, so not a fair test): 9 of 10 lenses, 1.50 false alarms per scan. It was "10 of 10" while one mark could count for two lenses; that count is corrected (`tools/eval.py`).
 - **Limits:** the evidence is one webcam in one room. Two lenses 7 to 9 cm apart can still share one mark (36 of 60 drawn scenes, 33 before).
 - **Next:** a full scan with this build, a close-up of the webcam, then the same with a second phone as the camera.
