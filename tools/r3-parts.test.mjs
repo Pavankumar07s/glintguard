@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { aboutOf, maySound, maySpeak } from '../src/r3/fxRules.ts';
 import { dropBox, dropPath, edgeDirection, framePath, rim, rimPoint, rimTowards, voicePath } from '../src/r3/liquid.ts';
 import { ICONS, LOGO_HALVES } from '../src/r3/parts/iconPaths.ts';
+import { cutAt, restBeside, squareAt, thingIn } from '../src/r3/photoMath.ts';
 import { nearestIndex, noBounce, rubber, springAt, stripBars, stripPos, turnTo } from '../src/r3/springMath.ts';
 import { SPRING } from '../src/r3/tokens.ts';
 
@@ -188,4 +189,26 @@ test('the logo halves are the shape in the logo file', () => {
     for (let x = 0.25; x < 100; x += 1) for (let y = 0.25; y < 100; y += 1) if (inside(x, y) !== file[side](x, y)) wrong++;
     assert.ok(wrong <= 5, `${side}: ${wrong} of 10000 points differ`);
   }
+});
+
+test('the photo of a find: the line stays off the thing, the thing stays in sight', () => {
+  assert.deepEqual(thingIn([120, 120]), [0.5, 0.5]);
+  assert.deepEqual(thingIn(null), [0.5, 0.5]);
+  for (const x of [0, 0.2, 0.5, 0.7]) assert.ok(restBeside(x) - x > 0.2, `lit at ${x}`);
+  assert.ok(restBeside(1) < 1);
+  for (const down of [0, 0.1, 0.5, 0.95, 1]) {
+    const s = squareAt(328, 196, [0.5, down]);
+    assert.ok(s.top <= 0 && s.top + 328 >= 196, `no empty strip at ${down}`);
+    assert.ok(s.y >= 0 && s.y <= 196, `in sight at ${down}`);
+  }
+  near(squareAt(328, 196, [0.5, 0.5]).y, 98, 1e-9);
+});
+
+test('a cut-out near the edge says where the thing is, as the native code cuts it', () => {
+  assert.deepEqual(cutAt(480, 640, 960, 1280), [120, 120]);
+  assert.deepEqual(cutAt(30, 640, 960, 1280), [30, 120]);
+  assert.deepEqual(cutAt(950, 1270, 960, 1280), [230, 230]);
+  assert.deepEqual(cutAt(271, 579, 960, 1280), [121, 121]); // cut at even px
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomProcessor.kt', import.meta.url), 'utf8');
+  assert.match(kt, /const val CROP = 120\b/);
 });

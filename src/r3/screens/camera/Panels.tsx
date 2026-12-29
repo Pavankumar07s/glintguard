@@ -6,6 +6,7 @@ import { BEFORE, CAMERA, CLOSE_UP, COMMON, FIND, HAND, LEAVE } from '../../data/
 import { type Machine, spotsDone } from '../../data/scanMachine';
 import type { Find } from '../../data/types';
 import { ActionTiles, CompareSlider, Hairline, MainButton, PanelHeader, StateBadge, Txt, ValueRow } from '../../parts';
+import { thingIn } from '../../photoMath';
 import { answerWords, type CloseUpAnswer } from '../../scan/closeUp';
 import { K, S } from '../../tokens';
 
@@ -87,7 +88,7 @@ export function AnswerPanel({ answer, find, onAgain, onDone, onLabel }: {
       <PanelHeader title={title} sub={find?.label} subColor={K.text2} onClose={onDone} />
       <View style={styles.body}>
         {on && off ? (
-          <CompareSlider on={{ uri: on }} off={{ uri: off }} name={find?.label} />
+          <CompareSlider on={{ uri: on }} off={{ uri: off }} name={find?.label} thing={thingIn(answer.glint?.cropAt)} />
         ) : answer.analysis.overview ? (
           <Image source={{ uri: answer.analysis.overview }} style={styles.wide} resizeMode="cover" accessible accessibilityLabel={CLOSE_UP.photo} />
         ) : null}

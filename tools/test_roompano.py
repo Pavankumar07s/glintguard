@@ -46,6 +46,10 @@ def constants(file):
 
 C = constants("RoomPano.kt")
 P = constants("RoomPicture.kt")
+L = constants("RoomPlace.kt")
+with open(os.path.join(KT, "RoomPlace.kt"), encoding="utf-8") as _fh:
+    _text = _fh.read()
+    HALVES, SCALES = ([float(x) for x in re.search(name + r" = \w+\(([^)]*)\)", _text).group(1).split(",")] for name in ("HALVES", "SCALES"))
 WIDTH, TILE, GRID = C["WIDTH"], C["TILE"], C["GRID"]
 RAD = math.pi / 180
 with open(os.path.join(KT, "RoomPano.kt"), encoding="utf-8") as _fh:
@@ -534,6 +538,90 @@ class Band:
         return float(rel[0]), float(el[0])
 
 
+    def shown_by(self, rel, el):
+        """RoomPano.shownBy: which of `views` the band shows there."""
+        n, turn, r = len(self.views), [bearing(r) % 360 for r in self.rows], rel % 360
+        i = max((k for k in range(n) if turn[k] <= r), default=n - 1)
+        j = (i + 1) % n
+        wide, along = (turn[j] - turn[i]) % 360, (r - turn[i]) % 360
+        t = float(np.clip((C["PATH_TOP"] - el) / C["PATH_STEP"] - .5, 0, C["PATH_H"] - 1))
+        first = wide <= 0 or along / wide < np.interp(t, np.arange(C["PATH_H"]), self.seams[i][0])
+        a, b = (i, j) if first else (j, i)
+        return b if self.pixel(a, rel, el) is None and self.pixel(b, rel, el) is not None else a
+
+    def pixel(self, k, rel, el, edge=2):
+        c, v = ray(self.rows[k], self.at[k], self.field.at(rel, el), rel, el), self.views[k]
+        if c[2] < .1:
+            return None
+        x, y = c[0] / c[2] * v.focal, c[1] / c[2] * v.focal
+        return None if edge is not None and (abs(x) >= v.w / 2 - edge or abs(y) >= v.h / 2 - edge) else (v.w / 2 + x - .5, v.h / 2 - y - .5)
+
+    def put(self, k, x, y):
+        v = self.views[k]
+        rel, el = axis(self.rows[k], self.at[k], self.field, np.array([[(x + .5 - v.w / 2) / v.focal, -(y + .5 - v.h / 2) / v.focal, 1.]]))
+        return float(rel[0]), float(el[0])
+
+    def place(self, view, px, py, sights=None):
+        """RoomPano.settle for one find of a kept view: -> rel, elevation, what was done"""
+        index, did = {v.view: k for k, v in enumerate(self.views)}, []
+        at, tried = self.direction(view, px, py), set()
+        sights = {index[k]: xy for k, xy in {**(sights or {}), view: (px, py)}.items() if k in index}
+        for _ in range(C["MARK_ROUNDS"]):
+            o = self.shown_by(*at)
+            if self.views[o].view == view or o in tried:
+                break
+            tried.add(o)
+            if o in sights:
+                known = self.put(o, *sights[o])
+                if math.hypot(wrap(known[0] - at[0]), known[1] - at[1]) < C["MARK_SAME_DEG"]:
+                    at = known
+                    did.append("seen")
+                    continue
+            near = sorted((k for k in sights if k != o), key=lambda k: abs(wrap(bearing(self.rows[k]) - bearing(self.rows[o]))))[:2]
+            p = self.pixel(o, *at, edge=None)
+            got = p and near and find([(self.views[k].img, *sights[k]) for k in near], self.views[o].img, *p)
+            if not got:
+                did.append("not")
+                break
+            at = self.put(o, got[0], got[1])
+            did.append("matched")
+        return *at, did
+
+
+# ---------------------------------------------------------------------------------------------- RoomPlace
+
+def find(seen, image, x, y):
+    """RoomPlace.find: the thing of `seen` (picture, x, y) in `image` near (x, y). -> x, y, score, or None"""
+    edge, reach = L["EDGE"], L["REACH"]
+
+    def piece(img, px, py, half):
+        a = cv2.getRectSubPix(img, (2 * (half + edge) + 1,) * 2, (float(px), float(py)), patchType=cv2.CV_32F)
+        a = cv2.GaussianBlur(a, (0, 0), 1)
+        mean = cv2.GaussianBlur(a, (0, 0), L["SOFT"])
+        return ((a - mean) / (mean + L["DARK"]))[edge:-edge, edge:-edge]
+
+    total = np.zeros((2 * reach + 1,) * 2, np.float32)
+    for img, px, py in seen:
+        for half in map(int, HALVES):
+            field, more, best = piece(image, x, y, reach + half), int(half / SCALES[0]) + 2, None
+            whole = piece(img, px, py, more)
+            for s in SCALES:
+                how = np.array([[1 / s, 0, more - half / s], [0, 1 / s, more - half / s]])
+                t = cv2.warpAffine(whole, how, (2 * half + 1,) * 2, flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+                alike = np.nan_to_num(cv2.matchTemplate(field, t, cv2.TM_CCOEFF_NORMED))
+                best = alike if best is None else np.maximum(best, alike)
+            total += best
+    g = np.arange(-reach, reach + 1)
+    alike = total / (len(seen) * len(HALVES))
+    z = alike - L["PULL"] * np.hypot(*np.meshgrid(g, g)) / 100
+    r, c = np.unravel_index(z.argmax(), z.shape)
+    top, others = z[r, c], z.copy()
+    others[max(0, r - L["PEAK"]):r + L["PEAK"] + 1, max(0, c - L["PEAK"]):c + L["PEAK"] + 1] = -9
+    if alike[r, c] < L["LEAST"] or top - others.max() < L["AHEAD"]:
+        return None
+    return x + c - reach, y + r - reach, float(alike[r, c])
+
+
 # ---------------------------------------------------------------------------------------------- the synthetic room
 
 W, H, F = 960, 1280, 961.0            # an upright frame, 26 mm equivalent
@@ -822,8 +910,58 @@ def whole_turn(export=None):
         e2.append(max(abs(wrap(rel - math.degrees(math.atan2(q[0], q[1])))), abs(el - math.degrees(math.atan2(q[2], math.hypot(q[0], q[1]))))))
     check("direction() is where the band shows that pixel", np.percentile(e1, 90) < .1, f"90% {np.percentile(e1, 90):.3f}, most {max(e1):.3f} degrees")
     check("direction() of real things from the place the person stood", np.percentile(e2, 90) < 6, f"median {np.median(e2):.2f} degrees, 90% {np.percentile(e2, 90):.2f}")
+    marks(b, by, room)
     print(f"  views {t1 - t0:.0f} s, band solved {t2 - t1:.1f} s, painted {time.time() - t2:.1f} s")
     return shots
+
+
+def marks(b, by, room):
+    """A find is put where the band shows the thing: in the view the band is made of there, not in the one that saw it best."""
+    rng = np.random.default_rng(8)
+
+    def pixel_in(v, p):
+        _, true, o = by[v.view]
+        c = true @ (p - o)
+        if c[2] < .2:
+            return None
+        x, y = W / 2 + F * c[0] / c[2] - .5, H / 2 - F * c[1] / c[2] - .5
+        d = p - o
+        clear = 60 < x < W - 60 and 60 < y < H - 60 and abs(room.hit(o, (d / np.linalg.norm(d))[None])[0] - np.linalg.norm(d)) < .02
+        return (x, y) if clear else None
+
+    old, new, seen, how = [], [], [], []
+    for v in b.views:
+        for _ in range(3):
+            px, py = rng.choice([rng.uniform(90, 300), rng.uniform(W - 300, W - 90)]), rng.uniform(300, H - 300) # seen best at the side
+            _, true, o = by[v.view]
+            d = np.array([(px + .5 - W / 2) / F, -(py + .5 - H / 2) / F, 1.]) @ true
+            d /= np.linalg.norm(d)
+            far = room.hit(o, d[None])[0]
+            if far > 2:
+                continue # near things are what this is for
+            sights = {u.view: xy for u in b.views if (xy := pixel_in(u, o + far * d)) is not None}
+
+            def off(at):
+                """how far that is from the thing in the view the band shows there, degrees; None = that view doesn't have it"""
+                k = b.shown_by(*at)
+                xy = sights.get(b.views[k].view)
+                if xy is None:
+                    return None
+                t = b.put(k, *xy)
+                return math.hypot(wrap(t[0] - at[0]), t[1] - at[1])
+
+            *at, did = b.place(v.view, px, py)
+            *known, _ = b.place(v.view, px, py, sights)
+            e = off(b.direction(v.view, px, py)), off(at), off(known)
+            if None in e:
+                continue
+            old.append(e[0]), new.append(e[1]), seen.append(e[2]), how.append(did)
+    say = lambda e: f"median {np.median(e):.2f}, 90% {np.percentile(e, 90):.2f}, most {max(e):.2f} degrees"
+    print(f"  {len(old)} near things at the side of a view, before: {say(old)}")
+    found = [e for e, d in zip(new, how) if "not" not in d]
+    check("a mark is where the band shows the thing: looked for", len(old) > 15 and np.percentile(found, 90) < .4, f"{say(found)}; {len(new) - len(found)} not found")
+    check("... and with what the detector saw", np.percentile(seen, 90) < .1, say(seen))
+    check("... never worse than before by much", max(n - o for n, o in zip(new, old)) < 1, f"{max(n - o for n, o in zip(new, old)):.2f}")
 
 
 def part_of_a_turn(shots):

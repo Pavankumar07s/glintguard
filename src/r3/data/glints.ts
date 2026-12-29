@@ -3,6 +3,8 @@ import type { AnalysisResult, RoomResult, Spot } from '@glint';
 
 import type { Direction, Heading, Observation, PhotoKind, Verdict } from './types';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { cutAt } from '../photoMath.ts';
+// @ts-ignore TS5097: the same
 import { closeUpVerdict, verdictsOf } from './verdict.ts';
 
 /** One thing to store. Pictures are data URIs until the vault has them. */
@@ -57,7 +59,7 @@ export function glintOfCloseUp(r: AnalysisResult): NewGlint | null {
   }
   return {
     verdict, score: s.score, band: s.band === 'ordinary' ? 'none' : s.band, direction: null, reasons: s.reasons, features: s.features,
-    windows: null, photos: [...crops(s), ...wide],
+    windows: null, photos: [...crops(s), ...wide], ...(s.cropLit ? { cropAt: cutAt(s.x, s.y, r.width, r.height) } : {}),
   };
 }
 

@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useMemo } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
 import { useExplanation } from '@/lib/explain';
@@ -12,6 +13,7 @@ import { fx } from '../../fx';
 import {
   type Action, ActionTiles, type Anchor, CompareSlider, FactStrip, Group, type IconName, type MenuItem, message, PanelHeader, PanelLow, Spinner, STATES, Txt, ValueRow,
 } from '../../parts';
+import { thingIn } from '../../photoMath';
 import { canLead, goalOf } from '../../scan/guide';
 import { sayNotSaved } from '../../screens/common';
 import { links, openCamera } from '../../screens/links';
@@ -70,6 +72,9 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
   const goal = goalOf(view.observations, room);
   const way = canLead(goal, isComparable(goal?.direction.heading));
   const { twoLight } = useSettings();
+  // Stable: a new pair of numbers each time would send the line of the photos back
+  const shot = view.observations.find((o) => o.torchOnPhotoId !== null && o.torchOnPhotoId === torchOn?.id);
+  const thing = useMemo(() => thingIn(shot?.cropAt), [shot?.cropAt]);
   const { tiles, rows } = actionsOf(view, { way, readOnly, tests: twoLight ? ['lightsOff', 'twoLight'] : ['lightsOff'] });
 
   const decide = (verdict: CloseWhy) => {
@@ -123,7 +128,7 @@ function Find({ placeId, findId, readOnly, onClose, onDecided, onMenu, onSafe, o
       ) : <PanelLow short>{title}</PanelLow>}
       <View style={styles.body}>
         {torchOn || torchOff || !other
-          ? <TorchPhotos on={torchOn?.pictureId ?? null} off={torchOff?.pictureId ?? null} name={find.label} />
+          ? <TorchPhotos on={torchOn?.pictureId ?? null} off={torchOff?.pictureId ?? null} name={find.label} thing={thing} />
           : <OnePhoto pictureId={other.pictureId} name={find.label} words={REPORT.photoKinds[other.kind]} />}
         <FactStrip facts={factsOf(view)} />
         <Because view={view} />
@@ -157,12 +162,12 @@ function Because({ view }: { view: FindView }) {
 }
 
 /** Two real photos with a line to drag, or the only one there is. Never one made to look like the other. */
-function TorchPhotos({ on, off, name }: { on: string | null; off: string | null; name: string }) {
+function TorchPhotos({ on, off, name, thing }: { on: string | null; off: string | null; name: string; thing: [number, number] }) {
   const lit = usePicture(on);
   const dark = usePicture(off);
   if (!on && !off) return <Txt t="rowText" color={K.text2} style={styles.words}>{FIND.noPhoto}</Txt>;
   if ((on && !lit.uri && !lit.failed) || (off && !dark.uri && !dark.failed)) return <View style={[styles.photo, styles.centre]}><Spinner /></View>;
-  if (lit.uri && dark.uri) return <CompareSlider on={{ uri: lit.uri }} off={{ uri: dark.uri }} name={name} />;
+  if (lit.uri && dark.uri) return <CompareSlider on={{ uri: lit.uri }} off={{ uri: dark.uri }} name={name} thing={thing} />;
   const uri = lit.uri ?? dark.uri;
   if (!uri) return <Txt t="rowText" color={K.text2} style={styles.words}>{FIND.photoFailed}</Txt>;
   const words = lit.uri ? FIND.torchOn : FIND.torchOff;

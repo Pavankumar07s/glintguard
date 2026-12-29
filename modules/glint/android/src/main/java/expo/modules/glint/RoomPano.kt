@@ -131,6 +131,13 @@ class RoomPano(private val lowMemory: Boolean) {
   private class Placed(val field: Field, val views: IntArray, val bearings: DoubleArray, val turns: List<DoubleArray>, val at: List<DoubleArray>)
   @Volatile private var placed: Placed? = null
 
+  /** A find: where [view] has it, and the other views the detector saw it in, px. */
+  class Mark(val id: Int, val view: Int, val px: Double, val py: Double, val at: Map<Int, DoubleArray>)
+
+  /** What [place] is wanted for. Set before [finish]. */
+  @Volatile var marks: List<Mark> = emptyList()
+  private val spots = ConcurrentHashMap<Int, DoubleArray>()
+
   /** Views that are not looked at yet. */
   val waiting get() = queued.get()
 
@@ -264,6 +271,9 @@ class RoomPano(private val lowMemory: Boolean) {
     )
     return out
   }
+
+  /** Where the band shows the find: degrees from the start and above the horizon. Null = not known. */
+  fun place(m: Mark): DoubleArray? = if (cancelled) null else spots[m.id] ?: direction(m.view, m.px, m.py)
 
   // ---------------------------------------------------------------- worker: during the turn
 
@@ -420,11 +430,13 @@ class RoomPano(private val lowMemory: Boolean) {
           .put("ceil", round2((far.size.ceil ?: Double.NaN) * far.size.unit)).put("known", round2(far.cells.count { it > 0 } / far.cells.size.toDouble()))
       }
       check()
-      Log.i(TAG, log.toString())
       placed = Placed(
         field, IntArray(views.size) { views[it].view }, DoubleArray(views.size) { views[it].pose.bearing },
         views.indices.map { PanoMath.between(views[it].pose.rows, poses[it].rows) }, poses.map { it.at },
       )
+      if (marks.isNotEmpty()) log.put("marks", settle(ring, order, views))
+      lap("marks")
+      Log.i(TAG, log.toString())
       if (far == null && (job == null && keepForLater || job != null && depthWhy == "hot")) {
         val shots = views.map { DepthModel.Shot(it.view, it.pose.bearing, it.jpeg, it.pose.w, it.pose.h, it.pose.focalPx) }
         later = runCatching { Later(DepthModel.wanted(shots), ids, poses, solved.points, top, high) }.getOrNull()
@@ -435,6 +447,94 @@ class RoomPano(private val lowMemory: Boolean) {
       )
       return Result(source, views.size, rho, log)
     }
+  }
+
+  /**
+   * Puts each mark where the band shows the thing: in the view that the band is made of there ([RoomPlace] says why). What the
+   * detector saw in that view counts, unless it lies so far off that it was something else; if it saw nothing, the thing is
+   * looked for. Whatever goes wrong, [place] still has the direction from the find's own view.
+   */
+  private fun settle(ring: Ring, order: List<Int>, views: List<Kept>): JSONObject {
+    val until = min(SystemClock.elapsedRealtime() + MARKS_MS, deadline - 1000)
+    val index = HashMap<Int, Int>().also { m -> order.forEachIndexed { i, k -> m[views[k].view] = i } }
+    var seen = 0
+    var matched = 0
+    var not = 0
+    val open = LinkedHashMap<Int, Mat>()
+    fun image(i: Int): Mat {
+      open.remove(i)?.let { open[i] = it; return it }
+      while (open.size >= MAX_OPEN) open.remove(open.keys.first())?.release()
+      return decode(views[order[i]].jpeg, Imgcodecs.IMREAD_GRAYSCALE).also { open[i] = it }
+    }
+    try {
+      for (m in marks) {
+        if (cancelled || SystemClock.elapsedRealtime() > until) break
+        try {
+          var at = direction(m.view, m.px, m.py) ?: continue
+          val sights = (m.at + (m.view to doubleArrayOf(m.px, m.py))).mapNotNull { (view, xy) ->
+            val i = index[view] ?: return@mapNotNull null
+            val p = ring.poses[i]
+            if (xy[0] < MARK_EDGE || xy[1] < MARK_EDGE || xy[0] > p.w - MARK_EDGE || xy[1] > p.h - MARK_EDGE) null else i to xy
+          }.toMap()
+          val tried = HashSet<Int>()
+          for (round in 0 until MARK_ROUNDS) {
+            val o = shownBy(ring, at[0], at[1])
+            if (views[order[o]].view == m.view || !tried.add(o)) break
+            val p = ring.poses[o]
+            fun put(x: Double, y: Double) = DoubleArray(2).also {
+              PanoMath.axis(p.rows, p.at, ring.field, (x + 0.5 - p.w / 2.0) / p.focalPx, -(y + 0.5 - p.h / 2.0) / p.focalPx, 1.0, it)
+            }
+            val known = sights[o]?.let { put(it[0], it[1]) }
+            if (known != null && hypot(PanoMath.wrap(known[0] - at[0]), known[1] - at[1]) < MARK_SAME_DEG) {
+              at = known
+              seen++
+              continue
+            }
+            val c = DoubleArray(3)
+            PanoMath.ray(p.rows, p.at, ring.field.at(at[0], at[1]).toDouble(), at[0], at[1], c, 0)
+            val from = sights.filterKeys { it != o }.entries.sortedBy { abs(PanoMath.wrap(ring.poses[it.key].bearing - p.bearing)) }.take(2)
+            val got = if (c[2] < 0.1 || from.isEmpty()) null else RoomPlace.find(
+              from.map { (i, xy) -> RoomPlace.Seen(image(i), xy[0], xy[1]) }, image(o),
+              p.w / 2.0 + p.focalPx * c[0] / c[2] - 0.5, p.h / 2.0 - p.focalPx * c[1] / c[2] - 0.5,
+            )
+            if (got == null) { not++; break }
+            at = put(got[0], got[1])
+            matched++
+          }
+          spots[m.id] = at
+        } catch (e: Exception) {
+          Log.w(TAG, "mark ${m.id} stays: ${e.javaClass.simpleName}")
+        }
+      }
+    } finally {
+      open.values.forEach { it.release() }
+    }
+    return JSONObject().put("of", marks.size).put("seen", seen).put("matched", matched).put("not", not)
+  }
+
+  /** Which view of [ring] the band shows in this direction: the one that [strips] gives more than half there. */
+  private fun shownBy(ring: Ring, rel: Double, elevation: Double): Int {
+    val n = ring.poses.size
+    fun turn(k: Int) = (ring.poses[k].bearing + 360) % 360
+    val r = (rel % 360 + 360) % 360
+    val i = (0 until n).lastOrNull { turn(it) <= r } ?: (n - 1)
+    val j = (i + 1) % n
+    val wide = ((turn(j) - turn(i)) % 360 + 360) % 360
+    val along = ((r - turn(i)) % 360 + 360) % 360
+    val t = ((PATH_TOP - elevation) / PATH_STEP - 0.5).coerceIn(0.0, PATH_H - 1.0)
+    val a = min(t.toInt(), PATH_H - 2)
+    val seam = ring.seams[i].at
+    val at = seam[a] + (seam[a + 1] - seam[a]) * (t - a)
+    val first = wide <= 0 || along / wide < at
+    fun has(k: Int): Boolean {
+      val p = ring.poses[k]
+      val c = DoubleArray(3)
+      PanoMath.ray(p.rows, p.at, ring.field.at(rel, elevation).toDouble(), rel, elevation, c, 0)
+      return c[2] >= 0.1 && abs(c[0] / c[2]) * p.focalPx < p.w / 2.0 - 2 && abs(c[1] / c[2]) * p.focalPx < p.h / 2.0 - 2
+    }
+    val k = if (first) i else j
+    val other = if (first) j else i
+    return if (!has(k) && has(other)) other else k
   }
 
   /** JSON has no NaN: -1 = not known. */
@@ -1142,6 +1242,13 @@ class RoomPano(private val lowMemory: Boolean) {
     /** Columns warped at once: keeps the arrays small. */
     private const val CHUNK = 256
     private const val MAX_OPEN = 3
+
+    // the marks
+    private const val MARKS_MS = 4000L
+    private const val MARK_EDGE = 6.0
+    /** Further apart it was another thing: glints that lie together are sometimes taken for one. */
+    private const val MARK_SAME_DEG = 8.0
+    private const val MARK_ROUNDS = 3
     private const val TILE_QUALITY = 90
     private const val TILE_QUALITY_LOW = 80
     private const val PREVIEW_W = 2048

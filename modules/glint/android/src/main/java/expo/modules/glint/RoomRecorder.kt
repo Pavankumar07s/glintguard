@@ -108,6 +108,18 @@ internal class RoomRecorder private constructor(private val dir: File, private v
 
     fun matrix(m: FloatArray?): Any = if (m == null) JSONObject.NULL else JSONArray().also { a -> m.forEach { a.put(it.toDouble()) } }
 
+    /** A spot of the result as what [RoomPano.place] wants. Recordings from before 29 December have no "sights". */
+    fun mark(m: Map<*, *>?): RoomPano.Mark? {
+      fun number(k: String) = (m?.get(k) as? Number)?.toDouble()
+      return RoomPano.Mark(
+        number("id")?.toInt() ?: return null, number("view")?.toInt() ?: return null, number("px") ?: return null, number("py") ?: return null,
+        (m?.get("sights") as? List<*>).orEmpty().mapNotNull { s ->
+          val a = (s as? List<*>)?.map { (it as? Number)?.toDouble() }
+          if (a == null || a.size != 3 || null in a) null else a[0]!!.toInt() to doubleArrayOf(a[1]!!, a[2]!!)
+        }.toMap(),
+      )
+    }
+
     /** Everything the sweep says, without the photos. */
     fun plain(v: Any?): Any = when (v) {
       null -> JSONObject.NULL

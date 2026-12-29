@@ -75,6 +75,13 @@ internal object RoomRebuild {
       var layout: Map<String, Any?>? = null
       var planMs = -1L
       val from = SystemClock.elapsedRealtime()
+      val found = meta.optJSONObject("result")?.optJSONObject("room")?.optJSONArray("spots") ?: JSONArray()
+      val marks = (0 until found.length()).mapNotNull { k ->
+        val f = found.getJSONObject(k)
+        val sights = f.optJSONArray("sights")?.let { a -> List(a.length()) { i -> a.getJSONArray(i).let { s -> List(s.length()) { s.get(it) } } } }
+        RoomRecorder.mark(mapOf("id" to f.opt("id"), "view" to f.opt("view"), "px" to f.opt("px"), "py" to f.opt("py"), "sights" to sights))
+      }
+      pano.marks = marks
       val band = pano.finish(BAND_MS, {}, { layout = it; planMs = SystemClock.elapsedRealtime() - from })
       lap("band")
       out.put("depthWhy", whyNot ?: pano.depthWhy ?: JSONObject.NULL)
@@ -85,12 +92,10 @@ internal object RoomRebuild {
         out.put("band", band.log)
         s.depth?.let { d -> out.put("size", JSONObject().put("floor", d.floor.toDouble()).put("ceil", d.ceil?.toDouble() ?: JSONObject.NULL).put("by", d.by)) }
         val spots = JSONArray()
-        val found = meta.optJSONObject("result")?.optJSONObject("room")?.optJSONArray("spots") ?: JSONArray()
-        for (k in 0 until found.length()) {
-          val f = found.getJSONObject(k)
-          val at = if (f.has("view") && f.has("px") && f.has("py")) pano.direction(f.getInt("view"), f.getDouble("px"), f.getDouble("py")) else null
+        for (mark in marks) {
+          val at = pano.place(mark)
           val metres = if (at == null) null else s.depth?.metres(at[0], at[1], s.topDeg.toDouble(), s.heightDeg.toDouble())
-          spots.put(JSONObject().put("id", f.opt("id")).put("rel", at?.get(0) ?: JSONObject.NULL).put("elevation", at?.get(1) ?: JSONObject.NULL)
+          spots.put(JSONObject().put("id", mark.id).put("rel", at?.get(0) ?: JSONObject.NULL).put("elevation", at?.get(1) ?: JSONObject.NULL)
             .put("metres", metres ?: JSONObject.NULL))
         }
         out.put("spots", spots)

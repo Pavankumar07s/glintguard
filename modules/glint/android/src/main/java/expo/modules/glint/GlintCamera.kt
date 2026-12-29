@@ -1132,6 +1132,7 @@ class GlintCamera(
     val before = sharp?.steps ?: 0
     fun told(done: Int) = listener.camProgress(mapOf("roomBuild" to listOf(done, before + RoomPicture.STEPS)))
     val band = sharp?.let { s ->
+      s.marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { RoomRecorder.mark(it as? Map<*, *>) }
       s.freeBytes = { runCatching { memory().second.availMem }.getOrDefault(Long.MAX_VALUE) }
       s.finish(RoomPicture.BAND_MS, { told(it) }, onPlan)
     }
@@ -1142,11 +1143,8 @@ class GlintCamera(
     if (p == null) return without
     val spots = (result["spots"] as? List<*>).orEmpty().map { s ->
       val m = s as Map<*, *>
-      // On a sharp picture a mark belongs where its view and pixel are seen from the axis; the bearing is seen from the phone.
-      val view = (m["view"] as? Number)?.toInt()
-      val px = (m["px"] as? Number)?.toDouble()
-      val py = (m["py"] as? Number)?.toDouble()
-      val on = if (p.sharp && view != null && px != null && py != null) sharp?.direction(view, px, py) else null
+      // On a sharp picture a mark belongs where the picture shows the thing; the bearing is seen from the phone.
+      val on = if (p.sharp) RoomRecorder.mark(m)?.let { sharp?.place(it) } else null
       val rel = on?.get(0) ?: (m["relBearing"] as Number).toDouble()
       val up = on?.get(1) ?: (m["elevation"] as Number).toDouble()
       // How far it is, where the map of distances knows. For its place in the picture that always does; as a number only when the

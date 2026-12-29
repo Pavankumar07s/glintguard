@@ -498,6 +498,8 @@ class RoomProcessor(
         "cropUnlit" to s.cropUnlit,
         "cropGx" to s.cropGx, "cropGy" to s.cropGy,
         "view" to s.view, "px" to s.px, "py" to s.py,
+        // [view, px, py] of every view it was seen in: the picture of the room can show it from another one than [view]
+        "sights" to s.at.entries.sortedBy { it.key }.map { (k, xy) -> listOf(k, xy[0], xy[1]) },
       )
     }
     return mapOf(
