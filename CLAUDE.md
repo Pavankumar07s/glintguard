@@ -11,7 +11,8 @@ The person asking is taking over from Pavan, who built GlintGuard solo. Before y
 2. Read the newest entry (the last one) under "Status log" in `docs/PLAN.md`.
 3. Run `git log --oneline -10` and `git status --short`. Any commit or change newer than the date in HANDOFF.md means
    someone has moved on since; take that into account.
-4. Then reply in plain words, in this order:
+4. Look at the project board (see below): who is doing what right now.
+5. Then reply in plain words, in this order:
    - The project in 2–3 sentences.
    - What works today.
    - Where Pavan stopped: the step that was in progress.
@@ -22,6 +23,24 @@ The person asking is taking over from Pavan, who built GlintGuard solo. Before y
 
 Keep `docs/HANDOFF.md` current. When a step finishes, tick it off there and add a dated entry to the "Status log" in
 `docs/PLAN.md`, so the next person (or the next Claude session) can pick up from it in the same way.
+
+## The project board: always up to date
+
+Board: https://github.com/users/Pavankumar07s/projects/2 (Todo, In Progress, Done). At the Final the three of us split the work with it and
+work at the same time, so a wrong card makes two people do the same thing. For every Claude session, on every laptop:
+
+1. **Before you start:** read the board (`gh project item-list 2 --owner Pavankumar07s --limit 100 --format json`). Take a card that nobody has.
+   If it has another person in Assignees, leave it and take another one.
+2. **When you start:** move the card to In Progress, put the person in **Assignees** and the git branch in the **Branch** column. No card for the task yet?
+   Make one. A card in progress always has both; one without a person is free.
+   The person is the GitHub account of whoever sits at the laptop (`gh api user -q .login`); ask if that is not clear, don't guess.
+3. **One card = one person = one branch.** Say in the card which files or screens it touches. If two cards need the same file, tell both people first.
+4. **When something changes,** change the card in the same step as the push: stuck, waiting for the phone, handed over, or split into two cards.
+5. **Done** only when it is pushed and checked. If only a phone test is missing, it stays In Progress with "device test pending".
+6. **There is one iQOO 16.** The card of whoever has the phone says "has the phone". Only one person installs at a time.
+7. **At the end of a session** compare the board (status, person, branch) with `git log` and `docs/HANDOFF.md`, and correct whatever is out of date.
+
+Never write personal details, sign-in codes or anything about the rooms we scanned on a card.
 
 ## Ground rules (learned the hard way; follow them)
 

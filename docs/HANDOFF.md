@@ -12,14 +12,17 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
 - **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
   Scan of 29 Dec, 13:33: the webcam was 1st with one mark, Pavan called the scan perfect.
-- **Next build (18:20, code done, device test pending):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
+- **On the A52s since 18:25 (commit 9e67eec):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
   room: no black gap, straight edges (`RoomSmall.kt`, `src/r3/shell/smallPictures.ts`). Rooms that are stored already get a new one in the background,
-  once. They turn so that the most important find is on them, a report about another find makes its own, and the floor nobody saw no longer takes
-  the colour of a blanket (`docs/ROOMVIEW.md` 5.10). After the install look at the log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
+  once. Seen on the phone: both stored rooms were drawn from their real shape in 0.4 s each, no crash.
+- **Next build (29 Dec, evening; code done, device test pending):** two faults of that build are repaired. The room picture turns so that the most
+  important find is on it, and a report about another find makes its own (the webcam had no orange dot). The floor nobody saw takes its colour from
+  real floor, not from a blanket (`docs/ROOMVIEW.md` 5.10). Log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
 - **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
   Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
   rules missed. Its model file and pictures are not in this repo.
-- **After that:** a quick floor lap for the room picture (`docs/IQOO16.md`, feature 9), being designed.
+- **Quick floor lap** (`docs/IQOO16.md`, feature 9): designed and tried on the laptop, good in simple rooms, not in a furnished hotel room. Pavan decides
+  whether it waits until after the Final (advised). No app code.
 - **Version 9**, what it brought:
   (details: last entries of the status log in `docs/PLAN.md`)
   - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.

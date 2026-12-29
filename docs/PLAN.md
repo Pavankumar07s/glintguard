@@ -385,3 +385,11 @@ Pending, in order:
 - **Close-ups** now store their focal length, which that tool needs.
 - **Limits:** nothing of this ran on a phone yet. A room without distances keeps a plain round patch on its floor.
 - **Next:** install, look at Places and at the log tag `GlintSmall`, then one new scan. After that the quick floor lap (`docs/IQOO16.md`, feature 9).
+
+### 2026-12-29 (night): the find is on the room picture, a calmer floor (device test pending)
+- **Seen on the phone with commit 9e67eec:** the Places pictures are right, but the report of the webcam had no orange dot, and the floor was wine red.
+- **Dot:** the picture was always taken from one side, which can cut away the wall with the find. It now turns to the most important open find. A report
+  about another find makes its own picture while it is open. A find on the ceiling has its dot at the cut, straight below. No dot only when no side shows it.
+- **Floor:** the unseen part took the colour of a blanket. Only real floor counts now; with too little of it a calm middle tone. Mean colour distance to the
+  floor that was really seen, laptop, 19 full turns: 8.4 before, 5.6 now; 226 part turns: 10.3 and 7.1, of which 24 got more than 1 worse.
+- **Limits:** no phone yet. The room with the fault is a stand-in on the laptop. A floor that really is red and is measured too high turns grey.
