@@ -131,7 +131,7 @@ export type ProgressEvent = {
    * room scan: the final roomResult without `layout` and without its picture, once, when the detector is done and before the
    * depth model loads. The order is: analysing, roomFinds, roomPlan, onScanComplete. Missing = an older native part.
    */
-  roomFinds?: RoomResult & { /** a floor lap can begin: answer with startFloor within 3 s */ floor?: boolean; /** it was asked for, and can't */ floorWhy?: FloorWhy };
+  roomFinds?: RoomResult & { /** a floor lap can begin: answer with startFloor within 20 s */ floor?: boolean; /** it was asked for, and can't */ floorWhy?: FloorWhy };
   /** the floor lap: when something changed, and once a second */
   floorLap?: FloorLapNews;
   /** sent with frameW and frameH when a room scan starts: pass all three to GlintLiquidView */

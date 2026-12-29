@@ -210,7 +210,7 @@ test('floor lap: without its switch a scan ends as it always did, and nothing el
   const words = [...all(begin, /-> "(\w+)"\n/g), ...all(begin, /noLap = "(\w+)"/g), ...all(end.slice(end.indexOf('val aboutFloor'), end.indexOf('listener.camProgress')), /-> "(\w+)"/g)];
   assert.deepEqual(sorted(words), sorted(whys));
   const lapTs = read(root, '../../src/r3/scan/floorLap.ts');
-  assert.deepEqual([/WHOLE_BINS = (\d+)/.exec(files['FloorLap.kt'])[1], /wholeBins: (\d+)/.exec(lapTs)[1]], ['34', '34'], 'the same on both sides');
+  assert.deepEqual([/WHOLE_BINS = (\d+)/.exec(files['FloorLap.kt'])[1], /wholeBins: (\d+)/.exec(lapTs)[1]], ['33', '33'], 'the same on both sides');
   // Whatever goes wrong while it is made: the finds of the turn are handed on, with the preview as ever
   assert.match(bodyOf(cameraKt, 'private fun beginFloor('), /catch \(e: Throwable\)[\s\S]*lap = null\n\s+mode = "scanning"[^\n]*\n\s+return null/);
   // The result waits for the lap at the very end, when everything else is done
@@ -228,6 +228,10 @@ test('floor lap: a turn that warmed the phone to severe still gets its lap, and 
   assert.match(lap, /if \(heat\(\) >= TOO_HOT\) return "heat"/);
   const ms = (text, re) => Number(re.exec(text)[1].replaceAll('_', ''));
   assert.ok(ms(read(root, '../../src/r3/scan/floorLap.ts'), /lostMs: ([\d_]+)/) > ms(lap, /ALL_MS = ([\d_]+)L/) + 5_000);
+  // The answer waits for some 80 encrypted writes beside the depth model, and a slow lap takes 110 s. The machine gives up 150 s after the turn
+  assert.ok(ms(lap, /ANSWER_MS = ([\d_]+)L/) >= 15_000);
+  const all = ms(lap, /ALL_MS = ([\d_]+)L/);
+  assert.ok(all >= 125_000 && all + 10_000 < ms(read(root, '../../src/r3/scan/sweepDriver.ts'), /analyse: ([\d_]+)/));
 });
 
 test('floor lap: one way out, and every place that needs the camera takes it first', () => {

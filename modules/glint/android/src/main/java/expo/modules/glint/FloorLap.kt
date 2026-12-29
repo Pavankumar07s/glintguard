@@ -145,10 +145,12 @@ internal class FloorTrack(private val born: Long) {
     const val FAST_CLEARS = 26.0
     const val LEAST_PARTS = 16
     const val LEAST_TURN = 350.0
-    const val ANSWER_MS = 8_000L
+    /** JS answers when every photo of the finds is stored: seconds on a warm phone. Only a dead JS side takes longer. */
+    const val ANSWER_MS = 20_000L
     const val TILT_MS = 20_000L
-    const val STILL_MS = 12_000L
-    const val ALL_MS = 100_000L
+    const val STILL_MS = 25_000L
+    /** From the end of the turn. A slow person needs 110 s for a lap; the scan machine waits 150 s (WAIT.analyse). */
+    const val ALL_MS = 130_000L
     private const val SLOW_MS = 3_000L
     private const val RATE_MS = 500L
     private const val SETTLE_MS = 500L
@@ -489,7 +491,7 @@ internal class FloorLap(
     const val OFFER_HEAT = PowerManager.THERMAL_STATUS_SEVERE
     const val TOO_HOT = PowerManager.THERMAL_STATUS_CRITICAL
     /** Of the turn's 36 parts: with fewer there is no whole turn to hang a floor on. */
-    const val WHOLE_BINS = 34
+    const val WHOLE_BINS = 33
     /** At most 8 looks a second. */
     private const val EVERY_MS = 125L
     private const val PAIR_MS = 300L

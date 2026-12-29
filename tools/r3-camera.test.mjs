@@ -1259,14 +1259,14 @@ test('floor lap: a store that fails, a turn that was not whole, "Finish now" hal
   assert.deepEqual([half.asked(), half.view(), half.said.includes(FLOOR.offer)], [['floor false'], null, false]);
   const paused = await lapped({ stop: 'shutter' });
   assert.deepEqual([paused.asked(), paused.view(), paused.said.includes(FLOOR.offer)], [['floor false'], null, false]);
-  // 33 parts when its time was up: no whole turn, though the native side offers it
+  // 32 parts when its time was up: no whole turn, though the native side offers it
   const near = await room({ layout: ONE, depth: () => null, floor: () => true });
   near.asked = () => near.log.filter((x) => x.startsWith('floor '));
   near.scan.start(OK);
   near.open();
-  near.views(ALL.slice(0, 33));
+  near.views(ALL.slice(0, 32));
   near.scan.onState('analysing');
-  near.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 33, coverage: ALL.map((i) => i < 33), startBearing: 100, epoch: 1, error: null } }, 9);
+  near.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 32, coverage: ALL.map((i) => i < 32), startBearing: 100, epoch: 1, error: null } }, 9);
   for (let i = 0; i < 3; i++) { await near.db.flush(); await tick(); }
   assert.deepEqual([near.asked(), near.scan.get().floor], [['floor false'], null]);
   for (const [r, note] of [[bad, FLOOR.none], [half, FLOOR.noneTurn], [paused, null], [near, FLOOR.noneTurn]]) {
