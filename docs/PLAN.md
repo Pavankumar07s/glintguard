@@ -350,3 +350,10 @@ Pending, in order:
   licences, privacy and terms (a draft; a lawyer has to read them; `CONTACT` in `copyLegal.ts` is empty).
 - **Next:** build, install as the test app, rebuild both kept sweeps, look at time and memory of the recognition (`GLINT_SCENE`, `lockMs`).
 
+### 2026-12-29 (morning) — version 9, build 6: the ring sits on the thing
+- **Why it was off:** a mark was placed from the view that saw the find best, but the room picture shows each place from one view, often another. The hand
+  moves between the two, so near things shift: the real webcam lay 3.7 degrees beside its ring.
+- **Now:** the mark is placed in the view the picture shows there: from what the detector saw in it, else by matching a small piece (`RoomPlace.kt`).
+  Laptop: 63 of 65 pairs of sightings in three real scans were matched for sure, none of them more than 12 px off. Phone: 0.9 s for 20 marks,
+  and the webcam's ring is on its lens. When nothing matches, the old place stays.
+- **Photo of a find:** the torch on/off line rested on the thing itself. It now rests beside it, with a ring on the thing.
