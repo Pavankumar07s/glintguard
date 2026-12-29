@@ -371,3 +371,17 @@ Pending, in order:
 - **Labelled scans** (used for tuning, so not a fair test): 9 of 10 lenses, 1.50 false alarms per scan. It was "10 of 10" while one mark could count for two lenses; that count is corrected (`tools/eval.py`).
 - **Limits:** the evidence is one webcam in one room. Two lenses 7 to 9 cm apart can still share one mark (36 of 60 drawn scenes, 33 before).
 - **Next:** a full scan with this build, a close-up of the webcam, then the same with a second phone as the camera.
+
+### 2026-12-29 (evening): small room pictures without the black gap; lens memory as a laptop tool (device test pending)
+- **Small room pictures** (Places, lists, report): one frame of the closed 3D room, drawn off the screen (`RoomSmall.kt`). Before, the part of the floor
+  that no picture saw was black and the upper edge was wavy. If the graphics chip fails, a plain box with straight walls is drawn and the real one is
+  tried again, three times at most. Rooms that are stored get a new picture once, in the background, never while a camera is open.
+- **A sweep of only part of the circle:** the unseen part was drawn as black furniture, also in the opened room from above. Now nothing is put there, and
+  the plain floor and walls show. In four such sweeps on the laptop 10 to 17% of the room was black, now none.
+- **Report:** the dot of a find uses the place that was worked out for that picture. No place, no dot.
+- **Lens memory** (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`): stores a thing from a few pictures without training, and can forget it.
+  Not in the app. With Google's ready-made model all 11 lens spots of our own scans pass with their own day held out, with our own network 9; that can be
+  chance, so the ready-made one stays. **Not shown:** that it learns a kind of lens it did not know, or finds one that the rules missed.
+- **Close-ups** now store their focal length, which that tool needs.
+- **Limits:** nothing of this ran on a phone yet. A room without distances keeps a plain round patch on its floor.
+- **Next:** install, look at Places and at the log tag `GlintSmall`, then one new scan. After that the quick floor lap (`docs/IQOO16.md`, feature 9).

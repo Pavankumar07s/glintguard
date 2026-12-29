@@ -7,14 +7,20 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-29, 13:00): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-29, 18:20): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
-- **Version 9, build 6** (branch `room-view`, commit 6fea72e) is installed on the A52s as "GlintGuard R3".
-  New since build 5: a mark sits on the thing in the room picture (`RoomPlace.kt`), the torch on/off line no longer covers the thing in its photo, and
-  the "not sure" list no longer refills. Checked on the phone by rebuilding the scan of 29 Dec 08:13: the ring is on the webcam's lens (it was 3.7 degrees
-  beside it). Marks stored by earlier builds keep their old place: scan again. A whole new scan with build 6 is still to do.
-  All laptop tests pass. What is new in it (details: last entries of the status log in `docs/PLAN.md`):
+- **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
+  Scan of 29 Dec, 13:33: the webcam was 1st with one mark, Pavan called the scan perfect.
+- **Next build (18:20, code done, device test pending):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
+  room: no black gap, straight edges (`RoomSmall.kt`, `src/r3/shell/smallPictures.ts`). Rooms that are stored already get a new one in the background,
+  once. After the install look at the log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
+- **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
+  Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
+  rules missed. Its model file and pictures are not in this repo.
+- **After that:** a quick floor lap for the room picture (`docs/IQOO16.md`, feature 9), being designed.
+- **Version 9**, what it brought:
+  (details: last entries of the status log in `docs/PLAN.md`)
   - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.
   - **Detector:** the real webcam is 3rd in the newest kept recording (was 7th) and 1st in the other, replayed on the laptop.
   - **"Take me there"** recognises the room again while walking, and says "there" only for the thing itself.
