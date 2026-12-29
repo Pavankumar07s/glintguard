@@ -126,6 +126,7 @@ html:not(.js) #found .fd-ph{display:none}
   .move #found:where(:not(.is-dead)) .fd-ph{height:calc(100svh - var(--gap) - 116px - 43svh)}
   #found .rm{top:calc(350*var(--u))}
 }
+@media (max-height:600px) and (max-aspect-ratio:1/1){#found ol{gap:8px}#found ol p{margin-top:0;font-size:.875rem;line-height:1.35}}
 @media (max-height:520px) and (orientation:landscape){
   .move #found:where(:not(.is-dead)) .fd-help{flex-wrap:nowrap;padding:10px var(--side) 14px}#found .fd-help .btn{flex:none;min-height:46px;padding:0 20px;font-size:.9375rem}#found .fd-help .note{flex-basis:auto;font-size:.75rem;max-width:15em}
   .move #found:where(:not(.is-dead)) .fd-1{bottom:84px}

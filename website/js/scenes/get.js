@@ -26,7 +26,9 @@ export default {
     if (ctx.still) return; night.resize(); this.fresh = true; d = fit(c, ctx.vw, ctx.lvh, 2); const tall = ctx.vw / ctx.vh < 1; const m = parseFloat(getComputedStyle(foot).left) || 20;
     const lines = tall ? [G.slice(0, 5), G.slice(5)] : [G]; g.font = '900 100px "Red Hat Display"'; const T = -5.5; // tracking, for 100 px
     const lay = (l) => { let x = 0; l.forEach((o, i) => { const pair = i ? g.measureText(l[i - 1].t + o.t).width - g.measureText(l[i - 1].t).width - g.measureText(o.t).width : 0; x += pair; o.x0 = x; o.w0 = g.measureText(o.t).width; x += o.w0 + T; }); return x - T; };
-    const w = Math.max(...lines.map(lay)); fs = ((ctx.vw - 2 * m) / (w - 9)) * 100; if (tall) fs = Math.min(fs, ctx.vh * (ctx.vh < 700 ? 0.18 : 0.24)); const s = fs / 100; const base = ctx.vh - (tall ? ctx.vh * 0.03 : clamp(ctx.vh * 0.05, 14, 58));
+    const w = Math.max(...lines.map(lay)); fs = ((ctx.vw - 2 * m) / (w - 9)) * 100; if (tall) fs = Math.min(fs, ctx.vh * (ctx.vh < 700 ? 0.18 : 0.24)); const base = ctx.vh - (tall ? ctx.vh * 0.03 : clamp(ctx.vh * 0.05, 14, 58));
+    // never up into the small print above it, whatever the shape of the screen: the dot of the i stands highest, 0.8 of the size over its line
+    fs = Math.max(36, Math.min(fs, (base - foot.offsetTop - foot.offsetHeight - 14) / ((lines.length - 1) * 0.8 + 0.8))); const s = fs / 100;
     lines.forEach((l, n) => l.forEach((o) => { o.x = m + (o.x0 - 5) * s; o.w = o.w0 * s; o.b = base - (lines.length - 1 - n) * fs * 0.8; })); const i = G[2]; dot = { x: i.x + i.w / 2, y: i.b - fs * 0.664, s: fs * 0.232 };
     this.pool = Math.max(150, Math.min(ctx.vw, ctx.vh) * 0.3); if (!tx.x) { tx.set(ctx.vw * 0.8); ty.set(ctx.vh * 0.5); }
   },
