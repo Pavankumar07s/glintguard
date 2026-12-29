@@ -30,14 +30,15 @@ Board: https://github.com/users/Pavankumar07s/projects/2 (Todo, In Progress, Don
 work at the same time, so a wrong card makes two people do the same thing. For every Claude session, on every laptop:
 
 1. **Before you start:** read the board (`gh project item-list 2 --owner Pavankumar07s --limit 100 --format json`). Take a card that nobody has.
-   If it is In Progress with another person's name, leave it and take another one.
-2. **When you start:** move the card to In Progress and write `Who: <name>` and `Branch: <name>` in its text. No card for the task yet? Make one.
-   Ask the person at the laptop for their name if you don't know it; don't guess.
+   If it has another person in Assignees, leave it and take another one.
+2. **When you start:** move the card to In Progress, put the person in **Assignees** and the git branch in the **Branch** column. No card for the task yet?
+   Make one. A card in progress always has both; one without a person is free.
+   The person is the GitHub account of whoever sits at the laptop (`gh api user -q .login`); ask if that is not clear, don't guess.
 3. **One card = one person = one branch.** Say in the card which files or screens it touches. If two cards need the same file, tell both people first.
 4. **When something changes,** change the card in the same step as the push: stuck, waiting for the phone, handed over, or split into two cards.
 5. **Done** only when it is pushed and checked. If only a phone test is missing, it stays In Progress with "device test pending".
 6. **There is one iQOO 16.** The card of whoever has the phone says "has the phone". Only one person installs at a time.
-7. **At the end of a session** compare the board with `git log` and `docs/HANDOFF.md`, and correct whatever is out of date.
+7. **At the end of a session** compare the board (status, person, branch) with `git log` and `docs/HANDOFF.md`, and correct whatever is out of date.
 
 Never write personal details, sign-in codes or anything about the rooms we scanned on a card.
 
