@@ -26,8 +26,8 @@ export const LAP = {
   reasonMs: 250,
   /** they skipped, and the native side doesn't answer */
   skipMs: 1_500,
-  /** the native side ends every lap after 75 s. If it says nothing at all */
-  lostMs: 85_000,
+  /** the native side ends every lap after 100 s. If it says nothing at all */
+  lostMs: 110_000,
 } as const;
 
 /** The reasons that a person can do something about; the others are only "No floor this time". */

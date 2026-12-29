@@ -145,10 +145,10 @@ internal class FloorTrack(private val born: Long) {
     const val FAST_CLEARS = 26.0
     const val LEAST_PARTS = 16
     const val LEAST_TURN = 350.0
-    const val ANSWER_MS = 3_000L
-    const val TILT_MS = 10_000L
-    const val STILL_MS = 8_000L
-    const val ALL_MS = 75_000L
+    const val ANSWER_MS = 8_000L
+    const val TILT_MS = 20_000L
+    const val STILL_MS = 12_000L
+    const val ALL_MS = 100_000L
     private const val SLOW_MS = 3_000L
     private const val RATE_MS = 500L
     private const val SETTLE_MS = 500L
@@ -485,9 +485,9 @@ internal class FloorLap(
   companion object {
     const val TAG = "GlintFloor"
     const val TICK_MS = 250L
-    /** PowerManager.THERMAL_STATUS_*: offered up to moderate, over at severe. */
-    const val OFFER_HEAT = PowerManager.THERMAL_STATUS_MODERATE
-    const val TOO_HOT = PowerManager.THERMAL_STATUS_SEVERE
+    /** PowerManager.THERMAL_STATUS_*: offered up to severe, over at critical, like the turn itself and [DepthModel]. A turn alone brings an A52s to severe. */
+    const val OFFER_HEAT = PowerManager.THERMAL_STATUS_SEVERE
+    const val TOO_HOT = PowerManager.THERMAL_STATUS_CRITICAL
     /** Of the turn's 36 parts: with fewer there is no whole turn to hang a floor on. */
     const val WHOLE_BINS = 34
     /** At most 8 looks a second. */

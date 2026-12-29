@@ -220,6 +220,16 @@ test('floor lap: without its switch a scan ends as it always did, and nothing el
   assert.doesNotMatch(exported, /endFloorNow|startPreview|setRepeatingRequest/);
 });
 
+test('floor lap: a turn that warmed the phone to severe still gets its lap, and the screen waits longer than the native side', () => {
+  const lap = files['FloorLap.kt'];
+  assert.match(lap, /OFFER_HEAT = PowerManager\.THERMAL_STATUS_SEVERE\n/); // 30 December: an A52s is there after one turn
+  assert.match(lap, /TOO_HOT = PowerManager\.THERMAL_STATUS_CRITICAL\n/);
+  assert.match(cameraKt, /heat > FloorLap\.OFFER_HEAT -> "heat"/);
+  assert.match(lap, /if \(heat\(\) >= TOO_HOT\) return "heat"/);
+  const ms = (text, re) => Number(re.exec(text)[1].replaceAll('_', ''));
+  assert.ok(ms(read(root, '../../src/r3/scan/floorLap.ts'), /lostMs: ([\d_]+)/) > ms(lap, /ALL_MS = ([\d_]+)L/) + 5_000);
+});
+
 test('floor lap: one way out, and every place that needs the camera takes it first', () => {
   const out = bodyOf(cameraKt, 'private fun endFloorNow(');
   assert.ok(out.indexOf('lap = null') < out.indexOf('startPreview()') && out.indexOf('startPreview()') < out.indexOf('l.end(why)'));

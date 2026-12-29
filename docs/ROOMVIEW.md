@@ -293,12 +293,12 @@ export type GlintRoomViewRef = {
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
 - After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
-- Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 3 s, `floorLap` news, `floorLap` with `end`, onScanComplete. The distances and
+- Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 8 s, `floorLap` news, `floorLap` with `end`, onScanComplete. The distances and
   the picture are made meanwhile; `roomPlan` is stored at once and said after the lap. The result waits in `FloorLap.await`, which has a time limit.
 - `endFloorNow` in `GlintCamera` is the only way out: the preview first, then the result may go. Teardown, a new scan, cancel, skip and drop take it before
   anything else. `finishNow` before the lap was begun is a late word about the turn and changes nothing.
-- It ends by itself: all 18 parts, or 16 without two missing side by side after 350 degrees (`done`), 10 s without the tilt, 8 s without a new part, 75 s in all,
-  heat status 3, short of memory, the camera gone. `FloorTrack` decides that and has no Android in it.
+- It ends by itself: all 18 parts, or 16 without two missing side by side after 350 degrees (`done`), 20 s without the tilt, 12 s without a new part, 100 s in
+  all, heat status 4 (offered up to 3: on 30 December a turn alone brought the A52s to 3, and the first limit of 2 refused the lap), short of memory, the camera gone. `FloorTrack` decides that and has no Android in it.
 - No lap although the switch is on: `roomFinds.floorWhy` says why (`FloorWhy`: turn, picture, camera, heat, memory, depth, other), and it stands under
   "Building your room", also after a lap that ended by itself. Nothing is spoken about a lap that was never offered.
 - After a lap "Skip the picture" and "Another place" are away for as long as the last line runs (2.5 s, `floorEnds`): they come up where "Skip the floor"
