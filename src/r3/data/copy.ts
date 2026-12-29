@@ -215,6 +215,8 @@ export const STATUS = {
   noRoomScan: 'No room scan yet',
   nothing: 'Nothing found',
   nothingLeft: 'Nothing to look at',
+  /** the strongest are settled, and these were never looked at */
+  fainterLeft: (n: number) => `${n} fainter left`,
   confirmed: 'Camera confirmed',
   toLookAt: (n: number) => `${n} to look at`,
   notSure: (n: number) => `${n} not sure`,

@@ -76,6 +76,28 @@ test('a room full of glints: the five strongest to look at, the rest behind one 
   assert.ok(main().includes(p.findIds[6]), 'and one that was looked at close up is not folded away');
 });
 
+test('a settled glint keeps its place among the five: the number goes down, and what is left is named', async () => {
+  const { db } = await opened();
+  const g = (score) => ({ ...glint('unsure', score), windows: 3 });
+  const p = scanned(db, { finds: [0.9, 0.8, 0.7, 0.6, 0.55, 0.4, 0.3].map(g) });
+  const faint = () => V.fainterFinds(recOf(db, p.placeId), p.roomId).map((f) => f.id);
+  const rest = [p.findIds[5], p.findIds[6]];
+  for (const [i, left] of [[0, 4], [3, 3], [1, 2]]) {
+    db.decide(p.placeId, p.findIds[i], 'notCamera');
+    assert.deepEqual([statusOf(db, p).unsure, faint()], [left, rest], 'no faint one comes up in its place');
+  }
+  db.addCloseUp(p.placeId, p.findIds[2], glint('unsure', 0.1));
+  assert.deepEqual([statusOf(db, p).unsure, faint()], [2, rest], 'nor for one that was looked at close up');
+  db.decide(p.placeId, p.findIds[2], 'notCamera');
+  db.decide(p.placeId, p.findIds[4], 'mine');
+  assert.deepEqual([statusOf(db, p).unsure, statusOf(db, p).words], [0, Copy.STATUS.fainterLeft(2)]);
+  db.decide(p.placeId, p.findIds[0], 'none');
+  assert.deepEqual([statusOf(db, p).unsure, faint()], [1, rest], 'taken back: it stands there again');
+  db.decide(p.placeId, p.findIds[0], 'notCamera');
+  rest.forEach((id) => db.decide(p.placeId, id, 'notCamera'));
+  assert.equal(statusOf(db, p).words, Copy.STATUS.nothingLeft);
+});
+
 const spot = (id, score, band = 'look_closer', more = {}) => ({ id, score, band, dropped: null, ...more });
 
 test('verdict: only the strongest look_closer of a close-up with 0.85 or more is likely', () => {

@@ -116,6 +116,8 @@ export type RoomStatus = {
    * is nothing to carry on. Missing = a list stored by an older version
    */
   partOpen?: boolean;
+  /** weaker ones of the sweep behind one row, never looked at. Missing = a list stored by an older version */
+  faint?: number;
 };
 
 const doneSpots = (s: Scan) => s.spots.filter((v) => v.state === 'done').length;
@@ -138,6 +140,8 @@ export const fainterFinds = (rec: PlaceRecord, roomId: string): Find[] => splitF
  * How many "Not sure" glints of a sweep a room asks the person to look at. In a real, untidy bedroom three sweeps left more
  * than twenty (2026-12-27), and nobody can check that many. The strongest come first (docs/08: "show the strongest first").
  * One that the detector wants a closer look at is never folded away, however many there are: that is where a real lens would be.
+ * A decision keeps its place among the five. Otherwise the next faint one came up for each one settled, and the number on the
+ * screen never went down (seen in a real room, 2026-12-29).
  */
 export const MAX_UNSURE = 5;
 
@@ -147,11 +151,13 @@ function splitFinds(rec: PlaceRecord, roomId: string): { main: Find[]; faint: Fi
   const since = base?.startedAt ?? -Infinity;
   const seen = new Map<string, number>();
   const score = new Map<string, number>();
+  const swept = new Map<string, number>(); // the score of the sweep alone: a close-up must not push another one out of the five
   const closeUp = new Set<string>();
   const strong = new Set<string>();
   for (const o of rec.observations) {
     if (o.band === 'look_closer') strong.add(o.findId);
     if (o.windows === null) closeUp.add(o.findId); // only a sweep counts windows
+    else swept.set(o.findId, Math.max(swept.get(o.findId) ?? 0, o.score));
     seen.set(o.findId, Math.max(seen.get(o.findId) ?? -Infinity, o.at));
     score.set(o.findId, Math.max(score.get(o.findId) ?? 0, o.score));
   }
@@ -161,8 +167,11 @@ function splitFinds(rec: PlaceRecord, roomId: string): { main: Find[]; faint: Fi
     return s === 'confirmed' || s === 'likely' || f.firstSeenScanId === base?.id || Math.max(f.at, seen.get(f.id) ?? 0) >= since;
   });
   const all = sortFinds(now, (id) => (score.get(id) ?? 0) + (strong.has(id) ? 10 : 0)); // a score is never above 1
-  let unsure = 0;
-  const faint = new Set(all.filter((f) => shownAs(f) === 'unsure' && !closeUp.has(f.id) && ++unsure > MAX_UNSURE && !strong.has(f.id)));
+  // Who the five are does not depend on what was decided since: as they stood when the sweep ended
+  const asked = now.filter((f) => swept.has(f.id) && (f.userVerdict !== 'none' || closeUp.has(f.id) || f.verdict === 'unsure'))
+    .map((f): Find => ({ ...f, verdict: 'unsure', userVerdict: 'none' }));
+  const five = new Set(sortFinds(asked, (id) => (swept.get(id) ?? 0) + (strong.has(id) ? 10 : 0)).slice(0, MAX_UNSURE).map((f) => f.id));
+  const faint = new Set(all.filter((f) => shownAs(f) === 'unsure' && swept.has(f.id) && !closeUp.has(f.id) && !strong.has(f.id) && !five.has(f.id)));
   return { main: all.filter((f) => !faint.has(f)), faint: all.filter((f) => faint.has(f)) };
 }
 
@@ -170,14 +179,14 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   const scans = scansOf(rec, roomId);
   const newest = scans[0];
   const base = scans.find((s) => doneSpots(s) > 0) ?? newest;
-  const finds = currentFinds(rec, roomId);
+  const { main: finds, faint } = splitFinds(rec, roomId);
   const n = (k: FindShown) => finds.filter((f) => shownAs(f) === k).length;
   const [confirmed, look, unsure] = [n('confirmed'), n('likely'), n('unsure')];
   // A "done" scan without one finished spot checked nothing: never call that "Nothing found".
   const unfinished = !!newest && (newest.state !== 'done' || doneSpots(newest) === 0);
   const half = base?.spots.find((v, i) => v.state === 'todo' && v.coverage.some((c) => c > 0) && missedPart(v.coverage, neededSlices(i, v)) !== null);
   const s = {
-    confirmed, look, unsure, unfinished, partOpen: half !== undefined,
+    confirmed, look, unsure, unfinished, partOpen: half !== undefined, faint: faint.length,
     spotsDone: base ? doneSpots(base) : 0,
     spotsTotal: base ? base.spots.length : 0,
     scannedAt: newest ? (newest.endedAt ?? newest.startedAt) : null,
@@ -193,6 +202,8 @@ export function roomStatus(rec: PlaceRecord, roomId: string): RoomStatus {
   if (s.torchWeak) return { ...s, tone: 'amber', words: STATUS.torchWeak };
   // Degrees only of the turn round the room: of a later place they would read as if no more of the room had been looked at
   if (half) return { ...s, tone: 'amber', words: half === base?.spots[0] ? STATUS.turned(degreesOf(half.coverage)) : STATUS.goOn(s.spotsDone) };
+  // The five are settled, and fainter ones were never looked at: say so, "Nothing to look at" would hide them
+  if (faint.length > 0) return { ...s, tone: 'nothing', words: STATUS.fainterLeft(faint.length) };
   // Something that was marked once and then looked fine, or was decided about, was still found
   const marked = new Set(rec.observations.filter((o) => o.band !== 'none').map((o) => o.findId));
   return { ...s, tone: 'nothing', words: finds.some((f) => f.userVerdict !== 'none' || marked.has(f.id)) ? STATUS.nothingLeft : STATUS.nothing };
@@ -241,7 +252,7 @@ export function placeStatus(rooms: readonly RoomStatus[]): PlaceStatus {
   if (rooms.some((r) => r.torchWeak)) return { tone: 'amber', words: STATUS.torchWeak };
   const half = rooms.find((r) => r.partOpen);
   if (half) return { tone: 'amber', words: half.words };
-  return { tone: 'nothing', words: rooms.some((r) => r.words === STATUS.nothingLeft) ? STATUS.nothingLeft : STATUS.nothing };
+  return { tone: 'nothing', words: rooms.some((r) => r.words === STATUS.nothingLeft || (r.faint ?? 0) > 0) ? STATUS.nothingLeft : STATUS.nothing };
 }
 
 /** Closing a case needs a reason; confirming is not one. */
