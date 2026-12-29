@@ -14,8 +14,12 @@
 # Why it signs twice: every version so far is signed with the public debug key of React Native, which anyone has. Android only
 # replaces an app when the new one is signed with the same key, or carries a proof that the old key handed over to a new one.
 # That proof (the lineage, APK signature scheme v3) is what is made here, and --rotation-min-sdk-version 28 makes every Android
-# from 10 up see the new key: without it Android 10 to 12 would go on with the old one. The old key keeps one right, that its
-# data may be taken over. It may not roll back: an APK signed with only the old key can't replace the app any more.
+# from 10 up see the new key: without it Android 10 to 12 would go on with the old one. The old key keeps two
+# rights: its data may be taken over, and "permission". Without the second Android refuses the update of every old version
+# (INSTALL_FAILED_DUPLICATE_PERMISSION, seen on an A52s with Android 14): AndroidX declares a permission in the app's own name, and
+# the new key may only declare it again if the two keys share permissions. The price: another app signed with the public key could get
+# that one permission. It guards only receivers registered while the app runs, on Android 12 and older. Ours is one: headphones unplugged.
+# The old key may not roll back: an APK signed with only the old key can't replace the app any more.
 #
 # notes.txt: up to 4 lines of at most 120 characters, what is new.
 # Only for trying the script with an APK that has no updater inside: RELEASE_PRACTICE=1. Never publish what comes out of that.
@@ -131,9 +135,9 @@ trap 'rm -rf "$WORK"' EXIT
 "$TOOLS/zipalign" -c -P 16 4 "$APK" >/dev/null || die "the APK is not aligned (zipalign -P 16 4)"
 old=(--ks "$OLD_KS" --ks-pass env:OLD_PASS --ks-key-alias androiddebugkey)
 new=(--ks "$KS" --ks-pass env:RELEASE_KEYSTORE_PASS --ks-key-alias "$ALIAS")
-# The old key is public, so it keeps nothing but this: data it once installed may be taken over by the new one
+# The old key is public, so it keeps only what an update needs (see the top): its data, and the permission it declared
 signer rotate --out "$WORK/lineage" \
-  --old-signer "${old[@]}" --set-installed-data true --set-shared-uid false --set-permission false --set-rollback false --set-auth false \
+  --old-signer "${old[@]}" --set-installed-data true --set-shared-uid false --set-permission true --set-rollback false --set-auth false \
   --new-signer "${new[@]}" || die "the hand-over from the old key failed"
 signer sign --out "$WORK/$FILE" --lineage "$WORK/lineage" --rotation-min-sdk-version 28 --v4-signing-enabled false "${old[@]}" --next-signer "${new[@]}" "$APK" || die "signing failed"
 
@@ -146,8 +150,8 @@ for sdk in 29 30 31 32 33 34 35 36 37; do
 done
 lineage=$(signer lineage --in "$WORK/$FILE" --print-certs -v)
 rights() { sed -n "/^Signer #1 /,/^Signer #2 /s/^Has $1 capability *: *//p" <<<"$lineage"; }
-[ "$(rights 'installed data')" = true ] || die "the old versions could not be updated"
-for r in rollback 'shared UID' permission auth; do [ "$(rights "$r")" = false ] || die "the old public key would keep the right '$r'"; done
+for r in 'installed data' permission; do [ "$(rights "$r")" = true ] || die "the old versions could not be updated: the old key lacks '$r'"; done
+for r in rollback 'shared UID' auth; do [ "$(rights "$r")" = false ] || die "the old public key would keep the right '$r'"; done
 [ "$(sed -n 's/^Signer #[0-9]* .*certificate SHA-256 digest: //p' <<<"$lineage" | tr '\n' ' ')" = "$OLD_CERT $NEW_CERT " ] || die "the lineage is not old key, new key"
 
 # --- update.json ---
@@ -184,6 +188,6 @@ echo
 echo "Ready in $OUT, nothing was uploaded:"
 echo "  $FILE  version $version ($code), Android API $min and up, target $target, $size bytes"
 echo "  update.json"
-echo "  signed by $NEW_CERT on every Android from API 29 to 37; the old key can hand over its data and nothing else"
+echo "  signed by $NEW_CERT on every Android from API 29 to 37; the old key can hand over its data and its permission, nothing else"
 echo "Publish both files in ONE release with the tag $TAG, marked as the latest one, and check that the name of the APK is unchanged."
 echo "versionCode $code must be higher than that of every version before, or nobody gets it."

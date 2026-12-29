@@ -19,9 +19,11 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   - **Detector:** the real webcam is 3rd in the newest kept recording (was 7th) and 1st in the other, replayed on the laptop.
   - **"Take me there"** recognises the room again while walking, and says "there" only for the thing itself.
   - **Safety card** before the first scan, honest empty results, "not confirmed" in the report, licences, privacy, terms (a draft).
-- **App updates:** written, device test pending. The release key is made (29 Dec, Pavan has it); it is pinned only once the name is decided.
-  Before the first real release: install it over v1.4.1 on a phone and see that scans, settings and the AI model are still there.
-- **v1.4.1** (branch `final-fixes`) is installed next to it.
+- **App updates:** the updater inside the app is written, device test pending. The release key is made (29 Dec, Pavan has it); it is pinned in the
+  build copy only, not in this branch, until the name is decided.
+- **2.0.0 under the real name** (signed with the release key) went over v1.4.1 on the A52s on 29 Dec with adb: it starts, no crash, and the camera
+  permission stayed. Still to look at: old scans, settings, AI model. The first try was refused (see the status log); `tools/release.sh` is repaired.
+- **v1.4.1** is no longer on the A52s. Going back means uninstalling 2.0.0, which deletes its scans.
 - **New website:** live since 29 December. Its button still gives v1.2.
 - **No new public release** before the Final is over (Pavan, 29 Dec). Reason: the Cup terms say "Carrying in a completed product is not allowed"; ask the
   organiser what may be brought along.

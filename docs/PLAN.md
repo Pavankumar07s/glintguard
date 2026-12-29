@@ -326,6 +326,9 @@ Pending, in order:
 - **Checked again in the code and repaired:** Android's question may stay open as long as it takes, nothing installs while a panel is open, an AI
   download goes first, and `tools/release.sh` ran through with a full-size APK and a throwaway key.
 - **Device test pending:** the update itself, on the A52s and on the iQOO 16.
+- **Repaired, 29 Dec 11:09:** Android refused 2.0.0 over v1.4.1 (`INSTALL_FAILED_DUPLICATE_PERMISSION`). The hand-over took the "permission" right
+  from the old key, and AndroidX declares a permission in the app's name in both versions. `tools/release.sh` now leaves that right, checks it, and a
+  test holds it. Signed again, 2.0.0 went over v1.4.1 on the A52s (Android 14) with adb. Not tried: other Android versions, the updater itself.
 
 ### 2026-12-29: what the app has to say, written, not built and not run on a phone yet
 

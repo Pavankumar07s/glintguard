@@ -695,6 +695,14 @@ test('release.sh: the search for the certificate reads to the end, and the repos
   assert.match(sh, /REPO=\$\(cd [^\n]*pwd -P\)/);
 });
 
+test('release.sh: the old key keeps the two rights an update over the old versions needs, and no other', () => {
+  const sh = text('tools/release.sh').replace(/^\s*#.*$/gm, '');
+  // Without "permission" Android refuses it: INSTALL_FAILED_DUPLICATE_PERMISSION (A52s, 29 Dec)
+  assert.match(sh, /--set-installed-data true --set-shared-uid false --set-permission true --set-rollback false --set-auth false/);
+  assert.match(sh, /for r in 'installed data' permission; do \[ "\$\(rights "\$r"\)" = true \]/);
+  assert.match(sh, /for r in rollback 'shared UID' auth; do \[ "\$\(rights "\$r"\)" = false \]/);
+});
+
 test('the promise about going online says what is done, in the app and in the README', () => {
   const online = PRIVACY.list.find((x) => x.title === 'When it goes online.').text;
   for (const s of [online, text('README.md').split('## Privacy')[1].split('\n## ')[0].replace(/\s+/g, ' ')]) {
