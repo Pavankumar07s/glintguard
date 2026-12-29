@@ -76,6 +76,27 @@ export type ScanOptions = {
   sensitivity?: 'low' | 'standard' | 'high';
   /** room scan: also make a picture of the room. It is kept in the vault, so delete it if the scan isn't kept (RoomResult.pictureId) */
   picture?: boolean;
+  /** room scan: a lap for the floor may follow the turn (FloorLap.kt). roomFinds says `floor` when it can begin; then startFloor or skipFloor */
+  floor?: boolean;
+};
+
+/** Why a scan that asked for a floor lap gets none. turn = not all the way round; depth = the depth model can't work now */
+export type FloorWhy = 'turn' | 'picture' | 'camera' | 'heat' | 'memory' | 'depth' | 'other';
+
+/** The floor lap after a turn. Its last one is `end`; the result comes after that. */
+export type FloorLapNews = {
+  /** tilt: started, and the phone was not at the right tilt yet */
+  step: 'tilt' | 'turn' | 'end';
+  /** 18 parts of 20 degrees from where the turn began: is there a frame of it? */
+  bins: boolean[];
+  /** slower than 12 degrees a second for 3 s */
+  slow?: boolean;
+  /** faster than 30 */
+  fast?: boolean;
+  /** the phone points too high, or too far down */
+  tilt?: 'high' | 'low' | null;
+  /** only 'done' is a whole one */
+  end?: 'done' | 'skip' | 'tilt' | 'still' | 'long' | 'silent' | 'heat' | 'memory' | 'camera' | 'other';
 };
 
 /** A spot the sweep would report if it ended now. [id] stays the same during one sweep (= RoomSpot.liveId). */
@@ -110,7 +131,9 @@ export type ProgressEvent = {
    * room scan: the final roomResult without `layout` and without its picture, once, when the detector is done and before the
    * depth model loads. The order is: analysing, roomFinds, roomPlan, onScanComplete. Missing = an older native part.
    */
-  roomFinds?: RoomResult;
+  roomFinds?: RoomResult & { /** a floor lap can begin: answer with startFloor within 3 s */ floor?: boolean; /** it was asked for, and can't */ floorWhy?: FloorWhy };
+  /** the floor lap: when something changed, and once a second */
+  floorLap?: FloorLapNews;
   /** sent with frameW and frameH when a room scan starts: pass all three to GlintLiquidView */
   focalPx?: number;
   /** Infrared screen: live IR-LED marks, normalised to the upright preview frame */
@@ -350,6 +373,9 @@ export type GlintCameraViewRef = {
   skipPicture: (all: boolean) => Promise<void>;
   /** the scan is thrown away: neither picture nor distances, its result comes at once */
   dropPicture: () => Promise<void>;
+  /** after roomFinds said `floor`: they were told, and it begins. `whole` false = the turn was not all the way round, so it doesn't */
+  startFloor: (whole: boolean) => Promise<void>;
+  skipFloor: () => Promise<void>;
   /** Lights-off test: fixed exposure, per-frame IR samples, light sensor; 'ready' arrives as an event */
   darkStart: (o: DarkOptions) => Promise<void>;
   /** torch mode only: the exact switch time arrives as { kind: 'torch' } */

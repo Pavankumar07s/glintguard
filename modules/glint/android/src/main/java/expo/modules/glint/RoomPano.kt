@@ -216,13 +216,13 @@ class RoomPano(private val lowMemory: Boolean) {
   val steps get() = STEPS + if (depth != null) DEPTH_STEPS else 0
 
   /**
-   * Joins the band. Blocks until it is done: at most [bandMs], after the depth model has finished or its time is up. Call it off
+   * Joins the band. Blocks until it is done: at most [bandMs], after the depth model has finished or its time is up (asked then). Call it off
    * the camera and main threads, after the detector has finished. [onStep] gets the steps done, up to [steps]. [onPlan] gets the
    * layout (docs/ROOM3D.md 4.2) once, as soon as the distances are there, also when no band comes of it; null = there is none.
    * Null = discs only.
    */
-  fun finish(bandMs: Long, onStep: (Int) -> Unit, onPlan: (Map<String, Any?>?) -> Unit): Result? {
-    deadline = SystemClock.elapsedRealtime() + bandMs + (depth?.leftMs() ?: 0L)
+  fun finish(bandMs: () -> Long, onStep: (Int) -> Unit, onPlan: (Map<String, Any?>?) -> Unit): Result? {
+    deadline = SystemClock.elapsedRealtime() + bandMs() + (depth?.leftMs() ?: 0L)
     val f = try {
       exec.submit(Callable { build(bandMs, onStep, onPlan) })
     } catch (e: Exception) {
@@ -314,7 +314,7 @@ class RoomPano(private val lowMemory: Boolean) {
     if (SystemClock.elapsedRealtime() > deadline) throw Stop("out of time")
   }
 
-  private fun build(bandMs: Long, onStep: (Int) -> Unit, onPlan: (Map<String, Any?>?) -> Unit): Result {
+  private fun build(bandMs: () -> Long, onStep: (Int) -> Unit, onPlan: (Map<String, Any?>?) -> Unit): Result {
     // the sweep is over and the user is waiting
     Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
     val job = depth
@@ -366,7 +366,7 @@ class RoomPano(private val lowMemory: Boolean) {
       // How near things are: the depth model knows it everywhere, the corners know it well where there are some.
       val far = if (job == null) null else {
         val said = job.await { step(mine) }
-        deadline = SystemClock.elapsedRealtime() + bandMs
+        deadline = SystemClock.elapsedRealtime() + bandMs()
         lap("depth")
         check()
         val f = if (said == null) null else runCatching { distances(said, ids, poses, solved.points) to said }.getOrElse {

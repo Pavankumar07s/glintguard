@@ -648,6 +648,26 @@ export const SCAN = {
   torchWeak: 'The torch barely shows here. Darker is better.',
 };
 
+/** The lap after the turn, with the phone tilted down. It is for the room's picture only, so no word of it is about looking for anything */
+export const FLOOR = {
+  offer: 'Now tilt the phone down and turn once more, a bit faster.',
+  tilt: 'Tilt the phone down',
+  higher: 'A little higher',
+  about: 'About 15 to 30 seconds for one turn',
+  faster: 'You can turn faster',
+  half: 'Half way.',
+  skip: 'Skip the floor',
+  done: 'Done. You can lower the phone.',
+  skipped: 'Skipped. You can lower the phone.',
+  enough: 'That’s enough. You can lower the phone.',
+  none: 'No floor this time',
+  noneHeat: 'No floor this time: the phone is too warm',
+  noneMemory: 'No floor this time: the phone is short of memory',
+  noneTurn: 'No floor this time: the turn was not all the way round',
+  nonePicture: 'No floor this time: there is no sharp picture',
+  noneDepth: 'No floor this time: the 3D room can’t be made now',
+};
+
 export const LEAVE = {
   title: 'Leave this scan?',
   label: 'Leave this scan',
@@ -1031,6 +1051,21 @@ export const REPORT = {
  * design's owner should read them.
  */
 export const REWORDED: Record<string, string> = {
+  'Now tilt the phone down and turn once more, a bit faster.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Tilt the phone down': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'About 15 to 30 seconds for one turn': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'You can turn faster': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Half way.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Skip the floor': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Done. You can lower the phone.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Skipped. You can lower the phone.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'That’s enough. You can lower the phone.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time: the phone is too warm': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time: the phone is short of memory': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time: the turn was not all the way round': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time: there is no sharp picture': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'No floor this time: the 3D room can’t be made now': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'No lens seen': 'was "Looks fine": that nothing shone back does not say that a thing is fine',
   'There’s a camera in this practice room': 'ROUND3 decision 9',
   'Tap one to try it. Your own choice stays as it is.': 'new: the tour changes no settings',

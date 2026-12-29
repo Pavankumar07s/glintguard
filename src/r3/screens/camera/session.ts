@@ -17,6 +17,7 @@ import { createSpeed, type Mark } from '../../scan/live';
 import { createRoomScan, type FinishSpot, type Say } from '../../scan/roomScan';
 import { createTarget } from '../../scan/target';
 import { createWifi } from '../../scan/wifi';
+import { floorOn } from '../../shell/roomLook';
 
 export type Mode = 'room' | 'object' | 'dark' | 'wifi';
 export type Start = {
@@ -64,14 +65,18 @@ export function createSession(start: Start) {
   const room = createRoomScan({
     db, target, heading, after, fx: sounds,
     // The values of the Round 2 room scan, which were tried on the phone. 0 EV: at room distances the torch is weak.
-    camera: (picture) => ({
+    floor: () => floorOn({ get: (key) => Glint.getPref(key) }),
+    camera: (picture, floor) => ({
       start: async () => (await view()).startScan({
         room: true, stepDeg: 6, stableRadPerSec: 0.25, maxSeconds: 180, evBias: 0, sensitivity: settings.get().sensitivity, export: settings.get().saveScans, picture,
+        ...(floor ? { floor: true } : {}),
       }),
       finish: async () => (await view()).finishScan(),
       cancel: async () => (await view()).cancelScan(),
       skipPicture: async (all) => (await view()).skipPicture(all),
       dropPicture: async () => (await view()).dropPicture(),
+      startFloor: async (whole) => (await view()).startFloor(whole),
+      skipFloor: async () => (await view()).skipFloor(),
     }),
     facing: () => hooks.direction?.now ?? null,
     sees: (m) => hooks.direction?.now != null && pointOf(m) !== null,

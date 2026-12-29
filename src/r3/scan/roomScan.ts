@@ -4,7 +4,7 @@
 // What is known is stored at once: a spot when its sweep is analysed, its finds in the same moment, their photos behind them. The
 // picture and the distances take much longer, and may take the app with them: they are added when they come.
 // Only the running sweep can be lost, because nobody has looked at it yet.
-import type { ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } from '@glint';
+import type { FloorWhy, ProgressEvent, RoomResult, ScanCompleteEvent, ViewCapturedEvent } from '@glint';
 
 import type { Db } from '../data/db';
 import type { DeviceCheck, Effect, Machine, ScanEvent, Swept } from '../data/scanMachine';
@@ -12,6 +12,7 @@ import type { Heading, Observation, RoomKind, Scan, SpotKey, SweepTrail, ThumbLo
 import type { NewGlint } from '../data/glints';
 import type { FxName } from '../tokens';
 import type { DepthWhy } from './depth';
+import type { FloorView } from './floorLap';
 import type { SweepCamera, SweepDriver, SweepPhase } from './sweepDriver';
 import type { TargetStore } from './target';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
@@ -25,6 +26,8 @@ import { degreesOf, LIMITS, newScan, next, visitWith } from '../data/scanMachine
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { flatOf, flatWhy } from './depth.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { createFloorLap, LAP } from './floorLap.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { betterPicture, createMarks, type Mark, NO_WORK, onlyNew, type PointMark, type Work, workDone } from './live.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { createSweepDriver } from './sweepDriver.ts';
@@ -34,8 +37,10 @@ export type Say = (text: string, about: 'find' | 'other', quiet?: string) => voi
 export type RoomScanDeps = {
   db: Db;
   target: TargetStore;
-  /** a sweep on the real camera; `picture`: also make a picture of the room */
-  camera: (picture: boolean) => SweepCamera;
+  /** a sweep on the real camera; `picture`: also make a picture of the room; `floor`: and offer a lap for its floor */
+  camera: (picture: boolean, floor?: boolean) => SweepCamera;
+  /** the switch "Floor lap" in Settings, Developer */
+  floor?: () => boolean;
   after: (ms: number, run: () => void) => () => void;
   /** where the phone points, and in which orientation session; null = not known */
   facing: () => { bearing: number; elevation: number } | null;
@@ -68,6 +73,14 @@ export type RoomScanState = {
   marks: readonly PointMark[];
   /** the user has left; we wait until the last part is stored */
   leaving: 'saved' | 'discarded' | null;
+  /** the floor lap that runs, or may begin in a moment */
+  floor: FloorView | null;
+  /** its last line, then why there is no floor. Null = nothing to say about it */
+  floorNote: string | null;
+  /** it was over a moment ago: nothing new may be pressed yet */
+  floorEnds: boolean;
+  /** no floor because the phone is too warm: the torch rests until the result is here */
+  floorHot: boolean;
 };
 
 /** After these an arrow may be shown. */
@@ -109,6 +122,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
    * layout, or there is none
    */
   let kept: { views: number; swept: Swept; finds: Map<number, string | null>; planned: boolean } | null = null;
+  /** resolves when they are on the phone */
+  let safe: Promise<boolean> | null = null;
   /** a picture of this scan that waits for the scan to be kept, because the room still has one of an earlier scan */
   let waiting: { id: string; spot: Machine['visits'][number]['key']; heading: Heading | null; thumb: string | null; look: ThumbLook | null } | null = null;
   let hasPicture = false;
@@ -143,12 +158,21 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       toSay = [];
     },
     // Its finds are in: only the picture is lost, and why it ended doesn't matter any more
-    lost: (why) => (kept && machine.sweep ? fromKept('timeout') : send({ type: 'sweepLost', why })),
+    lost: (why) => {
+      floor.quit();
+      if (kept && machine.sweep) fromKept('timeout');
+      else send({ type: 'sweepLost', why });
+    },
     changed: () => {
       changed();
       leaveIfReady();
     },
   }, deps.after);
+
+  const floor = createFloorLap({
+    after: deps.after, say: (text) => deps.say(text, 'other'), fx: (name) => deps.fx(name, 'other'),
+    start: driver.startFloor, skip: driver.skipFloor, ended: driver.floorEnded, changed,
+  });
 
   // ---- events in, effects out, one after the other ----
 
@@ -156,6 +180,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   let busy = false;
   function send(e: ScanEvent) {
     if (over) return;
+    // The turn is over, whoever ended it: how fast they turn in the lap, and lower the phone after it, says nothing about it
+    if (e.type === 'motion' && floor.asked() && machine.phase === 'scanning' && driver.phase() === 'analysing') return;
     if (ASKS_WHERE.has(e.type)) tellSession();
     queue.push(e);
     if (busy) return;
@@ -180,6 +206,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     } finally {
       busy = false;
     }
+    if (['paused', 'leaving', 'done'].includes(machine.phase)) floor.quit();
     leaveIfReady();
   }
 
@@ -203,12 +230,15 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         weak = false;
         depth = undefined;
         kept = null;
+        safe = null;
         // From the first place only: that one turns all the way round. The others would make a picture of a part, and so would
         // one more look at a part that was missed. Without a picture its result comes sooner.
         const wantsPicture = machine.at === 0 && !(machine.again.length > 0 && bestDegrees !== null);
         work = { ...NO_WORK, wantsPicture };
         if (t && scanId) db.startSpot(t.placeId, scanId, e.spot);
-        return driver.start(deps.camera(wantsPicture));
+        const wantsFloor = wantsPicture && deps.floor?.() === true;
+        floor.begin(wantsFloor);
+        return driver.start(wantsFloor ? deps.camera(wantsPicture, true) : deps.camera(wantsPicture));
       }
       case 'finishSweep':
         return driver.finish();
@@ -349,14 +379,25 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     kept = { views: r.views, swept, finds: keepSweep(r, machine.at, swept), planned: false };
     // True if the app ends now. The result says it better
     if (work.wantsPicture && depth === null && !visitWith(machine, swept).layout) db.setFlat(t.placeId, scanId, 'failed');
-    storeKept();
+    safe = storeKept();
     leaveIfReady();
   }
-  function storeKept() {
+  /** Is it on the phone? Null = it can't be. */
+  function storeKept(): Promise<boolean> | null {
     const t = target.get();
-    if (!kept || !t || !scanId) return;
-    if (!db.saveSpot(t.placeId, scanId, withTrail(visitWith(machine, kept.swept)))) return deps.notSaved();
-    void db.flush(); // the depth model runs next, and a graphics driver that breaks ends the app
+    if (!kept || !t || !scanId) return null;
+    if (!db.saveSpot(t.placeId, scanId, withTrail(visitWith(machine, kept.swept)))) {
+      deps.notSaved();
+      return null;
+    }
+    return db.flush(); // the depth model runs next, and a graphics driver that breaks ends the app
+  }
+
+  /** The floor lap begins only after a whole turn whose finds are on the phone. `can`: the native side is ready for it. */
+  function askFloor(can: boolean, why?: FloorWhy) {
+    const waits = () => !over && !leaving && machine.phase === 'scanning' && !machine.ending && machine.sweep !== null && driver.phase() === 'analysing';
+    const whole = kept !== null && waits() && kept.swept.bins.filter(Boolean).length >= LAP.wholeBins && visitWith(machine, kept.swept).state === 'done';
+    floor.finds(can, whole, safe, waits, kept?.swept.heading ?? null, why);
   }
 
   /** The result came, or none will: go on with what is stored. */
@@ -450,6 +491,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
   function leave(how: 'saved' | 'discarded') {
     if (leaving) return;
     leaving = how;
+    floor.quit();
     changed();
     stopLeave = deps.after(LEAVE_MS, () => finish(how));
     leaveIfReady();
@@ -512,8 +554,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       const ending_ = machine.phase === 'building' || s === 'analysing' || s === 'finishing';
       state = {
         machine, sweep: s, work: machine.phase === 'building' ? machine.buildProgress : ending_ ? workDone(work, false) : null,
-        canSkip: !skip && work.wantsPicture && s === 'analysing', candidate: machine.phase === 'holdStill' ? marks.candidate() : null,
+        canSkip: !skip && work.wantsPicture && s === 'analysing' && !floor.closing(), candidate: machine.phase === 'holdStill' ? marks.candidate() : null,
         marks: marks.marks(), leaving,
+        floor: leaving ? null : floor.view(machine.phase === 'scanning' && !machine.ending && (s === 'finishing' || s === 'analysing')),
+        floorNote: floor.note(), floorEnds: floor.closing(), floorHot: floor.hot() && s === 'analysing',
       };
       return state;
     },
@@ -534,11 +578,14 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     },
     /** Leaves out the picture that is being made. What was found doesn't depend on it. */
     skipPicture() {
+      if (floor.closing()) return; // a second tap on "Skip the floor"
       skip = true;
       driver.skipPicture();
       changed();
       if (machine.phase === 'building') send({ type: 'skipPicture' });
     },
+
+    skipFloor: floor.skip,
 
     // ---- from the camera ----
     onState(s: string) {
@@ -546,7 +593,10 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       driver.state(s);
     },
     onError: () => driver.error(),
-    onComplete: complete,
+    onComplete(e: ScanCompleteEvent) {
+      floor.resultCame();
+      floor.then(() => complete(e));
+    },
     onView(v: ViewCapturedEvent, t: number) {
       if (driver.phase() !== 'running') return;
       send({ type: 'steady', steady: true, t });
@@ -562,7 +612,11 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
         work = { ...work, windows: p.roomWindows ?? work.windows, picture: p.roomBuild ?? work.picture };
         if (s !== 'running') progress();
       }
-      if (p.roomFinds && s === 'analysing') findsCame(p.roomFinds);
+      if (p.roomFinds && s === 'analysing') {
+        findsCame(p.roomFinds);
+        askFloor(p.roomFinds.floor === true, p.roomFinds.floorWhy);
+      }
+      if (p.floorLap) floor.news(p.floorLap, t);
       // The picture is still being made, but what comes next is known: they can go there meanwhile
       if (p.roomPlan && s === 'analysing') {
         const { coverage, startBearing, epoch, views, layout } = p.roomPlan;
@@ -570,10 +624,12 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
           kept = { ...kept, swept: { ...kept.swept, layout } };
           const t = target.get();
           if (t && scanId) db.setFlat(t.placeId, scanId, null);
-          storeKept();
+          void storeKept();
         }
         if (kept) kept.planned = true;
-        send({ type: 'roomPlan', bins: coverage, heading: deps.heading(startBearing, epoch), views, layout });
+        // Stored already. Where to go next is not said into the floor lap
+        const heading = deps.heading(startBearing, epoch);
+        floor.then(() => send({ type: 'roomPlan', bins: coverage, heading, views, layout }));
       }
       // While it runs only: when the sweep has ended there is nothing to hold still for, and the result brings them all.
       if (s === 'running' && p.roomSpots) {
@@ -603,6 +659,7 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
       stopLeave?.();
       stopWait?.();
       driver.dispose();
+      floor.quit(); // a result that waited for it belongs to nobody now, and its picture goes
       listeners.clear();
     },
   };

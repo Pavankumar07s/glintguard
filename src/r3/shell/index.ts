@@ -47,7 +47,7 @@
 export { TopBar, type TopBarProps } from './TopBar';
 export { type Layer, LayerSwitch } from './LayerSwitch';
 export { type RoomInside, RoomStage, type RoomStageProps, useStage } from './RoomStage';
-export { type Bare, CACHE, SHARP, sharpOn } from './roomLook';
+export { type Bare, CACHE, FLOOR_LAP, floorOn, SHARP, sharpOn } from './roomLook';
 export { FlatMap } from './FlatMap';
 export { type MapSpot, placeInRoom, type StageData, type StageMarker, stageOf, replayStage, type StageSpace } from './stage';
 export { type PanelDef, type PanelDefs, type PanelInFront, type PanelMap, type PanelNav, PanelScreen, usePanels } from './PanelScreen';

@@ -18,6 +18,9 @@ export type SweepCamera = {
   skipPicture?: (all: boolean) => Promise<unknown>;
   /** While the result is worked out: the scan is thrown away, so neither picture nor distances. */
   dropPicture?: () => Promise<unknown>;
+  /** While the result is worked out: the floor lap (floorLap.ts) begins, or doesn't. */
+  startFloor?: (whole: boolean) => Promise<unknown>;
+  skipFloor?: () => Promise<unknown>;
 };
 
 export type DriverEvents = {
@@ -116,6 +119,12 @@ export function createSweepDriver(events: DriverEvents, after: (ms: number, run:
     hurry() {
       waits = true;
       hurry(false);
+    },
+    startFloor: (whole: boolean) => void camera?.startFloor?.(whole).catch(() => undefined),
+    skipFloor: () => void camera?.skipFloor?.().catch(() => undefined),
+    /** The result waited for the floor lap: its time begins again. */
+    floorEnded() {
+      if (phase === 'analysing') go('analysing', WAIT.analyse, () => lose('failed'));
     },
     /** End it now, with a result. */
     finish() {

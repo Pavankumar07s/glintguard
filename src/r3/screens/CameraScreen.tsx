@@ -8,7 +8,7 @@ import { settings, useSettings } from '@/lib/settings';
 import { useRoomLight } from '@/lib/useRoomLight';
 
 import { db, isComparable, usePlace, usePlaces } from '../data';
-import { BEFORE, BUILDING, CAMERA, COMMON, HAND, LEAVE, NEW_PLACE, PLACES, ROUND, SCAN, SPOTS } from '../data/copy';
+import { BEFORE, BUILDING, CAMERA, COMMON, FLOOR, HAND, LEAVE, NEW_PLACE, PLACES, ROUND, SCAN, SPOTS } from '../data/copy';
 import { SAFETY } from '../data/copyLegal';
 import { gapsOf } from '../data/gaps';
 import { roomView } from '../data/records';
@@ -129,7 +129,9 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const gate = beforeLight({ mode, read: st.safetyRead, putOff });
   const warning = gate === 'card';
   const [first] = useState(() => st.safetyRead < SAFETY.version); // most visits never need the card
-  const building = isRoom && (m.phase === 'building' || endingScan(m));
+  /** the floor lap after the turn (scan/floorLap.ts); null = none, the normal case */
+  const lap = isRoom ? scan.floor : null;
+  const building = isRoom && !lap && (m.phase === 'building' || endingScan(m));
   const over = isRoom && m.outcome === 'finished';
   const idle = isRoom ? m.phase === 'ready' : close.phase === 'ready';
   const checking = !isRoom && (close.phase === 'holding' || close.phase === 'moving' || close.phase === 'checking');
@@ -144,7 +146,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
 
   // ---- talking to it, and the note about this scan ----
   const started = !['ready', 'lowBattery', 'building', 'done'].includes(m.phase);
-  const talk = useTalk(session, scan, captions, inFront && isRoom && started && !building && !scan.leaving && m.phase !== 'leaving');
+  const talk = useTalk(session, scan, captions, inFront && isRoom && started && !building && !lap && !scan.leaving && m.phase !== 'leaving');
   const talking = talk.busy || talk.chips;
   const ended = useRef<(() => void) | null>(null);
   const scanId = started ? session.room.scanId() : null;
@@ -262,6 +264,8 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     setOptions(false);
     if (gate !== 'start') return setPutOff(false);
     if (!isRoom) return closeUp.start();
+    if (lap) return room.skipFloor(); // never the pause of a turn that is over
+    if (scan.floorEnds) return; // nor with a second tap
     if (m.phase !== 'ready') return room.send({ type: 'shutter' });
     const now = Glint.deviceState();
     setDevice(now);
@@ -278,6 +282,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const back = () => {
     if (mode === 'dark' && sweep.back()) return;
     if (mode === 'wifi' && wifi.phase === 'running') return network.stop();
+    if (lap && lap.step !== 'wait') return room.skipFloor();
     if (isRoom) {
       // Leaving waits for the last part; building only for what is being stored. Both are over in a moment.
       if (!scan.leaving && m.phase !== 'building') room.send({ type: 'back' });
@@ -328,7 +333,9 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     button: options ? null : <RoundButton icon="options" label={CAMERA.options} size={44} onPress={() => setOptions(true)} />,
     open: options ? <Options onClose={() => setOptions(false)} /> : undefined,
   };
-  const torch = gate === 'start' && !sweeping && device.torch && granted ? (
+  /** The lap has the torch itself; and when the phone was too warm for it, no light until the result is here */
+  const rests = lap !== null || (isRoom && scan.floorHot);
+  const torch = gate === 'start' && !sweeping && !rests && device.torch && granted ? (
     <RoundButton
       icon="torch" label={st.previewTorch ? CAMERA.torchOff : CAMERA.torchOn} on={st.previewTorch} sound={st.previewTorch ? 'off' : 'on'}
       onPress={() => settings.set({ previewTorch: !st.previewTorch })}
@@ -349,7 +356,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
           <GlintCameraView
             ref={view} style={StyleSheet.absoluteFill} active={camera.active} facing={lens} irDetect={mode === 'dark' && looksForGlow(dark.phase)}
             // During a sweep the scan switches the torch itself; a phone that is too warm gets a rest. Before the card is understood: no light
-            previewTorch={st.previewTorch && gate === 'start' && !sweeping && mode !== 'dark' && !(m.phase === 'paused' && m.paused?.why === 'hot')}
+            previewTorch={st.previewTorch && gate === 'start' && !sweeping && !rests && mode !== 'dark' && !(m.phase === 'paused' && m.paused?.why === 'hot')}
             onState={(e) => {
               const { state } = e.nativeEvent;
               camera.onState(state);
@@ -367,7 +374,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
             }}
           />
         ) : null}
-        {granted && isRoom && !over ? <Liquid scan={scan} paused={!inFront || building || m.phase === 'ready'} still={still} /> : null}
+        {granted && isRoom && !over && !lap ? <Liquid scan={scan} paused={!inFront || building || m.phase === 'ready'} still={still} /> : null}
         {st.grid && granted && !building && !over ? <Grid /> : null}
         {paused || building || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: m.phase === 'lost' ? 'rgba(20,22,21,0.62)' : 'rgba(0,0,0,0.42)' }]} /> : null}
         <Fades strong={building} />
@@ -402,11 +409,13 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
                   {idle && !start.findId && !start.hand ? tabs : <Spoken line={captions.line} moving={isRoom && v.phase === 'moving' && !there && !scan.leaving && !talking} />}
                 </>
               }
-              button={isRoom ? (
+              button={lap ? (
+                <Shutter mode="stop" label={lap.step === 'wait' ? SCAN.leaving : FLOOR.skip} disabled={lap.step === 'wait'} onPress={press} />
+              ) : isRoom ? (
                 <Shutter
                   mode={talk.shape && button.sign === 'paused' ? 'scan' : button.sign} label={button.label} onPress={press} voice={talk.shape ?? (scan.sweep === 'analysing' ? 'think' : 'quiet')} level={talk.shape === 'listen' ? talk.talk.level : undefined}
                   progress={m.phase === 'scanning' && scan.work !== null ? scan.work : undefined}
-                  disabled={!!scan.leaving || there || (['ready', 'paused', 'moving'].includes(v.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
+                  disabled={!!scan.leaving || scan.floorEnds || there || (['ready', 'paused', 'moving'].includes(v.phase) && !canStart) || (m.phase === 'ready' && !storeReady)}
                 />
               ) : (
                 <Shutter
@@ -416,11 +425,11 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
               )}
               left={talk.on ? <TalkButton link={talk} /> : null}
               right={torch}
-              hint={scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
+              hint={lap ? (lap.step === 'wait' ? '' : FLOOR.skip) : scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
             />
           </>
         ) : null}
-        {building ? <Building scan={scan} onSkip={room.skipPicture} onAdd={canAddPlace(m) ? () => room.send({ type: 'addPlace' }) : undefined} /> : null}
+        {building ? <Building scan={scan} onSkip={room.skipPicture} onAdd={canAddPlace(m) && !scan.floorEnds ? () => room.send({ type: 'addPlace' }) : undefined} /> : null}
         {(isRoom && scan.leaving) || over ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.middle]}><Spinner /></View> : null}
 
         {off && mode !== 'wifi' ? (
@@ -516,9 +525,19 @@ function Spoken({ line, moving }: { line: Line | null; moving: boolean }) {
 
 /** The strip in the pill: what was turned past, which way the phone points, and what was marked. */
 function useStrip(session: Session, scan: RoomScanState, shown: boolean) {
-  const { machine: { visits, at, sweep }, marks } = scan;
+  const { machine: { visits, at, sweep }, marks, floor } = scan;
   return useMemo(() => {
-    if (!shown) return null;
+    if (!shown || floor?.step === 'wait') return null;
+    if (floor) {
+      const { bins, zero } = floor;
+      return {
+        bins, finds: [],
+        heading: () => {
+          const now = session.hooks.direction?.now;
+          return now && zero ? turnTo(zero.bearing, now.bearing) : 0;
+        },
+      };
+    }
     const covered = { visits, at, sweep };
     const zero = zeroOf(covered);
     return {
@@ -529,7 +548,7 @@ function useStrip(session: Session, scan: RoomScanState, shown: boolean) {
       },
       finds: zero ? marks.map((x) => turnTo(zero.bearing, x.bearing)) : [],
     };
-  }, [at, marks, session, shown, sweep, visits]);
+  }, [at, floor, marks, session, shown, sweep, visits]);
 }
 
 /** Green over what is still to turn past. Nothing here is an alarm: what shines is not checked yet. */
@@ -666,6 +685,7 @@ function Building({ scan, onSkip, onAdd }: { scan: RoomScanState; onSkip: () => 
         )}
       </View>
       <Txt t="step" center accessibilityLiveRegion="polite" style={styles.buildTitle}>{BUILDING.title}</Txt>
+      {scan.floorNote ? <Txt t="chip" center color="rgba(255,255,255,0.8)" accessibilityLiveRegion="polite">{scan.floorNote}</Txt> : null}
       <View style={styles.skipRoom}>
         {scan.canSkip ? <Press label={BUILDING.skip} onPress={onSkip} style={styles.skip}><Txt t="chip" center color="rgba(255,255,255,0.8)">{BUILDING.skip}</Txt></Press> : null}
         {onAdd ? <Press label={CAMERA.addPlace} onPress={onAdd} style={styles.skip}><Txt t="chip" center color="rgba(255,255,255,0.8)">{CAMERA.addPlace}</Txt></Press> : null}

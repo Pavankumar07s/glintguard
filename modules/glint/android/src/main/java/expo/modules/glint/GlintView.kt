@@ -192,6 +192,14 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.dropPicture()
   }
 
+  fun startFloor(whole: Boolean) {
+    camera?.startFloor(whole)
+  }
+
+  fun skipFloor() {
+    camera?.skipFloor()
+  }
+
   // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2)
 
   fun darkStart(o: GlintCamera.DarkOptions) {

@@ -9,6 +9,7 @@ import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 
 /**
  * Dev: keeps the raw views of a room sweep, so that the room picture and the detector can be worked on with a real room.
@@ -52,6 +53,9 @@ internal class RoomRecorder private constructor(private val dir: File, private v
     exec.shutdown()
   }
 
+  /** The folder of this sweep, for the floor lap: nobody deletes it before [release], also when meta.json is written. */
+  fun hold(): File = dir.also { held.add(it.name) }
+
   fun cancel() {
     exec.shutdownNow()
     Thread({ // the camera thread must not wait for the disk
@@ -66,6 +70,8 @@ internal class RoomRecorder private constructor(private val dir: File, private v
     private const val DIR = "roomraw"
     /** A sweep is about 220 MB. One scan can have a full turn and three more places. */
     private const val KEEP = 5
+    /** A floor lap can't be made again, so this many whole ones stay besides (docs/ROOMVIEW.md 5.11). */
+    private const val KEEP_LAPS = 5
     private const val NEEDS_BYTES = 900_000_000L
 
     /** Null when there is not enough space. */
@@ -85,15 +91,25 @@ internal class RoomRecorder private constructor(private val dir: File, private v
 
     /** The sweeps being written now: never deleted from outside. */
     private val busy: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** The same, for a floor lap that still writes into one ([hold]). */
+    private val held: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private fun kept(root: File) = (root.listFiles() ?: emptyArray()).filter { it.isDirectory && it.name !in busy }
+    fun release(name: String) { held.remove(name) }
 
-    /** The oldest go first, but the newest full turn stays: only from that one can the room be made again. */
+    private fun kept(root: File) = (root.listFiles() ?: emptyArray()).filter { it.isDirectory && it.name !in busy && it.name !in held }
+
+    /**
+     * The oldest go first, but the newest full turn stays: only from that one can the room be made again. So do the newest turns
+     * with a whole floor lap: the later places of a scan must not push them out before somebody has fetched them.
+     */
     private fun makeRoom(root: File) {
       val all = kept(root).sortedBy { it.lastModified() }
-      val turn = all.lastOrNull(::fullTurn)
-      all.filter { it != turn }.dropLast(if (turn == null) KEEP - 1 else KEEP - 2).forEach { it.deleteRecursively() }
+      val stay = (all.filter(::wholeLap).takeLast(KEEP_LAPS) + listOfNotNull(all.lastOrNull(::fullTurn))).toSet()
+      all.filter { it !in stay }.dropLast(max(0, KEEP - 1 - stay.size)).forEach { it.deleteRecursively() }
     }
+
+    private fun wholeLap(dir: File): Boolean =
+      File(dir, "floor.json").exists() && (0 until FloorTrack.PARTS).count { File(dir, "f$it.nv21").exists() } >= FloorTrack.LEAST_PARTS
 
     private fun fullTurn(dir: File): Boolean = runCatching {
       val c = JSONObject(File(dir, "meta.json").readText()).getJSONObject("result").getJSONObject("room").getJSONArray("coverage")

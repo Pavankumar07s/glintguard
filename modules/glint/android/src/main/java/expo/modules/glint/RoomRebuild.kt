@@ -82,7 +82,7 @@ internal object RoomRebuild {
         RoomRecorder.mark(mapOf("id" to f.opt("id"), "view" to f.opt("view"), "px" to f.opt("px"), "py" to f.opt("py"), "sights" to sights))
       }
       pano.marks = marks
-      val band = pano.finish(BAND_MS, {}, { layout = it; planMs = SystemClock.elapsedRealtime() - from })
+      val band = pano.finish({ BAND_MS }, {}, { layout = it; planMs = SystemClock.elapsedRealtime() - from })
       lap("band")
       out.put("depthWhy", whyNot ?: pano.depthWhy ?: JSONObject.NULL)
       out.put("planMs", planMs) // what a person would wait for, from the end of the turn

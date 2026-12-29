@@ -185,3 +185,60 @@ test('room view: the marks on the picture are those of Marker.tsx', () => {
     assert.match(tokens, new RegExp(`"${key}": "#${hex}"`), key);
   }
 });
+
+// ---- the floor lap (FloorLap.kt, docs/ROOMVIEW.md 5.11) ----
+
+const cameraKt = files['GlintCamera.kt'];
+/** the body of a function, by its indentation */
+const bodyOf = (text, head) => {
+  const from = text.indexOf(head);
+  assert.ok(from >= 0, head);
+  return text.slice(from, text.indexOf('\n  }\n', from));
+};
+
+test('floor lap: without its switch a scan ends as it always did, and nothing else can start one', () => {
+  const end = bodyOf(cameraKt, 'private fun finishScan(');
+  assert.match(end, /motion\.stop\(\)\n\s+val floor = if \(opts\.floor\) beginFloor\(\) else null\n\s+if \(floor == null\) startPreview\(\)\n\s+val s = scan \?: return/);
+  assert.equal(all(cameraKt, /(beginFloor\(\))/g).length, 2, 'defined, and called once');
+  assert.match(cameraKt, /val floor: Boolean = false/);
+  assert.match(module, /@Field val floor: Boolean = false/);
+  // A scan that asked for one and gets none says why, in the words of FloorWhy
+  assert.match(end, /val refused = if \(opts\.floor && floor == null\) noLap else null/);
+  assert.match(end, /refused != null -> mapOf\("floorWhy" to refused\)\n\s+else -> emptyMap\(\)/);
+  const whys = all(/export type FloorWhy = ([^;]+);/.exec(types)[1], /'(\w+)'/g);
+  const begin = cameraKt.slice(cameraKt.indexOf('private fun beginFloor('), cameraKt.indexOf('private fun floorRequest('));
+  const words = [...all(begin, /-> "(\w+)"\n/g), ...all(begin, /noLap = "(\w+)"/g), ...all(end.slice(end.indexOf('val aboutFloor'), end.indexOf('listener.camProgress')), /-> "(\w+)"/g)];
+  assert.deepEqual(sorted(words), sorted(whys));
+  const lapTs = read(root, '../../src/r3/scan/floorLap.ts');
+  assert.deepEqual([/WHOLE_BINS = (\d+)/.exec(files['FloorLap.kt'])[1], /wholeBins: (\d+)/.exec(lapTs)[1]], ['34', '34'], 'the same on both sides');
+  // Whatever goes wrong while it is made: the finds of the turn are handed on, with the preview as ever
+  assert.match(bodyOf(cameraKt, 'private fun beginFloor('), /catch \(e: Throwable\)[\s\S]*lap = null\n\s+mode = "scanning"[^\n]*\n\s+return null/);
+  // The result waits for the lap at the very end, when everything else is done
+  assert.match(end, /floor\?\.await\(\)[^\n]*\n\s+listener\.camComplete\(/);
+  // On the export thread the camera is only asked, never touched
+  const exported = end.slice(end.indexOf('exportExecutor.execute {'), end.indexOf('}.onFailure {', end.indexOf('camComplete(base +')));
+  assert.doesNotMatch(exported, /endFloorNow|startPreview|setRepeatingRequest/);
+});
+
+test('floor lap: one way out, and every place that needs the camera takes it first', () => {
+  const out = bodyOf(cameraKt, 'private fun endFloorNow(');
+  assert.ok(out.indexOf('lap = null') < out.indexOf('startPreview()') && out.indexOf('startPreview()') < out.indexOf('l.end(why)'));
+  assert.match(out, /if \(l\.number != number\) return/);
+  assert.equal(all(cameraKt, /(\bl\.end\()/g).length, 1);
+  for (const f of ['private fun teardown(', 'fun startScan(', 'fun finishNow(', 'fun cancelScan(', 'fun skipPicture(', 'fun dropPicture(']) assert.match(bodyOf(cameraKt, f), /endFloor(Now)?\(/, f);
+});
+
+test('floor lap: the words of both sides are the same, and what it writes is complete or not there', () => {
+  const lap = files['FloorLap.kt'];
+  const ends = all(types.slice(types.indexOf('export type FloorLapNews'), types.indexOf('/** A spot the sweep')).match(/end\?: ([^;]+);/)[1], /'(\w+)'/g);
+  const track = bodyOf(lap, 'fun due(now: Long): String? = when {');
+  const said = [...all(track.slice(0, track.indexOf('/** For JS')), /"(\w+)"/g), ...all(bodyOf(lap, 'fun due(): String? {'), /return "(\w+)"/g), ...all(cameraKt, /endFloor(?:Now)?\([\w.]+, "(\w+)"/g)];
+  assert.deepEqual(sorted(said), sorted(ends));
+  assert.match(types, /startFloor: \(whole: boolean\)/);
+  const close = bodyOf(lap, 'private fun close(');
+  assert.ok(close.indexOf('floor.part') < close.indexOf('renameTo(File(dir, "floor.json"))'));
+  assert.match(close, /finally \{\n\s+dir\?\.let \{ RoomRecorder\.release\(it\.name\) \}/);
+  assert.match(files['RoomRecorder.kt'], /it\.name !in busy && it\.name !in held/);
+  assert.match(lap, /put\("complete", allKept\(\)\)/);
+  assert.match(lap, /fun allKept\(\) = track\.complete && views\.count \{ it != null \} == track\.filled/);
+});

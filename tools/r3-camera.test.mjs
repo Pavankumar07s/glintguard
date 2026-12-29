@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { CLOSE_UP, FIND, GUIDE, ROUND, SCAN, WAY } from '../src/r3/data/copy.ts';
+import { CLOSE_UP, FIND, FLOOR, GUIDE, ROUND, SCAN, WAY } from '../src/r3/data/copy.ts';
 import { createDb } from '../src/r3/data/db.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { replayOf } from '../src/r3/data/replay.ts';
@@ -13,8 +13,10 @@ import { answerWords, askedPart, closeUpPill, cornersOn, createCloseUp } from '.
 import * as G from '../src/r3/scan/guide.ts';
 import { bearingOf, dirFromBearing, inCamera, projectDir, stageToDir } from '../src/lib/findRing.ts';
 import { offersDepth } from '../src/r3/scan/depth.ts';
+import { LAP } from '../src/r3/scan/floorLap.ts';
 import * as L from '../src/r3/scan/live.ts';
 import { createRoomScan, LEAVE_PLAN } from '../src/r3/scan/roomScan.ts';
+import { floorOn } from '../src/r3/shell/roomLook.ts';
 import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
 import { createTarget } from '../src/r3/scan/target.ts';
 import { readyPill, roomButton, roomPill } from '../src/r3/scan/words.ts';
@@ -268,10 +270,10 @@ async function room(o = {}) {
   const heading = (bearing) => ({ bearing, session: o.session ?? 's:1' });
   const scan = createRoomScan({
     db, target, heading, after: time.after, facing: () => facing,
-    camera: (picture) => ({ start: async () => { log.push(picture ? 'start+picture' : 'start'); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); }, skipPicture: async (all) => { log.push(all ? 'no picture' : 'not sharp'); } }),
+    camera: (picture, floor) => ({ start: async () => { log.push(`${picture ? 'start+picture' : 'start'}${floor ? '+floor' : ''}`); }, finish: async () => { log.push('finish'); }, cancel: async () => { log.push('cancel'); }, skipPicture: async (all) => { log.push(all ? 'no picture' : 'not sharp'); }, startFloor: async (whole) => { log.push(`floor ${whole}`); }, skipFloor: async () => { log.push('skip floor'); } }),
     fx: (name) => log.push(`fx ${name}`), say: (text, about, quiet) => said.push(about === 'find' ? quiet : text),
     dropPicture: async (id) => { dropped.push(id); }, left: (how) => log.push(`left ${how}`), notSaved: () => log.push('not saved'),
-    about: { appVersion: '1', phoneModel: 'test' }, ...(o.depth ? { depth: o.depth } : {}),
+    about: { appVersion: '1', phoneModel: 'test' }, ...(o.depth ? { depth: o.depth } : {}), ...(o.floor ? { floor: o.floor } : {}),
   }, kind, o.saved, o.missed);
   let t = 0;
   const r = {
@@ -1161,6 +1163,365 @@ test('finds first: a half turn, carried on: the picture is hurried, and the seco
   r.views(half);
   r.result(half, { spots: [spot(0, 100)] });
   assert.deepEqual([r.m().visits[0].state, r.rec().finds.length], ['done', 3]);
+});
+
+// ---- the floor lap (scan/floorLap.ts) ----
+
+const EIGHTEEN = Array.from({ length: LAP.bins }, (_, i) => i);
+/** A whole turn on a phone with the switch on, and the native side ready for a lap. Offered once its finds are stored. */
+async function lapped(o = {}, bins = ALL) {
+  const { native = true, ...rest } = o;
+  const r = await found({ floor: () => true, ...rest, finds: { ...(native ? { floor: true } : {}), ...o.finds } }, bins);
+  let t = 1000;
+  r.lap = (x = {}, ms = 1000) => r.scan.onProgress({ floorLap: { step: 'turn', bins: EIGHTEEN.map((i) => i < (x.n ?? 0)), slow: false, fast: false, tilt: null, ...x, n: undefined } }, (t += ms));
+  r.over = (end) => r.lap({ step: 'end', end });
+  r.asked = () => r.log.filter((x) => x.startsWith('floor ') || x === 'skip floor');
+  r.view = () => r.scan.get().floor;
+  if (!o.wait) await r.settle();
+  return r;
+}
+const ENDS = [FLOOR.done, FLOOR.skipped, FLOOR.enough];
+const endLines = (r) => r.said.filter((x) => ENDS.includes(x));
+
+test('floor lap: with the switch off every call to the camera is the same, in the same order', async () => {
+  const run = async (o) => {
+    const r = await found(o);
+    r.plan();
+    r.scan.send({ type: 'shutter' });
+    r.end();
+    await r.settle();
+    r.sweep(ARC);
+    await r.settle();
+    return { log: r.log, said: r.said, scans: r.rec().scans, floor: [r.scan.get().floor, r.scan.get().floorNote, r.scan.get().floorEnds, r.scan.get().floorHot] };
+  };
+  const today = await run({});
+  assert.deepEqual(await run({ floor: () => false }), today);
+  assert.deepEqual(today.floor, [null, null, false, false]);
+  assert.ok(!today.log.some((x) => /floor/.test(x)));
+  // On, but the phone can't: nothing more than the question at the start, and the reason on the screen (here it is a later turn already)
+  const on = await run({ floor: () => true });
+  assert.deepEqual({ ...on, log: on.log.map((x) => x.replace('+floor', '')) }, today);
+});
+
+test('floor lap: asked for with the first turn only, offered when its finds are on the phone', async () => {
+  const r = await lapped({ wait: true });
+  assert.ok(r.log.includes('start+picture+floor'));
+  assert.deepEqual([r.view()?.step, roomPill(r.scan.get(), 'ready').text, r.asked()], ['wait', 'One moment', []], 'not before they are stored');
+  await r.settle();
+  assert.deepEqual([r.asked(), r.said.at(-1), r.view().step, roomPill(r.scan.get(), 'ready')], [['floor true'], FLOOR.offer, 'tilt', { text: FLOOR.tilt, warn: false }]);
+  // What was on the phone when it began: both finds and the place
+  const copy = createDb(new Memory(r.memory.history.at(-1)), { now: r.time.now, newId: () => 'x', after: r.time.after, zone: () => ({ name: 'Asia/Kolkata', offsetMin: 330 }) });
+  await copy.open();
+  await copy.load(r.target.get().placeId);
+  assert.equal(copy.getPlace(r.target.get().placeId).rec.finds.length, 2);
+  r.over('done');
+  r.plan();
+  r.end();
+  r.time.pass(LAP.lineMs);
+  r.scan.send({ type: 'shutter' });
+  assert.equal(r.log.at(-1), 'start', 'none from the other places');
+});
+
+test('floor lap: asked for, and it can not be: the screen says so and why, and no voice does', async () => {
+  for (const [why, text] of [
+    ['heat', FLOOR.noneHeat], ['memory', FLOOR.noneMemory], ['turn', FLOOR.noneTurn], ['picture', FLOOR.nonePicture], ['depth', FLOOR.noneDepth],
+    ['camera', FLOOR.none], ['other', FLOOR.none], [undefined, FLOOR.none],
+  ]) {
+    const r = await lapped({ native: false, layout: null, finds: { floorWhy: why } });
+    const s = r.scan.get();
+    assert.deepEqual([s.floorNote, s.floor, s.floorHot, s.canSkip, r.asked(), r.said.includes(FLOOR.offer), endLines(r)], [text, null, why === 'heat', true, [], false, []], why);
+    assert.ok(L.endingScan(r.m()), 'it stands under "Building your room"');
+    r.end({ layout: null });
+    assert.deepEqual([r.m().phase, r.scan.get().floorNote, r.scan.get().floorHot], ['building', text, false], 'the torch may be used again');
+  }
+  // The native side gave up in the second before the finds, or got no answer
+  for (const wait of [true, false]) {
+    const r = await room({ layout: ONE, depth: () => null, floor: () => true });
+    r.scan.start(OK);
+    r.open();
+    r.views(ALL);
+    r.scan.onState('analysing');
+    if (!wait) r.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 36, coverage: ALL.map(() => true), startBearing: 100, epoch: 1, error: null } }, 9);
+    r.scan.onProgress({ floorLap: { step: 'end', end: 'heat', bins: [] } }, 10);
+    assert.deepEqual([r.scan.get().floorNote, r.scan.get().floorHot, r.scan.get().floor, endLines(r)], [FLOOR.noneHeat, true, null, []]);
+  }
+  // Without the switch nobody asked, so there is nothing to say
+  const off = await found({ finds: { floorWhy: 'heat' } });
+  assert.equal(off.scan.get().floorNote, null);
+});
+
+test('floor lap: a store that fails, a turn that was not whole, "Finish now" halfway: no lap, and it is not spoken of', async () => {
+  const bad = await lapped({ wait: true });
+  bad.memory.fail = (op) => (op === 'write' ? 'E_DISK' : null);
+  await bad.settle();
+  assert.deepEqual([bad.asked(), bad.view(), bad.said.includes(FLOOR.offer)], [['floor false'], null, false]);
+  const half = await lapped({ stop: 'finishNow' }, ALL.slice(0, 18));
+  assert.deepEqual([half.asked(), half.view(), half.said.includes(FLOOR.offer)], [['floor false'], null, false]);
+  const paused = await lapped({ stop: 'shutter' });
+  assert.deepEqual([paused.asked(), paused.view(), paused.said.includes(FLOOR.offer)], [['floor false'], null, false]);
+  // 33 parts when its time was up: no whole turn, though the native side offers it
+  const near = await room({ layout: ONE, depth: () => null, floor: () => true });
+  near.asked = () => near.log.filter((x) => x.startsWith('floor '));
+  near.scan.start(OK);
+  near.open();
+  near.views(ALL.slice(0, 33));
+  near.scan.onState('analysing');
+  near.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 33, coverage: ALL.map((i) => i < 33), startBearing: 100, epoch: 1, error: null } }, 9);
+  for (let i = 0; i < 3; i++) { await near.db.flush(); await tick(); }
+  assert.deepEqual([near.asked(), near.scan.get().floor], [['floor false'], null]);
+  for (const [r, note] of [[bad, FLOOR.none], [half, FLOOR.noneTurn], [paused, null], [near, FLOOR.noneTurn]]) {
+    r.scan.onProgress({ floorLap: { step: 'end', end: 'other', bins: [] } }, 99);
+    assert.deepEqual([endLines(r), r.scan.get().floorNote], [[], note]);
+  }
+});
+
+test('floor lap: either side may have ended the turn', async () => {
+  const js = await lapped(); // every part was seen here first
+  assert.ok(js.log.includes('finish'));
+  assert.deepEqual(js.asked(), ['floor true']);
+  // The native side ended it; a few of its views were never heard of here
+  const r = await room({ layout: ONE, depth: () => null, floor: () => true });
+  r.scan.start(OK);
+  r.open();
+  r.views(ALL.slice(0, 33));
+  r.scan.onState('analysing');
+  r.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 36, coverage: ALL.map(() => true), startBearing: 100, epoch: 1, error: null } }, 9);
+  for (let i = 0; i < 3; i++) { await r.db.flush(); await tick(); }
+  assert.ok(!r.log.includes('finish'));
+  assert.deepEqual([r.log.at(-1), r.said.at(-1)], ['floor true', FLOOR.offer]);
+});
+
+test('floor lap: every way it ends gives one result and one line', async () => {
+  for (const [end, line, none] of [
+    ['done', FLOOR.done, null], ['skip', FLOOR.skipped, null], ['heat', FLOOR.enough, FLOOR.noneHeat], ['memory', FLOOR.enough, FLOOR.noneMemory],
+    ...['tilt', 'still', 'long', 'camera', 'other'].map((e) => [e, FLOOR.enough, FLOOR.none]),
+  ]) {
+    const r = await lapped({ layout: null });
+    r.lap({ n: 3 });
+    if (end === 'skip') r.scan.skipFloor();
+    r.over(end);
+    r.over(end);
+    if (end === 'camera') r.time.pass(LAP.reasonMs);
+    assert.deepEqual([endLines(r), r.scan.get().floorNote, r.view(), r.m().phase], [[line], line, null, 'scanning'], `${end}: seen too, for a phone whose voice is off`);
+    assert.deepEqual([r.log.includes('fx done'), r.scan.get().floorHot], [end === 'done', end === 'heat'], end);
+    assert.ok(L.endingScan(r.m()), 'Building your room');
+    r.plan(null);
+    r.end({ layout: null });
+    assert.equal(r.said.at(-1), line, 'nothing cuts the line off');
+    assert.equal(r.m().phase, 'scanning', 'the result waits for the line');
+    r.time.pass(LAP.lineMs);
+    assert.equal(r.scan.get().floorNote, none, end);
+    await r.settle();
+    assert.deepEqual([r.m().phase, r.m().outcome, endLines(r), r.rec().finds.length, r.rec().rooms[0].pictureId, r.dropped], ['done', 'finished', [line], 2, 'roompic.a', []], end);
+  }
+});
+
+test('floor lap: Skip and the news of it, or no news at all; it never pauses the scan', async () => {
+  const r = await lapped();
+  r.lap({ n: 2 });
+  r.scan.skipFloor();
+  r.scan.skipFloor();
+  assert.deepEqual([r.asked(), r.view(), endLines(r), r.m().phase], [['floor true', 'skip floor'], null, [], 'scanning'], 'gone from the screen at once');
+  r.time.pass(LAP.skipMs);
+  assert.deepEqual(endLines(r), [FLOOR.skipped]);
+  r.over('skip');
+  assert.deepEqual([endLines(r), r.m().phase], [[FLOOR.skipped], 'scanning']);
+  // The native side is silent for ever
+  const s = await lapped();
+  s.time.pass(LAP.lostMs);
+  assert.deepEqual([endLines(s), s.view()], [[FLOOR.enough], null]);
+  // The result comes without a word about the lap
+  const q = await lapped({ layout: null });
+  q.end({ layout: null });
+  q.time.pass(LAP.lineMs);
+  assert.deepEqual([endLines(q), q.m().phase], [[FLOOR.enough], 'building']);
+});
+
+test('floor lap: a second tap on "Skip the floor" does nothing, and neither does one that comes as the lap ends', async () => {
+  for (const [name, end] of [['skip', (r) => r.scan.skipFloor()], ['done', (r) => r.over('done')], ['heat', (r) => r.over('heat')]]) {
+    const r = await lapped({ layout: null });
+    assert.equal(r.scan.get().floorEnds, false);
+    r.lap({ n: 3 });
+    end(r);
+    const nothingToPress = () => { const s = r.scan.get(); return [s.floor, s.canSkip, s.floorEnds]; };
+    assert.deepEqual(nothingToPress(), [null, false, true], name);
+    r.scan.skipPicture(); // the tap that was on its way
+    if (name === 'skip') r.over('skip');
+    r.time.pass(LAP.lineMs - 1);
+    assert.deepEqual(nothingToPress(), [null, false, true], name);
+    r.scan.skipPicture();
+    r.time.pass(1);
+    assert.deepEqual([nothingToPress(), r.log.includes('no picture')], [[null, true, false], false], `${name}: then it may be left out`);
+    r.end({ layout: null });
+    await r.settle();
+    assert.deepEqual([r.rec().rooms[0].pictureId, r.dropped, r.m().visits.length], ['roompic.a', [], 1], name);
+  }
+});
+
+test('floor lap: the camera went away because the app was hidden: not a word into the background', async () => {
+  const r = await lapped();
+  r.over('camera');
+  assert.deepEqual([r.view(), endLines(r)], [null, []]);
+  r.time.pass(LAP.reasonMs - 1);
+  r.scan.interrupt('hidden');
+  r.time.pass(LAP.lineMs);
+  assert.deepEqual([r.m().phase, endLines(r)], ['paused', []]);
+  // The result can't overtake it either
+  const q = await lapped({ layout: null });
+  q.over('camera');
+  q.end({ layout: null });
+  assert.deepEqual([endLines(q), q.m().phase], [[FLOOR.enough], 'scanning']);
+  q.time.pass(LAP.lineMs);
+  assert.deepEqual([endLines(q), q.m().phase], [[FLOOR.enough], 'building']);
+});
+
+test('floor lap: when the native side ended the turn, lowering the phone fast is no "Lost my place"', async () => {
+  const start = async (floor) => {
+    const r = await room({ layout: ONE, depth: () => null, floor: () => floor });
+    r.scan.start(OK);
+    r.open();
+    r.views(ALL.slice(0, 33));
+    r.scan.onState('analysing');
+    r.fast = () => { r.motion(260, 600); return r.m().phase; };
+    return r;
+  };
+  const r = await start(true);
+  assert.equal(r.fast(), 'scanning', 'before the finds');
+  r.scan.onProgress({ roomFinds: { floor: true, spots: [], views: 36, coverage: ALL.map(() => true), startBearing: 100, epoch: 1, error: null } }, 9);
+  for (let i = 0; i < 3; i++) { await r.db.flush(); await tick(); }
+  assert.deepEqual([r.said.at(-1), r.fast()], [FLOOR.offer, 'scanning'], 'in the lap');
+  r.scan.onProgress({ floorLap: { step: 'end', end: 'done', bins: [] } }, 10);
+  assert.deepEqual([r.fast(), r.said.at(-1)], ['scanning', FLOOR.done], 'and after it');
+  assert.equal((await start(false)).fast(), 'lost', 'as today without the switch');
+});
+
+test('floor lap: an answer of the store for an older turn begins nothing', async () => {
+  const r = await lapped({ wait: true });
+  r.scan.send({ type: 'back' });
+  r.scan.send({ type: 'keepGoing' });
+  await r.settle();
+  assert.ok(!r.asked().includes('floor true'));
+  assert.ok(!r.said.includes(FLOOR.offer));
+});
+
+test('floor lap: the screen, the camera and the switch', () => {
+  const read = (f) => readFileSync(new URL(`../src/r3/${f}`, import.meta.url), 'utf8');
+  const screen = read('screens/CameraScreen.tsx');
+  const body = (from, to) => { const i = screen.indexOf(from); assert.ok(i >= 0, from); return screen.slice(i, screen.indexOf(to, i)); };
+  const before = (text, a, b) => assert.ok(text.indexOf(a) >= 0 && text.indexOf(a) < text.indexOf(b), `${a} before ${b}`);
+  // The big button and Back skip the lap. They never pause a turn that is over, nor ask whether to leave
+  const press = body('const press = () => {', '\n  };');
+  before(press, 'if (lap) return room.skipFloor();', "room.send({ type: 'shutter' })");
+  before(press, 'if (scan.floorEnds) return;', "room.send({ type: 'shutter' })");
+  before(body('const back = () => {', '\n  };'), "if (lap && lap.step !== 'wait') return room.skipFloor();", "room.send({ type: 'back' })");
+  assert.match(screen, /const lap = isRoom \? scan\.floor : null;/);
+  assert.match(screen, /const building = isRoom && !lap && /, '"Building your room" does not cover it');
+  assert.match(screen, /button=\{lap \? \(\s*<Shutter mode="stop" label=\{lap\.step === 'wait' \? SCAN\.leaving : FLOOR\.skip\} disabled=\{lap\.step === 'wait'\}/);
+  assert.match(screen, /\{granted && isRoom && !over && !lap \? <Liquid /);
+  assert.match(screen, /onAdd=\{canAddPlace\(m\) && !scan\.floorEnds \?/);
+  assert.match(screen, /scan\.floorNote \? <Txt [^>]*accessibilityLiveRegion="polite">\{scan\.floorNote\}/);
+  // The lap has the torch itself, and a phone that is too warm for it gets a rest
+  assert.match(screen, /const rests = lap !== null \|\| \(isRoom && scan\.floorHot\);/);
+  assert.match(screen, /previewTorch=\{[^}]*!rests/);
+  const session = read('screens/camera/session.ts');
+  assert.match(session, /floor: \(\) => floorOn\(\{ get: \(key\) => Glint\.getPref\(key\) \}\)/);
+  assert.match(session, /\.\.\.\(floor \? \{ floor: true \} : \{\}\)/);
+  assert.match(session, /startFloor: async \(whole\) => \(await view\(\)\)\.startFloor\(whole\)/);
+  assert.match(session, /skipFloor: async \(\) => \(await view\(\)\)\.skipFloor\(\)/);
+  assert.deepEqual([null, undefined, 'off', 'on'].map((v) => floorOn({ get: () => v })), [false, false, false, true]);
+  assert.equal(floorOn({ get: () => { throw new Error('old build'); } }), false);
+});
+
+test('floor lap: the distances are stored while it runs, and said after it', async () => {
+  const r = await lapped();
+  r.plan();
+  assert.ok(r.rec().scans[0].spots[0].layout, 'stored at once');
+  assert.deepEqual([r.sees()[2], r.said.at(-1), r.m().soon], [undefined, FLOOR.offer, null]);
+  assert.ok(r.view(), 'and the lap is what is shown');
+  r.over('done');
+  assert.equal(r.said.at(-1), FLOOR.done);
+  r.time.pass(LAP.lineMs);
+  assert.equal(r.said.at(-1), 'Behind something. Turn to the arrow and take about 2 steps.');
+  r.end();
+  assert.equal(r.m().phase, 'moving');
+  // The same before it has begun, and while the native side is still to say that it was skipped
+  for (const skip of [false, true]) {
+    const q = await lapped({ wait: !skip });
+    if (skip) q.scan.skipFloor();
+    q.plan();
+    assert.deepEqual([q.m().soon, q.said.filter((x) => /Turn to the arrow/.test(x))], [null, []], `skip ${skip}`);
+    await q.settle();
+    if (!skip) assert.deepEqual([q.view().step, q.m().soon], ['tilt', null]);
+    q.over(skip ? 'skip' : 'done');
+    q.time.pass(LAP.lineMs);
+    assert.match(q.said.at(-1), /Turn to the arrow/);
+  }
+});
+
+test('floor lap: what the pill and the voice say, and how often', async () => {
+  const r = await lapped();
+  const pill = () => roomPill(r.scan.get(), 'ready');
+  const from = r.said.length;
+  r.lap({ step: 'tilt', tilt: 'high' });
+  assert.deepEqual([pill(), r.said.length], [{ text: FLOOR.tilt, warn: false }, from], 'the offer is still being said');
+  r.lap({ step: 'tilt', tilt: 'low' }, LAP.offerMs);
+  assert.deepEqual([pill(), r.said.at(-1)], [{ text: FLOOR.higher, warn: true }, FLOOR.higher]);
+  r.lap({ n: 1 });
+  assert.deepEqual([pill(), r.view().bins], [{ text: FLOOR.about, warn: false }, EIGHTEEN.map((i) => (i < 1 ? 1 : 0))]);
+  r.lap({ n: 2, fast: true });
+  assert.deepEqual([pill(), r.said.at(-1)], [{ text: SCAN.slow, warn: true }, FLOOR.higher], 'not twice within 4 s');
+  r.lap({ n: 2, fast: true }, LAP.hintMs);
+  assert.equal(r.said.at(-1), SCAN.slow);
+  r.lap({ n: 3, slow: true }, LAP.hintMs);
+  r.lap({ n: 3, slow: true }, LAP.hintMs);
+  assert.deepEqual([pill().text, r.said.filter((x) => x === FLOOR.faster).length], [FLOOR.faster, 1]);
+  r.lap({ n: 9 });
+  r.lap({ n: 10 });
+  assert.equal(r.said.filter((x) => x === FLOOR.half).length, 1);
+  // Turning fast is no reason to say it to the scan
+  r.motion(120, 3000);
+  assert.deepEqual([r.m().phase, pill().text], ['scanning', FLOOR.about]);
+});
+
+test('floor lap: hidden, too warm, left, thrown away or taken from the screen: it ends without a line', async () => {
+  for (const [name, stop, phase] of [
+    ['hidden', (r) => r.scan.interrupt('hidden'), 'paused'], ['hot', (r) => r.scan.send({ type: 'heat', thermal: 5 }), 'paused'], ['left', (r) => r.scan.send({ type: 'back' }), 'leaving'],
+  ]) {
+    const r = await lapped();
+    stop(r);
+    assert.deepEqual([r.m().phase, r.view(), r.asked().at(-1)], [phase, null, 'skip floor'], name);
+    r.over('camera');
+    r.end();
+    await r.settle();
+    assert.deepEqual([endLines(r), r.rec().finds.length, r.m().sweep], [[], 2, null], name);
+  }
+  const later_ = await lapped();
+  later_.plan();
+  later(later_);
+  await later_.settle();
+  assert.deepEqual([later_.log.at(-1), later_.sees().slice(0, 2), endLines(later_)], ['left saved', [2, ['done', 'todo']], []]);
+  // Gone while the result waited for the last line: its picture belongs to nobody
+  const gone = await lapped();
+  gone.over('done');
+  gone.end();
+  gone.scan.dispose();
+  assert.deepEqual(gone.dropped, ['roompic.a']);
+});
+
+test('floor lap: the wait for the result begins again when it is over', async () => {
+  const r = await lapped();
+  r.time.pass(70_000);
+  r.over('done');
+  r.time.pass(LAP.lineMs);
+  r.time.pass(WAIT.analyse - LAP.lineMs - 1);
+  assert.equal(r.scan.get().sweep, 'analysing');
+  r.time.pass(1);
+  assert.notEqual(r.scan.get().sweep, 'analysing');
+  assert.equal(r.rec().finds.length, 2);
+});
+
+test('floor lap: its words are about the floor and nothing else', () => {
+  for (const s of Object.values(FLOOR)) assert.doesNotMatch(s, /lens|camera|find|check|look|safe|hidden|scan/i);
 });
 
 test('3D room: a later place makes no picture, so it changes nothing about the distances', async () => {

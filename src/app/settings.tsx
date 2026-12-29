@@ -10,7 +10,7 @@ import { settings, useSettings } from '@/lib/settings';
 import { store } from '@/lib/store';
 import { db } from '@/r3/data';
 import { sweepsAsk } from '@/r3/screens/dev/sweeps';
-import { CACHE, SHARP } from '@/r3/shell/roomLook';
+import { CACHE, FLOOR_LAP, SHARP } from '@/r3/shell/roomLook';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, Row, SectionHead, Switch, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -77,6 +77,7 @@ export default function SettingsScreen() {
   const [selfTest, setSelfTest] = useState<string | null>(null);
   const [sharp, setSharp] = useState(() => prefOf(SHARP));
   const [cache, setCache] = useState(() => prefOf(CACHE));
+  const [floor, setFloor] = useState(() => prefOf(FLOOR_LAP));
   const testing = useRef(false);
   const startingRef = useRef(false); // guards a fast double tap before `starting` re-renders
   const value = (v: string) => <Text style={[T.body, { color: C.muted, marginLeft: 16 }]}>{v}</Text>;
@@ -352,6 +353,13 @@ export default function SettingsScreen() {
         <Row
           title="Room scan cache (experimental)" subtitle="Analyses each view once. Off unless Pipeline parity finds every number equal"
           trailing={<Switch label="Room scan cache" value={cache === 'on'} onChange={(v) => setCache(setPref(CACHE, v ? 'on' : 'off'))} />}
+        />
+        <Divider />
+        <Row
+          title="Floor lap"
+          subtitle={`After a whole first turn it asks you to tilt the phone down and turn once more. Records the floor for testing. The room looks the same. It needs “Sharp room pictures”, the 3D room and a phone that isn’t hot.${
+            floor !== 'on' ? '' : st.saveScans ? ' The 5 newest whole ones are kept, with their scans up to about 1.8 GB.' : ' To keep it, switch on “Save scans on this phone”.'}`}
+          trailing={<Switch label="Floor lap" value={floor === 'on'} onChange={(v) => setFloor(setPref(FLOOR_LAP, v ? 'on' : 'off'))} />}
         />
         <Divider />
         {[['Round 3 parts', '/r3-parts'], ['Camera probe', '/probe'], ['Torch sync test', '/sync'], ['Pipeline parity', '/parity']].map(([t, href]) => (

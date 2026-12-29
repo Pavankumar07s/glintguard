@@ -289,6 +289,28 @@ export type GlintRoomViewRef = {
 - The large card and the room tiles show it without a ground. The small pictures in lists keep their dark rounded tile, and the report its dark box, as for photos.
 - Raise `RoomSmall.VERSION` and `SMALL_PICTURE` (`records.ts`) together to have all made again. Look at it with `tools/room_bench.py --small`. Not yet tried on a phone.
 
+### 5.11 The floor lap, step A: only recorded (29 December). Not yet tried on a phone
+- The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
+- After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
+  and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
+- Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 3 s, `floorLap` news, `floorLap` with `end`, onScanComplete. The distances and
+  the picture are made meanwhile; `roomPlan` is stored at once and said after the lap. The result waits in `FloorLap.await`, which has a time limit.
+- `endFloorNow` in `GlintCamera` is the only way out: the preview first, then the result may go. Teardown, a new scan, cancel, skip and drop take it before
+  anything else. `finishNow` before the lap was begun is a late word about the turn and changes nothing.
+- It ends by itself: all 18 parts, or 16 without two missing side by side after 350 degrees (`done`), 10 s without the tilt, 8 s without a new part, 75 s in all,
+  heat status 3, short of memory, the camera gone. `FloorTrack` decides that and has no Android in it.
+- No lap although the switch is on: `roomFinds.floorWhy` says why (`FloorWhy`: turn, picture, camera, heat, memory, depth, other), and it stands under
+  "Building your room", also after a lap that ended by itself. Nothing is spoken about a lap that was never offered.
+- After a lap "Skip the picture" and "Another place" are away for as long as the last line runs (2.5 s, `floorEnds`): they come up where "Skip the floor"
+  was. The last line is also shown there, for a phone whose voice is off. Too warm for a lap: the preview torch rests until the result is here.
+- With a lap the band gets 16 s instead of 8 (`RoomPano.finish` asks for the limit when the depth is done, once).
+- Kept only with "Save scans on this phone", in the folder of the sweep: `f<part>.nv21`, upright like `v<k>.nv21`, and `floor.json`, written last. Its fields are
+  those of `work/floorlap/join2/FORMAT.md`; `ms`, `answerMs`, `tiltMs`, `lost` and `heat.most` are extra. No `floor.json` = the lap is not complete.
+  `complete` also needs every chosen part on the disk. The 5 newest sweeps with a whole lap (16 parts or more) stay, later places of a scan don't push them
+  out any more (`RoomRecorder.makeRoom`); without laps the old rule holds. About 1.8 GB at most. The JPEGs of the parts are made to measure them, and dropped.
+- Log tag `GlintFloor`: `turn` (why there is none), `open`, `offered` or `not offered`, `start`, `part`, `end`, `result` (how long it waited), `sums` (speed and tilt as
+  least, middle, most; heat, free memory, bytes).
+
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
 C adds both to the Developer part of `settings.tsx`.

@@ -19,9 +19,10 @@ export function readyPill(camera: CameraStatus, ready: string): Pill {
   return { text: ready, warn: false };
 }
 
-export function roomPill(s: Pick<RoomScanState, 'machine' | 'sweep' | 'leaving'>, camera: CameraStatus): Pill {
+export function roomPill(s: Pick<RoomScanState, 'machine' | 'sweep' | 'leaving'> & Partial<Pick<RoomScanState, 'floor'>>, camera: CameraStatus): Pill {
   const m = viewOf(s.machine);
   if (s.leaving) return { text: s.leaving === 'saved' ? SCAN.saving : SCAN.leaving, warn: false };
+  if (s.floor) return s.floor.pill;
   if (m.phase === 'ready' || m.phase === 'lowBattery') return readyPill(camera, CAMERA.ready);
   if (staysHere(m)) return { text: SCAN.stay, warn: false };
   if (m.phase === 'scanning') {

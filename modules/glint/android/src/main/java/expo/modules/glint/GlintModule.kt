@@ -29,12 +29,13 @@ class ScanOptionsRecord : Record {
   @Field val room: Boolean = false
   @Field val sensitivity: String = "standard"
   @Field val picture: Boolean = false
+  @Field val floor: Boolean = false
 
   fun toOptions() = GlintCamera.ScanOptions(
     views = views, stepDeg = stepDeg, runLength = runLength, dropFirst = dropFirst,
     evBias = evBias, maxSeconds = maxSeconds, stableRadPerSec = stableRadPerSec,
     export = export, diagnostic = diagnostic, zoomRatio = zoomRatio.toFloat(),
-    room = room, sensitivity = sensitivity, picture = picture,
+    room = room, sensitivity = sensitivity, picture = picture, floor = floor,
   )
 }
 
@@ -563,6 +564,9 @@ class GlintModule : Module() {
       AsyncFunction("finishScan") { view: GlintView -> view.finishScan() }
       AsyncFunction("skipPicture") { view: GlintView, all: Boolean -> view.skipPicture(all) }
       AsyncFunction("dropPicture") { view: GlintView -> view.dropPicture() }
+      // the floor lap (FloorLap.kt), after roomFinds said `floor`
+      AsyncFunction("startFloor") { view: GlintView, whole: Boolean -> view.startFloor(whole) }
+      AsyncFunction("skipFloor") { view: GlintView -> view.skipFloor() }
 
       // review 3: these add a view to the decor view / set window attributes, which must happen on the main thread
       AsyncFunction("darkStart") { view: GlintView, o: DarkOptionsRecord -> view.darkStart(o.toOptions()) }.runOnQueue(Queues.MAIN)
