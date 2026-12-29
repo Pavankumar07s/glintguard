@@ -108,4 +108,6 @@
   .move #scan:where(:not(.is-dead)) .cap{top:auto;bottom:20px;left:var(--side);right:auto;width:52vw;text-align:left}
   .move #scan:where(:not(.is-dead)) .cap h2,.move #scan:where(:not(.is-dead)) .cap h3{font-size:min(9vw,20svh)}
   .move #scan:where(:not(.is-dead)) .cap p{margin:.5em 0 0;font-size:.9375rem}
+  .move #scan:where(:not(.is-dead)) .scan-note{display:none}
+  .move #scan:where(:not(.is-dead)) .also{display:inline}
 }
