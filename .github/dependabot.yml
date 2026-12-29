@@ -1,0 +1,6 @@
+# Only the building blocks of the pipelines. App packages follow the Expo version and are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

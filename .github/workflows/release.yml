@@ -1,0 +1,81 @@
+# PRODUCTION: only by hand, only from master, only after the owner approves it in the environment "production".
+# It makes a DRAFT release. Nobody sees a draft: publishing it is one more step, by hand.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag of the release, for example v2.0'
+        required: true
+      notes:
+        description: 'What is new: up to 4 short lines, separated by |'
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: ${{ github.ref == 'refs/heads/master' && github.actor == github.repository_owner }}
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  draft:
+    name: Build, sign, draft
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Is everything there?
+        env:
+          TAG: ${{ inputs.tag }}
+          KEY: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::The tag must look like v2.0"; exit 1; }
+          [ -f tools/release.sh ] || { echo "::error::master has no tools/release.sh yet: merge the new app first"; exit 1; }
+          [ -n "$KEY" ] && [ -n "$PASS" ] || { echo "::error::The release key is not in the environment 'production' (docs/CICD.md)"; exit 1; }
+          ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || { echo "::error::There is a release $TAG already"; exit 1; }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 } # no caches here: nothing from another run goes into a release
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: '17' }
+      - run: npm ci --no-audit --no-fund
+      - name: Put the certificate into the app
+        env:
+          KEY: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+        run: |
+          umask 077
+          export RELEASE_KEYSTORE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$RELEASE_KEYSTORE"' EXIT
+          base64 -d <<<"$KEY" > "$RELEASE_KEYSTORE"
+          bash tools/release.sh pin
+      - run: bash .github/scripts/build.sh com.redstring.glintguard
+      - name: Sign with the release key
+        env:
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+          KEY: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+        run: |
+          umask 077
+          export RELEASE_KEYSTORE="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$RELEASE_KEYSTORE"' EXIT
+          base64 -d <<<"$KEY" > "$RELEASE_KEYSTORE"
+          tr '|' '\n' <<<"$NOTES" > "$RUNNER_TEMP/notes.txt"
+          bash tools/release.sh make out/app.apk "$TAG" "$RUNNER_TEMP/notes.txt"
+      - name: Draft release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "GlintGuard $TAG" --notes-file "$RUNNER_TEMP/notes.txt" "dist/release-$TAG"/*
