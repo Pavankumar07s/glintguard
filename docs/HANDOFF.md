@@ -24,6 +24,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **2.0.0 under the real name** (signed with the release key) went over v1.4.1 on the A52s on 29 Dec with adb: it starts, no crash, and the camera
   permission stayed. Still to look at: old scans, settings, AI model. The first try was refused (see the status log); `tools/release.sh` is repaired.
 - **v1.4.1** is no longer on the A52s. Going back means uninstalling 2.0.0, which deletes its scans.
+- **CI/CD on GitHub** since 29 December: checks on every push, a test build, a release workflow that waits for the owner. See `docs/CICD.md`.
 - **New website:** live since 29 December. Its button still gives v1.2.
 - **No new public release** before the Final is over (Pavan, 29 Dec). Reason: the Cup terms say "Carrying in a completed product is not allowed"; ask the
   organiser what may be brought along.

@@ -994,7 +994,7 @@ def main():
     shots = whole_turn(sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--export" else None)
     part_of_a_turn(shots)
     plain_walls()
-    check("under 60 seconds", time.time() - t0 < 60, f"{time.time() - t0:.0f} s")
+    check("under 60 seconds", time.time() - t0 < 60 * float(os.environ.get("GG_TIME_FACTOR", 1)), f"{time.time() - t0:.0f} s")
     print("ALL OK" if not fails else f"{fails} FAILED")
     return 1 if fails else 0
 
