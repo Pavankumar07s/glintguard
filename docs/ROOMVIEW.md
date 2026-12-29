@@ -203,6 +203,10 @@ First byte `{` = version 1, read as today. `discs` = the v1 PNG, not base64. Rea
 still over: discs only. The backup's `dataVersion` stays: an older app shows its flat map for such a room and reads all the rest. `patches` stays empty; it is the place for a later zoom picture `{rel, elevation, width, height, ppd, part}`.
 
 ### 5.5 A to JS, through the scan result
+**Since 29 December `place(mark)` instead of `direction()`:** the band shows each place from one view, often not the one that saw the find best. In
+between the hand has moved, so a near thing lies some degrees beside (the real webcam: 3.7). `RoomPano.settle` goes to the view the band shows there:
+what the detector saw in it (`sights`), else a small piece is matched (`RoomPlace.kt`), else the old direction stays.
+
 A spot of the result gets `picRel` and `picElevation` if `direction()` knows them, and x, y, z from them; else x, y, z as today. `RoomResult` gets
 `pictureSharp: boolean`. `bearing`, `relBearing` and `elevation` keep their values: Find it needs them.
 C stores `onPicture?: { rel: number; elevation: number }` on the observation; `stageOf` uses it for marks **on the picture only**, else `direction`.
