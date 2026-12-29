@@ -669,7 +669,7 @@ def main(names):
         t0 = time.monotonic()                               # stands still while the computer sleeps
         for f in PARTS[name]:
             f()
-        check(f"{name}: under 60 seconds", time.monotonic() - t0 < 60, f"{time.monotonic() - t0:.0f} s")
+        check(f"{name}: under 60 seconds", time.monotonic() - t0 < 60 * float(os.environ.get("GG_TIME_FACTOR", 1)), f"{time.monotonic() - t0:.0f} s")
     print("ALL OK" if not T.fails else f"{T.fails} FAILED")
     return 1 if T.fails else 0
 
