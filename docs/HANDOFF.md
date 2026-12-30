@@ -73,7 +73,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
 3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise decide again what is shown, and write the result on the board card.
 4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
-   Dark with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
+   Infrared with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
 5. On the iQOO 16: `docs/FINAL.md` and issue #5. They split README, "First on the iQOO 16", over the three lanes.
 
 ---
