@@ -432,4 +432,8 @@ Pending, in order:
 - **Checked on the laptop:** whole module compiles, tsc, npm test (721 pass, 1 skipped), test_floor, test_roomview, test_closeup, test_pipeline, test_twolight; whole chain on the recording of 01:16
   (inside view and room from above stored); all ways through `RoomFloor` with stand-ins for Android (closed app, new sweep, deleted room, full disk, damaged photos, camera, short memory).
 - **Not done:** device test; other rooms; the second half of the making is not faster yet.
-
+- **Seen on the A52s with build 11 (16:45 to 16:55), both kept sweeps built again:** the inside view with its floor is in the room of 14:25 now, and both rooms have the new room from above. No crash.
+  Alone on the phone: inside view 46.9 s (was 63), room from above 9.2 s, app memory at most 611 MB. The webcam is 1st and confirmed in the scan of 14:25.
+- **Fault found:** in the room of 14:25 the wall behind the bed stands about 1 m too far back (its lower edge is hidden by the bed), so a band of wall lies on the floor. Being repaired.
+- **Fault of the developer page:** the link `?build=` starts the work twice when the app was closed before. Only for us, but it doubles time and memory.
+- **Still to test:** a new scan with build 11 (no lag in the floor turn; the floor comes after closing the app).

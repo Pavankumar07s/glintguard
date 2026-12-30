@@ -29,7 +29,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
   - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
 - **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
-- **Build 11** (30 Dec, afternoon; checked on the laptop, device test pending):
+- **Build 11** (30 Dec, afternoon; seen on the A52s with both kept sweeps: inside view 46.9 s, room from above 9.2 s; a new scan with it is still to come). One wall of the room of 14:25
+  stands about 1 m too far back, being repaired:
   - **The floor photos can't be lost any more.** The scan of 14:25 had no floor from inside: the app was left and the phone restarted while it was being made, and the photos were only
     in memory. Now they are made first, kept encrypted on the phone until they are done, and it goes on by itself after a restart (`LapKeep.kt`, 5.15).
   - **No lag when the floor turn begins:** the distance model used the graphics chip during the lap. It waits until the lap is over (5.11). The price: about 25 s of waiting after it.
