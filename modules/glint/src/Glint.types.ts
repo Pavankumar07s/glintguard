@@ -165,9 +165,15 @@ export type RoomPlan = { coverage: boolean[]; startBearing: number; epoch: numbe
 /** How a small room picture was drawn (RoomSmall.kt): ThumbLook in src/r3/data/types.ts says what is what. */
 export type SmallLook = { v: number; from: 'shape' | 'box'; again?: boolean; open?: number; marks: [number, number, number, number][] };
 /** With a layout the stored picture has its map: load it again. Without one the room stays as it is, and depthWhy says why. */
+/** The real floor of a room: being made, there, its pictures didn't fit together, or it couldn't be made. */
+export type FloorState = 'coming' | 'ready' | 'unfit' | 'failed';
+/** The last room with a whole floor lap, as long as the app runs. */
+export type FloorNews = { id: string; state: FloorState };
 export type RoomShapeEvent = RoomPlan & {
   pictureId: string;
   depthWhy: string | null;
+  /** what becomes of its real floor (RoomFloor.kt). Then nothing else is new: layout is null and spots is empty. A room that is open lays it out itself */
+  floor?: FloorState;
   /** of the result's spots, those with a place on the picture. metres null = not known, or the size of the room is a guess */
   spots: { id: number; picRel: number; picElevation: number; metres: number | null }[];
 };

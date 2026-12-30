@@ -147,7 +147,8 @@ check("soft ends: no step, no turning back, an end", step.min() > 0 and step.max
       and ys.min() > lo - give and ys.max() < hi + give)
 check("looking up and down never passes 80", C["TILT_END"] == 80)  # and where it really ends: section 13
 same(BOX, "val end = TILT_END - TILT_GIVE")
-same(VIEW, "return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)))", "val (lo, hi) = edges(focal1x.target * exp(lens.target))")
+same(VIEW, "return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)), floored)", "val (lo, hi) = edges(focal1x.target * exp(lens.target))",
+     "floored: Boolean = pano.floored", "tilt.jump(levelTilt(focalNow()))")
 
 # ---------------------------------------------------------------------------------------------- 3. the picture under the finger
 
@@ -779,7 +780,7 @@ same(
     "if (last >= 0 && (above < 0 || last - y < y - above)) from[y * seenW + i] = last",
     "if (f < 0) p.put(y * w + x, NOBODY) else if (f != y) p.put(y * w + x, p.get(f * w + x))",
     "decode(s.tiles[i], by, old).also { cover(it.pixels, it.w, it.h, i * TILE / by, s.width / by, r.seen, r.seenW, r.seenH) }",
-    "cover(p.pixels, p.w, p.h, 0, p.w, seen, b.w, b.h)",
+    "cover(p.pixels, p.w, p.h, 0, p.w, p.seen, p.seenW, p.seenH)",
     "if (y < first[x] || y > -last[x]) ok[y * w + x] = false",
     "val part = (2 * sum / (2 * ry + 1) - 1).coerceIn(0f, 1f)",
 )
@@ -803,13 +804,14 @@ for name, s in (("the bedroom", shape),):
     check("what nobody saw has a plain tone, not black", s.extra[m & (s.kind > 0.2), :3].min() > 0.2, f"darkest {s.extra[m & (s.kind > 0.2), :3].min():.2f}")
 
 # How far up and down: the ends of the view stay near the pictures
-same(BOX, "val lo = topDeg - heightDeg - PAST_EDGE + half", "val hi = topDeg + PAST_EDGE - half", "return min(lo, middle).coerceIn(-end, end) to max(hi, middle).coerceIn(-end, end)")
-same(VIEW, "val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2", "tilt.jump(edges().let { 0.0.coerceIn(it.first, it.second) })")
+same(BOX, "val lo = topDeg - heightDeg - PAST_EDGE + half", "val hi = topDeg + PAST_EDGE - half", "return (if (floor) -end else min(lo, middle).coerceIn(-end, end)) to max(hi, middle).coerceIn(-end, end)",
+     "val floored get() = floor != 0 && shape != null")
+same(VIEW, "val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2", "private fun levelTilt(focal: Double) = edges(focal, false).let { 0.0.coerceIn(it.first, it.second) }")
 
 
-def tilts(top, tall, half):
+def tilts(top, tall, half, floor=False):
     lo, hi, end = top - tall - C["PAST_EDGE"] + half, top + C["PAST_EDGE"] - half, C["TILT_END"] - C["TILT_GIVE"]
-    return clamp(min(lo, (lo + hi) / 2), -end, end), clamp(max(hi, (lo + hi) / 2), -end, end)
+    return -end if floor else clamp(min(lo, (lo + hi) / 2), -end, end), clamp(max(hi, (lo + hi) / 2), -end, end)
 
 
 worst = 0
@@ -827,6 +829,9 @@ for w, h in ((360, 700), (411, 873)):
     half = math.degrees(math.atan(h / 2 / focal1x(w, h, 67.5) / 2))
     low.append(tilts(17.9, 67.5, half)[0] + 40)
 check("a find low in the picture comes well into view at 2x", max(low) < 0.5 * half, f"at -40 it is {max(low):.0f} degrees below the middle, the view ends at {half:.0f}")
+half = math.degrees(math.atan(852 / 2 / focal1x(393, 852, 67.5)))
+deep, was = tilts(17.9, 67.5, half, True), tilts(17.9, 67.5, half)
+check("with a real floor one can look down to one's feet, and no further up than before", deep[0] - half < -90 and deep[1] == was[1], f"down to {deep[0]:.0f}, without {was[0]:.0f}")
 check("nobody looks far past the pictures", worst <= C["PAST_EDGE"] + 1e-6, f"at most {worst:.0f} degrees at 1x and closer")
 
 # ---------------------------------------------------------------------------------- the small picture of a room, RoomSmall.kt

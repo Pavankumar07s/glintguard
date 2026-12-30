@@ -62,14 +62,15 @@ internal object PanoView {
 
   /**
    * The lowest and the highest tilt, when the view reaches [half] degrees up and down from its middle: its ends stay within
-   * [PAST_EDGE] of the pictures. Where it reaches further than both, it stays in between, as level as it can.
+   * [PAST_EDGE] of the pictures. Where it reaches further than both, it stays in between, as level as it can. With the real [floor] of the
+   * room (5.12) one may look down to one's feet.
    */
-  fun tilts(topDeg: Double, heightDeg: Double, half: Double): Pair<Double, Double> {
+  fun tilts(topDeg: Double, heightDeg: Double, half: Double, floor: Boolean = false): Pair<Double, Double> {
     val end = TILT_END - TILT_GIVE
     val lo = topDeg - heightDeg - PAST_EDGE + half
     val hi = topDeg + PAST_EDGE - half
     val middle = (lo + hi) / 2
-    return min(lo, middle).coerceIn(-end, end) to max(hi, middle).coerceIn(-end, end)
+    return (if (floor) -end else min(lo, middle).coerceIn(-end, end)) to max(hi, middle).coerceIn(-end, end)
   }
 
   /** The ray through a point [dx] right of and [dy] below the middle, with the picture turned by -[roll] on the screen. */
@@ -122,7 +123,14 @@ internal class PanoBox(
     val seen: BooleanArray, val seenW: Int, val seenH: Int,
     /** from the distance map; null = the assumed box */
     val shape: RoomShape?,
+    /** the real floor, RGBA, how much of it to show in A. Null = the plain one */
+    val floor: Floor? = null,
   )
+
+  class Floor(val px: Int, val pixels: ByteBuffer, val side: Double, val ground: Double)
+
+  /** The parts of a [PanoSource], unpacked and as they are. [shape]: null = no distances, or no room in them. */
+  class Plain(val w: Int, val h: Int, val pixels: ByteBuffer, val seen: BooleanArray, val seenW: Int, val seenH: Int, val shape: RoomShape?)
 
   private var ready: Ready? = null
   private var program: GlProgram? = null
@@ -134,6 +142,13 @@ internal class PanoBox(
   /** For the surface: how far what is seen is, and the plain tone behind things. */
   private var truth = 0
   private var beside = 0
+  /** The real floor of a room that has one; [floorOff]: it didn't work here, the plain one is drawn. */
+  private var ground: Floor? = null
+  private var floor = 0
+  private var floorOff = false
+  /** How much of it shows, 0..1: one that comes while the room is open fades in. */
+  private var laid = 1.0
+  private var laidFrom = 0L
   private var smallUp = false
   private val surface = RoomSurface()
   /** This phone can't draw a surface, or not this one: the box. */
@@ -161,6 +176,8 @@ internal class PanoBox(
   val waits get() = ready != null && program == null
   /** The real shape of the room, when it is that what is drawn. */
   val shape get() = if (program == null || boxOnly) null else ready?.shape
+  /** The real floor is laid out in it. */
+  val floored get() = floor != 0 && shape != null
   /** There is something to see. */
   val up get() = open && smallUp && (shape == null || surface.ready)
   /** For onRoomState, once something is on the screen. */
@@ -178,17 +195,31 @@ internal class PanoBox(
   fun show(next: Ready?) {
     forgetSharp()
     if (program != null) {
-      GLES30.glDeleteTextures(4, intArrayOf(small, mask, truth, beside), 0) // 0 is left alone
+      GLES30.glDeleteTextures(5, intArrayOf(small, mask, truth, beside, floor), 0) // 0 is left alone
+      floor = 0
       small = 0
       mask = 0
       truth = 0
       beside = 0
     }
     smallUp = false
+    floorOff = false
+    laid = 1.0
+    ground = next?.floor
     spare = null
     surface.drop()
     boxOnly = false
     ready = next
+  }
+
+  /** The room that is shown has its real floor now, or another one than it had. Nothing else in it changes. */
+  fun lay(f: Floor) {
+    if (ready == null) return
+    if (floor != 0 && program != null) GLES30.glDeleteTextures(1, intArrayOf(floor), 0)
+    if (floor == 0) { laid = 0.0; laidFrom = 0L }
+    floor = 0
+    floorOff = false
+    ground = f
   }
 
   /** "Try again" for the sharp part. False = there is nothing to try. */
@@ -202,7 +233,7 @@ internal class PanoBox(
   fun created() {
     program = null
     smallUp = false
-    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0
+    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0; floor = 0; floorOff = false
     forgetSharp()
     val p = GlProgram(PANO_VERT, PANO_FRAG)
     val a = IntArray(1)
@@ -238,7 +269,7 @@ internal class PanoBox(
     program = null
     surface.gone()
     smallUp = false
-    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0
+    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0; floor = 0; floorOff = false
     forgetSharp()
   }
 
@@ -267,12 +298,26 @@ internal class PanoBox(
     val s = shape
     if (s != null && !surface.ready) {
       try {
-        if (truth == 0) uploadShape(s) else surface.send(s)
+        if (truth == 0) uploadShape(s) else if (!floorTried()) uploadFloor(ground!!) else surface.send(s)
         return true
       } catch (e: Throwable) { // incl. OutOfMemoryError
         flatten(e)
       }
     }
+    if (shape != null && !floorTried()) { // it came late
+      uploadFloor(ground!!)
+      return true
+    }
+    if (floor != 0 && laid < 1.0) {
+      if (laidFrom == 0L) laidFrom = nowNs
+      laid = ((nowNs - laidFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0)
+    }
+    return sharpen(r, nowNs, fadeMs) || floor != 0 && laid < 1.0
+  }
+
+  private fun floorTried() = ground == null || floor != 0 || floorOff
+
+  private fun sharpen(r: Ready, nowNs: Long, fadeMs: Double): Boolean {
     if (whole) {
       if (fade >= 1f) return false
       if (fadeFrom == 0L) fadeFrom = nowNs
@@ -415,6 +460,27 @@ internal class PanoBox(
     if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
   }
 
+  /** The real floor and the shader that lays it out. Without either the room has its plain one. */
+  private fun uploadFloor(f: Floor) {
+    try {
+      clearErrors()
+      if (!surface.canFloor()) error("no program")
+      floor = texture(GLES30.GL_LINEAR_MIPMAP_LINEAR)
+      GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+      f.pixels.position(0)
+      GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, f.px, f.px, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, f.pixels)
+      GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+      val bad = GLES30.glGetError()
+      if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
+      Log.i(TAG, "floor ${f.px} px")
+    } catch (e: Throwable) { // incl. OutOfMemoryError
+      Log.w(TAG, "plain floor: ${e.message ?: e.javaClass.simpleName}")
+      if (floor != 0) GLES30.glDeleteTextures(1, intArrayOf(floor), 0)
+      floor = 0
+      floorOff = true
+    }
+  }
+
   /** Round without a seam from left to right; the first and last row go on above and below. */
   private fun texture(shrinking: Int): Int {
     val a = IntArray(1)
@@ -450,8 +516,13 @@ internal class PanoBox(
     val s = shape
     if (s != null) {
       try {
-        surface.draw(w, h) { q ->
+        val f = if (floor != 0) ground else null
+        surface.draw(w, h, f != null) { q ->
           look(q, r, m, c, reveal, layer, cover, opacity, coverage)
+          if (f != null) {
+            bind(6, floor, q, "Gr")
+            q.set("Gs", 1 / f.side, laid, 0.0, f.ground)
+          }
           bind(4, truth, q, "Tr")
           bind(5, beside, q, "Fl")
           GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -546,17 +617,55 @@ internal class PanoBox(
     /** On the worker. Throws when it can't be shown: the caller goes on with the discs. */
     fun prepare(s: PanoSource): Ready {
       if (s.width < 16 || s.height < 16 || !(s.heightDeg > 0f && s.heightDeg <= 180f) || !(s.topDeg in -90f..90f)) error("damaged")
+      val p = plain(s)
+      cover(p.pixels, p.w, p.h, 0, p.w, p.seen, p.seenW, p.seenH)
+      val floor = try {
+        if (p.shape == null) null else s.floor?.let { floor(it) }
+      } catch (e: Throwable) { // incl. OutOfMemoryError
+        Log.w(TAG, "plain floor: ${e.message ?: e.javaClass.simpleName}")
+        null
+      }
+      return Ready(s, p.w, p.h, p.pixels, soften(p.seen, p.seenW, p.seenH, s.heightDeg.toDouble()), p.seen, p.seenW, p.seenH, p.shape, floor)
+    }
+
+    fun plain(s: PanoSource, shaped: Boolean = true): Plain {
       val p = decode(s.preview, 1, null)
       val b = decode(s.seen, 1, null)
       val seen = BooleanArray(b.w * b.h) { b.pixels.get(it * 4).toInt() != 0 }
       val shape = try {
-        s.depth?.let { RoomShape.of(s, it, RoomShape.Picture(p.pixels, p.w, p.h, seen, b.w, b.h)) }
+        s.depth?.takeIf { shaped }?.let { RoomShape.of(s, it, RoomShape.Picture(p.pixels, p.w, p.h, seen, b.w, b.h)) }
       } catch (e: Throwable) { // incl. OutOfMemoryError: the picture on the assumed box
         Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
         null
       }
-      cover(p.pixels, p.w, p.h, 0, p.w, seen, b.w, b.h)
-      return Ready(s, p.w, p.h, p.pixels, soften(seen, b.w, b.h, s.heightDeg.toDouble()), seen, b.w, b.h, shape)
+      return Plain(p.w, p.h, p.pixels, seen, b.w, b.h, shape)
+    }
+
+    /** On the worker. Throws when it can't be shown. */
+    fun floor(g: RoomGround): Floor {
+      val p = decode(g.picture, 1, null)
+      val a = decode(g.on, 1, null)
+      if (p.w != p.h || a.w != a.h || p.w !in 64..4096) error("damaged")
+      lay(p.pixels, p.w, ByteArray(a.w * a.h) { a.pixels.get(it * 4) }, a.w)
+      return Floor(p.w, p.pixels, g.side, g.ground)
+    }
+
+    /** Puts how much is to be shown ([on], [m] wide, smooth in between) into the fourth byte of [pixels], [n] wide. */
+    fun lay(pixels: ByteBuffer, n: Int, on: ByteArray, m: Int) {
+      for (y in 0 until n) {
+        val v = ((y + 0.5f) * m / n - 0.5f).coerceIn(0f, m - 1f)
+        val j = min(v.toInt(), m - 2)
+        val g = v - j
+        for (x in 0 until n) {
+          val u = ((x + 0.5f) * m / n - 0.5f).coerceIn(0f, m - 1f)
+          val i = min(u.toInt(), m - 2)
+          val f = u - i
+          fun at(k: Int) = (on[k].toInt() and 255).toFloat()
+          val k = j * m + i
+          val a = (at(k) * (1 - f) + at(k + 1) * f) * (1 - g) + (at(k + m) * (1 - f) + at(k + m + 1) * f) * g
+          pixels.put((y * n + x) * 4 + 3, (a + 0.5f).toInt().toByte())
+        }
+      }
     }
 
     /** RGBA, top row first. The bitmap is given back at once: only the direct buffer stays, [old] if it is large enough. */

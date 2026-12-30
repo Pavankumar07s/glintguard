@@ -136,6 +136,12 @@ internal class RoomShape private constructor(private val topDeg: Double, private
   lateinit var beside: ByteBuffer; private set
   val besideW get() = gw
   val besideH get() = gh
+  /** For [RoomFloor]: level metres to the walls all the way round, and metres to what is seen, as [truthMap] has them. */
+  fun walls(): FloatArray = outline.copyOf()
+  fun seenAt(): FloatArray {
+    val m = truthMap.duplicate().order(ByteOrder.nativeOrder()).also { it.position(0) }.asShortBuffer()
+    return FloatArray(truthW * truthH) { exp((m.get(it).toInt() and 0xFFFF) / 65535f * 5 - 2) }
+  }
   var vertexCount = 0; private set
   var indexCount = 0; private set
 
@@ -2475,6 +2481,8 @@ internal class RoomShape private constructor(private val topDeg: Double, private
 internal class RoomSurface {
   private var program: GlProgram? = null
   private var copy: GlProgram? = null
+  /** [program] with the real floor of a room ([floorFrag]): made for the first room that has one */
+  private var floored: GlProgram? = null
   private var vao = 0
   private var empty = 0
   private var points = 0
@@ -2494,6 +2502,7 @@ internal class RoomSurface {
   /** A new context. Throws when this phone can't draw it. */
   fun created() {
     forget()
+    floored = null
     val p = GlProgram(MESH_VERT, MESH_FRAG)
     val c = GlProgram(LAST_VERT, LAST_FRAG)
     val a = IntArray(2)
@@ -2508,7 +2517,14 @@ internal class RoomSurface {
   fun gone() {
     program = null
     copy = null
+    floored = null
     forget()
+  }
+
+  /** False: this phone draws rooms with the plain floor only. */
+  fun canFloor(): Boolean {
+    if (floored == null) floored = floorFrag()?.let { GlProgram(MESH_VERT, it) }
+    return floored != null
   }
 
   private fun forget() {
@@ -2615,9 +2631,9 @@ internal class RoomSurface {
     if (state != GLES30.GL_FRAMEBUFFER_COMPLETE) error("frame $state")
   }
 
-  /** Draws into the view, which has been wiped. [set] fills in the uniforms and textures of [MESH_FRAG]. */
-  fun draw(width: Int, height: Int, set: (GlProgram) -> Unit) {
-    val p = program ?: return
+  /** Draws into the view, which has been wiped. [set] fills in the uniforms and textures of [MESH_FRAG], with a [floor] also those of [floorFrag]. */
+  fun draw(width: Int, height: Int, floor: Boolean, set: (GlProgram) -> Unit) {
+    val p = (if (floor) floored else program) ?: return
     val c = copy ?: return
     val s = shape ?: return
     if (!ready) return
@@ -2710,3 +2726,23 @@ void main(){vec3 d=vD;d.y+=1e-6;float a=atan(d.x,d.y)/TAU,u1=fract(a),u2=fract(a
  float f=1.-smoothstep(Rv-.9,Rv,length(d)),fr=smoothstep(0.,.5,f)*(1.-smoothstep(.5,1.,f))*step(Rv,30.),al=smoothstep(0.,.25,f);
  c=mix(c,vec3(.18,.95,.56),clamp(fr*1.4,0.,1.)*.85);
  O=vec4(clamp(c,0.,1.)*al*Op,al);}"""
+
+/**
+ * [MESH_FRAG] with the real floor (docs/ROOMVIEW.md, 5.12) where the plain tone of a floor was: under the picture, so what the turn saw stays
+ * as it is. Gr = the floor from above, in A how much of it to show; Gs = 1 / its side in metres, how strong, nothing, z of the floor.
+ * A place goes along the look from the eye to that height first: that is how the views were laid. Null = the text above has changed.
+ */
+internal fun floorFrag(): String? {
+  var f = MESH_FRAG
+  for ((from, to) in FLOOR_TEXT) {
+    if (f.split(from).size != 2) return null
+    f = f.replace(from, to)
+  }
+  return f
+}
+
+private val FLOOR_TEXT = listOf(
+  "uniform float Eg" to "uniform sampler2D Gr;uniform vec4 Gs;uniform float Eg",
+  "void main(){" to "void main(){vec2 ga=vD.xy*(Gs.x*Gs.w/min(vD.z,-.05))+.5,gu=dFdx(ga),gw=dFdy(ga);",
+  "vec3 pl=vX.rgb;" to "vec3 pl=vX.rgb;if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,gr.rgb,Gs.y*gi.x*gi.y*gr.a);}",
+)

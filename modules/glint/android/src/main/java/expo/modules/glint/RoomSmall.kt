@@ -204,7 +204,7 @@ internal object RoomSmall {
 
   private fun shape(pano: PanoSource, lift: Double, marks: List<DoubleArray>, open: Int, free: () -> Boolean): Made {
     if (!free()) throw Busy()
-    val r = PanoBox.prepare(pano)
+    val r = PanoBox.prepare(pano.with(floor = null)) // the plain floor, whatever the switch says: a list keeps its pictures
     val shape = r.shape ?: error("no shape")
     if (!free()) throw Busy()
     fun at(c: SmallCamera, m: DoubleArray): DoubleArray? {

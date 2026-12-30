@@ -159,8 +159,8 @@ internal class FloorTrack(private val born: Long) {
 }
 
 /**
- * The floor lap (docs/ROOMVIEW.md 5.11): after the turn one more, with the phone tilted down. For now it is only recorded, for work on
- * the laptop, and the room looks the same. It is never used to look for lenses.
+ * The floor lap (docs/ROOMVIEW.md 5.11): after the turn one more, with the phone tilted down. [RoomFloor] makes the real floor of the
+ * room from it (5.12); with "Save scans on this phone" it is also kept. It is never used to look for lenses.
  *
  * It runs beside the distances and the picture. GlintCamera has the camera and decides when it is over (endFloor); this class picks
  * the frames and writes them. Camera thread: everything public except [await] and [running]. Frames are looked at on an own thread of
@@ -218,8 +218,14 @@ internal class FloorLap(
   // ---- the lap's own thread only
   private var held: Held? = null
   private val views = arrayOfNulls<JSONObject>(FloorTrack.PARTS)
-  /** What the join on the phone will get one day. Nobody reads them yet: made to measure what they cost, gone with the lap. */
-  private val jpegs = arrayOfNulls<ByteArray>(FloorTrack.PARTS)
+  /**
+   * What the join on the phone gets ([whole]): the pictures, and what [views] says, also of those that are not written. As they came from the
+   * camera, about 1.8 MB each, so that it sees what "Build again" reads from the disk; as JPEG only when the app's memory is short ([packed]).
+   */
+  private val pictures = arrayOfNulls<ByteArray>(FloorTrack.PARTS)
+  private val packed = BooleanArray(FloorTrack.PARTS)
+  private val shown = arrayOfNulls<JSONObject>(FloorTrack.PARTS)
+  @Volatile private var ready: FloorViews? = null
   private val frames = JSONArray()
   private val refused = HashMap<String, Int>()
   private val speeds = ArrayList<Double>()
@@ -393,12 +399,15 @@ internal class FloorLap(
     val f = h.frame
     try {
       val (up, w, hi) = YuvUtil.rotateNv21(f.nv21, f.w, f.h, sensorOrientation)
-      jpegs[h.part] = YuvUtil.jpeg(up, w, hi, 95)
+      pictures[h.part] = null // the one before it
+      packed[h.part] = !roomy()
+      pictures[h.part] = if (packed[h.part]) YuvUtil.jpeg(up, w, hi, 95) else up
+      shown[h.part] = h.about.put("w", w).put("h", hi)
       if (dir != null) {
         if (dir.usableSpace < NEEDS_BYTES) throw java.io.IOException("no space")
         FileOutputStream(File(dir, "f${h.part}.nv21")).use { it.write(up, 0, w * hi * 3 / 2) }
         written += w * hi * 3 / 2
-        views[h.part] = h.about.put("w", w).put("h", hi)
+        views[h.part] = h.about
       }
     } catch (e: Exception) { // no space, for example: the lap itself goes on
       lost++
@@ -437,20 +446,37 @@ internal class FloorLap(
     Log.i(TAG, "result {\"lap\":$number,\"waitedMs\":${SystemClock.elapsedRealtime() - from},\"over\":$ok}")
   }
 
+  /** The pictures for the join ([RoomFloor]), once, when the lap's thread is done. Null = the lap is not whole. Waits: never on the camera thread. */
+  fun whole(): FloorViews? {
+    exec.awaitTermination(WRITE_MS, TimeUnit.MILLISECONDS)
+    return ready.also { ready = null }
+  }
+
   /** Every part that was chosen is also written. */
   private fun allKept() = track.complete && views.count { it != null } == track.filled
 
   private fun close(why: String, ms: Long) {
     val heatAfter = heat()
     val freeAfter = freeBytes().second
-    val jpegBytes: Int
+    val heldBytes: Int
     try {
       held?.let { store(it) }
     } catch (e: OutOfMemoryError) {
       lost++
     }
-    jpegBytes = jpegs.sumOf { it?.size ?: 0 }
-    jpegs.fill(null)
+    heldBytes = pictures.sumOf { it?.size ?: 0 }
+    if (track.complete) ready = try {
+      val all = pictures.copyOf()
+      val small = packed.copyOf()
+      FloorViews.of(shown.filterNotNull(), start, focalPx, sensorOrientation) {
+        val part = it.getInt("part")
+        if (small[part]) FloorViews.jpeg(all[part]!!) else FloorViews.nv21(all[part]!!, it.getInt("w"), it.getInt("h"))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "no pictures for the join: ${e.message}")
+      null
+    }
+    pictures.fill(null)
     spare.clear()
     try {
       if (dir != null && track.running) {
@@ -478,7 +504,7 @@ internal class FloorLap(
     Log.i(TAG, "end {\"lap\":$number,\"why\":\"$why\",\"complete\":${track.complete},\"parts\":${track.filled},\"turned\":${r1(track.turned)},\"ms\":$ms," +
       "\"tiltMs\":${track.tiltMs},\"frames\":${frames.length()},\"refused\":${JSONObject(refused as Map<*, *>)}}")
     Log.i(TAG, "sums {\"lap\":$number,\"speed\":${middle(speeds)},\"down\":${middle(downs)},\"heatBefore\":$heatBefore,\"heatAfter\":$heatAfter," +
-      "\"heatMost\":$hottest,\"freeMbBefore\":${freeBefore / MB},\"freeMbAfter\":${freeAfter / MB},\"bytes\":$written,\"jpegBytes\":$jpegBytes," +
+      "\"heatMost\":$hottest,\"freeMbBefore\":${freeBefore / MB},\"freeMbAfter\":${freeAfter / MB},\"bytes\":$written,\"heldBytes\":$heldBytes,\"packed\":${packed.count { it }}," +
       "\"views\":${views.count { it != null }},\"lost\":$lost}")
   }
 
@@ -497,11 +523,16 @@ internal class FloorLap(
     private const val PAIR_MS = 300L
     private const val CHECK_MS = 1_000L
     private const val SPARE_MS = 5_000L
+    private const val WRITE_MS = 20_000L
     private const val AROUND_NS = 50_000_000L
     /** One that is held, one being looked at, one that waits for its result. */
     private const val BUFFERS = 3
     private const val NEEDS_BYTES = 100_000_000L
     private const val MB = 1_000_000L
+
+    /** Java memory that has to stay free for the room picture, which is made at the same time. */
+    private const val HEAP_LEFT = 96_000_000L
+    private fun roomy() = Runtime.getRuntime().let { it.maxMemory() - (it.totalMemory() - it.freeMemory()) } > HEAP_LEFT
 
     /** Radians between two orientations. */
     private fun angle(a: FloatArray, b: FloatArray): Double {

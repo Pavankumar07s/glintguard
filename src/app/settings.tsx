@@ -357,7 +357,7 @@ export default function SettingsScreen() {
         <Divider />
         <Row
           title="Floor lap"
-          subtitle={`After a whole first turn it asks you to tilt the phone down and turn once more. Records the floor for testing. The room looks the same. It needs “Sharp room pictures”, the 3D room and a phone that isn’t hot.${
+          subtitle={`After a whole first turn it asks you to tilt the phone down and turn once more. The real floor comes a while after the scan, if you keep the app open and its pictures fit together. If they don’t, the floor stays plain. It needs “Sharp room pictures”, the 3D room and a phone that isn’t hot. Off: every room has the plain floor. Open the room again after a change.${
             floor !== 'on' ? '' : st.saveScans ? ' The 5 newest whole ones are kept, with their scans up to about 1.8 GB.' : ' To keep it, switch on “Save scans on this phone”.'}`}
           trailing={<Switch label="Floor lap" value={floor === 'on'} onChange={(v) => setFloor(setPref(FLOOR_LAP, v ? 'on' : 'off'))} />}
         />

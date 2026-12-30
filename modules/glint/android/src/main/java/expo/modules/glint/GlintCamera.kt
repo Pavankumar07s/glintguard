@@ -1215,6 +1215,8 @@ class GlintCamera(
           listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
             "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
+          // The real floor, for a room that has its distances or still gets them
+          if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null)) RoomFloor.hold(context, id) { floor.whole() }
         }
       }.onFailure {
         pic?.cancel()

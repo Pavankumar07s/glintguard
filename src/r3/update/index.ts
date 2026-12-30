@@ -18,10 +18,11 @@ import { work } from './work';
 
 const KEY = 'r3.update';
 
-/** A room that was scanned while the phone was hot still gets its distances. What they are made of is only in memory (RoomLater.kt). */
+/** A room still gets its distances, because the phone was hot, or its real floor. What they are made of is only in memory (RoomLater.kt, RoomFloor.kt). */
 function roomWaits(): boolean {
   try {
-    return !!Glint.depthStatus().later;
+    const s = Glint.depthStatus();
+    return !!s.later || s.floor?.state === 'coming';
   } catch {
     return false; // an older build
   }

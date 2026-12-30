@@ -218,6 +218,7 @@ internal object DepthModel {
     val now = ModelStore.current?.takeIf { it["modelId"] == s.id }
     return mapOf(
       "supported" to (why != "unsupported"), "installed" to ModelStore.isInstalled(ctx, s), "whyNot" to why, "later" to RoomLater.pictureId,
+      "floor" to RoomFloor.news,
       "name" to s.name, "maker" to s.maker, "bytes" to s.bytes.toDouble(), "partialBytes" to ModelStore.partialBytes(ctx, s).toDouble(),
       "license" to s.license, "licenseUrl" to s.licenseUrl,
       "downloading" to now?.let { mapOf("bytes" to it["bytes"], "total" to it["total"]) },

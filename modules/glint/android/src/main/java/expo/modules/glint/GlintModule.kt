@@ -194,6 +194,7 @@ class GlintModule : Module() {
       ModelStore.listener = aiDownloadListener
       ModelStore.depthListener = depthDownloadListener
       RoomLater.listener = roomShapeListener
+      RoomFloor.listener = roomShapeListener
       ScanNotice.listener = noticeListener
       runCatching { fx() } // decode the sounds before the first button press
       runCatching { ShareFiles.sweep(context) }
@@ -204,6 +205,7 @@ class GlintModule : Module() {
       if (ModelStore.listener === aiDownloadListener) ModelStore.listener = null
       if (ModelStore.depthListener === depthDownloadListener) ModelStore.depthListener = null
       if (RoomLater.listener === roomShapeListener) { RoomLater.listener = null; RoomLater.drop() }
+      if (RoomFloor.listener === roomShapeListener) { RoomFloor.listener = null; RoomFloor.drop() }
       // A newer module (JS reload) may already be using the engine: only unload if nobody took over.
       if (ours) LlmEngine.unloadAsync("destroy")
       synchronized(this@GlintModule) { fxPlayer?.release(); fxPlayer = null }

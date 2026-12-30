@@ -289,7 +289,7 @@ export type GlintRoomViewRef = {
 - The large card and the room tiles show it without a ground. The small pictures in lists keep their dark rounded tile, and the report its dark box, as for photos.
 - Raise `RoomSmall.VERSION` and `SMALL_PICTURE` (`records.ts`) together to have all made again. Look at it with `tools/room_bench.py --small`. Not yet tried on a phone.
 
-### 5.11 The floor lap, step A: only recorded (29 December). Not yet tried on a phone
+### 5.11 The floor lap: how it is recorded (29 December). What becomes of it: 5.12
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
 - After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
@@ -307,9 +307,40 @@ export type GlintRoomViewRef = {
 - Kept only with "Save scans on this phone", in the folder of the sweep: `f<part>.nv21`, upright like `v<k>.nv21`, and `floor.json`, written last. Its fields are
   those of `work/floorlap/join2/FORMAT.md`; `ms`, `answerMs`, `tiltMs`, `lost` and `heat.most` are extra. No `floor.json` = the lap is not complete.
   `complete` also needs every chosen part on the disk. The 5 newest sweeps with a whole lap (16 parts or more) stay, later places of a scan don't push them
-  out any more (`RoomRecorder.makeRoom`); without laps the old rule holds. About 1.8 GB at most. The JPEGs of the parts are made to measure them, and dropped.
+  out any more (`RoomRecorder.makeRoom`); without laps the old rule holds. About 1.8 GB at most.
+  The parts stay in memory for the join (5.12), also when nothing is kept: as the camera gave them, 33 MB in all, or as JPEG when the app has less than 96 MB of Java memory left.
 - Log tag `GlintFloor`: `turn` (why there is none), `open`, `offered` or `not offered`, `start`, `part`, `end`, `result` (how long it waited), `sums` (speed and tilt as
   least, middle, most; heat, free memory, bytes).
+
+### 5.12 The real floor in the 3D room (30 December). Built, not yet tried on a phone
+- **What it is.** `FloorPano.kt` joins the 18 views of the lap to one picture of the floor from above, 5.6 x 5.6 m, 1024 px, and a mask that says how much of it to
+  show. It is a copy of `tools/floorpano.py`, function by function. Where no view saw floor there is a plain tone that fits beside it, never a made-up pattern.
+- **The switch is the same**, "Floor lap" (`room.floor`). Off: no lap, and `RoomFiles.stored` leaves the floor of a stored room out, so every room has its plain one.
+- **When.** `RoomFloor.kt` holds the lap in memory after the result is out. It begins once the room is stored and has its distances (also if they come later, `RoomLater`),
+  no camera is in use, the app is in front, 500 MB are free (a first guess), the AI isn't answering and heat is below 4, all for 4 s. Low priority, two threads, one from heat 3 on. A new sweep,
+  a deleted picture or the end of the app drops it. A camera or short memory stops it: 3 tries in 20 minutes. Out of sight, too hot or beside the AI it waits where it is, 2 minutes at most, and
+  that costs no try. Any failure = the plain floor.
+- **What is said.** `depthStatus().floor` = `{id, state}` of the last room with a whole lap: `coming`, `ready`, `unfit` (the check refused it) or `failed`. The result panel has one line for each
+  (`RESULT.floor`), after the one about the distances. Every change comes as `onRoomShape` with `floor`. While it is `coming` no new version of the app is installed.
+- **It may refuse.** `FloorPano.whyNot`: little, cut, step, broken, apart, band, place, walls. Then nothing is stored.
+- **Kept** in the entry of the room: parts `floor` (JPEG 88) and `floorOn` (8 bit PNG, 512 px), header `floor: {side, ground, px, apart}` (`RoomFiles.addFloor`). Only an entry with distances
+  (`GRM3`) can have it. Older versions of the app skip parts they don't know. About 30 to 80 kB.
+- **Drawn** by a second program, made from the text of `MESH_FRAG` by `floorFrag()` and only for a room with a floor: the picture lies where the plain tone was, so what the turn saw stays as it is.
+  A room without a floor is drawn by the old program with the old text. If the second one can't be made, the room has its plain floor.
+- An open room is not loaded again: `RoomFloor.watchers` tells the view, which reads the floor and lays it into the picture (`PanoBox.lay`). It fades in; angle, zoom and place stay.
+- **Looking down.** Inside a room with a real floor one may look down to 72 degrees (`PanoView.tilts`), else the floor could hardly be seen: the pictures of the turn end at about 40. Looking up and
+  the first view are as before. At the feet, where no view of the lap saw floor, there is the plain tone. "I didn't look here." still shows there: the lap is never searched for lenses.
+- The small pictures of rooms keep the plain floor: they are kept by JS, and switching off would
+  need all of them made again.
+- **"Build again"** of a kept sweep with `floor.json` also joins its floor, with the distances just made. With debug on it writes `out/floor.jpg`, `out/floor_on.png`, `out/floor.json` and `floor` in
+  `rebuild.json`, also when the check refuses it. If a room of the app is clearly from the same turn, the lap is joined to that room too, against its own picture and distances. "The same turn"
+  (`RoomFloor.twin`): the detail of the two pictures agrees by 0.75 without moving one against the other. Measured on pictures the app made again: the same sweep 0.83 and more, others 0.11 at
+  most, turned by 0.7 degrees 0.66. Not measured: the picture of a scan against its own rebuild.
+- **The weak place.** On the only real lap so far the answer hangs on small things. The laptop shows it with the kept files, but with noise of one grey level added, 6 of 12 tries were refused
+  ("step" 5 times, "band" once), and with JPEGs instead of the raw views it was refused too. So the app keeps the raw views in memory, and a scan and "Build again" get the same pictures.
+  A plain floor gives little to hold on to. Trying again with more corners passed
+  the check in 2 of 4 such cases, but nobody can say yet whether those floors are better, so the app doesn't do it.
+- **Tests.** `tools/test_floor.py`: constants against the Kotlin text, a made-up lap against its true floor, mixed-up views refused, storage and shader text, and the lines from the lap to the screen. Log tag `GlintFloor`, lines `floor` and `no floor`.
 
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.

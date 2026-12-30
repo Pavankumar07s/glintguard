@@ -416,6 +416,15 @@ test('a room that was too warm to be measured gets its shape later: its place, t
   assert.equal(words('roompic.b'), Copy.RESULT.flat.hot);
   assert.equal(words(null), Copy.RESULT.flat.hot);
 
+  // The real floor, on a line of its own; the distances have to come first
+  const ground = (state, id = 'roompic.a', later = null) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId), later, state && { id, state }).sub.split('\n').at(-1);
+  for (const state of ['coming', 'ready', 'unfit', 'failed']) {
+    assert.equal(ground(state), Copy.RESULT.floor[state]);
+    assert.equal(ground(state, 'roompic.b'), Copy.RESULT.flat.hot, 'another room');
+    assert.equal(ground(state, 'roompic.a', 'roompic.a'), Copy.RESULT.later);
+  }
+  assert.equal(ground(null), Copy.RESULT.flat.hot);
+
   assert.equal(db.shapeRoom({ ...e, pictureId: 'roompic.b' }), false);
   assert.equal(db.shapeRoom({ ...e, layout: null }), false);
   assert.equal(db.shapeRoom(e), true);

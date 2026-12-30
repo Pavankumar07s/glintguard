@@ -1,7 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import Glint from '@glint';
+import Glint, { type FloorNews } from '@glint';
 
 import { GAP, HAND, NEW_PLACE, PLACE, PLACES, ROOM, ROOM_NAMES, SHELL, STATUS } from '../data/copy';
 import { db, placeTime, usePlace, usePlaces, useRoom } from '../data';
@@ -26,6 +26,14 @@ type Panels = { room: undefined; result: undefined; spots: undefined; rename: un
 const laterNow = (): string | null => {
   try {
     return Glint.depthStatus().later ?? null;
+  } catch {
+    return null; // an older native part
+  }
+};
+/** What becomes of the real floor of the room that was scanned last */
+const floorNow = (): FloorNews | null => {
+  try {
+    return Glint.depthStatus().floor ?? null;
   } catch {
     return null; // an older native part
   }
@@ -110,6 +118,11 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
     const sub = Glint.addListener('onRoomShape', () => setLater(laterNow()));
     return () => sub.remove();
   }, [waits]);
+  const [ground, setGround] = useState(floorNow);
+  useEffect(() => {
+    const sub = Glint.addListener('onRoomShape', () => setGround(floorNow()));
+    return () => sub.remove();
+  }, []);
 
   /** Spots belong to a kind of room, so a half-finished scan keeps the kind it was started with. */
   const rename = (name: string, floor?: string, kind: RoomKind | null = kindOfName(name)) => {
@@ -188,7 +201,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const sub = !rec ? undefined
     : layer === 'checked' && stage.coverage ? SHELL.checkedNote
       : readOnly && stay ? [unit, placeDates(stay, now)].filter(Boolean).join(', ') : placeLine(unit, rooms.length);
-  const result = view ? resultOf(view, later) : null;
+  const result = view ? resultOf(view, later, ground) : null;
   const chosen = params?.findId;
   const hasPhoto = chosen !== undefined && !!rec?.photos.some((x) => x.findId === chosen);
 

@@ -15,6 +15,7 @@ import {
   DeviceStateInfo,
   ExportFile,
   ExportMade,
+  FloorNews,
   GlintModuleEvents,
   NetworkScanResult,
   RestoreOptions,
@@ -74,6 +75,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
     whyNot: null | 'absent' | 'unsupported' | 'failed' | 'slow' | 'hot' | 'memory';
     /** the room picture that gets its distances when the phone has cooled. null = none, missing = an older native part */
     later?: string | null;
+    /** the last room with a floor lap. null = none, missing = an older native part */
+    floor?: FloorNews | null;
     name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
     downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
   };

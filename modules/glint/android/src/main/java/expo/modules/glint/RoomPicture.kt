@@ -53,7 +53,11 @@ class PanoSource(
   val tiles: List<ByteArray>,
   /** how far everything is, an estimate. Null = no depth model, it didn't work that time, or a picture from before it */
   val depth: RoomDepth? = null,
-)
+  /** the real floor, from a floor lap ([RoomFloor]). Null = the plain one, or the switch is off */
+  val floor: RoomGround? = null,
+) {
+  fun with(depth: RoomDepth? = this.depth, floor: RoomGround? = this.floor) = PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles, depth, floor)
+}
 
 /**
  * A room made of small soft discs, as GlintRoomView draws it (handoff docs/07-rendering.md): four pixels a disc in a picture
@@ -104,6 +108,9 @@ object RoomFiles {
   /** An entry never gets bigger than this: the sharp picture is left out then. */
   private const val MAX_ENTRY = 8_000_000
   private const val TILE_W = 1024
+  /** Names of the parts of a floor, and of what the header says about it. */
+  private const val FLOOR = "floor"
+  private const val FLOOR_ON = "floorOn"
   private const val TAG = "GLINT_ROOMPIC"
 
   private class Sample(
@@ -131,7 +138,8 @@ object RoomFiles {
   /** Slow, and waits for the vault's own thread. Throws like Vault.read, or when the entry is missing. */
   fun stored(ctx: Context, id: String): RoomModel {
     require(id.startsWith(PREFIX)) { "Not a room picture" }
-    fresh?.let { if (it.id == id) return model(it.header, it.discs, it.pano) }
+    val floors = RoomFloor.on(ctx)
+    fresh?.let { if (it.id == id) return model(it.header, it.discs, if (floors) it.pano else it.pano.with(floor = null)) }
     val plain = onVault { Vault.plainDoc(ctx, id) } ?: throw IllegalStateException("This room picture is gone")
     val deep = starts(plain, MAGIC_DEPTH)
     if (!deep && !starts(plain, MAGIC)) {
@@ -147,6 +155,8 @@ object RoomFiles {
     var preview: ByteArray? = null
     var seen: ByteArray? = null
     var far: ByteArray? = null
+    var ground: ByteArray? = null
+    var groundOn: ByteArray? = null
     val tiles = ArrayList<ByteArray>()
     var at = 8 + size
     val parts = o.getJSONArray("parts")
@@ -161,13 +171,24 @@ object RoomFiles {
         "seen" -> seen = part()
         "tile" -> tiles.add(part())
         "depth" -> far = part()
+        FLOOR -> if (floors) ground = part()
+        FLOOR_ON -> if (floors) groundOn = part()
       }
       at += len
     }
     val b = o.optJSONObject("pano")
     // Without a complete band the discs are still a room.
     val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles, runCatching { depth(o.optJSONObject("depth"), far) }.getOrNull())
+      ?.with(floor = runCatching { floor(o.optJSONObject(FLOOR), ground, groundOn) }.getOrNull())
     return model(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
+  }
+
+  /** Null = there is none, or it is damaged. */
+  private fun floor(o: JSONObject?, picture: ByteArray?, on: ByteArray?): RoomGround? {
+    if (o == null || picture == null || on == null) return null
+    val side = o.getDouble("side")
+    val ground = o.getDouble("ground")
+    return if (side in 1.0..20.0 && ground in -3.0..-0.3) RoomGround(side, ground, o.getInt("px"), o.optDouble("apart", 0.0), picture, on) else null
   }
 
   /** Null = there is none, or it is damaged: the band is a room without it. */
@@ -236,6 +257,7 @@ object RoomFiles {
   /** The entry has gone (null = perhaps all of them): its picture must not stay in memory. */
   fun forget(id: String? = null) {
     RoomLater.forget(id)
+    RoomFloor.forget(id)
     if (id == null || fresh?.id == id) fresh = null
   }
 
@@ -318,11 +340,59 @@ object RoomFiles {
       val out = ByteBuffer.allocate(all).put(MAGIC_DEPTH.toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h).put(old, from, old.size - from).put(far)
       Vault.writeBytes(ctx, id, out.array())
       fresh?.let { f ->
-        if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.run { PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles, d) })
+        if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.with(depth = d))
       }
       true
     }
   }
+
+  /**
+   * Gives a stored room that has its distances its floor, or another one than it had; everything else in it stays, byte for byte. As [addDepth].
+   * Versions of the app that don't know this part leave it out.
+   */
+  fun addFloor(ctx: Context, id: String, g: RoomGround, keep: () -> Boolean): Boolean {
+    require(id.startsWith(PREFIX)) { "Not a room picture" }
+    return onVault {
+      val old = Vault.plainDoc(ctx, id) ?: return@onVault false
+      val (head, whole) = floored(old, g) ?: return@onVault false
+      if (!keep()) return@onVault false
+      Vault.writeBytes(ctx, id, whole)
+      fresh?.let { f -> if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.with(floor = g)) }
+      true
+    }
+  }
+
+  /** The entry with this floor, and its header. Null = it isn't one with distances, is damaged, or would get too big. */
+  internal fun floored(old: ByteArray, g: RoomGround): Pair<JSONObject, ByteArray>? {
+    val size = if (old.size < 8 || !starts(old, MAGIC_DEPTH)) -1 else ByteBuffer.wrap(old, 4, 4).int
+    if (size !in 2..old.size - 8) return null
+    val head = JSONObject(String(old, 8, size, Charsets.UTF_8))
+    val was = head.getJSONArray("parts")
+    val parts = JSONArray()
+    val body = ByteArrayOutputStream(old.size + g.picture.size + g.on.size)
+    fun add(name: String, from: ByteArray, at: Int, len: Int) {
+      parts.put(JSONObject().put("k", name).put("len", len))
+      body.write(from, at, len)
+    }
+    var at = 8 + size
+    for (k in 0 until was.length()) {
+      val p = was.getJSONObject(k)
+      val len = p.getInt("len")
+      if (len < 0 || len > old.size - at) return null
+      if (p.getString("k") != FLOOR && p.getString("k") != FLOOR_ON) add(p.getString("k"), old, at, len)
+      at += len
+    }
+    add(FLOOR, g.picture, 0, g.picture.size)
+    add(FLOOR_ON, g.on, 0, g.on.size)
+    head.put("parts", parts).put(FLOOR, JSONObject().put("side", g.side).put("ground", g.ground).put("px", g.px).put("apart", g.apart))
+    val h = head.toString().toByteArray(Charsets.UTF_8)
+    val all = 8 + h.size + body.size()
+    if (all > MAX_ENTRY) return null
+    return head to ByteBuffer.allocate(all).put(MAGIC_DEPTH.toByteArray(Charsets.US_ASCII)).putInt(h.size).put(h).put(body.toByteArray()).array()
+  }
+
+  /** Every stored picture. */
+  fun ids(ctx: Context): List<String> = onVault { Vault.list(ctx, PREFIX) }
 
   /** "GRM2" or, with [depth], "GRM3"; length of the header (4, big endian), header, the parts one after the other. Null = too big. */
   private fun pack(head: JSONObject, discs: ByteArray, pano: RoomPano.Result, depth: RoomDepth?): ByteArray? {

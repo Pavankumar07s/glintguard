@@ -349,6 +349,7 @@ class GlProgram(vertex: String, fragment: String) {
   fun set(name: String, x: Double) = GLES30.glUniform1f(at(name), x.toFloat())
   fun set(name: String, x: Double, y: Double) = GLES30.glUniform2f(at(name), x.toFloat(), y.toFloat())
   fun set(name: String, x: Double, y: Double, z: Double) = GLES30.glUniform3f(at(name), x.toFloat(), y.toFloat(), z.toFloat())
+  fun set(name: String, x: Double, y: Double, z: Double, w: Double) = GLES30.glUniform4f(at(name), x.toFloat(), y.toFloat(), z.toFloat(), w.toFloat())
   fun set(name: String, v: FloatArray) = GLES30.glUniform1fv(at(name), v.size, v, 0)
 }
 

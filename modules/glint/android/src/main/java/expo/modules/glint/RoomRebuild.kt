@@ -2,12 +2,14 @@ package expo.modules.glint
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.opencv.core.CvType
 import org.opencv.core.Mat
 import org.opencv.imgcodecs.Imgcodecs
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Dev: the room picture, its distances and the layout made again from the raw views of a sweep ([RoomRecorder]), as after a scan.
@@ -104,14 +106,50 @@ internal object RoomRebuild {
       }
       if (pic != null) {
         val p = pic.finish(ctx, band, SystemClock.elapsedRealtime() + BAND_MS) {}
+        p?.id?.let { made.add(it) }
         out.put("pictureId", p?.id ?: JSONObject.NULL).put("sharp", p?.sharp == true)
         lap("store")
+      }
+      band?.source?.takeIf { File(dir, "floor.json").exists() }?.let { s ->
+        out.put("floor", floor(ctx, dir, meta, s, out.opt("pictureId") as? String, if (o.debug) files else null))
+        lap("floor")
       }
       if (o.debug) File(files, "rebuild.json").writeText(out.put("ms", ms).toString())
       return out.put("ms", ms).toString()
     } finally {
       pano.cancel()
       pic?.cancel() // one that is stored stays
+    }
+  }
+
+  /**
+   * The lap of this sweep joined to the room that was just made ([id]: where that is stored), and to the room of the app from the same turn, if
+   * that is clear. What it finds, for the screen; a floor that must not be shown is only written to [files]. Never stops the rebuild.
+   */
+  private fun floor(ctx: Context, dir: File, meta: JSONObject, s: PanoSource, id: String?, files: File?): JSONObject {
+    if (!RoomFloor.on(ctx)) return JSONObject().put("why", "off")
+    return try {
+      if (s.depth == null) return JSONObject().put("why", "depth")
+      val views = FloorViews.kept(dir, meta)
+      val stop = { if (GlintCamera.inUse != null) error("camera") } // a new scan needs the phone
+      val first = RoomFloor.join(views, s, check = stop)
+      files?.let { RoomFloor.write(it, first) }
+      val out = RoomFloor.about(first).put("views", views.told.size)
+      if (first.ground != null && id != null) out.put("stored", RoomFiles.addFloor(ctx, id, first.ground) { true })
+      try { // what goes wrong here is not the fault of the first one, which is stored
+        val own = RoomFloor.twin(ctx, s, RoomFiles.ids(ctx).filter { it !in made }) ?: return out.put("room", "none")
+        val there = RoomFiles.stored(ctx, own).pano ?: return out.put("room", "none")
+        val again = RoomFloor.join(views, there, check = stop)
+        val done = again.ground != null && RoomFiles.addFloor(ctx, own, again.ground) { true }
+        if (done) RoomFloor.tell(own, RoomFloor.READY)
+        out.put("room", if (done) "stored" else again.out.why ?: "failed").put("roomSigns", RoomFloor.numbers(again.out.signs))
+      } catch (e: Throwable) { // incl. OutOfMemoryError
+        Log.w(FloorLap.TAG, "no floor for the room of the app: ${e.message?.take(60) ?: e.javaClass.simpleName}")
+        out.put("room", "failed").put("roomError", e.message?.take(60) ?: e.javaClass.simpleName)
+      }
+    } catch (e: Throwable) { // incl. OutOfMemoryError
+      Log.w(FloorLap.TAG, "rebuild without floor: ${e.message?.take(60) ?: e.javaClass.simpleName}")
+      JSONObject().put("why", "failed").put("error", e.message?.take(60) ?: e.javaClass.simpleName)
     }
   }
 
@@ -129,5 +167,7 @@ internal object RoomRebuild {
     }
   }
 
+  /** Pictures made here: no room has them. */
+  private val made = ConcurrentHashMap.newKeySet<String>()
   private const val BAND_MS = 60_000L
 }

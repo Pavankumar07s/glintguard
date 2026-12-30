@@ -284,7 +284,7 @@ export function createHints(prefs: Prefs) {
 /** The switch in Settings, under Developer. Only "off" switches it off. */
 export const SHARP = 'room.sharp';
 export const CACHE = 'room.cache';
-/** The floor lap after a turn (scan/floorLap.ts). Only "on" switches it on. */
+/** The floor lap after a turn (scan/floorLap.ts) and the real floor in the 3D room (RoomFloor.kt). Only "on" switches them on. */
 export const FLOOR_LAP = 'room.floor';
 export const floorOn = (prefs: Pick<Prefs, 'get'>): boolean => {
   try {

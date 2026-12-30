@@ -23,8 +23,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   rules missed. Its model file and pictures are not in this repo.
 - **Quick floor lap** (`docs/IQOO16.md`, feature 9): designed and tried on the laptop, good in simple rooms, not in a furnished hotel room. Pavan decides
   whether it waits until after the Final (advised).
-- **Floor lap, step A: built on branch `floor-lap`, device test pending.** It only records the floor, behind Settings, Developer, "Floor lap" (off). The
-  room looks the same (`docs/ROOMVIEW.md` 5.11). Log tag `GlintFloor`.
+- **Floor lap with the real floor in the 3D room: built, device test pending.** Branch `floor-lap`, Settings, Developer, "Floor lap" (off); `docs/ROOMVIEW.md` 5.11 and 5.12, log tag `GlintFloor`.
 - **Version 9**, what it brought:
   (details: last entries of the status log in `docs/PLAN.md`)
   - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.

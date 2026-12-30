@@ -83,9 +83,11 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
   private val surface = GlTextureView(context, "room", PX_PER_DP, MIN_FRAME_NS, room)
   private val motion = RoomMotion(context) { surface.requestFrame() }
   private var gone = false
+  private val floorCame: (String) -> Unit = { id -> main.post { layFloor(id) } }
 
   init {
     addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    RoomFloor.watchers.add(floorCame)
   }
 
   // ---------------------------------------------------------------- props (main thread)
@@ -141,6 +143,24 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
           null
         }
         main.post { if (mine == opening && !gone) surface.queue { room.show(model, picture, mine) } }
+      }
+    }
+  }
+
+  /** The real floor of the room on the screen is there: it is laid into the open picture, and the look stays as it is. */
+  private fun layFloor(id: String) {
+    if (gone || source?.kind != "vault" || source?.id != id) return
+    val mine = opening
+    val app = context.applicationContext
+    runCatching {
+      worker.execute {
+        val floor = try {
+          RoomFiles.stored(app, id).pano?.floor?.let { PanoBox.floor(it) }
+        } catch (e: Throwable) { // incl. OutOfMemoryError: the plain floor stays
+          Log.w(TAG, "plain floor: ${e.javaClass.simpleName}")
+          null
+        } ?: return@execute
+        main.post { if (mine == opening && !gone) surface.queue { room.lay(floor, mine) } }
       }
     }
   }
@@ -260,6 +280,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
   fun destroy() {
     gone = true
     opening++
+    RoomFloor.watchers.remove(floorCame)
     syncMotion()
     endDrag(false)
     surface.queue { room.show(null, null, 0) }
@@ -582,7 +603,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         if (flung) yaw.jump(yaw.x)
         flung = false
         val (lo, hi) = ends()
-        tilt.jump(0.0.coerceIn(lo, hi))
+        tilt.jump(levelTilt(focal1x.target * exp(lens.target)).coerceIn(lo, hi))
       }
     }
 
@@ -753,11 +774,14 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private fun rollNow() = rollTo + rollRest.x
 
     /** How far up and down one may look, degrees: until the end of the free part of the view is a little past the pictures. */
-    private fun edges(focal: Double = focalNow()): Pair<Double, Double> {
+    private fun edges(focal: Double = focalNow(), floored: Boolean = pano.floored): Pair<Double, Double> {
       val r = Math.toRadians(rollNow())
       val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2
-      return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)))
+      return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)), floored)
     }
+
+    /** As level as the pictures of the turn allow, also in a room with a real floor. */
+    private fun levelTilt(focal: Double) = edges(focal, false).let { 0.0.coerceIn(it.first, it.second) }
 
     /**
      * The same for the zoom that is on its way: closer up one gets further down, to a find on the floor. And the phone may point
@@ -838,7 +862,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       if (mode != null) { // not as the last room was left
         yaw.jump(if (inside) 0.0 else homeYaw)
         lens.jump(0.0)
-        tilt.jump(edges().let { 0.0.coerceIn(it.first, it.second) }) // as level as the pictures allow
+        tilt.jump(levelTilt(focalNow()))
         // The room settles into its place: a small step closer, and a small turn
         if (!inside && deep && !still) {
           distance.jump(homeDistance * COME_FROM)
@@ -915,6 +939,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       if (picture != null) reach = max(reach, sqrt((0..2).sumOf { max(next.hi[it] - next.eye[it], next.eye[it] - next.lo[it]).toDouble().pow(2) }))
       frame = Frame(DoubleArray(3) { next.centre[it].toDouble() }, next.fit, (next.hi[0] - next.lo[0]).toDouble(), reach)
       settleMarks()
+    }
+
+    fun lay(floor: PanoBox.Floor, opening: Int) {
+      if (opening == this.opening) pano.lay(floor)
     }
 
     /** The camera and the marks go with what is really drawn: the shape can turn out to be too much for this phone. */

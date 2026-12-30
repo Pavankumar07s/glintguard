@@ -331,7 +331,7 @@ test('3D room: the same steps as the AI model, with the size the phone gives', (
 test('3D room: depthStatus has every field the app reads, and deleting all data leaves both models alike', () => {
   const kotlin = (f) => readFileSync(join(root, 'modules/glint/android/src/main/java/expo/modules/glint', f), 'utf8');
   const status = kotlin('DepthModel.kt').split('fun status(')[1].split('// ----')[0];
-  for (const k of Object.keys(depth())) assert.ok(status.includes(`"${k}" to`), k);
+  for (const k of [...Object.keys(depth()), 'later', 'floor']) assert.ok(status.includes(`"${k}" to`), k);
   const wipe = kotlin('GlintModule.kt').split('Function("deleteAllData")')[1].split('// ----')[0];
   assert.doesNotMatch(wipe, /ModelStore|DepthModel|models/);
   for (const f of ['src/r3/data/store.ts', 'src/r3/panels/settings/jobs.ts']) assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /aiDelete|deleteDepth|aiActions/);
@@ -371,6 +371,14 @@ test('kept sweeps: what the phone answers in a few lines, also when half of it i
   assert.deepEqual([none.pictureId, none.lines], [null, ['Error: no band', 'Depth: not used, memory', 'Layout: none', 'Picture: none']]);
   assert.match(readRebuild(JSON.stringify({ depth: 'used', band: { depth: { why: 'too slow, 900 ms a view' } } })).lines[0], /gave up, too slow/);
   assert.match(readRebuild(JSON.stringify({ layout: { slices: [slice(2, 0)], floor: -1.4, ceiling: null, sure: false } })).lines.join(), /the size is only a guess/);
+  // a floor lap (RoomRebuild.kt, floor())
+  const floor = (f) => readRebuild(JSON.stringify({ floor: f })).lines.filter((l) => l.startsWith('Floor'));
+  const signs = { seen90: 4.2, apart: 9.3, area: 5.25 };
+  assert.deepEqual(floor(undefined), []);
+  assert.deepEqual(floor({ why: null, ms: 61200, signs, stored: true, room: 'stored' }), ['Floor: shown, 61.2 s. Steps 4 mm, halves 9 mm apart, 5.3 m²', 'Floor in the room of the app: shown']);
+  assert.deepEqual(floor({ why: 'step', ms: 1000, signs: { ...signs, seen90: 17 }, room: 'none' }), ['Floor: not shown, step, 1.0 s. Steps 17 mm, halves 9 mm apart, 5.3 m²', 'Floor in the room of the app: no such room found']);
+  assert.deepEqual(floor({ why: 'off' }), ['Floor: not shown, off']);
+  assert.deepEqual(floor({ why: 'failed', error: 'parts' }), ['Floor: not shown, failed']);
   assert.equal(readRebuild('').pictureId, null);
   assert.equal(readRebuild('null').pictureId, null);
 });

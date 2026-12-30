@@ -705,6 +705,13 @@ export const RESULT = {
   },
   /** instead of flat.hot, while the app still means to do it (depthStatus().later) */
   later: 'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.',
+  /** the real floor from the floor lap (depthStatus().floor) */
+  floor: {
+    coming: 'The real floor is being made. It can take some minutes. Keep the app open.',
+    ready: 'The real floor is in your room now.',
+    unfit: 'The floor pictures didn’t fit together, so the floor stays plain.',
+    failed: 'I couldn’t make the real floor this time, so it stays plain.',
+  },
   /** some directions were turned past without a distance, so nobody was sent to what may be hidden there */
   unmeasured: (degrees: number) => `I couldn’t measure ${degrees}° of this room, so something may be hidden there.`,
   /** instead of nothingText: the first turn, or a later place, was left halfway */
@@ -1426,6 +1433,10 @@ export const REWORDED: Record<string, string> = {
   'It gave off light in the dark. A remote, a charger or a sensor can do that too.': 'new: the same',
   'A sweep in the dark': 'new: the same',
   'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.': 'new: docs/ROOM3D.md, a room that is measured later',
+  'The real floor is being made. It can take some minutes. Keep the app open.': 'new: docs/ROOMVIEW.md 5.12, the real floor of a room',
+  'The real floor is in your room now.': 'new: the same',
+  'The floor pictures didn’t fit together, so the floor stays plain.': 'new: the same',
+  'I couldn’t make the real floor this time, so it stays plain.': 'new: the same',
   'Your phone was too warm to measure the room.': 'new: docs/ROOM3D.md, a room without distances',
   'Your phone was short of memory, so the room wasn’t measured.': 'new: the same',
   'I couldn’t measure the room this time.': 'new: the same',

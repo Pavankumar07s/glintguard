@@ -345,6 +345,22 @@ test('after a scan the room is seen from above first, but only if its shape is k
   assert.match(kt, /put\("deep", deep\)/);
 });
 
+test('the real floor: its switch writes the setting, its news reaches the screen, and an open room is not loaded again for it', () => {
+  const settings = source('app/settings.tsx');
+  assert.match(settings, /label="Floor lap" value=\{floor === 'on'\} onChange=\{\(v\) => setFloor\(setPref\(FLOOR_LAP, v \? 'on' : 'off'\)\)\}/);
+  assert.match(source('r3/shell/RoomStage.tsx'), /addListener\('onRoomShape', \(e\) => \{ if \(e\.layout && e\.pictureId === pictureId\) setTries/, 'the open view lays the floor itself: angle, zoom and place stay');
+  const room = source('r3/screens/RoomScreen.tsx');
+  assert.match(room, /Glint\.depthStatus\(\)\.floor \?\? null/);
+  assert.match(room, /addListener\('onRoomShape', \(\) => setGround\(floorNow\(\)\)\)/);
+  assert.match(room, /resultOf\(view, later, ground\)/);
+  assert.match(source('r3/update/index.ts'), /s\.floor\?\.state === 'coming'/, 'no new version while it is only in memory');
+  // the same words on both sides
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomFloor.kt', import.meta.url), 'utf8');
+  const types = readFileSync(new URL('../modules/glint/src/Glint.types.ts', import.meta.url), 'utf8');
+  const words = [...types.match(/type FloorState = ([^;]+);/)[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  assert.deepEqual([...kt.matchAll(/const val (?:COMING|READY|UNFIT|FAILED) = "(\w+)"/g)].map((m) => m[1]), words);
+});
+
 test('a place that the scan itself asked for doesn’t count as missing', () => {
   const panels = source('r3/screens/RoomPanels.tsx');
   assert.match(panels, /STATUS\.spots\(done, spots\.length === 1 \|\| spots\.some\(\(v\) => v\.asked\) \? done : spots\.length\)/);

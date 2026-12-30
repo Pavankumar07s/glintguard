@@ -1,5 +1,7 @@
 // What the pages of places and rooms decide before anything is drawn: which room to open, what is next, how rooms and places
 // are grouped, and what a scan's result may say. Pure: Node runs it directly (tools/r3-places.test.mjs).
+import type { FloorNews } from '@glint';
+
 import type { FindState } from '../parts/Marker';
 import type { Find, PlaceRecord, PlaceType, Room, RoomKind, SpotKey } from '../data/types';
 import type { PlaceSummary, Problem, RoomSummary, RoomView } from '../data/records';
@@ -196,14 +198,16 @@ export type Result = {
 
 const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RESULT.degrees(degrees));
 
-/** `later`: depthStatus().later, the picture that still gets its distances. What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
-export function resultOf(view: RoomView, later: string | null = null): Result {
+/** `later`: depthStatus().later, the picture that still gets its distances. `floor`: depthStatus().floor, what becomes of a real floor. What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
+export function resultOf(view: RoomView, later: string | null = null, floor: FloorNews | null = null): Result {
   const r = resultWords(view);
   const scan = view.scans[0];
   const blind = scan?.state === 'done' ? unmeasured(scan.spots[0]) : 0;
   const more = scan?.flat && later !== null && later === view.room.pictureId ? RESULT.later : scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
-  // On a line of its own: it is about the distances, not about what was found
-  return more ? { ...r, sub: [r.sub, more].filter(Boolean).join('\n') } : r;
+  // The distances come first, and the floor after them
+  const ground = more !== RESULT.later && floor !== null && floor.id === view.room.pictureId ? RESULT.floor[floor.state] : null;
+  // On lines of their own: they are about the room's shape, not about what was found
+  return more || ground ? { ...r, sub: [r.sub, more, ground].filter(Boolean).join('\n') } : r;
 }
 
 function resultWords(view: RoomView): Result {

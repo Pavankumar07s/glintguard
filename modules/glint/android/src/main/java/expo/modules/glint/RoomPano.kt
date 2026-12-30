@@ -144,7 +144,7 @@ class RoomPano(private val lowMemory: Boolean) {
   /** From the camera thread; returns at once and never throws. [Shot.nv21] is upright and is only read. */
   fun offer(s: Shot, startBearing: Double) {
     if (cancelled) return
-    if (poses.isEmpty()) RoomLater.drop() // a new sweep: the phone is for that one
+    if (poses.isEmpty()) { RoomLater.drop(); RoomFloor.drop() } // a new sweep: the phone is for that one
     try {
       val timed = s.midNs?.let { OrientationHub.matrixAt(it) }
       if (timed == null) lateOnly.incrementAndGet()
