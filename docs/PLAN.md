@@ -395,3 +395,19 @@ Pending, in order:
 - **Seen on the A52s, 22:31:** the report of the webcam has its dot on the bag with the webcam, the floor is grey, both stored rooms were drawn again in
   0.5 to 0.6 s each. Not tried yet: a new scan with this build, the PDF, a report about another find.
 - **Limits:** the recording used for the measurement is a stand-in on the laptop. A floor that really is red and is measured too high turns grey.
+
+### 2026-12-30 (night): the real floor in the 3D room, and a lens on a white wall (device test pending)
+- **First real floor lap on the A52s (01:17):** asked 0.7 s after the turn, 18 of 18 parts, 28 s, 33 MB, nothing lost. Before that the app did not ask,
+  because the phone was at heat 3 after the turn; the limit is 4 now.
+- **From the lap to the floor** (`FloorPano.kt`, `RoomFloor.kt`, Python twin `tools/floorpano.py`): the phone joins the pictures after the scan, checks them
+  and lays the floor into the room, also into one that is open. In a room with a real floor you can look down to 72 degrees. The result panel says
+  whether the floor is being made, is ready, or did not fit together. "Build again" on a kept sweep makes it too.
+- **Measured on the laptop:** 34 of 34 made-up tile and wood laps with normal sensor error are shown and right. All 23 hotel laps with a rug and a chair near
+  the feet are refused. Of 15 shown laps with raised error 7 are wrong by the truth. The real lap passes with 11.4 mm (limit 12); with a little noise added an
+  earlier version refused 6 of 12 copies.
+- **Drawn, not only measured:** tile joints are drawn 3 times as dark as the camera saw them, because its noise filter wipes thin lines away. Where they lie
+  is measured. What no camera saw is a plain tone.
+- **Ranking:** a dark disc whose edge is there in all 16 directions needs a smaller step now. The webcam goes from 5th to 1st in the 01:16 scan, the other six
+  rooms with a known truth stay as they are, 240 public sweeps: 7 better, 0 worse. The limit was chosen on the same scan that it repairs.
+- **On the A52s since 06:05 (commit 8b4ddd3):** it starts, no crash. The phone was locked, so the floor itself is not tried there yet.
+- **Next:** "Build again" on the kept sweep of 01:16, note the time and the "Floor:" line; then a new scan with the lap; then a scan with another camera.

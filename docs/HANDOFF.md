@@ -7,7 +7,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-29, 18:20): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-30, morning): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
 - **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
@@ -21,9 +21,14 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
   Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
   rules missed. Its model file and pictures are not in this repo.
-- **Quick floor lap** (`docs/IQOO16.md`, feature 9): designed and tried on the laptop, good in simple rooms, not in a furnished hotel room. Pavan decides
-  whether it waits until after the Final (advised).
-- **Floor lap with the real floor in the 3D room: built, device test pending.** Branch `floor-lap`, Settings, Developer, "Floor lap" (off); `docs/ROOMVIEW.md` 5.11 and 5.12, log tag `GlintFloor`.
+- **Real floor in the 3D room** (branch `floor-lap`, Settings, Developer, "Floor lap", off by default; `docs/ROOMVIEW.md` 5.11 and 5.12, log tag
+  `GlintFloor`). After the first turn the app asks for a second one with the phone tilted down.
+  - Recording it works on the A52s (30 Dec, 01:17): 18 of 18 parts in 28 s, nothing lost.
+  - Making the floor from it: installed on the A52s on 30 Dec, 06:05 (commit 8b4ddd3), it starts; the floor itself is not tried on the phone yet. The first real floor passes on the laptop, but narrowly (11.4 mm steps, limit 12), so a new
+    scan of the same floor can be refused. Then the floor stays plain, as before.
+  - A rug or a chair close to the feet: refused on purpose (all 23 made-up hotel laps). Things that stand on the floor are not drawn on it.
+- **Ranking, a lens on a white wall** (same branch): in the scan of 30 Dec, 01:16, the webcam was only 5th. Close to the torch the glass of the lens is lit
+  too. With the repair it is 1st when the scan is replayed on the laptop; device test pending. The limit was chosen on this one scan.
 - **Version 9**, what it brought:
   (details: last entries of the status log in `docs/PLAN.md`)
   - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.
