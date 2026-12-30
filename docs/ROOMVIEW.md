@@ -418,7 +418,7 @@ A scan of that day had its floor from above, but nobody made the photos for the 
 - With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12. Photos older than 7 days go then too.
 - **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
 
-### 5.16 Whole floor, no smears, the find in the picture (31 December, build 16). Built, not yet tried on a phone
+### 5.16 Whole floor, no smears, the find in the picture (31 December, builds 16 and 17, seen on the A52s)
 
 Found in one new bedroom scan: the floor under the feet was a blurred disc although photos showed it, a dark red cloud lay on the white wall, and the webcam that the sweep had found was not in the picture.
 - **Floor (`SpherePaint.feet`).** Before: the outermost ring that was under 98.5 % seen decided, and all inside it was blurred, plus 7 degrees. Now only what no photo shows is filled, in its real shape, with the colour and the light of

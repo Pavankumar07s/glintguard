@@ -484,4 +484,5 @@ Pending, in order:
 - **Build 16 on the A52s (04:41):** both kept rooms made again: whole floor, no cloud, the webcam in its circle (inside view 48 and 50 s, room from above 11 s; the kitchen still has none). Pavan: the rooms look good.
 - **Two new scans got no floor (04:49, 05:11).** In the first a phone call came up in the second the floor turn began. In the second the turn ran, first photo at 59.7 degrees, and one tap on the big button ended it: there it meant Skip.
   Build 17: a ring instead of the button, Skip needs two taps, and an interrupted floor turn says so. For a demo: airplane mode, or a call takes the screen.
-- **Device test pending:** build 17, a whole floor turn with the guide.
+- **Build 17 on the A52s (05:20), in `master`:** the first floor turn with the guide: 18 of 18 photos, held 59 to 64 degrees down, 27 s from the first to the last photo, 2 of 1322 screen frames late. The plain patch under the feet is 6.5 degrees (made again on the laptop), 18 in the scan of the night. Pavan: "looking good".
+- **Open from this scan:** the view from above was refused ("skirting"; on the laptop "corner"), the same room was accepted in other scans, so it shows the older view. And the webcam was 2nd (0.91) behind the bright buckle of a backpack (0.93); in the two scans before it was 1st.
