@@ -98,7 +98,7 @@ same(
     "vec3 d=vW-Rc;d.y+=1e-6;float a=atan(d.x,d.y)/TAU,u1=fract(a),u2=fract(a+.5)-.5;",
     "float v=(Bd.x-atan(d.z,length(d.xy)))/Bd.y;",
     "vec2 g1=vec2(dFdx(u1),dFdy(u1)),g2=vec2(dFdx(u2),dFdy(u2)),g=dot(g1,g1)<dot(g2,g2)?g1:g2;",
-    "GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT",
+    "GL_TEXTURE_WRAP_S, if (round) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE",
 )
 TOP, HIGH, WIDTH = 32.0, 62.0, 8192  # a band as the phone makes it
 rng = np.random.default_rng(7)
@@ -147,8 +147,8 @@ check("soft ends: no step, no turning back, an end", step.min() > 0 and step.max
       and ys.min() > lo - give and ys.max() < hi + give)
 check("looking up and down never passes 80", C["TILT_END"] == 80)  # and where it really ends: section 13
 same(BOX, "val end = TILT_END - TILT_GIVE")
-same(VIEW, "return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)), floored)", "val (lo, hi) = edges(focal1x.target * exp(lens.target))",
-     "floored: Boolean = pano.floored", "tilt.jump(levelTilt(focalNow()))")
+same(VIEW, "return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)), floored)", "val (lo, hi) = edges(focal1x.target * exp(lens.target), open = opened.target)",
+     "floored: Boolean = pano.floored", "else levelTilt(focalNow()))")
 
 # ---------------------------------------------------------------------------------------------- 3. the picture under the finger
 
@@ -244,6 +244,16 @@ def phone(bearing, elevation, roll):
     return np.stack([right * math.cos(k) - top * math.sin(k), top * math.cos(k) + right * math.sin(k), -ahead], axis=1)
 
 
+def way(m, roll):
+    """RoomMotion.way: bearing and elevation, also looking down at one's feet and a little past them."""
+    x, y, z = -m[:, 2]
+    if z >= 0:
+        return math.degrees(math.atan2(x, y)), math.degrees(math.atan2(z, math.hypot(x, y)))
+    s, c_ = -math.sin(math.radians(roll)), math.cos(math.radians(roll))
+    hx, hy = x + m[0, 0] * s + m[0, 1] * c_, y + m[1, 0] * s + m[1, 1] * c_
+    return math.degrees(math.atan2(hx, hy)), math.degrees(math.atan2(z, (x * hx + y * hy) / max(math.hypot(hx, hy), 1e-9)))
+
+
 def said(m):
     """bearing, elevation and roll, as OrientationTracker.forward and RoomMotion read them."""
     f = -m[:, 2]
@@ -262,6 +272,50 @@ for roll in (0, 90, -90, 37, 180):
             level = sx * math.sin(r) + sy * math.cos(r)
             worst = max(worst, abs(level) / 100)
 check("the horizon is level at 0, 90, -90 and between", worst < 1e-6, f"{worst:.1e}")
+
+# Looking down: the bearing goes on to one's feet and past them, however the phone is held, and between 0 and the freeze it is the same as before
+same(
+    MOTION,
+    "val held = down || wasDown",
+    "val (b, el) = way(r, if (held) roll else tilt)",
+    "if (wasDown && !down) way(r, tilt).let { bearing = it[0]; elevation = it[1] }",
+    "down = steep < if (down) -DOWN_END else -DOWN",
+    "flat = steep > if (flat) FLAT_END else FLAT",
+    "val hx = x + r[0] * s + r[1] * c",
+    "val hy = y + r[3] * s + r[4] * c",
+    "Math.toDegrees(atan2(z, (x * hx + y * hy) / long))",
+)
+same(VIEW, "was.flat && !n.flat || was.down && !n.down")
+worst = 0.0
+for roll in range(-30, 31, 10):
+    for bearing in (0, 77, 200, -90):
+        for elevation in range(60, -111, -2):
+            got = way(phone(bearing, elevation, roll), roll)
+            worst = max(worst, abs(angle(got[0], bearing)), abs(got[1] - elevation))
+check("looking down the bearing is right from 60 to -110 degrees, at every roll to 30", worst < 1e-6, f"{worst:.1e}")
+
+
+def down_and_back(roll_at, turn_at, steps=np.concatenate([np.arange(0, -95, -0.5), np.arange(-95, 0.5, 0.5)])):
+    """The phone goes to the feet and back up; what RoomMotion adds up of it: turn, lift and the largest step."""
+    down, roll, was, turn, lift, most = False, 0.0, None, 0.0, 0.0, 0.0
+    for k, e in enumerate(steps):
+        m = phone(turn_at(k / len(steps)), float(e), roll_at(k / len(steps)))
+        steep, tilt = said(m)[1:]
+        was_down, down = down, steep < (-M["DOWN_END"] if down else -M["DOWN"])
+        b, el = way(m, roll if down or was_down else tilt)
+        if was is not None:
+            turn, lift = turn + angle(b, was[0]), lift + el - was[1]
+            most = max(most, abs(angle(b, was[0])))
+        was = way(m, tilt) if was_down and not down else (b, el)
+        if not down:
+            roll = tilt
+    return turn, lift, most
+
+
+turn, lift, most = down_and_back(lambda t: 0.0, lambda t: 0.0)
+check("straight down and up again: no turn, and back where it was", abs(turn) < 1e-6 and abs(lift) < 1e-6 and most < 1e-6)
+turn, lift, most = down_and_back(lambda t: 4 * math.sin(20 * t), lambda t: 120 * t)
+check("a turn of 120 degrees over one's feet, with a hand that rolls 4 degrees", abs(turn - 120) < 5 and abs(lift) < 1 and most < 3, f"{turn:.1f}, no step over {most:.1f}")
 
 # A session: the phone starts anywhere, trembles, turns fast, stops
 hz = 200
@@ -468,7 +522,7 @@ same(BOX, 'q.set("Ce", s.cut + (1 - c.above) * (s.ceiling + 0.6 - s.cut))')
 same(BOX, "val x = ((out - LEAVE_FROM) / (LEAVE_TO - LEAVE_FROM)).coerceIn(0.0, 1.0)")
 same(
     VIEW,
-    "val go = ((t - 0.12) / 0.88).coerceIn(0.0, 1.0).pow(1.5)",
+    "val go = ((t - PanoBox.STAYS) / (1 - PanoBox.STAYS)).coerceIn(0.0, 1.0).pow(1.5)",
     "private fun back() = 15.2 * frame.fit * distance.x",
     "p, az, up + (-el - up) * smooth(t * 2), exp(ln(f) + (ln(f1) - ln(f)) * go), mid + (cy - mid) * smooth(t), t,",
     "e + (out[it] - e) * go }",
@@ -779,9 +833,10 @@ same(
     BOX,
     "if (last >= 0 && (above < 0 || last - y < y - above)) from[y * seenW + i] = last",
     "if (f < 0) p.put(y * w + x, NOBODY) else if (f != y) p.put(y * w + x, p.get(f * w + x))",
-    "decode(s.tiles[i], by, old).also { cover(it.pixels, it.w, it.h, i * TILE / by, s.width / by, r.seen, r.seenW, r.seenH) }",
+    "decode(bytes, by, old).also { if (round && !r.source.final) cover(it.pixels, it.w, it.h, i * TILE / by, whole, r.seen, r.seenW, r.seenH) }",
     "cover(p.pixels, p.w, p.h, 0, p.w, p.seen, p.seenW, p.seenH)",
-    "if (y < first[x] || y > -last[x]) ok[y * w + x] = false",
+    "if (upper && y < first[x] || lower && y > -last[x]) ok[y * w + x] = false",
+    "soften(seen, w, h, heightDeg, SOFT_EDGE, true, true)",
     "val part = (2 * sum / (2 * ry + 1) - 1).coerceIn(0f, 1f)",
 )
 x = np.arange(512)
@@ -833,6 +888,193 @@ half = math.degrees(math.atan(852 / 2 / focal1x(393, 852, 67.5)))
 deep, was = tilts(17.9, 67.5, half, True), tilts(17.9, 67.5, half)
 check("with a real floor one can look down to one's feet, and no further up than before", deep[0] - half < -90 and deep[1] == was[1], f"down to {deep[0]:.0f}, without {was[0]:.0f}")
 check("nobody looks far past the pictures", worst <= C["PAST_EDGE"] + 1e-6, f"at most {worst:.0f} degrees at 1x and closer")
+
+# ---------------------------------------------------------------------------------------------- 16. from inside: the photos alone
+
+# The shader: direction, band, and the round picture of what lies below
+same(
+    BOX,
+    "vS=vec2((p.x-.5)*Vw.x,Cy-(1.-p.y)*Vw.y)/Fo;}",
+    "vec2 r=vec2(vS.x*Ro.x+vS.y*Ro.y,-vS.x*Ro.y+vS.y*Ro.x);",
+    "vec3 d=vec3(r.x*cos(Yp.x)+y*sin(Yp.x),y*cos(Yp.x)-r.x*sin(Yp.x),sp+r.y*cp);",
+    "vec2 q=.5+atan(l,-d.z)*Ld.x*vec2(d.x,-d.y)/l,qx=dFdx(q),qy=dFdy(q);",
+    "vec3 c=mix(mix(pl,b,s),f,w);s=max(s,w);",
+    'p.set("Ld", 1 / (2 * Math.toRadians(low?.source?.edgeDeg?.toDouble() ?: 90.0)), if (on) lowLaid else 0.0)',
+    "val at = out / (2 * l.source.edgeDeg)",
+    "val x = ((0.5 + at * sin(Math.toRadians(rel))) * l.onW).toInt()",
+    "val y = ((0.5 - at * cos(Math.toRadians(rel))) * l.onW).toInt()",
+    "val photos = if (spherical) (1 - c.above / STAYS).coerceIn(0.0, 1.0) else 0.0",
+)
+same(VIEW, "if (still || mode == null || pano.spherical) DoubleArray(3)", "val go = ((t - PanoBox.STAYS) / (1 - PanoBox.STAYS))", "pano.spherical && c.above < PanoBox.STAYS -> 1.0")
+EDGE_DEG = 66.0
+
+
+def on_disc(rel, elevation):
+    """RoomLow: where a direction is on the round picture, 0..1."""
+    at = (90 + elevation) / (2 * EDGE_DEG)
+    return 0.5 + at * math.sin(math.radians(rel)), 0.5 - at * math.cos(math.radians(rel))
+
+
+def shaded(yaw, tilt, roll, focal, x, y):
+    """SPHERE_FRAG: the direction of a point x right of and y below the middle, and its place on the round picture."""
+    vx, vy, c_, s_ = x / focal, -y / focal, math.cos(math.radians(roll)), math.sin(math.radians(roll))
+    rx, ry = vx * c_ + vy * s_, -vx * s_ + vy * c_
+    cp, sp, ya = math.cos(math.radians(tilt)), math.sin(math.radians(tilt)), math.radians(yaw)
+    f_ = cp - ry * sp
+    d = rx * math.cos(ya) + f_ * math.sin(ya), f_ * math.cos(ya) - rx * math.sin(ya), sp + ry * cp
+    long = max(math.hypot(d[0], d[1]), 1e-6)
+    k = math.atan2(long, -d[2]) / (2 * math.radians(EDGE_DEG))
+    return math.degrees(math.atan2(d[0], d[1])), math.degrees(math.atan2(d[2], long)), 0.5 + k * d[0] / long, 0.5 - k * d[1] / long
+
+
+worst = 0.0
+for _ in range(4000):
+    f, yaw, tilt, roll = rng.uniform(400, 1500), rng.uniform(-400, 400), rng.uniform(-85, 20), rng.uniform(-180, 180)
+    r_, e_ = rng.uniform(-180, 180), rng.uniform(-89, 20)
+    t_ = math.radians(tilt)
+    ahead = math.cos(math.radians(e_)) * math.cos(math.radians(r_ - yaw)) * math.cos(t_) + math.sin(math.radians(e_)) * math.sin(t_)
+    if ahead < 0.3:
+        continue
+    x, y = onto(yaw, tilt, roll, f, r_, e_)  # where onScreen puts a mark
+    got = shaded(yaw, tilt, roll, f, x, y)
+    there = on_disc(r_, e_)
+    worst = max(worst, abs(angle(got[0], r_)) * math.cos(math.radians(e_)), abs(got[1] - e_), 132 * math.hypot(got[2] - there[0], got[3] - there[1]))
+check("a mark stands on its own pixel, in the band and in the round picture below it", worst < 1e-6, f"off by {worst:.1e} degrees")
+x, y = on_disc(90, -24)
+check("the round picture: straight down in the middle, 90 degrees to the right, -24 on its side", on_disc(33, -90) == (0.5, 0.5) and abs(x - 1) < 1e-9 and abs(y - 0.5) < 1e-9)
+
+# How far one may look
+same(
+    BOX,
+    "max(min(wide, tall), 60.0) / 2 / tan(Math.toRadians(SPHERE_ACROSS / 2))",
+    "val hi = top - Math.toDegrees(atan(up / focal))",
+    "val lo = bottom + Math.toDegrees(atan(down / focal))",
+    "val feet = if (plain <= 0) -SPHERE_END else -90 + plain + Math.toDegrees(atan((down - PLAIN_MOST * (up + down)) / focal))",
+    "val lowest = min(lo, middle) + (min(feet, hi) - min(lo, middle)) * low",
+    "val highest = max(hi, middle) + (hi - max(hi, middle)) * low",
+    "return doubleArrayOf(side + abs(c) * (if (c >= 0) a else b), side + abs(c) * (if (c >= 0) b else a))",
+)
+same(
+    VIEW,
+    "val (up, down) = PanoView.reach(above, below, vw, rollNow())",
+    "val top = pano.bandTop + (pano.lowTop - pano.bandTop) * open",
+    "PanoView.sphereTilts(top, pano.bandBottom, pano.plainDeg, open, up, down, focal)",
+    "return PanoView.soft(tilt.x, lo - pastDown.x, hi + pastUp.x, PanoView.TILT_GIVE)",
+    "val f = if (pano.spherical) max(PanoView.sphere1x(vw, vh), closer)",
+    "pastDown.jump(max(0.0, lo - max(n.elevation, -PanoView.SPHERE_END)))",
+    "asked?.takeIf { pano.spherical && inside && !byHand && !rolling } ?: tilt.target",
+)
+
+
+def sphere_tilts(top, bottom, plain, low, up, down, focal):
+    hi, lo = top - math.degrees(math.atan(up / focal)), bottom + math.degrees(math.atan(down / focal))
+    middle = (lo + hi) / 2
+    feet = -C["SPHERE_END"] if plain <= 0 else -90 + plain + math.degrees(math.atan((down - C["PLAIN_MOST"] * (up + down)) / focal))
+    lowest = min(lo, middle) + (min(feet, hi) - min(lo, middle)) * low
+    highest = max(hi, middle) + (hi - max(hi, middle)) * low
+    return clamp(lowest, -C["SPHERE_END"], C["SPHERE_END"]), clamp(highest, -C["SPHERE_END"], C["SPHERE_END"])
+
+
+def reach(above, below, wide, roll):
+    c_, side = math.cos(math.radians(roll)), abs(math.sin(math.radians(roll))) * wide / 2
+    a, b = (above, below) if c_ >= 0 else (below, above)
+    return side + abs(c_) * a, side + abs(c_) * b
+
+
+past = feet = 0.0
+rest, order = {}, True
+for w, h in ((360, 780), (411, 914), (480, 1040)):
+    f1 = min(w, h) / 2 / math.tan(math.radians(C["SPHERE_ACROSS"] / 2))
+    for name, (a, b) in (("full", (0, 0)), ("panel", (92, 380)), ("tall panel", (92, 0.62 * h))):
+        middle = (a + h - b) / 2
+        for roll in (0, 20, 90, 180, -135):
+            for zoom in (0.8, 1, 1.7, 3, 4):
+                f = f1 * zoom
+                up, down = reach(middle, h - b - middle, w, roll)
+                lo, hi = sphere_tilts(17.2, -34.6, 14.0, 1.0, up, down, f)
+                order = order and lo <= hi
+                # every point of the screen, bars and all: what elevation does it show at the highest look?
+                for x in np.linspace(-w / 2, w / 2, 9):
+                    for y in (-middle, h - b - middle):
+                        past = max(past, direction(0, hi, ray(x, y, f, roll))[1] - 17.2)
+                if roll == 0:  # the plain patch on the middle line, of the free height
+                    edge = f * math.tan(math.radians(lo + 76))
+                    feet = max(feet, (min(h - b - middle, f * math.tan(math.radians(min(89, lo + 104)))) - edge) / (h - b))
+        rest[w, name] = sphere_tilts(17.2, -34.6, 14.0, 1.0, *reach(middle, h - b - middle, w, 0), f1)
+check("with the lower part nothing above the last photographed row is ever on the screen", past < 1e-6 and order, f"{past:.1e} degrees past it")
+check("the plain patch below the feet fills a quarter at most", feet <= C["PLAIN_MOST"] + 0.01, f"{100 * feet:.0f}%")
+check("at rest one looks at the room, not at the floor", all(-23 < rest[w, "full"][1] < -17 and -12 < rest[w, "panel"][1] < -6 for w in (360, 411, 480)),
+      ", ".join(f"{w} dp: {rest[w, 'full'][1]:.0f}, with the panel {rest[w, 'panel'][1]:.0f}" for w in (360, 411, 480)))
+lo, hi = sphere_tilts(17.2, -34.6, 14.0, 0.0, 457, 457, 597)
+check("the band alone, higher than it is: it stands in the middle", abs(lo - hi) < 1e-9 and abs(lo + 8.7) < 0.1, f"at {lo:.1f}")
+lo, hi = sphere_tilts(17.2, -34.6, 14.0, 0.0, 457, 457, 3 * 597)
+half = math.degrees(math.atan(457 / 3 / 597))
+check("the band alone, closer up: both ends stop at its rows", abs(lo - half + 34.6) < 1e-9 and abs(hi + half - 17.2) < 1e-9)
+steps_ = np.array([sphere_tilts(17.4 - 0.2 * k, -34.6, 14.0, k, 457, 457, 597) for k in np.linspace(0, 1, 101)])
+check("when the lower part comes the look opens without a jump", np.abs(np.diff(steps_, axis=0)).max() < 0.6 and steps_[-1][0] < -50)
+
+# Where the photos end: no dark line at the joint, the wall's own tone above, and the dark plate only where nobody looked
+same(
+    BOX,
+    "val tall = seen.copyOf(w * (h + more))",
+    "for (y in last[x]..last[x] + more) tall[y * w + x] = true",
+    "val near = soften(tall, w, h + more, heightDeg * (h + more) / h, SHORT_EDGE, false, false)",
+    "first[it] >= 0 && 2 * y < first[it] + last[it]",
+    "val top = topDeg - tops[((1 - ROW_LEAST) * (tops.size - 1)).toInt()] * heightDeg / h",
+    "float s=mix(m.g,m.r,Ld.y)*step(0.,v)*step(v,1.)",
+)
+
+
+def ends(seen, top, high):
+    """PanoBox.sphere: R, G and B of the mask, and the last rows."""
+    h, w = seen.shape
+
+    def well(a):
+        p = np.pad(np.hstack([a[:, -1:], a, a[:, :1]]), ((1, 1), (0, 0)))
+        return np.all([p[1 + y:len(a) + 1 + y, 1 + x:w + 1 + x] for y in (-1, 0, 1) for x in (-1, 0, 1)], 0)
+
+    def soften(a, tall, lower):
+        ok, n = well(a), len(a)
+        if lower:
+            last = np.where(ok.any(0), n - 1 - ok[::-1].argmax(0), n - 1)
+            k = max(1, round(C["LEVEL_EDGE"] / 360 * w))
+            e = np.max([np.roll(-last, x) for x in range(-k, k + 1)], 0)
+            ok = ok & (np.arange(n)[:, None] <= -np.mean([np.roll(e, x) for x in range(-k, k + 1)], 0))
+        rx, ry = max(1, round(C["SHORT_EDGE"] / 360 * w)), max(1, round(C["SHORT_EDGE"] / tall * n))
+        m = np.pad(np.mean([np.roll(ok.astype(float), x, 1) for x in range(-rx, rx + 1)], 0), ((ry, ry), (0, 0)))
+        return np.where(ok, np.clip(2 * np.sum([m[ry + y:ry + y + n] for y in range(-ry, ry + 1)], 0) / (2 * ry + 1) - 1, 0, 1), 0)
+
+    ok = well(seen)
+    some = ok.any(0)
+    first, last = np.where(some, ok.argmax(0), -1), np.where(some, h - 1 - ok[::-1].argmax(0), -1)
+    more = 2 * max(1, round(C["SHORT_EDGE"] / (high / h)))
+    long = np.vstack([seen, np.zeros((more, w), bool)])
+    for x in np.nonzero(some)[0]:
+        long[last[x]:last[x] + more + 1, x] = True
+    k = max(1, round(C["TONE_EDGE"] / 360 * w))
+    tone = np.mean([np.roll(some & (2 * np.arange(h)[:, None] < first + last), x, 1) for x in range(-k, k + 1)], 0)
+    a, b = np.sort(first[some]), np.sort(last[some])
+    return (soften(long, high * (h + more) / h, False)[:h], soften(seen, high, True), tone,
+            top - a[int((1 - C["ROW_LEAST"]) * (len(a) - 1))] * high / h, top - (b[int(C["ROW_LEAST"] * (len(b) - 1))] + 1) * high / h)
+
+
+x = np.arange(512)
+head, foot = 8 + 5 * (x // 25 % 2), 88 - 5 * (x // 30 % 2)
+seen = (np.arange(96)[:, None] >= head) & (np.arange(96)[:, None] < foot)
+near, even, tone, top, bottom = ends(seen, 24.0, 64.0)
+under = (np.arange(96)[:, None] < foot) & (np.arange(96)[:, None] > 40)
+flat_ = under & (np.abs(x % 30 - 14.5) < 9)
+check("where its lower end is level the band is whole down to the very last row, for what lies below to take over", near[flat_].min() > 0.999, f"least {near[flat_].min():.2f}")
+inner = (np.arange(96)[:, None] < foot - 3) & (np.arange(96)[:, None] > 40)
+check("beside a step of 3 degrees in it, it fades over the last 3 coarse rows (2 degrees), never more", near[inner].min() > 0.999, f"at the step itself {near[under].min():.2f}")
+check("alone it has a level lower end, and nothing of the empty part shows", even[~seen].max() == 0 and np.ptp((even[50:] > 0.5).sum(0)) <= 3)
+check("above it is the wall's own tone, below it the plate", tone[0].min() == 1 and tone[-1].max() == 0)
+row = 64 / 96
+real = 24 - 13 * row, 24 - 83 * row  # the rows that nearly all directions have
+check("the last rows are those that nearly all directions have, inside them by one coarse row at most",
+      0 <= real[0] - top <= row + 1e-9 and 0 <= bottom - real[1] <= row + 1e-9, f"{top:.1f} of {real[0]:.1f}, {bottom:.1f} of {real[1]:.1f}")
+near, even, tone, top, bottom = ends(seen & (x < 170), 24.0, 64.0)
+check("where nobody turned there is the dark plate, no tone and no streaks", tone[:, 200:480].max() == 0 and near[:, 200:480].max() == 0 and 0 <= real[0] - top <= row + 1e-9)
 
 # ---------------------------------------------------------------------------------- the small picture of a room, RoomSmall.kt
 

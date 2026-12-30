@@ -18,7 +18,9 @@
 
   <!-- Nothing is backed up (cloud) or moved to another phone: the app promises scans stay on this phone. The generated
        app manifest sets neither attribute, so they merge without a conflict. -->
+  <!-- largeHeap: the inside view of a room is made while the room is open (SphereRun.kt) -->
   <application
+    android:largeHeap="true"
     android:dataExtractionRules="@xml/glint_data_extraction_rules"
     android:fullBackupContent="@xml/glint_backup_rules"
     tools:targetApi="31">

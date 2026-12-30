@@ -31,7 +31,10 @@ const KEEP_PICTURES = 24;
 export const db = createDb(vault);
 
 // A room that was too warm to be measured gets its shape when the phone has cooled, on whatever page they are then
-Glint.addListener('onRoomShape', (e) => { if (e.layout) db.shapeRoom(e); });
+Glint.addListener('onRoomShape', (e) => {
+  if (e.layout) db.shapeRoom(e);
+  else if (e.floor === 'ready' && e.spots.length > 0) db.moveMarks(e); // its marks have to stay on the things, also the next time
+});
 
 /** One id per start of the app: see Heading.session in types.ts. */
 const START = Math.random().toString(36).slice(2, 10);

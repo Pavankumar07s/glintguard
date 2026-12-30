@@ -184,9 +184,10 @@ export type Observation = {
   /**
    * Its place on a sharp room picture, which is seen from the middle of the turn and not from the phone: up to about 5 degrees
    * from `direction`. `rel` counts from the same 0. Only for a mark on that picture; to find the thing, `direction` is right.
-   * Missing = not known: scans from before sharp pictures, and those that got none
+   * Missing = not known: scans from before sharp pictures, and those that got none.
+   * `band`: where the level turn's picture has it, when the photos of the floor lap show it elsewhere. What is looked for on that picture is there
    */
-  onPicture?: { rel: number; elevation: number; /** about, from the distance map; left out = not known */ metres?: number };
+  onPicture?: { rel: number; elevation: number; /** about, from the distance map; left out = not known */ metres?: number; band?: { rel: number; elevation: number } };
   /** for "Marked because" (lib/explain) */
   reasons: string[];
   features: Spot['features'] | null;

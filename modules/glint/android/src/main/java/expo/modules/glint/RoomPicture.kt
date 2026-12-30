@@ -55,9 +55,72 @@ class PanoSource(
   val depth: RoomDepth? = null,
   /** the real floor, from a floor lap ([RoomFloor]). Null = the plain one, or the switch is off */
   val floor: RoomGround? = null,
+  /** the same room as the inside view shows it ([SphereRun]). Null = not made (yet), or the switch is off */
+  val sphere: RoomSphere? = null,
+  /** its colours are those to be shown: no lift on top, and what no photo shows is painted in too */
+  val final: Boolean = false,
 ) {
-  fun with(depth: RoomDepth? = this.depth, floor: RoomGround? = this.floor) = PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles, depth, floor)
+  fun with(depth: RoomDepth? = this.depth, floor: RoomGround? = this.floor, sphere: RoomSphere? = this.sphere) =
+    PanoSource(width, height, topDeg, heightDeg, ppd, preview, seen, tiles, depth, floor, sphere, final)
+
+  /** The new picture instead of this one, in the same frame: distances and floor stay. This one, if there is none. */
+  fun inside(): PanoSource = sphere?.let { PanoSource(width, height, it.topDeg, heightDeg, ppd, it.preview, it.seen, it.tiles, depth, floor, it, true) } ?: this
 }
+
+/**
+ * The turn's picture made again for the view from inside, in the frame of the band it stands beside ([SphereParts]): as wide and as high, and its first row within half a
+ * row of that one's. Then what lies below it, how far one may look, and where things have moved to. The old band stays in the entry: for the switch, and because the finds
+ * are kept as directions in it.
+ */
+class RoomSphere(
+  val topDeg: Float,
+  /** as those of [PanoSource] */
+  val preview: ByteArray, val seen: ByteArray, val tiles: List<ByteArray>,
+  /** null = no floor lap, or it didn't work: the turn alone */
+  val low: RoomLow?,
+  /** elevations at which the upper and the lower end of the view stop, and how much it may show from top to bottom, degrees */
+  val edgeUp: Float, val edgeDown: Float, val mostHigh: Float,
+  /** what to look at first: elevation of the middle, and degrees from top to bottom */
+  val startMiddle: Float, val startHigh: Float,
+  /** where things of the old band are in the new pictures, five numbers each: rel, elevation, moved right, moved up, how sure */
+  val moves: FloatArray,
+) {
+  /** Where the new pictures show what the old band has at ([rel], [elevation]). Nothing known within 3 degrees = a blank wall: the same place. */
+  fun moved(rel: Double, elevation: Double): DoubleArray {
+    var best = -1
+    var least = 3.0
+    val c = cos(Math.toRadians(elevation))
+    for (k in 0 until moves.size / 5) {
+      val x = OrientationTracker.angleDiff(moves[5 * k].toDouble(), rel) * c
+      val y = moves[5 * k + 1] - elevation
+      val d = sqrt(x * x + y * y)
+      if (d < least) { least = d; best = k }
+    }
+    return if (best < 0) doubleArrayOf(rel, elevation) else doubleArrayOf(rel + moves[5 * best + 2], elevation + moves[5 * best + 3])
+  }
+}
+
+/**
+ * What lies below the band, seen from where the person stood: a round picture ("disc") with straight down in its middle, the start of the
+ * scan up and 90 degrees to the right of it right. The distance from the middle is the angle from straight down, in even steps:
+ * x = N (0.5 + (90 + el) / (2 edgeDeg) sin(rel)), y = N (0.5 - (90 + el) / (2 edgeDeg) cos(rel)). Colours as the band's.
+ */
+class RoomLow(
+  /** the angle from straight down at the middle of each side: 66 */
+  val edgeDeg: Float,
+  /** px of a side of the whole disc: 2048 */
+  val px: Int,
+  /** JPEG, the whole disc, 512 x 512 */
+  val small: ByteArray,
+  /** PNG, 8 bit grey, 256 x 256, laid out as the disc: how much of it covers the band. 0 = nothing was photographed there, or the band has it */
+  val on: ByteArray,
+  /** JPEG, 1024 x 1024 each: top left, top right, bottom left, bottom right */
+  val tiles: List<ByteArray>,
+  /** the last real elevation at the top, degrees: the view may not go beyond it */
+  val top: Float,
+  /** radius in degrees of the plain patch below the feet, which no photo shows. 0 = none */
+  val plain: Float,
+)
 
 /**
  * A room made of small soft discs, as GlintRoomView draws it (handoff docs/07-rendering.md): four pixels a disc in a picture
@@ -111,6 +174,14 @@ object RoomFiles {
   /** Names of the parts of a floor, and of what the header says about it. */
   private const val FLOOR = "floor"
   private const val FLOOR_ON = "floorOn"
+  /** The same for the inside view ([RoomSphere], [RoomLow]). */
+  private const val SPHERE = "sphere"
+  private const val INNER_PREVIEW = "innerPreview"
+  private const val INNER_SEEN = "innerSeen"
+  private const val INNER_TILE = "innerTile"
+  private const val LOW_SMALL = "lowSmall"
+  private const val LOW_ON = "lowOn"
+  private const val LOW_TILE = "lowTile"
   private const val TAG = "GLINT_ROOMPIC"
 
   private class Sample(
@@ -139,14 +210,22 @@ object RoomFiles {
   fun stored(ctx: Context, id: String): RoomModel {
     require(id.startsWith(PREFIX)) { "Not a room picture" }
     val floors = RoomFloor.on(ctx)
-    fresh?.let { if (it.id == id) return model(it.header, it.discs, if (floors) it.pano else it.pano.with(floor = null)) }
+    val photos = RoomFloor.sphere(ctx)
+    fresh?.let { f -> if (f.id == id) return model(f.header, f.discs, (if (floors) f.pano else f.pano.with(floor = null)).let { if (photos) it else it.with(sphere = null) }) }
     val plain = onVault { Vault.plainDoc(ctx, id) } ?: throw IllegalStateException("This room picture is gone")
-    val deep = starts(plain, MAGIC_DEPTH)
-    if (!deep && !starts(plain, MAGIC)) {
+    if (!starts(plain, MAGIC_DEPTH) && !starts(plain, MAGIC)) {
       val o = JSONObject(plain.toString(Charsets.UTF_8))
       if (o.getInt("v") != 1) throw IllegalStateException("Made by a newer version of the app")
       return model(o, Base64.decode(o.getString("png"), Base64.DEFAULT), null)
     }
+    return opened(plain, floors, photos).let { model(it.header, it.discs, it.pano) }
+  }
+
+  internal class Opened(val header: JSONObject, val discs: ByteArray, val pano: PanoSource?)
+
+  /** What an entry with a sharp picture holds. [floors], [photos]: with its floor, with its inside view. No Android: a laptop can run it. */
+  internal fun opened(plain: ByteArray, floors: Boolean, photos: Boolean): Opened {
+    val deep = starts(plain, MAGIC_DEPTH)
     val size = if (plain.size < 8) -1 else ByteBuffer.wrap(plain, 4, 4).int // big endian
     if (size !in 2..plain.size - 8) throw IllegalStateException("The room picture is damaged")
     val o = JSONObject(String(plain, 8, size, Charsets.UTF_8))
@@ -157,6 +236,12 @@ object RoomFiles {
     var far: ByteArray? = null
     var ground: ByteArray? = null
     var groundOn: ByteArray? = null
+    var innerPreview: ByteArray? = null
+    var innerSeen: ByteArray? = null
+    val innerTiles = ArrayList<ByteArray>()
+    var lowSmall: ByteArray? = null
+    var lowOn: ByteArray? = null
+    val lowTiles = ArrayList<ByteArray>()
     val tiles = ArrayList<ByteArray>()
     var at = 8 + size
     val parts = o.getJSONArray("parts")
@@ -173,6 +258,12 @@ object RoomFiles {
         "depth" -> far = part()
         FLOOR -> if (floors) ground = part()
         FLOOR_ON -> if (floors) groundOn = part()
+        INNER_PREVIEW -> if (photos) innerPreview = part()
+        INNER_SEEN -> if (photos) innerSeen = part()
+        INNER_TILE -> if (photos) innerTiles.add(part())
+        LOW_SMALL -> if (photos) lowSmall = part()
+        LOW_ON -> if (photos) lowOn = part()
+        LOW_TILE -> if (photos) lowTiles.add(part())
       }
       at += len
     }
@@ -180,7 +271,40 @@ object RoomFiles {
     // Without a complete band the discs are still a room.
     val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles, runCatching { depth(o.optJSONObject("depth"), far) }.getOrNull())
       ?.with(floor = runCatching { floor(o.optJSONObject(FLOOR), ground, groundOn) }.getOrNull())
-    return model(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
+      ?.let { band -> band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull()) }
+    return Opened(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
+  }
+
+  // whole from the first to the last byte: half a picture would be drawn with a grey rest
+  private fun jpeg(b: ByteArray) = b.size > 4 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[b.size - 2] == 0xFF.toByte() && b[b.size - 1] == 0xD9.toByte()
+  private fun png(b: ByteArray) = b.size >= 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()
+
+  /**
+   * Null = there is none, or a part of it is missing or damaged: the old band is a room without it. All or nothing: its two pictures have the same colours, the old band
+   * has others. [band]: the one it stands beside; it must have the same frame, for the distances hang on it.
+   */
+  private fun sphere(
+    o: JSONObject?, band: PanoSource, preview: ByteArray?, seen: ByteArray?, tiles: List<ByteArray>, lowSmall: ByteArray?, lowOn: ByteArray?, lowTiles: List<ByteArray>,
+  ): RoomSphere? {
+    if (o == null || preview == null || seen == null || tiles.size != band.tiles.size) return null
+    if (!jpeg(preview) || !png(seen) || !tiles.all { jpeg(it) }) return null
+    val top = o.getDouble("topDeg")
+    if (!(abs(top - band.topDeg) < 0.1)) return null
+    val low = o.optJSONObject("low")?.let { low(it, lowSmall, lowOn, lowTiles) ?: return null }
+    val m = o.getJSONArray("moves")
+    val moves = FloatArray(m.length() / 5 * 5) { m.getDouble(it).toFloat() }
+    fun f(name: String) = o.getDouble(name).toFloat().also { require(it.isFinite()) }
+    val s = RoomSphere(top.toFloat(), preview, seen, tiles, low, f("edgeUp"), f("edgeDown"), f("mostHigh"), f("startMiddle"), f("startHigh"), moves)
+    return if (s.edgeUp in -30f..90f && s.edgeDown in -90f..s.edgeUp && s.mostHigh in 10f..180f && moves.all { it.isFinite() }) s else null
+  }
+
+  private fun low(o: JSONObject, small: ByteArray?, on: ByteArray?, tiles: List<ByteArray>): RoomLow? {
+    if (small == null || on == null || tiles.size != 4 || !jpeg(small) || !tiles.all { jpeg(it) } || !png(on)) return null
+    val edge = o.getDouble("edge")
+    val px = o.getInt("px")
+    val top = o.getDouble("top")
+    val plain = o.getDouble("plain")
+    return if (edge in 30.0..90.0 && px in 512..4096 && top in -30.0..90.0 && plain in 0.0..60.0) RoomLow(edge.toFloat(), px, small, on, tiles, top.toFloat(), plain.toFloat()) else null
   }
 
   /** Null = there is none, or it is damaged. */
@@ -362,16 +486,55 @@ object RoomFiles {
     }
   }
 
+  /**
+   * Gives a stored room its inside view, or another one than it had. As [addFloor], but it needs no distances. False also when the
+   * entry would get too big: worth another try with smaller pictures.
+   */
+  fun addSphere(ctx: Context, id: String, sphere: RoomSphere, keep: () -> Boolean): Boolean {
+    require(id.startsWith(PREFIX)) { "Not a room picture" }
+    return onVault {
+      val old = Vault.plainDoc(ctx, id) ?: return@onVault false
+      val (head, whole) = sphered(old, sphere) ?: return@onVault false
+      if (!keep()) return@onVault false
+      Vault.writeBytes(ctx, id, whole)
+      fresh?.let { f -> if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.with(sphere = sphere)) }
+      true
+    }
+  }
+
   /** The entry with this floor, and its header. Null = it isn't one with distances, is damaged, or would get too big. */
-  internal fun floored(old: ByteArray, g: RoomGround): Pair<JSONObject, ByteArray>? {
-    val size = if (old.size < 8 || !starts(old, MAGIC_DEPTH)) -1 else ByteBuffer.wrap(old, 4, 4).int
+  internal fun floored(old: ByteArray, g: RoomGround): Pair<JSONObject, ByteArray>? =
+    if (!starts(old, MAGIC_DEPTH)) null else replaced(
+      old, listOf(FLOOR to g.picture, FLOOR_ON to g.on), FLOOR,
+      JSONObject().put("side", g.side).put("ground", g.ground).put("px", g.px).put("apart", g.apart),
+    )
+
+  /** The entry with this inside view, and its header. Null = it has no sharp picture, is damaged, or would get too big. */
+  internal fun sphered(old: ByteArray, s: RoomSphere): Pair<JSONObject, ByteArray>? = replaced(
+    old, listOf(INNER_PREVIEW to s.preview, INNER_SEEN to s.seen) + s.tiles.map { INNER_TILE to it } +
+      (s.low?.let { l -> listOf(LOW_SMALL to l.small, LOW_ON to l.on) + l.tiles.map { LOW_TILE to it } } ?: emptyList()),
+    SPHERE,
+    JSONObject().put("topDeg", s.topDeg.toDouble()).put("edgeUp", s.edgeUp.toDouble()).put("edgeDown", s.edgeDown.toDouble()).put("mostHigh", s.mostHigh.toDouble())
+      .put("startMiddle", s.startMiddle.toDouble()).put("startHigh", s.startHigh.toDouble())
+      .put("moves", JSONArray().also { a -> s.moves.forEach { a.put(Math.rint(it * 100.0) / 100) } })
+      .put("low", s.low?.let { JSONObject().put("edge", it.edgeDeg.toDouble()).put("px", it.px).put("top", it.top.toDouble()).put("plain", it.plain.toDouble()) } ?: JSONObject.NULL),
+    listOf(LOW_SMALL, LOW_ON, LOW_TILE),
+  )
+
+  /**
+   * The entry [old] with [parts] instead of those it had with the same names or those of [gone], and [about] under [name] in its header. Everything else stays,
+   * byte for byte. What comes out is always "GRM3": older versions of the app read it, with distances or without, and leave out parts they don't know.
+   */
+  private fun replaced(old: ByteArray, parts: List<Pair<String, ByteArray>>, name: String, about: JSONObject, gone: List<String> = emptyList()): Pair<JSONObject, ByteArray>? {
+    val size = if (old.size < 8 || !starts(old, MAGIC_DEPTH) && !starts(old, MAGIC)) -1 else ByteBuffer.wrap(old, 4, 4).int
     if (size !in 2..old.size - 8) return null
     val head = JSONObject(String(old, 8, size, Charsets.UTF_8))
     val was = head.getJSONArray("parts")
-    val parts = JSONArray()
-    val body = ByteArrayOutputStream(old.size + g.picture.size + g.on.size)
-    fun add(name: String, from: ByteArray, at: Int, len: Int) {
-      parts.put(JSONObject().put("k", name).put("len", len))
+    val now = JSONArray()
+    val names = parts.map { it.first }.toSet() + gone
+    val body = ByteArrayOutputStream(old.size + parts.sumOf { it.second.size })
+    fun add(part: String, from: ByteArray, at: Int, len: Int) {
+      now.put(JSONObject().put("k", part).put("len", len))
       body.write(from, at, len)
     }
     var at = 8 + size
@@ -379,12 +542,11 @@ object RoomFiles {
       val p = was.getJSONObject(k)
       val len = p.getInt("len")
       if (len < 0 || len > old.size - at) return null
-      if (p.getString("k") != FLOOR && p.getString("k") != FLOOR_ON) add(p.getString("k"), old, at, len)
+      if (p.getString("k") !in names) add(p.getString("k"), old, at, len)
       at += len
     }
-    add(FLOOR, g.picture, 0, g.picture.size)
-    add(FLOOR_ON, g.on, 0, g.on.size)
-    head.put("parts", parts).put(FLOOR, JSONObject().put("side", g.side).put("ground", g.ground).put("px", g.px).put("apart", g.apart))
+    for ((part, bytes) in parts) add(part, bytes, 0, bytes.size)
+    head.put("v", 3).put("parts", now).put(name, about)
     val h = head.toString().toByteArray(Charsets.UTF_8)
     val all = 8 + h.size + body.size()
     if (all > MAX_ENTRY) return null

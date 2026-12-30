@@ -433,6 +433,21 @@ test('a room that was too warm to be measured gets its shape later: its place, t
   assert.equal(rec.scans[0].spots[0].layout.slices[2].wall, 3); // turned by 10 degrees, as the coverage is
   assert.equal(rec.observations[0].onPicture.metres, 2.4);
   assert.notEqual(words('roompic.a'), Copy.RESULT.later);
+
+  // The photos of the floor show it a little elsewhere: the mark goes there and stays, and the level turn's picture is still searched where that has it
+  const seen = () => db.getPlace(placeId).rec.observations[0].onPicture;
+  const moved = { pictureId: 'roompic.a', spots: [{ id: 1, picRel: 176.2, picElevation: -21, metres: null, was: [175, -20] }] };
+  assert.equal(db.moveMarks({ ...moved, pictureId: 'roompic.b' }), false);
+  assert.equal(db.moveMarks({ ...moved, spots: [{ ...moved.spots[0], was: [175, -21] }] }), false, 'another find');
+  assert.equal(db.moveMarks({ ...moved, spots: [{ ...moved.spots[0], was: undefined }] }), false);
+  assert.equal(db.moveMarks(moved), true);
+  const at = () => ({ ...seen(), rel: Math.round(seen().rel * 100) / 100 });
+  assert.deepEqual(at(), { rel: -173.8, elevation: -21, metres: 2.4, band: { rel: -175, elevation: -20 } });
+  assert.equal(db.moveMarks(moved), false, 'it stands there already');
+  assert.equal(db.moveMarks({ ...moved, spots: [{ ...moved.spots[0], picRel: 175.5 }] }), true, 'made again');
+  assert.deepEqual([at().rel, at().band.rel], [-174.5, -175]);
+  assert.equal(db.shapeRoom({ ...e, spots: [{ ...e.spots[0], metres: 2.6 }] }), true);
+  assert.deepEqual([at().rel, at().metres, at().band.rel], [-174.5, 2.6, -175]);
 });
 
 // ---- small room pictures, made again (src/r3/shell/smallPictures.ts) ----

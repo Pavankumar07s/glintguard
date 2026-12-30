@@ -33,6 +33,8 @@ internal object RoomRebuild {
     val meta = JSONObject(File(dir, "meta.json").readText())
     val focal = meta.getDouble("focalPx")
     val pano = RoomPano(false)
+    val lapped = File(dir, "floor.json").exists()
+    pano.keepLevel = lapped && RoomFloor.sphere(ctx)
     val pic = if (o.store) RoomPicture(focal) else null
     val out = JSONObject().put("id", id)
     val ms = JSONObject()
@@ -110,9 +112,13 @@ internal object RoomRebuild {
         out.put("pictureId", p?.id ?: JSONObject.NULL).put("sharp", p?.sharp == true)
         lap("store")
       }
-      band?.source?.takeIf { File(dir, "floor.json").exists() }?.let { s ->
-        out.put("floor", floor(ctx, dir, meta, s, out.opt("pictureId") as? String, if (o.debug) files else null))
+      band?.source?.takeIf { lapped }?.let { s ->
+        val twin by lazy { RoomFloor.twin(ctx, s, RoomFiles.ids(ctx).filter { it !in made }) }
+        out.put("floor", floor(ctx, dir, meta, s, out.opt("pictureId") as? String, if (o.debug) files else null) { twin })
         lap("floor")
+        val at = marks.mapNotNull { m -> pano.place(m)?.let { SphereMark(m.id, it[0], it[1]) } }
+        out.put("sphere", sphere(ctx, dir, meta, s, pano.level, at, out.opt("pictureId") as? String, if (o.debug) files else null) { twin })
+        lap("sphere")
       }
       if (o.debug) File(files, "rebuild.json").writeText(out.put("ms", ms).toString())
       return out.put("ms", ms).toString()
@@ -126,7 +132,7 @@ internal object RoomRebuild {
    * The lap of this sweep joined to the room that was just made ([id]: where that is stored), and to the room of the app from the same turn, if
    * that is clear. What it finds, for the screen; a floor that must not be shown is only written to [files]. Never stops the rebuild.
    */
-  private fun floor(ctx: Context, dir: File, meta: JSONObject, s: PanoSource, id: String?, files: File?): JSONObject {
+  private fun floor(ctx: Context, dir: File, meta: JSONObject, s: PanoSource, id: String?, files: File?, twin: () -> String?): JSONObject {
     if (!RoomFloor.on(ctx)) return JSONObject().put("why", "off")
     return try {
       if (s.depth == null) return JSONObject().put("why", "depth")
@@ -137,7 +143,7 @@ internal object RoomRebuild {
       val out = RoomFloor.about(first).put("views", views.told.size)
       if (first.ground != null && id != null) out.put("stored", RoomFiles.addFloor(ctx, id, first.ground) { true })
       try { // what goes wrong here is not the fault of the first one, which is stored
-        val own = RoomFloor.twin(ctx, s, RoomFiles.ids(ctx).filter { it !in made }) ?: return out.put("room", "none")
+        val own = twin() ?: return out.put("room", "none")
         val there = RoomFiles.stored(ctx, own).pano ?: return out.put("room", "none")
         files?.let { write(File(it, "room").apply { mkdirs() }, there) } // its picture is not quite the one that was just made: to look into on the laptop
         out.put("roomBand", JSONObject().put("top", there.topDeg.toDouble()).put("height", there.heightDeg.toDouble())
@@ -153,6 +159,32 @@ internal object RoomRebuild {
     } catch (e: Throwable) { // incl. OutOfMemoryError
       Log.w(FloorLap.TAG, "rebuild without floor: ${e.message?.take(60) ?: e.javaClass.simpleName}")
       JSONObject().put("why", "failed").put("error", e.message?.take(60) ?: e.javaClass.simpleName)
+    }
+  }
+
+  /**
+   * The inside view ([SphereRun]), once: for the room of the app from the same turn, if that is clear, else for the one that was just
+   * made ([id]). Writes inner_0..7.jpg, disc_0..3.jpg and sphere.json to [files]. It doesn't ask what became of the floor. Never stops the rebuild.
+   */
+  private fun sphere(
+    ctx: Context, dir: File, meta: JSONObject, s: PanoSource, level: RoomPano.Level?, marks: List<SphereMark>, id: String?, files: File?, twin: () -> String?,
+  ): JSONObject {
+    if (!RoomFloor.sphere(ctx)) return JSONObject().put("why", "off")
+    return try {
+      if (level == null) return JSONObject().put("why", "level")
+      val lap = FloorViews.kept(dir, meta)
+      val own = runCatching { twin() }.getOrNull()
+      val there = own?.let { runCatching { RoomFiles.stored(ctx, it).pano }.getOrNull() }
+      val to = if (there != null) own else id
+      val made = RoomFloor.disc(ctx, to, RoomFloor.views(lap, level, there ?: s, marks), THREADS, files, { true }) {
+        if (GlintCamera.inUse != null) error("camera") // a new scan needs the phone
+        if (RoomFloor.short(ctx)) error("memory")
+      }
+      if (made.stored && to != null) RoomFloor.tell(to, RoomFloor.READY)
+      made.about.put("room", if (there != null) "app" else if (id != null) "new" else "none")
+    } catch (e: Throwable) { // incl. OutOfMemoryError
+      Log.w(FloorLap.TAG, "rebuild without disc: ${e.message?.take(60) ?: e.javaClass.simpleName}")
+      JSONObject().put("why", "failed").put("error", e.message?.take(120) ?: e.javaClass.simpleName)
     }
   }
 
@@ -173,4 +205,6 @@ internal object RoomRebuild {
   /** Pictures made here: no room has them. */
   private val made = ConcurrentHashMap.newKeySet<String>()
   private const val BAND_MS = 60_000L
+  /** For the disc, as after a scan on a phone that is not hot. */
+  private const val THREADS = 3
 }

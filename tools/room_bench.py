@@ -274,7 +274,7 @@ class Gl:
         self.vert = self.source("MESH_VERT")
         self.look = self.program(self.vert, self.source("MESH_FRAG"))
         frag = self.source("MESH_FRAG")
-        for a, b in (("PANO_VERT", "PANO_FRAG"), ("LAST_VERT", "LAST_FRAG")):
+        for a, b in (("PANO_VERT", "PANO_FRAG"), ("SPHERE_VERT", "SPHERE_FRAG"), ("LAST_VERT", "LAST_FRAG")):
             self.program(self.source(a), self.source(b))
         self.kind = self.program(self.vert, frag[:frag.rindex("}")] + "O=vec4(vK,s,0.,1.);}" if " s=" in frag else "O=vec4(vK,1.,0.,1.);}")
         self.g.glPixelStorei(0xCF5, 1)

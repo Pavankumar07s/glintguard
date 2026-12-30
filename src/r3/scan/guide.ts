@@ -54,7 +54,8 @@ export function goalOf(observations: readonly Observation[], room: Pick<Room, 'p
   const way = own ?? wayOf(observations);
   if (!way) return null;
   const { direction, observation } = way;
-  const at = own ? observation.onPicture : undefined;
+  // The camera looks for the surroundings on the level turn's picture, so the place there counts
+  const at = own ? (observation.onPicture?.band ?? observation.onPicture) : undefined;
   const bearing = turnToFind({ rel: at?.rel ?? direction.rel, heading: direction.heading }, from?.heading ?? null);
   const shift = turnToFind({ rel: 0, heading: direction.heading }, from?.heading ?? null);
   if (!room.pictureId || bearing === null || shift === null) return { direction, observation, scene: null };

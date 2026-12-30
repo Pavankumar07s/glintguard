@@ -117,6 +117,23 @@ class RoomPano(private val lowMemory: Boolean) {
   @Volatile internal var later: Later? = null
     private set
 
+  /** A floor lap is on: [level] then gets what its photos are laid beside ([SphereBuild]). Set before [finish]. */
+  @Volatile var keepLevel = false
+  @Volatile internal var level: Level? = null
+    private set
+
+  /** One photo of the band: its [rows] and where it stood ([at], in arms), as the solve left them. [jpeg]: in colour and whole. */
+  internal class Side(val view: Int, val rows: DoubleArray, val at: DoubleArray, val jpeg: ByteArray)
+
+  /** The photos of the band after it is done, as they were kept for it: about 13 MB (42 of 0.3 MB), only in memory. */
+  internal class Level(val sides: List<Side>) {
+    /** metres of an arm: from the size of the room where the depth model knew it, else the usual one */
+    @Volatile var arm = ARM_M
+      private set
+
+    internal fun sized(s: DepthMath.Size) { if (s.by == "floor") arm = s.unit }
+  }
+
   /** The sensor's pose of every view, also of those not kept: a find can be in any of them. */
   private val poses = ConcurrentHashMap<Int, Pose>()
   private val lateOnly = AtomicInteger(0)
@@ -347,6 +364,8 @@ class RoomPano(private val lowMemory: Boolean) {
 
     Mats().use { small ->
       val halves = views.map { check(); small.add(decode(it.jpeg, Imgcodecs.IMREAD_REDUCED_GRAYSCALE_2)) }
+      // the inside view draws from them whole and in colour. Not packed again: that would cost time and drawing
+      val sides = if (keepLevel) views.map { it.jpeg } else null
       lap("read")
       val pairs = ArrayList<RoomSolve.Pair>()
       for (i in views.indices) {
@@ -424,6 +443,8 @@ class RoomPano(private val lowMemory: Boolean) {
         .put("focal", focal.roundToInt()).put("gain", round2(gain.toDouble()))
         .put("bytes", preview.size + seen.size + packed.sumOf { it.size }).put("kept", views.sumOf { it.jpeg.size })
         .put("w", width).put("h", rows).put("top", round2(top))
+      if (sides != null) level = Level(views.indices.map { Side(views[it].view, poses[it].rows, poses[it].at, sides[it]) }).also { l -> far?.size?.let { l.sized(it) } }
+      if (sides != null) log.put("level", sides.sumOf { it.size })
       if (job != null) log.put("depth", job.told())
       if (far != null) {
         log.put("sign", round2(far.sign)).put("overlap", round2(far.overlap)).put("unit", round2(far.size.unit)).put("by", far.size.by)
@@ -590,6 +611,7 @@ class RoomPano(private val lowMemory: Boolean) {
       deadline = SystemClock.elapsedRealtime() + LATER_MS
       return try {
         val far = distances(said, ids, at, points)
+        level?.sized(far.size)
         Log.i(TAG, "later: ${job.told().put("overlap", round2(far.overlap)).put("unit", round2(far.size.unit)).put("by", far.size.by)}")
         Shape(map(far, top, high), runCatching { layout(far, said, ids, at) }.getOrNull())
       } catch (e: Throwable) { // incl. OutOfMemoryError
@@ -1155,6 +1177,8 @@ class RoomPano(private val lowMemory: Boolean) {
     /** Further than this from how the phone is usually held: a look at the floor on the way. */
     private const val ODD_TILT_DEG = 12.0
     private const val KEEP_QUALITY = 95
+    /** The usual arm, as the sums of the photo sphere were tried with (work on the laptop: geo.py, UNIT). */
+    private const val ARM_M = 0.4
     /** cos of how far up or down a view may look: 60 degrees */
     private const val MIN_LEVEL = 0.5
     private const val MIN_VIEWS = 8

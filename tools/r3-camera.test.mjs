@@ -2184,6 +2184,8 @@ test('guide: the dead ends: no picture and no direction, or no sensor', () => {
 test('guide: what to look for in the room picture: its place there if there is one, in the picture’s own directions', () => {
   assert.deepEqual(goal().scene, { find: { pictureId: 'pic', bearing: 40, elevation: 0 }, shift: 10, own: true });
   assert.deepEqual(goal(ROOM_PICTURE, { onPicture: { rel: 33, elevation: -4 } }).scene.find, { pictureId: 'pic', bearing: 43, elevation: -4 });
+  // moved to where the photos of the floor show it: the level turn's picture is still searched at its own place
+  assert.deepEqual(goal(ROOM_PICTURE, { onPicture: { rel: 35, elevation: -5, band: { rel: 33, elevation: -4 } } }).scene.find, { pictureId: 'pic', bearing: 43, elevation: -4 });
   // still the direction the phone saw it in
   assert.equal(goal(ROOM_PICTURE, { onPicture: { rel: 33, elevation: -4 } }).direction.rel, 30);
   for (const room of [NO_PICTURE, { pictureId: 'pic' }, { pictureId: 'pic', pictureFrom: { scanId: 'scan1', spotKey: 'middle', heading: { bearing: 0, session: 's:9' } } }]) {

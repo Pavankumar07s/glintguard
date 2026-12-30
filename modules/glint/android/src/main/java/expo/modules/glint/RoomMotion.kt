@@ -11,8 +11,10 @@ import android.os.Process
 import android.util.Log
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * Looking around in the room picture by moving the phone (docs/ROOMVIEW.md, 3.4 and 7.5). It only says how far the phone has
@@ -31,8 +33,10 @@ internal class RoomMotion(context: Context, private val changed: () -> Unit) {
     val roll: Double,
     /** where the back of the phone really points, above the horizon */
     val elevation: Double,
-    /** looking too far up or down to say which way: [turn] and [roll] wait */
+    /** looking too far up to say which way: [turn] and [roll] wait */
     val flat: Boolean,
+    /** looking at one's feet: only [roll] waits */
+    val down: Boolean,
     val moving: Boolean, val paused: Boolean,
   )
 
@@ -101,6 +105,7 @@ internal class RoomMotion(context: Context, private val changed: () -> Unit) {
     private var turn = 0.0
     private var lift = 0.0
     private var flat = false
+    private var down = false
     // after the filter
     private var turnOut = 0.0
     private var liftOut = 0.0
@@ -119,34 +124,43 @@ internal class RoomMotion(context: Context, private val changed: () -> Unit) {
     override fun onSensorChanged(e: SensorEvent) {
       if (session !== this) return // came after the end
       SensorManager.getRotationMatrixFromVector(r, e.values)
-      val (b, el) = OrientationTracker.forward(r)
-      if (!b.isFinite() || !el.isFinite()) return
+      val steep = OrientationTracker.forward(r).second
+      if (!steep.isFinite()) return
       // where "up" is on the screen
       val tilt = Math.toDegrees(atan2(-r[6].toDouble(), r[7].toDouble()))
       val first = lastNs == 0L
       val dt = ((e.timestamp - lastNs) / 1e9).coerceIn(0.0, 0.1)
       lastNs = e.timestamp
       if (first) {
-        flat = abs(el) > FLAT
-        bearing = b; elevation = el; roll = if (flat) 0.0 else tilt
+        flat = steep > FLAT
+        down = steep < -DOWN
+        roll = if (flat || down) 0.0 else tilt
+        val (b, el) = way(r, roll)
+        bearing = b; elevation = el
         rollOut = roll
         restNs = System.nanoTime(); restRoll = roll
         publish(false)
         return
       }
       val wasFlat = flat
-      flat = abs(el) > if (flat) FLAT_END else FLAT
+      val wasDown = down
+      flat = steep > if (flat) FLAT_END else FLAT
+      down = steep < if (down) -DOWN_END else -DOWN
+      // Where "up" is on the screen says nothing any more when one looks straight down: it stays what it was, and with it the turn goes on
+      val held = down || wasDown
+      val (b, el) = way(r, if (held) roll else tilt)
       val dTurn = if (flat || wasFlat) 0.0 else OrientationTracker.angleDiff(b, bearing)
       val dLift = el - elevation
       bearing = b
       elevation = el
+      if (wasDown && !down) way(r, tilt).let { bearing = it[0]; elevation = it[1] } // from here on by the new roll, without a jump
       turn += dTurn
       lift += dLift
       var dRoll = 0.0
-      if (!flat) {
+      if (!flat && !down) {
         dRoll = OrientationTracker.angleDiff(tilt, roll)
         roll = tilt
-        if (wasFlat) { rollOut = tilt; dRoll = 0.0 } // the picture turns back softly by itself: GlintRoomView
+        if (wasFlat || wasDown) { rollOut = tilt; dRoll = 0.0 } // the picture turns back softly by itself: GlintRoomView
       }
       if (dt <= 0.0) return
 
@@ -180,9 +194,9 @@ internal class RoomMotion(context: Context, private val changed: () -> Unit) {
     private fun publish(moving: Boolean, paused: Boolean = false) {
       val was = now?.takeIf { it.session == id }
       // Lying still: nothing to draw, and nothing to wake the graphics chip for
-      if (was != null && was.moving == moving && was.flat == flat && was.paused == paused && abs(was.turn - turnOut) < STEP &&
+      if (was != null && was.moving == moving && was.flat == flat && was.down == down && was.paused == paused && abs(was.turn - turnOut) < STEP &&
         abs(was.lift - liftOut) < STEP && abs(was.roll - rollOut) < STEP) return
-      val next = Now(id, turnOut, liftOut, OrientationTracker.angleDiff(rollOut, 0.0), elevation, flat, moving, paused)
+      val next = Now(id, turnOut, liftOut, OrientationTracker.angleDiff(rollOut, 0.0), elevation, flat, down, moving, paused)
       synchronized(this@RoomMotion) {
         if (session !== this) return // stopped or started again just now
         now = next
@@ -195,9 +209,30 @@ internal class RoomMotion(context: Context, private val changed: () -> Unit) {
     private const val TAG = "GLINT_ROOM_MOTION"
     /** 200 a second: the most Android gives without a permission. */
     private const val PERIOD_US = 5_000
-    /** Degrees up or down from where the bearing can't be told any more, and where it can again. */
+    /** Degrees up from where the bearing can't be told any more, and where it can again. */
     private const val FLAT = 65.0
     private const val FLAT_END = 61.0
+    /** Degrees down from where the roll can't be told any more, and where it can again. */
+    private const val DOWN = 60.0
+    private const val DOWN_END = 55.0
+
+    /**
+     * Bearing and elevation of the back of the phone, degrees, when "up" on the screen is tilted by [roll]. Looking down, the way it points says
+     * less and less about the bearing, and the upper end of the screen more and more: together they always say it. Past straight down the
+     * elevation goes on, under -90, and the bearing stays.
+     */
+    fun way(r: FloatArray, roll: Double): DoubleArray {
+      val x = -r[2].toDouble()
+      val y = -r[5].toDouble()
+      val z = -r[8].toDouble()
+      if (z >= 0) return doubleArrayOf(Math.toDegrees(atan2(x, y)), Math.toDegrees(atan2(z, hypot(x, y))))
+      val s = -sin(Math.toRadians(roll))
+      val c = cos(Math.toRadians(roll))
+      val hx = x + r[0] * s + r[1] * c
+      val hy = y + r[3] * s + r[4] * c
+      val long = hypot(hx, hy).coerceAtLeast(1e-9)
+      return doubleArrayOf(Math.toDegrees(atan2(hx, hy)), Math.toDegrees(atan2(z, (x * hx + y * hy) / long)))
+    }
     private const val SMOOTH_S = 0.040
     /** Time over which the speed is measured. */
     private const val SPEED_S = 0.050

@@ -8,6 +8,7 @@ import android.opengl.GLES30
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan
 import kotlin.math.atan2
@@ -73,6 +74,43 @@ internal object PanoView {
     return (if (floor) -end else min(lo, middle).coerceIn(-end, end)) to max(hi, middle).coerceIn(-end, end)
   }
 
+  /** Inside, on the photos alone: the shorter side of the view shows this at 1x, degrees, however the phone is held. */
+  const val SPHERE_ACROSS = 38.0
+  /** Straight down as far as [aim] goes. */
+  const val SPHERE_END = 85.0
+  /** The plain patch below the feet fills no more of the free height than this. */
+  const val PLAIN_MOST = 0.25
+
+  fun sphere1x(wide: Double, tall: Double): Double = max(min(wide, tall), 60.0) / 2 / tan(Math.toRadians(SPHERE_ACROSS / 2))
+
+  /**
+   * How far the view reaches from its middle, dp towards the ceiling and towards the floor, when [above] and [below] of it are free, it is
+   * [wide], and the phone is tilted by [roll].
+   */
+  fun reach(above: Double, below: Double, wide: Double, roll: Double): DoubleArray {
+    val c = cos(Math.toRadians(roll))
+    val side = abs(sin(Math.toRadians(roll))) * wide / 2
+    val a = max(above, 0.0)
+    val b = max(below, 0.0)
+    return doubleArrayOf(side + abs(c) * (if (c >= 0) a else b), side + abs(c) * (if (c >= 0) b else a))
+  }
+
+  /**
+   * The lowest and the highest tilt inside, on the photos alone. [up] and [down]: what [reach] says, [focal]: dp for each unit of
+   * tan(angle). The upper end of the view stops at [top], the last row that was photographed. Without the lower part its lower end stops at
+   * [bottom] too, and where the view is higher than the photos they are in its middle. [low], 0..1: how far the lower part has opened it.
+   * With all of it one may look down until the plain patch of [plain] degrees below the feet fills [PLAIN_MOST] of the view.
+   */
+  fun sphereTilts(top: Double, bottom: Double, plain: Double, low: Double, up: Double, down: Double, focal: Double): Pair<Double, Double> {
+    val hi = top - Math.toDegrees(atan(up / focal))
+    val lo = bottom + Math.toDegrees(atan(down / focal))
+    val middle = (lo + hi) / 2
+    val feet = if (plain <= 0) -SPHERE_END else -90 + plain + Math.toDegrees(atan((down - PLAIN_MOST * (up + down)) / focal))
+    val lowest = min(lo, middle) + (min(feet, hi) - min(lo, middle)) * low
+    val highest = max(hi, middle) + (hi - max(hi, middle)) * low
+    return min(lowest, highest).coerceIn(-SPHERE_END, SPHERE_END) to max(lowest, highest).coerceIn(-SPHERE_END, SPHERE_END)
+  }
+
   /** The ray through a point [dx] right of and [dy] below the middle, with the picture turned by -[roll] on the screen. */
   fun ray(dx: Double, dy: Double, focal: Double, roll: Double): DoubleArray {
     val x = dx / focal
@@ -103,7 +141,10 @@ internal object PanoView {
 /**
  * The sharp picture of the user's own room (docs/ROOMVIEW.md, 5.4 and 7), each point coloured by its direction from where the
  * person stood. With a distance map it lies on the real shape of the room, [RoomShape] (docs/ROOM3D.md, 4.5); without one on the
- * inside of the assumed box. One picture for the view from inside and from above.
+ * inside of the assumed box.
+ *
+ * From inside there is no shape at all ([spherical]): each pixel looks up the photo in its direction, in the band of the turn or in the round
+ * picture of what lies below it, [Low]. The eye is where the photos were taken. The surface is for the way out and from above.
  *
  * The small preview is there first. The sharp tiles are decoded one at a time on the worker, sent to the graphics chip in
  * slices, one a frame, and fade in when all are there. Every other call comes on the GL thread.
@@ -125,7 +166,23 @@ internal class PanoBox(
     val shape: RoomShape?,
     /** the real floor, RGBA, how much of it to show in A. Null = the plain one */
     val floor: Floor? = null,
+    /** for the view from inside on the photos alone. Null = not asked for: the view on the shape */
+    val sphere: Sphere? = null,
+    /** the photos below the band. Null = there are none (yet) */
+    val low: Low? = null,
   )
+
+  /**
+   * Where the photos of the turn end. [mask], RGBA, as large as [Ready.seen]: G = how much of the photo to show, 0 on its edge, the lower one
+   * made level; R = the same for a room whose lower part takes over there, without a fade at the lower edge; B = 1 where the wall's own tone
+   * goes on above. [top] and [bottom]: the last rows that were photographed nearly all the way round, degrees.
+   */
+  class Sphere(val mask: ByteBuffer, val top: Double, val bottom: Double)
+
+  /** The lower part ([RoomLow]), its small parts unpacked. [on]: how much of it covers the band, [onW] x [onW]. */
+  class Low(val source: RoomLow, val px: Int, val small: ByteBuffer, val onW: Int, val on: ByteArray) {
+    fun same(o: RoomLow) = source === o || source.px == o.px && source.edgeDeg == o.edgeDeg && source.small.contentEquals(o.small) && source.on.contentEquals(o.on)
+  }
 
   class Floor(val px: Int, val pixels: ByteBuffer, val side: Double, val ground: Double)
 
@@ -137,8 +194,19 @@ internal class PanoBox(
   private var vao = 0
   private var box = 0
   private var small = 0
-  private var sharp = 0
   private var mask = 0
+  /** For the view from inside on the photos alone. Null = this phone can't: the view on the shape. */
+  private var sphere: GlProgram? = null
+  private var empty = 0
+  private var ends = 0
+  /** What lies below the band; [lowOff]: it didn't work here. */
+  private var low: Low? = null
+  private var lowSmall = 0
+  private var lowMask = 0
+  private var lowOff = false
+  /** How much of it shows, 0..1: when it comes while the room is open it fades in. */
+  private var lowLaid = 1.0
+  private var lowFrom = 0L
   /** For the surface: how far what is seen is, and the plain tone behind things. */
   private var truth = 0
   private var beside = 0
@@ -155,18 +223,158 @@ internal class PanoBox(
   private var boxOnly = false
 
   // ---- the sharp part
-  private var turn = 0 // goes up when what the worker is doing is no longer wanted
-  private var shrink = 1
-  private var next = 0
-  private var asked = false
-  private var tile: Tile? = null
+  /** A picture as large as it was taken, that comes in tiles: the band, or the round one below it. */
+  private inner class Sheet(private val name: String, private val round: Boolean) {
+    var texture = 0
+    var wide = 0
+    var tall = 0
+    var tiles: List<ByteArray> = emptyList()
+    /** tiles in a row */
+    var across = 1
+    var turn = 0 // goes up when what the worker is doing is no longer wanted
+    var shrink = 1
+    var next = 0
+    var asked = false
+    var tile: Tile? = null
+    var row = 0
+    var whole = false
+    var failed = false
+    var fadeFrom = 0L
+    var fade = 0f
+    val begun get() = asked || tile != null || next > 0
+    /** How much of it lies over the small one. */
+    val shown get() = if (whole) fade.toDouble() else 0.0
+
+    fun of(wide: Int, tall: Int, tiles: List<ByteArray>, across: Int) {
+      this.wide = wide
+      this.tall = tall
+      this.tiles = tiles
+      this.across = max(across, 1)
+    }
+
+    private val high get() = tall / max(1, (tiles.size + across - 1) / across)
+
+    fun forget() {
+      turn++
+      if (texture != 0 && program != null) GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
+      texture = 0
+      next = 0
+      asked = false
+      tile = null
+      row = 0
+      whole = false
+      failed = false
+      fadeFrom = 0L
+      fade = 0f
+    }
+
+    fun fail(why: String) {
+      Log.w(TAG, "sharp $name: $why")
+      forget()
+      failed = true
+    }
+
+    /** True = it goes on in the next frame. */
+    fun fadeIn(nowNs: Long, fadeMs: Double): Boolean {
+      if (!whole || fade >= 1f) return false
+      if (fadeFrom == 0L) fadeFrom = nowNs
+      fade = ((nowNs - fadeFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0).toFloat()
+      return fade < 1f
+    }
+
+    /** One slice, or the question for the next tile. */
+    fun load(r: Ready): Boolean {
+      if (texture == 0) {
+        if (tiles.isEmpty()) error("no tiles")
+        val limit = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, limit, 0)
+        shrink = 1
+        while (max(wide, tall) / shrink > limit[0]) shrink *= 2
+        if (!room()) { // not enough memory for all of it: half of it is still sharper than the preview
+          shrink *= 2
+          if (!room()) error("no memory")
+        }
+        Log.i(TAG, "sharp $name ${wide / shrink} x ${tall / shrink} of $wide x $tall, limit ${limit[0]}")
+      }
+      val t = tile
+      if (t == null) {
+        if (next >= tiles.size) {
+          GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+          GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+          GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+          val bad = GLES30.glGetError()
+          if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
+          whole = true
+          return true
+        }
+        if (!asked) ask(r, next)
+        return false // the worker calls when it is there
+      }
+      val rows = min(SLICE, t.h - row)
+      t.pixels.position(row * t.w * 4)
+      GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+      GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+      GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+      GLES30.glTexSubImage2D(
+        GLES30.GL_TEXTURE_2D, 0, next % across * TILE / shrink, next / across * high / shrink + row, t.w, rows, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, t.pixels,
+      )
+      row += rows
+      if (row >= t.h) {
+        tile = null
+        row = 0
+        next++
+      }
+      return true
+    }
+
+    /** An empty texture for all of it. False = the graphics memory is full. */
+    private fun room(): Boolean {
+      val w = wide / shrink
+      val h = tall / shrink
+      clearErrors()
+      texture = texture(GLES30.GL_LINEAR_MIPMAP_LINEAR, round)
+      var levels = 1
+      while (max(w, h) shr levels > 0) levels++
+      GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, GLES30.GL_RGBA8, w, h)
+      if (GLES30.glGetError() == GLES30.GL_NO_ERROR) return true
+      GLES30.glDeleteTextures(1, intArrayOf(texture), 0)
+      texture = 0
+      return false
+    }
+
+    private fun ask(r: Ready, i: Int) {
+      asked = true
+      val mine = turn
+      val by = shrink
+      val bytes = tiles[i]
+      val last = i + 1 >= tiles.size
+      val whole = wide / by
+      val wantW = min(TILE, wide - i % across * TILE) / by
+      val wantH = high / by
+      // The buffer can be the last tile's: the worker does one thing at a time, and we only read it between two questions
+      val old = spare
+      work {
+        val got = runCatching {
+          decode(bytes, by, old).also { if (round && !r.source.final) cover(it.pixels, it.w, it.h, i * TILE / by, whole, r.seen, r.seenW, r.seenH) }
+        }
+        onGl {
+          if (mine != turn) return@onGl
+          asked = false
+          val t = got.getOrNull()
+          if (t != null && t.w == wantW && t.h == wantH) {
+            tile = t
+            row = 0
+            spare = if (last) null else t.pixels
+          } else fail("tile $i: ${got.exceptionOrNull()?.javaClass?.simpleName ?: "wrong size"}")
+        }
+      }
+    }
+  }
+
+  private val band = Sheet("band", true)
+  private val disc = Sheet("lower part", false)
   /** the buffer of the last tile, for the next one */
   private var spare: ByteBuffer? = null
-  private var row = 0
-  private var whole = false
-  private var failed = false
-  private var fadeFrom = 0L
-  private var fade = 0f
 
   private class Tile(val w: Int, val h: Int, val pixels: ByteBuffer)
 
@@ -178,13 +386,22 @@ internal class PanoBox(
   val shape get() = if (program == null || boxOnly) null else ready?.shape
   /** The real floor is laid out in it. */
   val floored get() = floor != 0 && shape != null
+  /** From inside it is the photos alone, by their direction. False = the switch is off, or this phone can't: the view on the shape. */
+  val spherical get() = sphere != null && ready?.sphere != null
+  /** What lies below the band is on the screen, or fades in. */
+  val lowUp get() = spherical && lowSmall != 0
+  /** For [PanoView.sphereTilts]: the last rows that were photographed, and the plain patch below the feet. */
+  val bandTop get() = ready?.sphere?.top ?: 0.0
+  val bandBottom get() = ready?.sphere?.bottom ?: 0.0
+  val lowTop get() = low?.source?.top?.toDouble()?.takeIf { it.isFinite() } ?: bandTop
+  val plainDeg get() = low?.source?.plain?.toDouble()?.takeIf { it.isFinite() }?.coerceIn(0.0, 60.0) ?: 0.0
   /** There is something to see. */
   val up get() = open && smallUp && (shape == null || surface.ready)
   /** For onRoomState, once something is on the screen. */
   val state get() = when {
     !up -> "none"
-    failed -> "failed"
-    whole -> "full"
+    band.failed || disc.failed -> "failed"
+    band.whole -> "full"
     else -> "preview"
   }
 
@@ -194,22 +411,30 @@ internal class PanoBox(
 
   fun show(next: Ready?) {
     forgetSharp()
-    if (program != null) {
-      GLES30.glDeleteTextures(5, intArrayOf(small, mask, truth, beside, floor), 0) // 0 is left alone
-      floor = 0
-      small = 0
-      mask = 0
-      truth = 0
-      beside = 0
-    }
-    smallUp = false
-    floorOff = false
+    if (program != null) GLES30.glDeleteTextures(8, intArrayOf(small, mask, truth, beside, floor, ends, lowSmall, lowMask), 0) // 0 is left alone
+    noTextures()
+    lowLaid = 1.0
     laid = 1.0
     ground = next?.floor
     spare = null
     surface.drop()
     boxOnly = false
     ready = next
+    next?.source?.let { band.of(it.width, it.height, it.tiles, it.tiles.size) }
+    lower(next?.low)
+  }
+
+  private fun noTextures() {
+    smallUp = false
+    small = 0; mask = 0; truth = 0; beside = 0; floor = 0; ends = 0; lowSmall = 0; lowMask = 0
+    floorOff = false
+    lowOff = false
+  }
+
+  private fun lower(l: Low?) {
+    low = l
+    disc.forget()
+    if (l != null) disc.of(l.source.px, l.source.px, l.source.tiles, l.source.px / TILE) else disc.of(0, 0, emptyList(), 1)
   }
 
   /** The room that is shown has its real floor now, or another one than it had. Nothing else in it changes. */
@@ -222,18 +447,39 @@ internal class PanoBox(
     ground = f
   }
 
+  /** The very same pictures for the inside are shown already. */
+  fun shows(s: RoomSphere?) = ready?.source?.sphere.let { it === s || it != null && s != null && it.preview.contentEquals(s.preview) && it.seen.contentEquals(s.seen) }
+  /** The most that may be seen from top to bottom, degrees; 0 = as much as one likes. */
+  val mostHigh get() = ready?.takeIf { it.source.final }?.source?.sphere?.mostHigh?.toDouble() ?: 0.0
+  /** Elevation of the middle of the first look; NaN = level. */
+  val startMiddle get() = ready?.takeIf { it.source.final }?.source?.sphere?.startMiddle?.toDouble() ?: Double.NaN
+  /** Where a thing of the old band is in the pictures that are shown. */
+  fun moved(rel: Double, elevation: Double): DoubleArray = ready?.takeIf { it.source.final }?.source?.sphere?.moved(rel, elevation) ?: doubleArrayOf(rel, elevation)
+
+  /** The room that is shown has photos of what lies below the band now: they fade in, and nothing else changes. */
+  fun lay(l: Low) {
+    if (ready == null || low?.same(l.source) == true && !lowOff) return
+    if (program != null) GLES30.glDeleteTextures(2, intArrayOf(lowSmall, lowMask), 0)
+    if (lowSmall == 0) { lowLaid = 0.0; lowFrom = 0L }
+    lowSmall = 0
+    lowMask = 0
+    lowOff = false
+    lower(l)
+  }
+
   /** "Try again" for the sharp part. False = there is nothing to try. */
   fun retry(): Boolean {
-    if (!open || !failed) return false
-    forgetSharp()
+    if (!open || !band.failed && !disc.failed) return false
+    if (band.failed) band.forget()
+    if (disc.failed) disc.forget()
     return true
   }
 
   /** A new context. Throws when this phone can't draw it. */
   fun created() {
     program = null
-    smallUp = false
-    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0; floor = 0; floorOff = false
+    sphere = null
+    noTextures()
     forgetSharp()
     val p = GlProgram(PANO_VERT, PANO_FRAG)
     val a = IntArray(1)
@@ -249,6 +495,13 @@ internal class PanoBox(
     GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 24, 12)
     GLES30.glBindVertexArray(0)
     program = p
+    try {
+      GLES30.glGenVertexArrays(1, a, 0); empty = a[0]
+      sphere = GlProgram(SPHERE_VERT, SPHERE_FRAG)
+    } catch (e: Throwable) { // the view on the shape still works
+      Log.w(TAG, "no photos alone: ${e.message ?: e.javaClass.simpleName}")
+      clearErrors()
+    }
     try {
       surface.created()
       boxOnly = false
@@ -267,34 +520,29 @@ internal class PanoBox(
   /** The context has gone, and everything in it. */
   fun gone() {
     program = null
+    sphere = null
     surface.gone()
-    smallUp = false
-    small = 0; mask = 0; truth = 0; beside = 0; sharp = 0; floor = 0; floorOff = false
+    noTextures()
     forgetSharp()
   }
 
   private fun forgetSharp() {
-    turn++
-    if (sharp != 0 && program != null) GLES30.glDeleteTextures(1, intArrayOf(sharp), 0)
-    sharp = 0
-    next = 0
-    asked = false
-    tile = null
-    row = 0
-    whole = false
-    failed = false
-    fadeFrom = 0L
-    fade = 0f
+    band.forget()
+    disc.forget()
   }
 
-  /** Brings the picture a little closer to done. True = call again for the next frame. [fadeMs]: the sharp one over the small one. */
-  fun step(nowNs: Long, fadeMs: Double): Boolean {
+  /**
+   * Brings the picture a little closer to done. True = call again for the next frame. [fadeMs]: the sharp one over the small one.
+   * [down]: the person looks at the floor, so what lies below the band gets sharp first.
+   */
+  fun step(nowNs: Long, fadeMs: Double, down: Boolean = false): Boolean {
     val r = ready ?: return false
     if (program == null) return false
     if (!smallUp) {
       uploadSmall(r)
       smallUp = true
     }
+    if (spherical && lowSmall == 0 && !lowOff) low?.let { uploadLow(it) } // in the same step, so that the feet are never dark first
     val s = shape
     if (s != null && !surface.ready) {
       try {
@@ -312,115 +560,25 @@ internal class PanoBox(
       if (laidFrom == 0L) laidFrom = nowNs
       laid = ((nowNs - laidFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0)
     }
-    return sharpen(r, nowNs, fadeMs) || floor != 0 && laid < 1.0
+    if (lowSmall != 0 && lowLaid < 1.0) {
+      if (lowFrom == 0L) lowFrom = nowNs
+      lowLaid = ((nowNs - lowFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0)
+    }
+    return sharpen(r, nowNs, fadeMs, down) || floor != 0 && laid < 1.0 || lowSmall != 0 && lowLaid < 1.0
   }
 
   private fun floorTried() = ground == null || floor != 0 || floorOff
 
-  private fun sharpen(r: Ready, nowNs: Long, fadeMs: Double): Boolean {
-    if (whole) {
-      if (fade >= 1f) return false
-      if (fadeFrom == 0L) fadeFrom = nowNs
-      fade = ((nowNs - fadeFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0).toFloat()
-      return fade < 1f
-    }
-    if (failed) return false
+  private fun sharpen(r: Ready, nowNs: Long, fadeMs: Double, down: Boolean): Boolean {
+    val fades = band.fadeIn(nowNs, fadeMs) or disc.fadeIn(nowNs, fadeMs)
+    // One after the other: they share the buffer, and one that has begun is finished first
+    val wanted = listOf(band, disc).filter { !it.whole && !it.failed && (it !== disc || lowSmall != 0) }
+    val s = wanted.firstOrNull { it.begun } ?: (if (down) wanted.lastOrNull() else wanted.firstOrNull()) ?: return fades
     return try {
-      load(r)
+      s.load(r) || fades
     } catch (e: Throwable) { // incl. OutOfMemoryError: the small picture stays
-      fail(e.message ?: e.javaClass.simpleName)
-      false
-    }
-  }
-
-  private fun fail(why: String) {
-    Log.w(TAG, "sharp picture: $why")
-    forgetSharp()
-    failed = true
-  }
-
-  /** One slice, or the question for the next tile. */
-  private fun load(r: Ready): Boolean {
-    val s = r.source
-    if (sharp == 0) {
-      if (s.tiles.isEmpty()) error("no tiles")
-      val limit = IntArray(1)
-      GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, limit, 0)
-      shrink = 1
-      while (max(s.width, s.height) / shrink > limit[0]) shrink *= 2
-      if (!room(s)) { // not enough memory for all of it: half of it is still sharper than the preview
-        shrink *= 2
-        if (!room(s)) error("no memory")
-      }
-      Log.i(TAG, "sharp ${s.width / shrink} x ${s.height / shrink} of ${s.width} x ${s.height}, limit ${limit[0]}")
-    }
-    val t = tile
-    if (t == null) {
-      if (next >= s.tiles.size) {
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sharp)
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-        val bad = GLES30.glGetError()
-        if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
-        whole = true
-        return true
-      }
-      if (!asked) ask(r, next)
-      return false // the worker calls when it is there
-    }
-    val rows = min(SLICE, t.h - row)
-    t.pixels.position(row * t.w * 4)
-    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sharp)
-    GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
-    GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, next * TILE / shrink, row, t.w, rows, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, t.pixels)
-    row += rows
-    if (row >= t.h) {
-      tile = null
-      row = 0
-      next++
-    }
-    return true
-  }
-
-  /** An empty texture for all of it. False = the graphics memory is full. */
-  private fun room(s: PanoSource): Boolean {
-    val w = s.width / shrink
-    val h = s.height / shrink
-    clearErrors()
-    sharp = texture(GLES30.GL_LINEAR_MIPMAP_LINEAR)
-    var levels = 1
-    while (max(w, h) shr levels > 0) levels++
-    GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, levels, GLES30.GL_RGBA8, w, h)
-    if (GLES30.glGetError() == GLES30.GL_NO_ERROR) return true
-    GLES30.glDeleteTextures(1, intArrayOf(sharp), 0)
-    sharp = 0
-    return false
-  }
-
-  private fun ask(r: Ready, i: Int) {
-    val s = r.source
-    asked = true
-    val mine = turn
-    val by = shrink
-    val wantW = min(TILE, s.width - i * TILE) / by
-    val wantH = s.height / by
-    // The buffer can be the last tile's: the worker does one thing at a time, and we only read it between two questions
-    val old = spare
-    work {
-      val got = runCatching {
-        decode(s.tiles[i], by, old).also { cover(it.pixels, it.w, it.h, i * TILE / by, s.width / by, r.seen, r.seenW, r.seenH) }
-      }
-      onGl {
-        if (mine != turn) return@onGl
-        asked = false
-        val t = got.getOrNull()
-        if (t != null && t.w == wantW && t.h == wantH) {
-          tile = t
-          row = 0
-          spare = if (i + 1 < s.tiles.size) t.pixels else null
-        } else fail("tile $i: ${got.exceptionOrNull()?.javaClass?.simpleName ?: "wrong size"}")
-      }
+      s.fail(e.message ?: e.javaClass.simpleName)
+      fades
     }
   }
 
@@ -437,8 +595,40 @@ internal class PanoBox(
     r.soft.position(0)
     GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, r.seenW, r.seenH, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, r.soft)
     GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+    r.sphere?.takeIf { sphere != null }?.let {
+      ends = texture(GLES30.GL_LINEAR)
+      it.mask.position(0)
+      GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, r.seenW, r.seenH, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, it.mask)
+    }
     val bad = GLES30.glGetError()
     if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
+  }
+
+  /** The small round picture and its mask. Without them the band is alone. */
+  private fun uploadLow(l: Low) {
+    try {
+      clearErrors()
+      lowSmall = texture(GLES30.GL_LINEAR_MIPMAP_LINEAR, false)
+      GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+      l.small.position(0)
+      GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, l.px, l.px, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, l.small)
+      GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+      lowMask = texture(GLES30.GL_LINEAR, false)
+      GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+      GLES30.glTexImage2D(
+        GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, l.onW, l.onW, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, ByteBuffer.allocateDirect(l.on.size).put(l.on).apply { position(0) },
+      )
+      GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+      val bad = GLES30.glGetError()
+      if (bad != GLES30.GL_NO_ERROR) error("graphics error $bad")
+      Log.i(TAG, "lower part ${l.source.px} px")
+    } catch (e: Throwable) { // incl. OutOfMemoryError
+      Log.w(TAG, "no lower part: ${e.message ?: e.javaClass.simpleName}")
+      GLES30.glDeleteTextures(2, intArrayOf(lowSmall, lowMask), 0)
+      lowSmall = 0
+      lowMask = 0
+      lowOff = true
+    }
   }
 
   /** What [MESH_FRAG] asks for each pixel. The first is compared, not read: that way it is smooth and exact on every chip. */
@@ -481,15 +671,15 @@ internal class PanoBox(
     }
   }
 
-  /** Round without a seam from left to right; the first and last row go on above and below. */
-  private fun texture(shrinking: Int): Int {
+  /** [round]: without a seam from left to right. The first and last row go on above and below. */
+  private fun texture(shrinking: Int, round: Boolean = true): Int {
     val a = IntArray(1)
     GLES30.glGenTextures(1, a, 0)
     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
     GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, a[0])
     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, shrinking)
     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, if (round) GLES30.GL_REPEAT else GLES30.GL_CLAMP_TO_EDGE)
     GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
     if (shrinking != GLES30.GL_LINEAR && GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty().contains("GL_EXT_texture_filter_anisotropic")) {
       GLES30.glTexParameterf(GLES30.GL_TEXTURE_2D, GLES11Ext.GL_TEXTURE_MAX_ANISOTROPY_EXT, 4f)
@@ -508,11 +698,49 @@ internal class PanoBox(
     val above: Double,
   )
 
-  /** Into a view of [w] x [h] px. [cover]: how much parts that weren't turned past are hidden, from above only. */
-  fun draw(w: Int, h: Int, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray) {
+  /**
+   * Into a view of [w] x [h] px. [cover]: how much parts that weren't turned past are hidden, from above only. [there]: how much of the
+   * room has appeared, 0..1. From inside that is all there is to it: on the photos alone nothing has a distance.
+   */
+  fun draw(w: Int, h: Int, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray, there: Double = 1.0) {
     val r = ready ?: return
+    if (program == null || !up) return
+    // On the way out the photos fade over the shape: the eye has not moved yet, so both show each thing in the same place
+    val photos = if (spherical) (1 - c.above / STAYS).coerceIn(0.0, 1.0) else 0.0
+    if (photos < 1.0) drawShape(w, h, r, m, c, reveal, layer, cover, opacity, coverage)
+    if (photos > 0.0) drawSphere(r, m, c, there, layer, opacity, photos, coverage)
+  }
+
+  private fun drawSphere(r: Ready, m: RoomModel, c: Camera, there: Double, layer: Double, opacity: Double, share: Double, coverage: FloatArray) {
+    val p = sphere ?: return
+    p.use()
+    look(p, r, m, c, 0.0, layer, 0.0, opacity, coverage)
+    bind(2, ends, p, "Se")
+    // Without a lower part its three take the band's: they are not read then, but each needs a texture
+    val on = lowSmall != 0
+    bind(3, if (on) lowSmall else small, p, "Lp")
+    bind(4, if (on && disc.texture != 0) disc.texture else if (on) lowSmall else small, p, "Lw")
+    bind(5, if (on) lowMask else ends, p, "La")
+    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    p.set("Ld", 1 / (2 * Math.toRadians(low?.source?.edgeDeg?.toDouble() ?: 90.0)), if (on) lowLaid else 0.0)
+    p.set("Fl", disc.shown)
+    p.set("Rv", there)
+    p.set("Al", share)
+    GLES30.glBindVertexArray(empty)
+    GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+    if (share < 1.0) {
+      GLES30.glEnable(GLES30.GL_BLEND)
+      GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+    } else GLES30.glDisable(GLES30.GL_BLEND)
+    GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+    GLES30.glDisable(GLES30.GL_BLEND)
+    GLES30.glBindVertexArray(0)
+  }
+
+  private fun drawShape(
+    w: Int, h: Int, r: Ready, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray,
+  ) {
     val p = program ?: return
-    if (!up) return
     val s = shape
     if (s != null) {
       try {
@@ -521,7 +749,7 @@ internal class PanoBox(
           look(q, r, m, c, reveal, layer, cover, opacity, coverage)
           if (f != null) {
             bind(6, floor, q, "Gr")
-            q.set("Gs", 1 / f.side, laid, 0.0, f.ground)
+            q.set("Gs", 1 / f.side, laid, if (r.source.final) m.lift else 1.0, f.ground) // the floor is stored in the old picture's colours
           }
           bind(4, truth, q, "Tr")
           bind(5, beside, q, "Fl")
@@ -561,7 +789,7 @@ internal class PanoBox(
     p: GlProgram, r: Ready, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray,
   ) {
     bind(0, small, p, "Pv")
-    bind(1, if (sharp != 0) sharp else small, p, "Sh")
+    bind(1, if (band.texture != 0) band.texture else small, p, "Sh")
     bind(2, mask, p, "Se")
     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
     GLES30.glUniform3fv(p.at("Rc"), 1, m.eye, 0)
@@ -573,9 +801,9 @@ internal class PanoBox(
     p.set("Cy", c.cy)
     p.set("Bd", Math.toRadians(r.source.topDeg.toDouble()), Math.toRadians(r.source.heightDeg.toDouble()))
     p.set("Eg", (SOFT_EDGE / r.source.heightDeg).coerceIn(0.001, 0.5))
-    p.set("Fd", if (whole) fade.toDouble() else 0.0)
+    p.set("Fd", band.shown)
     p.set("Rv", reveal)
-    p.set("Ex", m.lift)
+    p.set("Ex", if (r.source.final) 1.0 else m.lift) // the new pictures are as they are to be shown
     p.set("Ly", layer)
     p.set("Cu", cover * c.above)
     p.set("Ab", c.above)
@@ -592,12 +820,24 @@ internal class PanoBox(
   /** Did any view see this direction? */
   fun saw(rel: Double, elevation: Double): Boolean {
     val r = ready ?: return false
+    if (lowUp && sawLow(rel, elevation)) return true
     val v = (topDeg - elevation) / heightDeg
     if (v < 0 || v >= 1) return false
     val u = rel / 360 - floor(rel / 360)
     val x = (u * r.seenW).toInt().coerceIn(0, r.seenW - 1)
     val y = (v * r.seenH).toInt().coerceIn(0, r.seenH - 1)
     return r.seen[y * r.seenW + x]
+  }
+
+  /** What lies below the band covers it there. The plain patch below the feet is no photo. */
+  private fun sawLow(rel: Double, elevation: Double): Boolean {
+    val l = low ?: return false
+    val out = 90 + elevation
+    if (out < plainDeg || out >= l.source.edgeDeg) return false
+    val at = out / (2 * l.source.edgeDeg)
+    val x = ((0.5 + at * sin(Math.toRadians(rel))) * l.onW).toInt().coerceIn(0, l.onW - 1)
+    val y = ((0.5 - at * cos(Math.toRadians(rel))) * l.onW).toInt().coerceIn(0, l.onW - 1)
+    return l.on[y * l.onW + x].toInt() and 255 > 127
   }
 
   companion object {
@@ -608,32 +848,76 @@ internal class PanoBox(
     private const val NOBODY = 0xFF666666.toInt()
     /** Degrees over which the picture fades into what nobody saw. */
     private const val SOFT_EDGE = 6.0
+    /** The same from inside on the photos alone: there each row counts. */
+    private const val SHORT_EDGE = 2.5
+    /** Degrees to each side over which the wall's own tone begins beside a part that nobody saw. */
+    private const val TONE_EDGE = 6.0
+    /** Of all directions in which something was seen, this part may end earlier than what counts as the last row. */
+    private const val ROW_LEAST = 0.1
+    /** [Camera.above]: up to here the eye stands still (RoomGlView), and the photos fade into the shape. */
+    const val STAYS = 0.12
     /** Degrees to each side in which the edge of the pictures goes up and down: it is made level there before it fades. */
     private const val LEVEL_EDGE = 20.0
     /** Metres from where the person stood: from here on, and from there on fully, what faces away from us is left out. The eye leans less than this. */
     private const val LEAVE_FROM = 0.45
     private const val LEAVE_TO = 1.0
 
-    /** On the worker. Throws when it can't be shown: the caller goes on with the discs. */
-    fun prepare(s: PanoSource): Ready {
+    /** On the worker. Throws when it can't be shown: the caller goes on with the discs. [inside]: also for the view on the photos alone. */
+    fun prepare(old: PanoSource, inside: Boolean = false): Ready = try {
+      ready(old, inside)
+    } catch (e: Throwable) { // incl. OutOfMemoryError: the picture of the turn is still there
+      if (!inside || old.sphere == null) throw e
+      Log.w(TAG, "new pictures left out: ${e.message ?: e.javaClass.simpleName}")
+      ready(old.with(sphere = null), true)
+    }
+
+    private fun ready(old: PanoSource, inside: Boolean): Ready {
+      // the new picture INSTEAD of the old one, also from above: only one large one is ever sent to the graphics chip
+      val s = if (inside) old.inside() else old
       if (s.width < 16 || s.height < 16 || !(s.heightDeg > 0f && s.heightDeg <= 180f) || !(s.topDeg in -90f..90f)) error("damaged")
-      val p = plain(s)
-      cover(p.pixels, p.w, p.h, 0, p.w, p.seen, p.seenW, p.seenH)
+      val p = plain(s, was = old.seen)
+      if (!s.final) cover(p.pixels, p.w, p.h, 0, p.w, p.seen, p.seenW, p.seenH) // the new one goes on by itself where no photo is
       val floor = try {
         if (p.shape == null) null else s.floor?.let { floor(it) }
       } catch (e: Throwable) { // incl. OutOfMemoryError
         Log.w(TAG, "plain floor: ${e.message ?: e.javaClass.simpleName}")
         null
       }
-      return Ready(s, p.w, p.h, p.pixels, soften(p.seen, p.seenW, p.seenH, s.heightDeg.toDouble()), p.seen, p.seenW, p.seenH, p.shape, floor)
+      return Ready(s, p.w, p.h, p.pixels, soften(p.seen, p.seenW, p.seenH, s.heightDeg.toDouble()), p.seen, p.seenW, p.seenH, p.shape, floor,
+        if (!inside) null else if (s.final) painted(s.sphere!!, p.seenW, p.seenH) else sphere(p.seen, p.seenW, p.seenH, s.topDeg.toDouble(), s.heightDeg.toDouble()),
+        if (s.final) s.sphere!!.low?.let { lower(it) ?: error("no lower part") } else null)
     }
 
-    fun plain(s: PanoSource, shaped: Boolean = true): Plain {
+    /** On the worker: the small parts of what lies below the band. Null = damaged, or no memory: the band is alone. */
+    fun lower(l: RoomLow): Low? = try {
+      if (l.px !in 256..8192 || l.px % TILE != 0 || l.tiles.size != (l.px / TILE) * (l.px / TILE) || !(l.edgeDeg in 20f..90f)) error("damaged")
+      val p = decode(l.small, 1, null)
+      val a = decode(l.on, 1, null)
+      if (p.w != p.h || a.w != a.h) error("damaged")
+      Low(l, p.w, p.pixels, a.w, ByteArray(a.w * a.h) { a.pixels.get(it * 4) })
+    } catch (e: Throwable) { // incl. OutOfMemoryError
+      Log.w(TAG, "no lower part: ${e.message ?: e.javaClass.simpleName}")
+      null
+    }
+
+    /** Every row of the new picture may be shown: its edges are painted, and the look stops before them. */
+    private fun painted(s: RoomSphere, w: Int, h: Int): Sphere {
+      val all = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+      for (k in 0 until w * h * 4) all.put(k, 255.toByte())
+      return Sphere(all, s.edgeUp.toDouble(), s.edgeDown.toDouble())
+    }
+
+    /** [was]: what the turn saw when the distances were measured: the shape is made of that, also under the new picture. */
+    fun plain(s: PanoSource, shaped: Boolean = true, was: ByteArray = s.seen): Plain {
+      fun mask(b: Tile) = BooleanArray(b.w * b.h) { b.pixels.get(it * 4).toInt() != 0 }
       val p = decode(s.preview, 1, null)
       val b = decode(s.seen, 1, null)
-      val seen = BooleanArray(b.w * b.h) { b.pixels.get(it * 4).toInt() != 0 }
+      val seen = mask(b)
       val shape = try {
-        s.depth?.takeIf { shaped }?.let { RoomShape.of(s, it, RoomShape.Picture(p.pixels, p.w, p.h, seen, b.w, b.h)) }
+        s.depth?.takeIf { shaped }?.let {
+          val first = if (was === s.seen) b else decode(was, 1, null)
+          RoomShape.of(s, it, RoomShape.Picture(p.pixels, p.w, p.h, if (first === b) seen else mask(first), first.w, first.h))
+        }
       } catch (e: Throwable) { // incl. OutOfMemoryError: the picture on the assumed box
         Log.w(TAG, "no shape: ${e.message ?: e.javaClass.simpleName}")
         null
@@ -728,13 +1012,16 @@ internal class PanoBox(
      * upper and lower edge goes up and down: first it is made level, over [LEVEL_EDGE] degrees to each side. The fade is 0 on the edge
      * itself, so nothing of the empty part shows. Above and below the band counts as not seen; left and right go round.
      */
-    fun soften(seen: BooleanArray, w: Int, h: Int, heightDeg: Double): ByteBuffer {
-      val rx = (SOFT_EDGE / (360.0 / w)).roundToInt().coerceIn(1, w / 4)
-      val ry = (SOFT_EDGE / (heightDeg / h)).roundToInt().coerceIn(1, max(1, h / 4))
+    fun soften(seen: BooleanArray, w: Int, h: Int, heightDeg: Double): ByteBuffer = soften(seen, w, h, heightDeg, SOFT_EDGE, true, true)
+
+    /** [upper], [lower]: which of the two edges is made level. */
+    private fun soften(seen: BooleanArray, w: Int, h: Int, heightDeg: Double, edge: Double, upper: Boolean, lower: Boolean): ByteBuffer {
+      val rx = (edge / (360.0 / w)).roundToInt().coerceIn(1, w / 4)
+      val ry = (edge / (heightDeg / h)).roundToInt().coerceIn(1, max(1, h / 4))
       val ok = well(seen, w, h)
       val first = level(IntArray(w) { x -> (0 until h).firstOrNull { ok[it * w + x] } ?: 0 })
       val last = level(IntArray(w) { x -> -((h - 1 downTo 0).firstOrNull { ok[it * w + x] } ?: (h - 1)) })
-      for (y in 0 until h) for (x in 0 until w) if (y < first[x] || y > -last[x]) ok[y * w + x] = false
+      for (y in 0 until h) for (x in 0 until w) if (upper && y < first[x] || lower && y > -last[x]) ok[y * w + x] = false
       val across = FloatArray(w * h)
       for (y in 0 until h) {
         var sum = 0
@@ -753,6 +1040,34 @@ internal class PanoBox(
         out.put(y * w + x, (if (ok[y * w + x]) part * 255 else 0f).roundToInt().toByte())
       }
       return out
+    }
+
+    /** What [Sphere] says about the photos of the turn. */
+    fun sphere(seen: BooleanArray, w: Int, h: Int, topDeg: Double, heightDeg: Double): Sphere {
+      val even = soften(seen, w, h, heightDeg, SHORT_EDGE, false, true)
+      val ok = well(seen, w, h)
+      val first = IntArray(w) { x -> (0 until h).firstOrNull { ok[it * w + x] } ?: -1 }
+      val last = IntArray(w) { x -> (h - 1 downTo 0).firstOrNull { ok[it * w + x] } ?: -1 }
+      // What lies below takes over close to the very last row. Up to there the band must not fade: its last colour goes on a little under the joint
+      val more = 2 * (SHORT_EDGE / (heightDeg / h)).roundToInt().coerceAtLeast(1)
+      val tall = seen.copyOf(w * (h + more))
+      for (x in 0 until w) if (last[x] >= 0) for (y in last[x]..last[x] + more) tall[y * w + x] = true
+      val near = soften(tall, w, h + more, heightDeg * (h + more) / h, SHORT_EDGE, false, false)
+      val out = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+      val k = (TONE_EDGE / 360 * w).roundToInt().coerceAtLeast(1)
+      for (y in 0 until h) for (x in 0 until w) {
+        val n = (-k..k).count { i -> Math.floorMod(x + i, w).let { first[it] >= 0 && 2 * y < first[it] + last[it] } }
+        val at = (y * w + x) * 4
+        out.put(at, near.get(y * w + x))
+        out.put(at + 1, even.get(y * w + x))
+        out.put(at + 2, (255 * n / (2 * k + 1)).toByte())
+        out.put(at + 3, 255.toByte())
+      }
+      val tops = first.filter { it >= 0 }.sorted()
+      val ends = last.filter { it >= 0 }.sorted()
+      if (tops.isEmpty()) return Sphere(out, topDeg, topDeg - heightDeg)
+      val top = topDeg - tops[((1 - ROW_LEAST) * (tops.size - 1)).toInt()] * heightDeg / h
+      return Sphere(out, top, topDeg - (ends[(ROW_LEAST * (ends.size - 1)).toInt()] + 1) * heightDeg / h)
     }
 
     /** The largest within [LEVEL_EDGE] degrees to each side, and of that the mean over as many. All the way round. */
@@ -881,6 +1196,43 @@ void main(){vec3 d=vW-Rc;d.y+=1e-6;float a=atan(d.x,d.y)/TAU,u1=fract(a),u2=frac
  vec3 lo=clamp((vW-Lo3)/fw,0.,1.),hi=clamp((Hi3-vW)/fw,0.,1.),ol=step(P0,Lo3),oh=step(Hi3,P0);
  lo=mix(vec3(1),lo,ol);hi=mix(vec3(1),hi,oh);al*=lo.x*lo.y*lo.z*hi.x*hi.y*hi.z;
  O=vec4(clamp(c,0.,1.)*al*Op,al);}"""
+
+/** One triangle over the whole view. vS = the ray through each point, before the picture is turned back: x to the right, y up, for one step ahead. */
+internal const val SPHERE_VERT = """#version 300 es
+precision highp float;precision highp int;
+uniform vec2 Vw;uniform float Fo,Cy;out vec2 vS;
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);
+ vS=vec2((p.x-.5)*Vw.x,Cy-(1.-p.y)*Vw.y)/Fo;}"""
+
+/**
+ * From inside: the photo in the direction of each pixel, nothing else. Pv, Sh, Fd, Bd, Ex, Ly, Op and Cv as in [PANO_FRAG]. Se = [PanoBox.Sphere.mask].
+ * Lp, Lw, Fl = what lies below the band ([RoomLow]), small, sharp, and from one to the other; La = where it covers the band; Ld = 1 / its
+ * width as an angle, and how much of it shows. Above the last row of the photos the wall's own tone goes on, softer and softer; elsewhere, where
+ * nobody saw anything, it is the plain dark plate. Rv = how much of the room is there, Al = how much of this over what was drawn before.
+ */
+internal const val SPHERE_FRAG = """#version 300 es
+precision highp float;precision highp int;precision highp sampler2D;
+in vec2 vS;uniform sampler2D Pv,Sh,Se,Lp,Lw,La;uniform vec2 Yp,Ro,Bd,Ld;
+uniform float Fd,Fl,Rv,Ex,Ly,Op,Al,Cv[72];out vec4 O;
+const float TAU=6.2831853;
+float cov(float a){float x=fract(a+1.)*72.,f=fract(x);int i=int(floor(x))%72,j=(i+71)%72,k=(i+1)%72;
+ return f<.5?mix(Cv[j],Cv[i],f+.5):mix(Cv[i],Cv[k],f-.5);}
+void main(){vec2 r=vec2(vS.x*Ro.x+vS.y*Ro.y,-vS.x*Ro.y+vS.y*Ro.x);
+ float cp=cos(Yp.y),sp=sin(Yp.y),y=cp-r.y*sp;
+ vec3 d=vec3(r.x*cos(Yp.x)+y*sin(Yp.x),y*cos(Yp.x)-r.x*sin(Yp.x),sp+r.y*cp);
+ float l=max(length(d.xy),1e-6),a=atan(d.x,d.y+1e-9)/TAU,u1=fract(a),u2=fract(a+.5)-.5,v=(Bd.x-atan(d.z,l))/Bd.y;
+ vec2 g1=vec2(dFdx(u1),dFdy(u1)),g2=vec2(dFdx(u2),dFdy(u2)),g=dot(g1,g1)<dot(g2,g2)?g1:g2;
+ vec2 at=vec2(u1,v),gx=vec2(g.x,dFdx(v)),gy=vec2(g.y,dFdy(v));
+ vec2 q=.5+atan(l,-d.z)*Ld.x*vec2(d.x,-d.y)/l,qx=dFdx(q),qy=dFdy(q);
+ vec3 m=textureLod(Se,at,0.).rgb;float s=mix(m.g,m.r,Ld.y)*step(0.,v)*step(v,1.),w=0.;s=s*s*(3.-2.*s);
+ if(Ld.y>0.&&q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.)w=textureLod(La,q,0.).r*Ld.y;
+ vec3 b=vec3(0),f=vec3(0),pl=vec3(.043,.063,.055);
+ if(s<1.&&w<1.&&m.b>0.){float up=max(-v,0.)*Bd.y;pl=mix(pl,pow(textureLod(Pv,at,min(5.+7.*up,11.)).rgb,vec3(Ex))*(.85+.15*exp(-7.*up)),m.b);}
+ if(s>0.&&w<1.){if(Fd<1.)b=textureGrad(Pv,at,gx,gy).rgb;if(Fd>0.)b=mix(b,textureGrad(Sh,at,gx,gy).rgb,Fd);b=pow(b,vec3(Ex));}
+ if(w>0.){if(Fl<1.)f=textureGrad(Lp,q,qx,qy).rgb;if(Fl>0.)f=mix(f,textureGrad(Lw,q,qx,qy).rgb,Fl);f=pow(f,vec3(Ex));}
+ vec3 c=mix(mix(pl,b,s),f,w);s=max(s,w);
+ float k=smoothstep(.52,.86,cov(a));vec3 t=mix(vec3(1.,.60,.18),vec3(.15,.80,.49),k);c=mix(c,mix(c,t,.35),Ly*s);
+ O=vec4(clamp(c,0.,1.)*Rv*Op,Rv)*Al;}"""
 
 internal const val LAST_VERT = """#version 300 es
 precision highp float;precision highp int;

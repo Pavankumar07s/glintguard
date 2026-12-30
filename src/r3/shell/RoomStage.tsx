@@ -22,7 +22,7 @@ import { type Layer, LayerSwitch } from './LayerSwitch';
 import { LookAround } from './LookAround';
 import {
   type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, farWords, firstLook, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
-  markAt, markOrder, markWords, nextMark, pictureWords, type RoomMode, roomFor, START, TURN_STEP, zoomSteps,
+  markAt, markOrder, markWords, nextMark, pictureWords, type RoomMode, roomFor, sphereOn, START, TURN_STEP, zoomSteps,
 } from './roomLook';
 import { RoomStrip } from './RoomStrip';
 import { EMPTY_STAGE, markerArea, placeInRoom, roomPose, type StageData, type StageMarker, stageOf, type StageSpace } from './stage';
@@ -41,8 +41,8 @@ export function useStage(placeId: string | null, roomId: string | null): { state
 export type RoomInside = {
   roomId: string;
   /**
-   * straight from a scan: the room from above first, if its shape is known, else where the scan started; then it turns to the first
-   * find. Else that find is in the middle at once
+   * straight from a scan: from inside where the scan started, and then it turns to the first find. With "room.sphere" off the room from
+   * above comes first, if its shape is known. Else that find is in the middle at once
    */
   fresh: boolean;
   bare: Bare;
@@ -207,7 +207,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
   const [{ placeOf, put, middleOf }] = useState(createPlaces);
   const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
   const [sharp, setSharp] = useState<Sharp>('none');
-  const [mode, setMode] = useState<RoomMode>(inside?.fresh ? 'above' : 'inside');
+  const [mode, setMode] = useState<RoomMode>(() => (inside?.fresh && !sphereOn({ get: (key) => Glint.getPref(key) }) ? 'above' : 'inside'));
   /** the first look is there: until then the picture would be seen jumping to it */
   const [placed, setPlaced] = useState(false);
   const [hint, setHint] = useState<{ swipe: boolean; old: boolean; phone: boolean }>({ swipe: false, old: false, phone: false });

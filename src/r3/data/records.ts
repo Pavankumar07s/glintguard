@@ -191,11 +191,39 @@ export function withShape(rec: PlaceRecord, e: Pick<RoomShapeEvent, 'pictureId' 
   const apart = (a: number, b: number) => Math.abs(((((a - b + 180) % 360) + 360) % 360) - 180);
   const observations = rec.observations.map((o) => {
     if (o.scanId !== from.scanId || o.spotKey !== from.spotKey || !o.onPicture) return o;
-    const { rel, elevation } = o.onPicture;
+    const { rel, elevation } = o.onPicture.band ?? o.onPicture;
     const s = e.spots.find((x) => apart(x.picRel + turn, rel) < 0.01 && Math.abs(x.picElevation - elevation) < 0.01);
-    return s && s.metres !== null && layout.sure !== false ? { ...o, onPicture: { rel, elevation, metres: s.metres } } : o;
+    return s && s.metres !== null && layout.sure !== false ? { ...o, onPicture: { ...o.onPicture, metres: s.metres } } : o;
   });
   return { ...rec, scans, observations };
+}
+
+/** Of a picture made again the places are not quite the same. Two finds that near each other move alike. */
+const SAME_PLACE = 0.5;
+
+/**
+ * The photos of a floor lap came into a room (event onRoomShape with `floor`), and show some of its finds a little elsewhere. Null = none
+ * of them is in it, or all stand there already.
+ */
+export function withMoved(rec: PlaceRecord, e: Pick<RoomShapeEvent, 'pictureId' | 'spots'>): PlaceRecord | null {
+  const from = rec.rooms.find((r) => r.pictureId === e.pictureId)?.pictureFrom;
+  const visit = from && rec.scans.find((s) => s.id === from.scanId)?.spots.find((v) => v.key === from.spotKey);
+  if (!from || !visit) return null;
+  const turn = offsetOf(visit, from.heading) ?? 0; // as withShape
+  const side = (a: number, b: number) => ((((a - b + 180) % 360) + 360) % 360) - 180;
+  let any = false;
+  const observations = rec.observations.map((o) => {
+    if (o.scanId !== from.scanId || o.spotKey !== from.spotKey || !o.onPicture) return o;
+    const { rel, elevation } = o.onPicture;
+    const band = o.onPicture.band ?? { rel, elevation };
+    const near = e.spots.flatMap((s) => (s.was ? [{ s, d: Math.hypot(side(s.was[0] + turn, band.rel), s.was[1] - band.elevation) }] : [])).sort((a, b) => a.d - b.d)[0];
+    if (!near || !(near.d < SAME_PLACE)) return o;
+    const to = { rel: side(near.s.picRel + turn, 0), elevation: near.s.picElevation };
+    if (Math.abs(side(to.rel, rel)) < 0.01 && Math.abs(to.elevation - elevation) < 0.01) return o;
+    any = true;
+    return { ...o, onPicture: { ...o.onPicture, ...to, band } };
+  });
+  return any ? { ...rec, observations } : null;
 }
 
 function withoutFinds(rec: PlaceRecord, gone: ReadonlySet<string>): PlaceRecord {

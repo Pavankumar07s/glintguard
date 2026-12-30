@@ -44,26 +44,33 @@ def same(source, *lines):
 # the lap goes to the join as the camera gave it, as "Build again" reads it from the disk
 same(LAP, "packed[h.part] = !roomy()", "pictures[h.part] = if (packed[h.part]) YuvUtil.jpeg(up, w, hi, 95) else up", "if (small[part]) FloorViews.jpeg(all[part]!!) else FloorViews.nv21(all[part]!!, it.getInt(\"w\"), it.getInt(\"h\"))",
      "if (track.complete) ready = try {", "return ready.also { ready = null }")
-same(CAM, 'if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null)) RoomFloor.hold(context, id) { floor.whole() }')
+same(CAM, 'if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null || level != null)) RoomFloor.hold(context, id, level, marksOf(whole)) { floor.whole() }',
+     "s.keepLevel = floor != null && RoomFloor.sphere(context)")
 # only while nobody needs the phone, and only a floor that passed the check
-same(FLOOR, "override fun onCameraUnavailable(cameraId: String) { busy.add(cameraId) }", "val free = busy.isEmpty() && !m.lowMemory && m.availMem >= NEEDS_BYTES && calm()",
+same(FLOOR, "override fun onCameraUnavailable(cameraId: String) { busy.add(cameraId) }", "val free = busy.isEmpty() && !m.lowMemory && m.availMem >= (if (floor == null) NEEDS_BYTES else DISC_NEEDS_BYTES) && calm()",
      "if (!free || RoomLater.pictureId == h.id) { since = 0; continue }", "if (h.gone || busy.isNotEmpty() || memory(h.ctx).lowMemory) throw Stopped()",
      "fun calm() = inFront() && DeviceState.thermal(power) < FloorLap.TOO_HOT && LlmEngine.state !in AI_AT_WORK", 'private val AI_AT_WORK = setOf("loading", "busy")',
      "return Made(if (out.why == null) pack(out, from.ground) else null, out, from.ground, ms, log)", "val ground = made.ground ?: return UNFIT",
      "if (!RoomFiles.addFloor(h.ctx, h.id, ground) { !h.gone }) return FAILED", "Imgproc.cvtColor(rgb, rgb, Imgproc.COLOR_RGB2BGR)")
 # said, and laid into the room that is open
-same(FLOOR, "return READY\n", "if (end != null) say(h, end)", "    tell(h.id, state)\n  }", "if (state == READY) for (w in watchers) runCatching { w(id) }", 'listener?.invoke(mapOf("pictureId" to id, "floor" to state')
+same(FLOOR, "return READY\n", "return if (h.stored) READY else if (floor == UNFIT) UNFIT else FAILED", "if (end != null) say(h, end)", "    tell(h.id, state)\n  }", "if (state == READY) for (w in watchers) runCatching { w(id) }", 'listener?.invoke(mapOf("pictureId" to id, "floor" to state')
 same(MODULE, "RoomFloor.listener = roomShapeListener")
-same(VIEW, "RoomFloor.watchers.add(floorCame)", "RoomFloor.watchers.remove(floorCame)", "main.post { layFloor(id) }", "RoomFiles.stored(app, id).pano?.floor?.let { PanoBox.floor(it) }", "surface.queue { room.lay(floor, mine) }",
-     "if (opening == this.opening) pano.lay(floor)")
+same(VIEW, "RoomFloor.watchers.add(floorCame)", "RoomFloor.watchers.remove(floorCame)", "main.post { layFloor(id) }", "RoomFiles.stored(app, id).pano", "pano.floor?.let { PanoBox.floor(it) }", "if (pano.sphere != null && sharpOn(app) && sphereOn(app)) PanoBox.prepare(pano, true) else null", "surface.queue { room.lay(floor, next, mine) }",
+     "if (opening != this.opening) return\n      if (next != null && pano.open && !pano.shows(next.source.sphere)) swap = next", "else floor?.let { pano.lay(it) }", "      pano.show(next)\n      settleMarks()")
 same(BOX, "if (p.shape == null) null else s.floor?.let { floor(it) }", "ground = next?.floor", "else if (!floorTried()) uploadFloor(ground!!) else surface.send(s)", "if (shape != null && !floorTried()) {",
      "private fun floorTried() = ground == null || floor != 0 || floorOff", "val f = if (floor != 0) ground else null", 'bind(6, floor, q, "Gr")')
 same(MESH, "if (floored == null) floored = floorFrag()?.let { GlProgram(MESH_VERT, it) }\n    return floored != null", "val p = (if (floor) floored else program) ?: return")
-same(FILES, "val (head, whole) = floored(old, g) ?: return@onVault false\n      if (!keep()) return@onVault false\n      Vault.writeBytes(ctx, id, whole)", "add(FLOOR, g.picture, 0, g.picture.size)", "add(FLOOR_ON, g.on, 0, g.on.size)",
+same(FILES, "val (head, whole) = floored(old, g) ?: return@onVault false\n      if (!keep()) return@onVault false\n      Vault.writeBytes(ctx, id, whole)", "old, listOf(FLOOR to g.picture, FLOOR_ON to g.on), FLOOR,",
      "?.with(floor = runCatching { floor(o.optJSONObject(FLOOR), ground, groundOn) }.getOrNull())")
 same(SMALL, "PanoBox.prepare(pano.with(floor = null))")
-same(AGAIN, 'band?.source?.takeIf { File(dir, "floor.json").exists() }?.let { s ->', 'out.put("floor", floor(ctx, dir, meta, s,', "if (first.ground != null && id != null)", "val done = again.ground != null && RoomFiles.addFloor(ctx, own, again.ground) { true }",
+same(AGAIN, 'val lapped = File(dir, "floor.json").exists()', 'band?.source?.takeIf { lapped }?.let { s ->', 'out.put("floor", floor(ctx, dir, meta, s,', "if (first.ground != null && id != null)", "val done = again.ground != null && RoomFiles.addFloor(ctx, own, again.ground) { true }",
      "val first = RoomFloor.join(views, s, check = stop)")
+# what lies below the band as photos (RoomLow): built after the floor, whatever became of that, and stored on its own
+same(FLOOR, 'floor = part("floor") { ground(h, lap, room, if (hot) 1 else THREADS, ::check) }', 'disc = part("disc") { below(h, lap, room, if (hot) 2 else DISC_THREADS, ::check) }', "while (!h.gone && (floor == null || disc == null)) {",
+     "stored = RoomFiles.addSphere(ctx, id, sphere(parts, v.marks), keep)", '.getString("room.sphere", null) != "off"')
+same(FILES, "val (head, whole) = sphered(old, sphere) ?: return@onVault false\n      if (!keep()) return@onVault false\n      Vault.writeBytes(ctx, id, whole)", "LOW_TILE -> if (photos) lowTiles.add(part())", "if (photos) it else it.with(sphere = null)",
+     "band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull())")
+same(AGAIN, 'out.put("sphere", sphere(ctx, dir, meta, s, pano.level, at,', "pano.keepLevel = lapped && RoomFloor.sphere(ctx)")
 check("the way from the lap to the screen is there", True)
 
 # ---------------------------------------------------------------------------------------------- 1. the same numbers
@@ -263,7 +270,7 @@ for a, b in swaps:
     made = made.replace(a, b)
 check("the shader of a room without a floor knows nothing of one", len(swaps) == 3 and not re.search(r"\bG[rs]\b", frag) and all(b in made for _, b in swaps))
 check("the plain tone, and only it, gets the floor", "pl=mix(pl,gr.rgb,Gs.y*" in made and made.index("vec3 pl=vX.rgb;if(") < made.index("c=mix(vK>.4?pl:") and all(re.search(rf"\b{w}\b", made[:made.index("vec3 pl=")]) for w in ("pic", "thing", "block")))
-same(BOX, 'q.set("Gs", 1 / f.side, laid, 0.0, f.ground)', "laid = 1.0\n    ground = next?.floor", "GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE", "surface.draw(w, h, f != null) { q ->")
+same(BOX, 'q.set("Gs", 1 / f.side, laid, 0.0, f.ground)', "\n    laid = 1.0\n    ground = next?.floor", "GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE", "surface.draw(w, h, f != null) { q ->")
 assert "ga=vD.xy*(Gs.x*Gs.w/min(vD.z,-.05))+.5" in made
 g = np.random.default_rng(5)
 for ground in (-1.5, -1.31):
@@ -273,7 +280,7 @@ for ground in (-1.5, -1.31):
     ga = p[:, :2] * (1 / F.SIDE * ground / np.minimum(p[:, 2], -0.05))[:, None] + 0.5
     check(f"the shader finds the pixel of a place, floor at {ground}", np.abs(ga * 1024 - 0.5 - k).max() < 1e-6)
 same(FLOOR, "FloorPano.SIDE, ground, FloorPano.PX", "val edge = when (sensorOrientation) { 90 -> -1; 270 -> 1; else -> 0 }", "rate * v.optLong(\"skewNs\") / 1e9 * edge", '.getString("room.floor", null) == "on"')
-same(FILES, 'private const val FLOOR = "floor"', 'private const val FLOOR_ON = "floorOn"', "FLOOR -> if (floors) ground = part()", "FLOOR_ON -> if (floors) groundOn = part()", "if (floors) it.pano else it.pano.with(floor = null)", "!starts(old, MAGIC_DEPTH)")
+same(FILES, 'private const val FLOOR = "floor"', 'private const val FLOOR_ON = "floorOn"', "FLOOR -> if (floors) ground = part()", "FLOOR_ON -> if (floors) groundOn = part()", "(if (floors) f.pano else f.pano.with(floor = null))", "!starts(old, MAGIC_DEPTH)")
 check("PX and ON of the app are those of the picture", kotlin("PX") == 1024 and kotlin("ON") == 512)
 
 

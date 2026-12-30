@@ -76,7 +76,7 @@ export function stageOf(rec: PlaceRecord, roomId: string): StageData {
     // Not comparable: the way it was facing is no longer known. Leave it out rather than point somewhere.
     if (rel === null) return [];
     const mark: StageMarker = { id: f.id, name: f.label, state: shownAs(f), ...(f.userVerdict !== 'none' && { said: findWords(f) }), rel, elevation: seen.direction.elevation };
-    const at: { rel: number; elevation: number; metres?: number } | undefined = picture ? seen.onPicture : undefined;
+    const at: { rel: number; elevation: number; metres?: number } | undefined = picture && seen.onPicture ? { ...seen.onPicture, ...seen.onPicture.band } : undefined; // the screen moves it to where the new pictures show it
     const onPicture = at ? turnToFind({ rel: at.rel, heading: seen.direction.heading }, zero) : null;
     return [at && onPicture !== null ? { ...mark, rel: onPicture, elevation: at.elevation, seen: { rel, elevation: mark.elevation }, ...(far(at.metres) ? { metres: at.metres } : {}) } : mark];
   });

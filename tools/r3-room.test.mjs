@@ -337,12 +337,22 @@ test('how far a mark is: about, never as if measured, and only with its place on
   for (const metres of [undefined, null, NaN, 0]) assert.ok(!('metres' in stageOf(record({ onPicture: { rel: 44, elevation: 7, metres } }), 'r').markers[0]), String(metres));
 });
 
-test('after a scan the room is seen from above first, but only if its shape is known', () => {
+test('after a scan the room is seen from inside first; without the photos alone from above, if its shape is known', () => {
   const stage = source('r3/shell/RoomStage.tsx');
-  assert.match(stage, /useState<RoomMode>\(inside\?\.fresh \? 'above' : 'inside'\)/);
+  assert.match(stage, /useState<RoomMode>\(\(\) => \(inside\?\.fresh && !sphereOn\(\{ get: \(key\) => Glint\.getPref\(key\) \}\) \? 'above' : 'inside'\)\)/);
   assert.match(stage, /const where = deep \? mode : 'inside';\s+setMode\(where\);\s+begin\(where\);/);
   const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomGlView.kt', import.meta.url), 'utf8');
   assert.match(kt, /put\("deep", deep\)/);
+});
+
+test('the inside view from the photos: on unless switched off, the same setting on both sides, and with words that promise nothing', () => {
+  assert.deepEqual([null, 'on', 'off'].map((v) => L.sphereOn({ get: () => v })), [true, true, false]);
+  assert.equal(L.sphereOn({ get: () => { throw new Error('old build'); } }), true);
+  const row = source('app/settings.tsx').match(/title="Inside view from the photos" subtitle="([^"]+)"\s+trailing=\{<Switch label="Inside view from the photos" value=\{sphere !== 'off'\} onChange=\{\(v\) => setSphere\(setPref\(SPHERE, v \? 'on' : 'off'\)\)\} \/>\}/);
+  assert.ok(row);
+  assert.doesNotMatch(row[1], /\b(un)?safe|\bclear\b|\b4K\b|\bVR\b|\b360\b/i);
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomGlView.kt', import.meta.url), 'utf8');
+  assert.match(kt, new RegExp(`getString\\("${L.SPHERE.replace('.', '\\.')}", null\\) != "off"`));
 });
 
 test('the real floor: its switch writes the setting, its news reaches the screen, and an open room is not loaded again for it', () => {

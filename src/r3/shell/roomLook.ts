@@ -293,6 +293,15 @@ export const floorOn = (prefs: Pick<Prefs, 'get'>): boolean => {
     return false;
   }
 };
+/** From inside a room is its photos alone, each in its direction (PanoBox.kt). Only "off" switches back to the photos on its shape. */
+export const SPHERE = 'room.sphere';
+export const sphereOn = (prefs: Pick<Prefs, 'get'>): boolean => {
+  try {
+    return prefs.get(SPHERE) !== 'off';
+  } catch {
+    return true;
+  }
+};
 export const sharpOn = (prefs: Pick<Prefs, 'get'>): boolean => {
   try {
     return prefs.get(SHARP) !== 'off';

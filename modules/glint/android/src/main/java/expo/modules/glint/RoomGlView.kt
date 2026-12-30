@@ -30,6 +30,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** Which room to show: a sample room of the app ('asset' + name) or one of the user's own ('vault' + id). */
 class RoomSourceRecord : Record {
@@ -64,7 +65,8 @@ class RoomLookRecord : Record {
 
 /**
  * The 3D room. A room with a sharp picture (docs/ROOMVIEW.md) is seen from inside, where the person stood, or from above:
- * [PanoBox]. With a distance map (docs/ROOM3D.md) that is the real shape of the room, else one textured box. Every other room,
+ * [PanoBox]. From inside it is the photos alone, each in its direction. From above it is, with a distance map (docs/ROOM3D.md), the real
+ * shape of the room, else one textured box. Every other room,
  * and every room when the sharp picture can't be drawn, is made of up to 130,000 soft discs, drawn from back to front (handoff
  * docs/07-rendering.md, reference/shaders/room.vert and room.frag).
  * Draws only when something changed. The background is see-through.
@@ -137,7 +139,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
           return@execute
         }
         val picture = try {
-          model.pano?.takeIf { sharpOn(app) }?.let { PanoBox.prepare(it) }
+          model.pano?.takeIf { sharpOn(app) }?.let { PanoBox.prepare(it, sphereOn(app)) }
         } catch (e: Throwable) { // incl. OutOfMemoryError: the discs are still there
           Log.w(TAG, "no sharp picture: ${e.javaClass.simpleName}")
           null
@@ -147,20 +149,33 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     }
   }
 
-  /** The real floor of the room on the screen is there: it is laid into the open picture, and the look stays as it is. */
+  /** The real floor of the room on the screen is there, or the photos of it: they are laid into the open picture, and the look stays as it is. */
   private fun layFloor(id: String) {
     if (gone || source?.kind != "vault" || source?.id != id) return
     val mine = opening
     val app = context.applicationContext
     runCatching {
       worker.execute {
+        val pano = try {
+          RoomFiles.stored(app, id).pano
+        } catch (e: Throwable) { // incl. OutOfMemoryError: the room stays as it is
+          Log.w(TAG, "nothing to lay: ${e.javaClass.simpleName}")
+          null
+        } ?: return@execute
         val floor = try {
-          RoomFiles.stored(app, id).pano?.floor?.let { PanoBox.floor(it) }
+          pano.floor?.let { PanoBox.floor(it) }
         } catch (e: Throwable) { // incl. OutOfMemoryError: the plain floor stays
           Log.w(TAG, "plain floor: ${e.javaClass.simpleName}")
           null
-        } ?: return@execute
-        main.post { if (mine == opening && !gone) surface.queue { room.lay(floor, mine) } }
+        }
+        val next = try {
+          if (pano.sphere != null && sharpOn(app) && sphereOn(app)) PanoBox.prepare(pano, true) else null
+        } catch (e: Throwable) { // incl. OutOfMemoryError: the room stays as it is
+          Log.w(TAG, "no inside view: ${e.message ?: e.javaClass.simpleName}")
+          null
+        }
+        if (floor == null && next == null) return@execute
+        main.post { if (mine == opening && !gone) surface.queue { room.lay(floor, next, mine) } }
       }
     }
   }
@@ -168,6 +183,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
   /** The switch "room.sharp" (docs/ROOMVIEW.md, 5.8): "off" = every room as before sharp pictures. */
   private fun sharpOn(app: Context) =
     app.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.sharp", null) != "off"
+
+  /** The switch "room.sphere": "off" = from inside too the photos lie on the shape of the room, as before. */
+  private fun sphereOn(app: Context) =
+    app.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.sphere", null) != "off"
 
   fun setYaw(v: Double?) = surface.queue { room.home(yaw = v ?: YAW) }
   fun setPitch(v: Double?) = surface.queue { room.home(pitch = v ?: PITCH) }
@@ -431,12 +450,17 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private val focal1x = GlSpring(230.0, 26.0, 500.0, 0.01)
     val insetTop = GlSpring(230.0, 26.0, 0.0, 0.05)
     val insetBottom = GlSpring(230.0, 26.0, 0.0, 0.05)
+    /** On the photos alone: how far what lies below the band has opened the look, 0..1. As [tilt], so that they go together. */
+    private val opened = GlSpring(70.0, 16.0)
+    /** Degrees that the phone in the hand may point further down and up than the photos go. When it lets go they close with [tilt]. */
+    private val pastDown = GlSpring(70.0, 16.0, 0.0, 0.002)
+    private val pastUp = GlSpring(70.0, 16.0, 0.0, 0.002)
     private val rings = GlSpring(300.0, 25.0)
     /** What is left of the roll that was on the screen when the phone took over, or let go. */
     private val rollRest = GlSpring(95.0, 18.0, 0.0, 0.02)
     private val springs = listOf(
       yaw, pitch, distance, panX, panY, panZ, centreY, outside, reveal, layer, dim, mask,
-      fly, tilt, lens, focal1x, insetTop, insetBottom, rings, rollRest,
+      fly, tilt, lens, focal1x, insetTop, insetBottom, opened, pastDown, pastUp, rings, rollRest,
     )
     var look = RoomLookRecord()
     var coverage = FloatArray(72) { 1f }
@@ -487,6 +511,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private var tried = false
     private var mode: String? = null
     private var most = PanoView.ZOOM_LEAST
+    /** How far one can zoom out: with the band alone 1x already shows all of it. */
+    private var least = PanoView.ZOOM_OUT
+    /** The height that was asked for last, by JS. Until the person takes over, the look goes back there when the panel gives way. */
+    private var asked: Double? = null
     /** Inside, and there is a picture to stand in. */
     private val inside get() = mode == INSIDE && pano.open
     private val vw get() = width / density
@@ -520,6 +548,9 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     /** Changes that are not shown on their way, but under one short fade. */
     private val cuts = ArrayList<() -> Unit>()
     private var cutFrom = 0L
+    /** Other pictures for the room that is open. [bridge]: they are on their way to the graphics chip, and what was on the screen stays until then. */
+    private var swap: PanoBox.Ready? = null
+    private var bridge = false
 
     // ---- changes
 
@@ -577,7 +608,8 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       if (still) cut { turnTo(l, true) } else turnTo(l, false)
     }
 
-    private fun turnTo(l: Look, atOnce: Boolean) {
+    private fun turnTo(asIs: Look, atOnce: Boolean) {
+      val l = shown(asIs)
       anchor = null
       flung = false
       if (l.rel != null) {
@@ -586,11 +618,13 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       }
       val unseen = atOnce || !inside && fly.x >= 1.0 // from above nobody sees how the view inside stands
       if (l.zoom != null) { // first: how far down one may look goes with it
-        val to = ln(l.zoom.coerceIn(PanoView.ZOOM_OUT, most))
+        val to = ln(l.zoom.coerceIn(least, most))
         if (unseen) lens.jump(to) else lens.to(to)
       }
       if (l.elevation != null) {
-        val (lo, hi) = ends()
+        asked = l.elevation
+        // A button never leads past the photos, wherever the phone points
+        val (lo, hi) = if (pano.spherical) edges(focal1x.target * exp(lens.target), open = opened.target) else ends()
         val to = l.elevation.coerceIn(lo, hi)
         if (unseen) tilt.jump(to) else tilt.to(to)
       }
@@ -602,6 +636,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         anchor = null
         if (flung) yaw.jump(yaw.x)
         flung = false
+        asked = 0.0
         val (lo, hi) = ends()
         tilt.jump(levelTilt(focal1x.target * exp(lens.target)).coerceIn(lo, hi))
       }
@@ -666,7 +701,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       take()
       anchor = null
       val d = under(x0, y0)
-      lens.jump((lens.x - ln(zoom)).coerceIn(ln(PanoView.ZOOM_OUT) - 1.0, ln(most) + 1.0))
+      lens.jump((lens.x - ln(zoom)).coerceIn(ln(least) - 1.0, ln(most) + 1.0))
       keep(d, x1, y1)
     }
 
@@ -685,7 +720,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         return
       }
       if (travel < SLOP) return
-      if (lens.x < ln(PanoView.ZOOM_OUT) || lens.x > ln(most)) { // springs back round the point between the fingers
+      if (lens.x < ln(least) || lens.x > ln(most)) { // springs back round the point between the fingers
         hold(x, y)
         return
       }
@@ -726,14 +761,14 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
     private fun rayAt(x: Double, y: Double) = PanoView.ray(x - vw / 2, y - middleY(), focalNow(), rollNow())
 
-    /** Where the eye is, from the place the picture was made from. Without a shape, or with "Remove animations", it stays there. */
+    /** Where the eye is, from the place the picture was made from. On the photos alone, without a shape, or with "Remove animations", it stays there. */
     private fun lean(yaw: Double, tilt: Double): DoubleArray =
-      if (still || mode == null) DoubleArray(3) else pano.shape?.lean(yaw, tilt) ?: DoubleArray(3)
+      if (still || mode == null || pano.spherical) DoubleArray(3) else pano.shape?.lean(yaw, tilt) ?: DoubleArray(3)
 
     /** What is at (x, y): its direction (rel, elevation) and distance from where the picture was made; 0 = only a direction. */
     private fun under(x: Double, y: Double): DoubleArray {
       val d = PanoView.direction(yaw.x, tilt.x, rayAt(x, y))
-      val s = pano.shape ?: return doubleArrayOf(d[0], d[1], 0.0)
+      val s = pano.shape?.takeIf { !pano.spherical } ?: return doubleArrayOf(d[0], d[1], 0.0)
       val p = s.hit(lean(yaw.x, tilt.x), RoomShape.unit(d[0], d[1])) ?: return doubleArrayOf(d[0], d[1], 0.0)
       val level = hypot(p[0], p[1])
       val rel = Math.toDegrees(atan2(p[0], p[1]))
@@ -769,15 +804,31 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
     /** The middle of what bars and panels leave free. */
     private fun middleY() = (insetTop.x + vh - insetBottom.x) / 2
-    private fun zoomNow() = exp(PanoView.soft(lens.x, ln(PanoView.ZOOM_OUT), ln(most), PanoView.ZOOM_GIVE))
+    private fun zoomNow() = exp(PanoView.soft(lens.x, ln(least), ln(most), PanoView.ZOOM_GIVE))
     private fun focalNow() = focal1x.x * zoomNow()
     private fun rollNow() = rollTo + rollRest.x
 
-    /** How far up and down one may look, degrees: until the end of the free part of the view is a little past the pictures. */
-    private fun edges(focal: Double = focalNow(), floored: Boolean = pano.floored): Pair<Double, Double> {
+    /**
+     * How far up and down one may look, degrees. On the photos alone the upper end of the whole view, also behind the bars, stops at their last
+     * row. On the shape the end of the free part goes a little past the pictures.
+     */
+    private fun edges(focal: Double = focalNow(), floored: Boolean = pano.floored, open: Double = opened.x): Pair<Double, Double> {
+      if (pano.spherical) return photoEdges(focal, open.coerceIn(0.0, 1.0))
       val r = Math.toRadians(rollNow())
       val reach = (abs(cos(r)) * (vh - insetTop.x - insetBottom.x) + abs(sin(r)) * vw) / 2
       return PanoView.tilts(pano.topDeg, pano.heightDeg, Math.toDegrees(atan2(max(reach, 0.0), focal)), floored)
+    }
+
+    private fun photoEdges(focal: Double, open: Double): Pair<Double, Double> {
+      val above = middleY()
+      val below = vh - insetBottom.x - above
+      val (up, down) = PanoView.reach(above, below, vw, rollNow())
+      val top = pano.bandTop + (pano.lowTop - pano.bandTop) * open
+      val (lo, hi) = PanoView.sphereTilts(top, pano.bandBottom, pano.plainDeg, open, up, down, focal)
+      // What was asked for, a find under the very edge of the photos, comes out from under the bars
+      val a = asked ?: return lo to hi
+      val (over, under) = PanoView.reach(above - insetTop.x - CLEAR, below - CLEAR, vw, rollNow())
+      return min(lo, a + Math.toDegrees(atan(under / focal))) to max(hi, a - Math.toDegrees(atan(over / focal)))
     }
 
     /** As level as the pictures of the turn allow, also in a room with a real floor. */
@@ -788,37 +839,46 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
      * further: then the way back starts where it really is again.
      */
     private fun ends(): Pair<Double, Double> {
-      val (lo, hi) = edges(focal1x.target * exp(lens.target))
+      val (lo, hi) = edges(focal1x.target * exp(lens.target), open = opened.target)
       val e = phone?.takeIf { rolling }?.elevation ?: return lo to hi
       return min(lo, max(e, -85.0)) to max(hi, min(e, 85.0))
     }
 
     private fun tiltNow(): Double {
       val (lo, hi) = edges()
-      return PanoView.soft(tilt.x, lo, hi, PanoView.TILT_GIVE)
+      return PanoView.soft(tilt.x, lo - pastDown.x, hi + pastUp.x, PanoView.TILT_GIVE)
     }
 
-    /** 1x: the seen band fills the free height. Follows the panel, unless the person chose the view. */
+    /**
+     * 1x: on the photos alone always as wide, whatever the panel does and however the phone is held. On the shape the seen band fills the
+     * free height; that follows the panel, unless the person chose the view.
+     */
     private fun fit() {
       if (!pano.open) return
+      least = if (pano.spherical && !pano.lowUp) 1.0 else PanoView.ZOOM_OUT
+      val wide = if (pano.spherical && pano.lowUp) 1.0 else 0.0
+      if (wide != opened.target) { if (!placed) opened.jump(wide) else if (still) cut { opened.jump(wide) } else opened.to(wide) }
       if (!held || !placed) { fitTop = insetTop.target; fitBottom = insetBottom.target }
       val tilted = abs(OrientationTracker.angleDiff(rollNow(), 0.0)).let { min(it, 180 - it) }
       sideways = tilted > if (sideways) 40.0 else 50.0
-      val f = if (sideways) PanoView.focal1x(vh, vw, pano.heightDeg) else PanoView.focal1x(vw, vh - fitTop - fitBottom, pano.heightDeg)
+      // the turn alone: never more than there are photos for from top to bottom, so 1x begins closer
+      val closer = if (pano.spherical && pano.mostHigh > 0) (vh - insetBottom.target) / 2 / tan(Math.toRadians(min(pano.mostHigh, 170.0) / 2)) else 0.0
+      val f = if (pano.spherical) max(PanoView.sphere1x(vw, vh), closer) else if (sideways) PanoView.focal1x(vh, vw, pano.heightDeg) else PanoView.focal1x(vw, vh - fitTop - fitBottom, pano.heightDeg)
       if (!placed || vw != fitW || vh != fitH) focal1x.jump(f) else if (f != focal1x.target) focal1x.to(f)
       fitW = vw
       fitH = vh
       most = PanoView.maxZoom(pano.ppd, f)
+      if (closer > 0) least = max(least, min(1.0, closer / f))
     }
 
     /** Nothing stays past its end when no finger holds it there. */
     private fun settle() {
       if (touching || !pano.open) return
-      val zoom = lens.target.coerceIn(ln(PanoView.ZOOM_OUT), ln(most))
+      val zoom = lens.target.coerceIn(ln(least), ln(most))
       if (zoom != lens.target) lens.to(zoom)
       if (anchor != null) return
       val (lo, hi) = ends()
-      val to = tilt.target.coerceIn(lo, hi)
+      val to = (asked?.takeIf { pano.spherical && inside && !byHand && !rolling } ?: tilt.target).coerceIn(lo, hi)
       if (to != tilt.target) tilt.to(to)
     }
 
@@ -827,7 +887,13 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val n = if (motion.on) motion.now else null
       if (n == null || !inside) {
         phone = n
-        if (rolling) { rolling = false; roll(0.0) }
+        if (rolling) {
+          rolling = false
+          byHand = true
+          roll(0.0)
+        }
+        pastDown.to(0.0)
+        pastUp.to(0.0)
         return
       }
       val was = phone?.takeIf { it.session == n.session }
@@ -837,9 +903,13 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       yaw.shift(turned)
       tilt.shift(lifted)
       anchor?.let { it.rel += turned; it.elevation += lifted }
-      if (!rolling || was == null || was.flat && !n.flat) roll(n.roll) else rollTo = n.roll
+      if (!rolling || was == null || was.flat && !n.flat || was.down && !n.down) roll(n.roll) else rollTo = n.roll
       rolling = true
       phone = n
+      if (!pano.spherical) return
+      val (lo, hi) = edges()
+      pastDown.jump(max(0.0, lo - max(n.elevation, -PanoView.SPHERE_END)))
+      pastUp.jump(max(0.0, min(n.elevation, PanoView.SPHERE_END) - hi))
     }
 
     /** From here on the roll is [to], and the picture gets there softly. */
@@ -862,7 +932,8 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       if (mode != null) { // not as the last room was left
         yaw.jump(if (inside) 0.0 else homeYaw)
         lens.jump(0.0)
-        tilt.jump(levelTilt(focalNow()))
+        val (lo, hi) = edges(focalNow(), false)
+        tilt.jump(if (inside && pano.startMiddle.isFinite()) pano.startMiddle.coerceIn(lo, hi) else levelTilt(focalNow()))
         // The room settles into its place: a small step closer, and a small turn
         if (!inside && deep && !still) {
           distance.jump(homeDistance * COME_FROM)
@@ -913,10 +984,15 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       last.drop()
       cuts.clear()
       cutFrom = 0L
+      swap = null
+      bridge = false
       anchor = null
       flung = false
       held = false
       byHand = false
+      asked = null
+      pastDown.jump(0.0)
+      pastUp.jump(0.0)
       lastLook = ""
       uploaded = false
       sortedFor = null
@@ -941,8 +1017,26 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       settleMarks()
     }
 
-    fun lay(floor: PanoBox.Floor, opening: Int) {
-      if (opening == this.opening) pano.lay(floor)
+    fun lay(floor: PanoBox.Floor?, next: PanoBox.Ready?, opening: Int) {
+      if (opening != this.opening) return
+      if (next != null && (pano.open || pano.waits) && !pano.shows(next.source.sphere)) swap = next // its floor is in it
+      else floor?.let { pano.lay(it) }
+    }
+
+    /** The new pictures take the place of the old ones, never beside them: together they would be too much for the graphics memory. The look stays. */
+    private fun trade(w: Int, h: Int, m: RoomModel, nowNs: Long) {
+      val next = swap ?: return
+      if (placed && !pano.up) return // the first ones are still on their way
+      swap = null
+      if (placed) {
+        wipe(w, h)
+        paint(w, h, m, pose())
+        last.keep(w, h)
+        cutFrom = nowNs
+        bridge = true
+      }
+      pano.show(next)
+      settleMarks() // things have other places in it
     }
 
     /** The camera and the marks go with what is really drawn: the shape can turn out to be too much for this phone. */
@@ -981,11 +1075,28 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val s = framed
       for (k in markers) {
         k.on = null
-        if (m == null || s == null) continue
-        val x = k.at.x - m.eye[0]
-        val y = k.at.y - m.eye[1]
-        k.on = s.place(Math.toDegrees(atan2(x, y)), Math.toDegrees(atan2(k.at.z - m.eye[2], hypot(x, y))))
+        if (m == null) continue
+        val from = direction(k, m)
+        val to = pano.moved(from[0], from[1]) // JS keeps the place in the old band
+        k.on = if (s != null) s.place(to[0], to[1]) else if (to[0] == from[0] && to[1] == from[1]) null else RoomShape.unit(to[0], to[1]).also { p -> for (e in 0..2) p[e] *= from[2] }
       }
+    }
+
+    /** Where JS has a mark: rel, elevation, and how far from the eye. */
+    private fun direction(k: Mark, m: RoomModel): DoubleArray {
+      val x = k.at.x - m.eye[0]
+      val y = k.at.y - m.eye[1]
+      val z = k.at.z - m.eye[2]
+      return doubleArrayOf(Math.toDegrees(atan2(x, y)), Math.toDegrees(atan2(z, hypot(x, y))), sqrt(x * x + y * y + z * z))
+    }
+
+    /** A look at a find goes where the pictures show it; any other look stays as asked. */
+    private fun shown(l: Look): Look {
+      val m = model ?: return l
+      if (l.rel == null || l.elevation == null || l.drag) return l
+      markers.firstOrNull { k -> direction(k, m).let { abs(OrientationTracker.angleDiff(it[0], l.rel)) < 0.3 && abs(it[1] - l.elevation) < 0.3 } } ?: return l
+      val to = pano.moved(l.rel, l.elevation)
+      return Look(to[0], to[1], l.zoom, l.cut, l.drag)
     }
 
     /** Marks behind something, or on a wall that is left out, step back: they are still there, and still to be tapped. */
@@ -996,6 +1107,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
         val on = k.on
         k.clear.to(when {
           s == null || on == null || k.at.id == chosen -> 1.0
+          pano.spherical && c.above < PanoBox.STAYS -> 1.0 // a mark stands on what the photo shows: nothing is in front of it
           s.hides(on, from, if (c.above > 0.5) s.cut else 1e3) || c.above > 0.5 && s.turnedAway(on, from) -> BEHIND
           else -> 1.0
         })
@@ -1035,7 +1147,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       )
       val t = (if (mode == null) outside else fly).x.coerceIn(0.0, 1.0)
       if (t >= 1.0) return camera(out, az, -el, 880 * unit, cy, 1.0)
-      val go = ((t - 0.12) / 0.88).coerceIn(0.0, 1.0).pow(1.5)
+      val go = ((t - PanoBox.STAYS) / (1 - PanoBox.STAYS)).coerceIn(0.0, 1.0).pow(1.5)
       val from = lean(yaw.x, tiltNow())
       val p = DoubleArray(3) { val e = m.eye[it] + from[it]; e + (out[it] - e) * go }
       val f1 = 880 * unit
@@ -1163,9 +1275,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val canDraw = m != null && p != null && width > 0 && height > 0
       var loading = false
       if (m != null && canDraw) {
+        trade(w, h, m, nowNs)
         if (pano.open) {
           try {
-            loading = pano.step(nowNs, if (still) CUT_MS else FADE_MS)
+            loading = pano.step(nowNs, if (still) CUT_MS else FADE_MS, inside && tilt.target < LOOKS_DOWN)
           } catch (e: Throwable) { // not even the small picture: discs
             Log.w(TAG, "no sharp picture: ${e.javaClass.simpleName}")
             pano.show(null)
@@ -1221,6 +1334,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
           drawn = true
         }
       }
+      if (bridge) { if (pano.open && !pano.up && cutFrom != 0L) cutFrom = nowNs else bridge = false }
       if (cutFrom != 0L) {
         val left = cutLeft(nowNs)
         if (left > 0) last.draw(left) else { last.drop(); cutFrom = 0L }
@@ -1274,7 +1388,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
 
     /** The sharp picture with its marks. */
     private fun paint(w: Int, h: Int, m: RoomModel, c: PanoBox.Camera) {
-      pano.draw(w, h, m, c, rim(), layer.x.coerceIn(0.0, 1.0), mask.x.coerceIn(0.0, 1.0), 1.0 - dim.x.coerceIn(0.0, 1.0), coverage)
+      pano.draw(w, h, m, c, rim(), layer.x.coerceIn(0.0, 1.0), mask.x.coerceIn(0.0, 1.0), 1.0 - dim.x.coerceIn(0.0, 1.0), coverage, reveal.x.coerceIn(0.0, 1.0))
       if (!pano.up || markers.none { it.look != null }) return
       signs.begin(c.vw, c.vh)
       // The first in the list lies on top, as in JS, and the chosen one over all
@@ -1407,7 +1521,7 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
       val tall = vh - insetBottom.x - top
       if (tall < 20) return 0.0
       val up = tiltNow()
-      val s = pano.shape
+      val s = pano.shape?.takeIf { !pano.spherical }
       val from = lean(yaw.x, up)
       var n = 0
       for (i in 0 until DARK_GRID) for (j in 0 until DARK_GRID) {
@@ -1461,6 +1575,10 @@ class GlintRoomView(context: Context, appContext: AppContext) : ExpoView(context
     private const val CUT_MS = 90.0
     /** dp a finger moves before the picture goes with it: less is a tap. */
     private const val SLOP = 3.0
+    /** dp that a place that was asked for keeps from the bars and the ends of the view. */
+    private const val CLEAR = 40.0
+    /** Degrees: below this one looks at the floor. */
+    private const val LOOKS_DOWN = -45.0
     /** dp a second: slower is not a fling */
     private const val FLING = 40.0
     private const val SOON = 0.008

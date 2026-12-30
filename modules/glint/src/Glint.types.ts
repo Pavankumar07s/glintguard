@@ -172,10 +172,13 @@ export type FloorNews = { id: string; state: FloorState };
 export type RoomShapeEvent = RoomPlan & {
   pictureId: string;
   depthWhy: string | null;
-  /** what becomes of its real floor (RoomFloor.kt). Then nothing else is new: layout is null and spots is empty. A room that is open lays it out itself */
+  /** what becomes of its real floor, from above and from inside (RoomFloor.kt). Then layout is null. A room that is open lays it out itself */
   floor?: FloorState;
-  /** of the result's spots, those with a place on the picture. metres null = not known, or the size of the room is a guess */
-  spots: { id: number; picRel: number; picElevation: number; metres: number | null }[];
+  /**
+   * of the result's spots, those with a place on the picture. metres null = not known, or the size of the room is a guess.
+   * With `floor`: only those that the photos of the floor show elsewhere than the picture did before; `was` = [rel, elevation] there
+   */
+  spots: { id: number; picRel: number; picElevation: number; metres: number | null; was?: [number, number] }[];
 };
 export type ViewCapturedEvent = { index: number; count: number; target: number; coveredDeg?: number; relBearing?: number; bin?: number;
   /** room scan: direction of coverage bin 0 */ startBearing?: number };

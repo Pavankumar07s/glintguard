@@ -2744,5 +2744,5 @@ internal fun floorFrag(): String? {
 private val FLOOR_TEXT = listOf(
   "uniform float Eg" to "uniform sampler2D Gr;uniform vec4 Gs;uniform float Eg",
   "void main(){" to "void main(){vec2 ga=vD.xy*(Gs.x*Gs.w/min(vD.z,-.05))+.5,gu=dFdx(ga),gw=dFdy(ga);",
-  "vec3 pl=vX.rgb;" to "vec3 pl=vX.rgb;if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,gr.rgb,Gs.y*gi.x*gi.y*gr.a);}",
+  "vec3 pl=vX.rgb;" to "vec3 pl=vX.rgb;if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,pow(gr.rgb,vec3(Gs.z)),Gs.y*gi.x*gi.y*gr.a);}",
 )

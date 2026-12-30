@@ -1215,8 +1215,9 @@ class GlintCamera(
           listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
             "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
-          // The real floor, for a room that has its distances or still gets them
-          if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null)) RoomFloor.hold(context, id) { floor.whole() }
+          // The real floor, for a room that has its distances or still gets them, and what lies below the band, which needs none
+          val level = sharp?.level
+          if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null || level != null)) RoomFloor.hold(context, id, level, marksOf(whole)) { floor.whole() }
         }
       }.onFailure {
         pic?.cancel()
@@ -1251,6 +1252,13 @@ class GlintCamera(
         listener.camComplete(payload)
       }
     }.onFailure { listener.camComplete(payload) }
+  }
+
+  /** The finds that have a place on the sharp picture. */
+  private fun marksOf(result: Map<String, Any?>): List<SphereMark> = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
+    val m = s as? Map<*, *>
+    val rel = (m?.get("picRel") as? Number)?.toDouble() ?: return@mapNotNull null
+    SphereMark((m["id"] as? Number)?.toInt() ?: return@mapNotNull null, rel, (m["picElevation"] as? Number)?.toDouble() ?: return@mapNotNull null)
   }
 
   /** Nothing is being made of these two any more. */
@@ -1292,6 +1300,7 @@ class GlintCamera(
     fun told(done: Int) = listener.camProgress(mapOf("roomBuild" to listOf(done, before + RoomPicture.STEPS)))
     val band = sharp?.let { s ->
       s.marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { RoomRecorder.mark(it as? Map<*, *>) }
+      s.keepLevel = floor != null && RoomFloor.sphere(context)
       s.freeBytes = { runCatching { memory().second.availMem }.getOrDefault(Long.MAX_VALUE) }
       // A lap beside it makes a phone slower. Asked once, when the distances are done: if the lap ends right after that, a slow phone
       // may still take the longer time, and gets its sharp picture for it
