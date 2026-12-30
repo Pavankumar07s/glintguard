@@ -66,7 +66,7 @@ In this order; an early problem spoils everything after it. Kotlin files are in 
 | 8 | **Ring beside the object.** Uses the first reported focal length (`GlintCamera.kt`, `focalPx`) and a fixed 60 ms delay (`src/lib/findRing.ts`, F11) | Find it on a clear object: ring off while still = focal length; off only while turning = delay |
 | 9 | **Front camera (F7).** Manual exposure would run for the first time (`twoLightMode()` in `ExposureLock.kt`) | Add a Developer switch that forces `aeLock`. If neither works, leave two-light off |
 | 10 | **Screen rate (F6).** Two-light trusts the rate it asked for (`ScreenLight.kt`, `startTwoLight()` in `GlintCamera.kt`) | Measure the real rate during the countdown |
-| 11 | **AI (F15, F16, F19).** The phone will pick the 1.2B model, for which we have no recorded run. It reloads before each answer after the first. Round 3 and v1.4.1 are separate apps, so each needs its own model file. OriginOS may stop a background download | Bring both model files. Install Fast first. Download with the app open and the screen on |
+| 11 | **AI (F15, F16, F19).** The phone will pick the 1.2B model, for which we have no recorded run. It reloads before each answer after the first. Round 3 and v1.4.1 are separate apps, so each needs its own model file. OriginOS may stop a background download | Install Fast first. Download with the app open and the screen on |
 | 12 | **Heat.** The A52s reached "severe" after about 7 minutes of testing on USB power; the app then skips the AI text (`DeviceBudget.kt`) | 10-scan test. Leave gaps before the demo |
 | 13 | **OriginOS extras:** notification, tile, widgets, app lock, voice questions. A Chinese unit may lack an English voice or speech recogniser | Try each once. Don't demo what fails. Recorded clips don't need the system voice |
 | 14 | **Larger, sharper screen** (6.85", 1440 wide) | Go through every screen once at the default font size and once at the largest |
@@ -199,7 +199,7 @@ Ranked by value against effort. No feature may change what the app does on the A
 
 ## 5. The 30 hours
 
-The start time is UNKNOWN, so hours count from the moment we hold the phone. The terms give each finalist one iQOO 16 ([terms](https://iqoobuilderscup.reskilll.com/terms)), so we may have more than one. The plan works with one: **time on the phone is what is scarce.** With a second one, run the battery test, AI and room checks on it. The A52s stays the comparison phone.
+**This table is for one phone. With three phones issue #5 and [`FINAL.md`](FINAL.md) replace it.** The start time is UNKNOWN, so hours count from the moment we hold the phone. The terms give each finalist one iQOO 16 ([terms](https://iqoobuilderscup.reskilll.com/terms)), so we may have more than one. The plan works with one: **time on the phone is what is scarce.** With a second one, run the battery test, AI and room checks on it. The A52s stays the comparison phone.
 
 | Hours | On the iQOO | On the laptops |
 |---|---|---|

@@ -129,7 +129,8 @@ to devices on your own network.
 ## First on the iQOO 16: check these before anything else
 
 At the Final we get 30 hours with the iQOO 16. Everything so far was measured on a Samsung A52s, so run this list **in
-order, before building or changing anything**. Write each result down. If step 4 or 5 fails, stop and fix that first:
+order, before building or changing anything**. At the Final three people share the list: there the issues and
+[`docs/FINAL.md`](docs/FINAL.md) say who does which check and when. Write each result down. If step 4 or 5 fails, stop and fix that first:
 the rest depends on it. What the phone has and how we use it is in [`docs/IQOO16.md`](docs/IQOO16.md).
 
 <details>
@@ -151,7 +152,7 @@ the rest depends on it. What the phone has and how we use it is in [`docs/IQOO16
 | 12 | [ ] 2× and 3× zoom | Only after everything above | The lens is still found | Stay at 1× |
 
 Bring: a second phone, a box or clock with a 2–3 mm hole, screws, a spoon, a charger, a TV remote, a dark cloth, USB
-cables, a power bank, both model files and the last three APKs.
+cables, a power bank and the last three APKs. The app downloads the AI models itself: bring a phone hotspot in case the Wi-Fi is slow.
 </details>
 
 ## Run it yourself

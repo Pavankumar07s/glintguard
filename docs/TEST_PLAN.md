@@ -12,7 +12,7 @@ Install: `adb install -r dist/GlintGuard-round2.apk` (keeps the AI model). Keep 
 Start each run from Settings → Developer → Torch sync test → **Two-light capture** (saves the frames).
 | # | Do | Pass |
 |---|---|---|
-| T0 | Aim the screen at a far dark wall (> 2 m), then at a white sheet at 30 cm | Wall: `low_contrast`. Sheet: `L_ms` 20–80, constant `exp`/`iso`, `mode aeLock` |
+| T0 | Aim the screen at a far dark wall (> 2 m), then at a white sheet at 30 cm | Wall: `low_contrast`. Sheet: `L_ms` 20–80, constant `exp`/`iso`, `mode aeLock` (or `manual` on a phone with manual exposure) |
 | T0b | Aim at open space / a far wall, 3 runs | **No** `spot` lines (otherwise a flare ghost: raise keepOutMm) |
 | T2 | Another phone's rear camera at 20, 30 and 40 cm, facing the screen, 3 runs at 30 cm | `q ≤ 0.30` on ≥ 2 of 3 runs at 30 cm |
 | T10 | Back of a spoon, bottle cap, chrome tap or pen at 20 and 30 cm | Never lens |

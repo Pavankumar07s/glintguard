@@ -46,7 +46,10 @@ export default function ProbeScreen() {
     Glint.probeCameras()
       .then((r) => {
         setResult(r);
-        console.log('GLINT_PROBE ' + JSON.stringify(r)); // adb logcat -s ReactNativeJS
+        // One line for each camera: logcat cuts long lines. adb logcat -d -s ReactNativeJS:I
+        const { cameras, ...phone } = r;
+        console.log('GLINT_PROBE ' + JSON.stringify(phone));
+        cameras.forEach((c) => console.log('GLINT_PROBE ' + JSON.stringify(c)));
       })
       .catch((e) => setError(String(e)));
   }, []);
