@@ -146,7 +146,7 @@ the rest depends on it. What the phone has and how we use it is in [`docs/IQOO16
 | 6 | [ ] Lights on and off | Repeat one lens scan in a lit room | Lights-on warning shows; note whether the lens is still found | Demo in the dark, or inside a dark box |
 | 7 | [ ] Leaving and coming back | Press Home, lock the phone, open the normal camera, then return to a scan | The camera comes back and the torch is off | Restart the app between demos and fix it |
 | 8 | [ ] Room scan and Find it | One full turn, then go back to a spot | The ring stays on the object | Demo Object scan only |
-| 9 | [ ] Infrared | TV remote in the dark, front and rear camera | Steady ring; note which camera sees it better | Use the camera that works, or leave it out |
+| 9 | [ ] Infrared | TV remote with the rear camera: screen on, screen dim, fully dark. Then the front camera | Steady ring; note which camera sees it better | Use the camera that works, or leave it out |
 | 10 | [ ] Two-light and Lights-off tests | [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md), sections A and B | They pass there | Leave them out of the demo |
 | 11 | [ ] Heat and battery | 10 scans in a row, unplugged. Note battery % and temperature | No heat warning | Leave gaps between scans |
 | 12 | [ ] 2× and 3× zoom | Only after everything above | The lens is still found | Stay at 1× |

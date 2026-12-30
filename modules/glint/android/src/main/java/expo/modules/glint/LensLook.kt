@@ -110,13 +110,13 @@ internal class LensLook(
         for (cy in from..to) for (cx in from..to) {
           val o = cy * N + cx
           if (top[o] < 60f || hypot((cx - R).toDouble(), (cy - R).toDouble()) > reach || !isPeak(m, cx, cy)) continue
-          val p = pointAt(m, top, cr, cb, cx, cy) ?: continue
+          // each with its disc: the shine beside a lens can be the brighter point, but only the lens lies in one
+          val p = pointAt(m, top, cr, cb, cx, cy)?.let { inDisc(it, top, it.area) } ?: continue
           if (best == null || p.like > best.like) best = p
         }
       }
-      val found = best
       // nothing stands out of the wider surroundings? In a dark disc the light housing hides a weak point
-      val b = (if (found == null) weakPoint(top) else inDisc(found, top, found.area))
+      val b = (best ?: weakPoint(top))
         ?: return LensLook(0.0, 0.0, 0.0, 0, 1.0, 0.0, xi.toDouble(), yi.toDouble())
       return LensLook(b.like, b.pin, b.colour, b.area, b.aspect, b.dark, b.x + xi - R, b.y + yi - R, b.disc)
     }

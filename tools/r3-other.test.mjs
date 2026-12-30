@@ -88,6 +88,35 @@ test('remote: what glowed before is not the remote, and the user has the last wo
   assert.equal(d.rec(), null); // nothing about the room was checked
 });
 
+test('remote: found at the first try beside things that shine, and an old light stays old while the phone moves', async () => {
+  const d = await dark();
+  d.scan.test();
+  const lamp = (x, o) => mark(1, { x, y: 0.3, ...o });
+  const spark = mark(2, { x: 0.52, y: 0.5, tint: 'white' });
+  d.look([lamp(0.3), spark], 5);
+  d.time.pass(DARK_LIMITS.quietMs);
+  for (let x = 0.3; x < 0.7; x += 0.05) d.look([lamp(x), spark]); // the phone turns: the lamp is far from where it was
+  assert.equal(d.phase(), 'press');
+  d.look([lamp(0.7, { misses: 3 })]);
+  d.look([mark(3, { x: 0.72, y: 0.32 })]); // the lamp, lost and found again
+  assert.equal(d.phase(), 'press');
+  d.look([mark(4, { x: 0.5, y: 0.5 })]); // the remote, in front of the sparkle
+  assert.deepEqual([d.phase(), d.scan.get().mark.id], ['ask', 4]);
+  d.look([], 5);
+  d.look([mark(6, { x: 0.45, y: 0.5 })]); // the button once more
+  assert.deepEqual([d.scan.live.get().map((g) => [g.id, g.there]), d.scan.get().mark.id], [[[6, true]], 6]);
+});
+
+test('remote: a new light without a purple edge is asked about only when it stays', async () => {
+  const d = await dark();
+  d.scan.test();
+  d.time.pass(DARK_LIMITS.quietMs);
+  d.look([mark(1, { tint: 'white' })], DARK_LIMITS.whiteLooks - 1);
+  assert.equal(d.phase(), 'press');
+  d.look([mark(1, { tint: 'white' })]);
+  assert.equal(d.phase(), 'ask');
+});
+
 test('live marks: in the remote check the ring follows the light that is asked about, and stays when the button is let go', async () => {
   const d = await dark();
   d.scan.test();
@@ -223,16 +252,58 @@ test('sweep: a second sweep begins without the turns of the first', async () => 
 test('sweep: it buzzes for a steady glow only, and again while it stays', async () => {
   const d = await dark();
   d.scan.start();
-  for (let i = 0; i < 6; i++) { d.look([mark(1)], 5); d.look([mark(1, { misses: 2 })], 2); } // blinks
+  for (let i = 0; i < 6; i++) { d.look([mark(i)], 5); d.look([mark(i, { misses: 2 })], 2); d.look([], 3); } // flashes, each gone after half a second
   assert.deepEqual(d.log, []);
-  d.look([mark(2)], DARK_LIMITS.steady - 1);
+  d.look([mark(12)], DARK_LIMITS.steady - 1);
   assert.deepEqual([d.log, d.scan.get().glowing], [[], false]);
-  d.look([mark(2)]);
+  d.look([mark(12)]);
   assert.deepEqual([d.log, d.scan.get().glowing], [['buzz'], true]);
-  d.look([mark(2)], 15);
+  d.look([mark(12)], 15);
   assert.equal(d.log.length, 2);
   d.look([]);
   assert.equal(d.scan.get().glowing, false);
+});
+
+test('sweep: a light that pulses gets steady within about a second and a half, and its ring never falls back on the way', async () => {
+  for (const [name, on] of [['every second look', (i) => i % 2 === 0], ['two of five', (i) => i % 5 === 0 || i % 5 === 2], ['two on, two off', (i) => i % 4 < 2]]) {
+    const d = await dark();
+    d.scan.start();
+    let last = 0; let misses = 0; let amber = null;
+    for (let i = 0; i < 40; i++) {
+      misses = on(i) ? 0 : misses + 1;
+      d.look([mark(1, { misses })]);
+      const [g] = d.scan.live.get();
+      assert.ok(g.sure >= last, name);
+      last = g.sure;
+      if (g.sure === 1) { amber ??= i + 1; assert.equal(d.scan.get().glowing, true, name); }
+    }
+    assert.ok(amber !== null && amber <= DARK_LIMITS.steadyOf, `${name}: ${amber}`);
+    assert.equal(d.scan.get().kept, 1);
+  }
+});
+
+test('sweep: many white points are reflections: plain rings, never "glows here", a buzz or a find', async () => {
+  const d = await dark();
+  d.scan.start();
+  d.pan(0, 90, 40);
+  d.look(Array.from({ length: DARK_LIMITS.whiteCrowd }, (_, i) => mark(i + 1, { tint: 'white', x: i / 5, strength: 230 })), 60);
+  assert.deepEqual(d.scan.live.get().map((g) => g.sure), Array(DARK_LIMITS.whiteCrowd).fill(0));
+  assert.deepEqual([d.scan.get().glowing, d.scan.get().kept, d.log], [false, 0, []]);
+  d.look([mark(1, { tint: 'white' }), mark(5)], DARK_LIMITS.steady); // a purple one among them counts
+  assert.deepEqual(d.scan.live.get().map((g) => [g.id, g.sure]), [[1, 0], [5, 1]]);
+  await d.scan.finish();
+  assert.deepEqual([d.scan.get().answer.kind, d.rec().finds.length], ['glowed', 1]);
+});
+
+test('sweep: a white light alone counts too, after more looks: beside a lit screen infrared looks white', async () => {
+  const d = await dark();
+  d.scan.start();
+  d.look([mark(1, { tint: 'white' })], DARK_LIMITS.steadyWhite - 1);
+  assert.deepEqual([d.scan.get().glowing, d.log], [false, []]);
+  d.look([mark(1, { tint: 'white' })]);
+  assert.deepEqual([d.scan.get().glowing, d.scan.get().kept, d.log], [true, 1, ['buzz']]);
+  await d.scan.finish();
+  assert.equal(d.scan.get().answer.kind, 'glowed');
 });
 
 test('sweep: what glowed is "Not sure", with its photo, and one light seen twice is one', async () => {

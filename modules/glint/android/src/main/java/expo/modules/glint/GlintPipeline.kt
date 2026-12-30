@@ -210,10 +210,10 @@ object GlintPipeline {
     return th to resid
   }
 
-  /** lit2Max: dilated second torch-on frame (luma bytes, work scale) or null when not captured. */
-  private fun detectBlobs(view: Int, lit: Mat, unlit: Mat, th: Mat, raw: Mat, p: Params, lit2Max: ByteArray? = null): Pair<List<Blob>, Double> {
+  /** lit2Max: dilated second torch-on frame (luma bytes, work scale) or null when not captured. at: a threshold to use in place of the one of the whole picture. */
+  private fun detectBlobs(view: Int, lit: Mat, unlit: Mat, th: Mat, raw: Mat, p: Params, lit2Max: ByteArray? = null, at: Double? = null): Pair<List<Blob>, Double> {
     val (m, s) = meanStd(th)
-    val thr = max(p.diffThreshMin, m + p.diffThreshK * s)
+    val thr = at ?: max(p.diffThreshMin, m + p.diffThreshK * s)
     val w = th.cols(); val h = th.rows()
 
     // exact >= comparisons, same as tools/pipeline.py
@@ -412,8 +412,11 @@ object GlintPipeline {
 
   // ------------------------------------------------------------------ main
 
-  /** What one view gives by itself, whatever window it is part of. */
-  private class Seen(val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>)
+  /**
+   * What one view gives by itself, whatever window it is part of. [weaker]: only for barrels, the glints from minPeakLook on
+   * that lie in a dark disc, when the threshold is above that.
+   */
+  private class Seen(val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>, val weaker: List<Blob>? = null)
 
   private fun see(i: Int, view: ViewPair, lit: Mat, unlit: Mat, p: Params): Seen {
     val w = lit.cols(); val h = lit.rows(); val s = p.workScale
@@ -430,8 +433,15 @@ object GlintPipeline {
     }
     val (blobs, thr) = detectBlobs(i, lit, unAl, th, raw, p, lit2Max)
     val thB = ByteArray(w * h); th.get(0, 0, thB)
+    // The threshold is one for the whole picture, and a cloth with a strong pattern lifts it over the point of a lens (webcam on
+    // a black and white check: threshold 200-206, its point 152-189). In its dark barrel that point is alone whatever lies
+    // around the thing, so there it needs no more than any lens point needs.
+    val weaker = if (p.barrelMax > 0 && thr > p.minPeakLook) {
+      val litB = ByteArray(w * h); lit.get(0, 0, litB)
+      inDark(BarrelView(litB, thB, w, h, detectBlobs(i, lit, unAl, th, raw, p, lit2Max, p.minPeakLook).first), p)
+    } else null
     unAl.release(); th.release(); raw.release()
-    return Seen(thB, thr, blobs)
+    return Seen(thB, thr, blobs, weaker)
   }
 
   /** Views are matched on contrast-equalised LIT frames: unlit frames can be black in a dark room. */
@@ -477,7 +487,7 @@ object GlintPipeline {
     val (judged, aligned) = judge(seen, Hs, w, h, p)
     val tracks = if (p.barrelMax > 0) {
       val lit = lits.map { m -> ByteArray(w * h).also { m.get(0, 0, it) } }
-      addBarrels(judged, seen.indices.map { BarrelView(lit[it], seen[it].tophat, w, h, seen[it].blobs) }, Hs, p)
+      addBarrels(judged, seen.indices.map { BarrelView(lit[it], seen[it].tophat, w, h, seen[it].blobs, seen[it].weaker) }, Hs, p)
     } else judged
 
     val baseline = if (withBaseline) brightnessBaseline(lits[0], p) else emptyList()
@@ -617,13 +627,14 @@ object GlintPipeline {
   internal const val BARREL_WAYS = 16
   private val BARREL_INSIDE = doubleArrayOf(0.72, 0.8, 0.88)
   private val BARREL_AROUND = doubleArrayOf(1.1, 1.18)
+  private const val BARREL_NEAR = 0.15
   private const val BARREL_STEP = 15.0
   private const val BARREL_SAME = 1.3
   private const val BARREL_MOVE = 3.0
   private val WAY_X = DoubleArray(BARREL_WAYS) { cos(it * 2 * PI / BARREL_WAYS) }
   private val WAY_Y = DoubleArray(BARREL_WAYS) { sin(it * 2 * PI / BARREL_WAYS) }
 
-  internal class BarrelView(val lit: ByteArray, val tophat: ByteArray, val w: Int, val h: Int, val blobs: List<Blob>) {
+  internal class BarrelView(val lit: ByteArray, val tophat: ByteArray, val w: Int, val h: Int, val blobs: List<Blob>, val weaker: List<Blob>? = null) {
     /** Outside the picture it is dark. */
     fun at(x: Int, y: Int) = if (x < 0 || y < 0 || x >= w || y >= h) 0 else lit[y * w + x].toInt() and 0xFF
   }
@@ -635,13 +646,38 @@ object GlintPipeline {
     var py = 0.0
   }
 
+  /** The light in one direction from (cx, cy): how much darker it is inside a disc of radius r than around it, 0..1. */
+  private fun darkerThere(v: BarrelView, cx: Double, cy: Double, r: Int, way: Int): Double {
+    fun light(far: Double) = v.at(floor(cx + WAY_X[way] * far + 0.5).toInt(), floor(cy + WAY_Y[way] * far + 0.5).toInt())
+    var inside = 0
+    for (f in BARREL_INSIDE) inside = max(inside, light(f * r))
+    var around = 0.0
+    for (f in BARREL_AROUND) around += light(f * r)
+    around /= BARREL_AROUND.size
+    return if (around - inside >= BARREL_STEP) (around - inside) / max(around, 1.0) else 0.0
+  }
+
+  /** The blobs that have a dark round disc around them: a quick look, because a patterned cloth has 1000 of them in each view. */
+  internal fun inDark(v: BarrelView, p: Params): List<Blob> = v.blobs.filter { q ->
+    (p.barrelMin..p.barrelMax).any { r -> q.area <= p.barrelPoint * r * r && darkAround(v, q, r, p) }
+  }
+
+  private fun darkAround(v: BarrelView, q: Blob, r: Int, p: Params): Boolean {
+    val far = max(1.5, BARREL_NEAR * r); val reach = far.toInt()
+    for (dy in -reach..reach) for (dx in -reach..reach) {
+      if (dx * dx + dy * dy > far * far) continue
+      var misses = 0; var k = 0
+      while (k < BARREL_WAYS && misses <= p.barrelMiss) if (darkerThere(v, q.x + dx, q.y + dy, r, k++) <= 1 - p.barrelDark) misses++
+      if (misses <= p.barrelMiss) return true
+    }
+    return false
+  }
+
   /** The dark round disc whose middle is within 0.3 radii of (x, y), the darkest one against its surroundings. */
   internal fun findBarrel(view: Int, v: BarrelView, x: Double, y: Double, p: Params): Barrel? {
     var best = 1 - p.barrelDark
     var found: Barrel? = null
     val darker = DoubleArray(BARREL_WAYS)
-    fun light(cx: Double, cy: Double, way: Int, far: Double) =
-      v.at(floor(cx + WAY_X[way] * far + 0.5).toInt(), floor(cy + WAY_Y[way] * far + 0.5).toInt())
     for (r in p.barrelMin..p.barrelMax) {
       val reach = (0.3 * r).toInt()
       for (dy in -reach..reach) for (dx in -reach..reach) {
@@ -650,12 +686,7 @@ object GlintPipeline {
         var misses = 0 // directions that are no better than the best disc so far: with too many of them this one can't be
         var k = 0
         while (k < BARREL_WAYS && misses <= p.barrelMiss) {
-          var inside = 0
-          for (f in BARREL_INSIDE) inside = max(inside, light(cx, cy, k, f * r))
-          var around = 0.0
-          for (f in BARREL_AROUND) around += light(cx, cy, k, f * r)
-          around /= BARREL_AROUND.size
-          darker[k] = if (around - inside >= BARREL_STEP) (around - inside) / max(around, 1.0) else 0.0
+          darker[k] = darkerThere(v, cx, cy, r, k)
           if (darker[k] <= best) misses++
           k++
         }
@@ -774,7 +805,10 @@ object GlintPipeline {
 
   /** Adds the near lenses that [judge] took for a part of their housing. What it already calls "look closer" stays as it is. */
   internal fun addBarrels(judged: List<Track>, views: List<BarrelView>, Hs: List<DoubleArray?>, p: Params): List<Track> {
-    val rows = barrelFinds(views, Hs, p)
+    var rows = barrelFinds(views, Hs, p)
+    if (rows.isEmpty() && views.any { it.weaker != null }) {
+      rows = barrelFinds(views.map { v -> v.weaker?.let { BarrelView(v.lit, v.tophat, v.w, v.h, it) } ?: v }, Hs, p)
+    }
     if (rows.isEmpty() || rows.size > p.maxCrowd + 1) return judged // many alike: rivets, a grille, a keyboard
     var tracks = judged
     for (row in rows) {
