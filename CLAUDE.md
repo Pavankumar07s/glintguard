@@ -42,6 +42,15 @@ work at the same time, so a wrong card makes two people do the same thing. For e
 
 Never write personal details, sign-in codes or anything about the rooms we scanned on a card.
 
+### At the Final: three lanes
+
+Before any work for the Final, read `docs/FINAL.md` and find out which lane the person at this laptop has (Camera, App, or Room and show); ask if it is
+not clear. Then:
+- Take only issues of that lane, in the order of the **Hours** column, and only when everything after "After:" is closed.
+- Change only files of that lane. For a file of another lane, write the request in that lane's issue.
+- A phone part starts only when the card of this lane has the phone. Until then do the laptop part, or a card with Phone = No.
+- `git pull` before every task and before every merge; small pull requests into `master`.
+
 ## Ground rules (learned the hard way; follow them)
 
 - **iQOO 16 first:** when the iQOO 16 is in hand, go through README → "First on the iQOO 16" in order before building or
