@@ -411,3 +411,16 @@ Pending, in order:
   rooms with a known truth stay as they are, 240 public sweeps: 7 better, 0 worse. The limit was chosen on the same scan that it repairs.
 - **On the A52s since 06:05 (commit 8b4ddd3):** it starts, no crash. The phone was locked, so the floor itself is not tried there yet.
 - **Next:** "Build again" on the kept sweep of 01:16, note the time and the "Floor:" line; then a new scan with the lap; then a scan with another camera.
+
+### 30 December 2026, midday: the inside view is real photos now
+
+- **Why:** Pavan saw the floor of last night (06:31 on the A52s: shown for the rebuilt room, 16 s, 6 mm steps; refused for the stored one, "band") and did
+  not accept the look: a drawn edge between wall and floor, smeared furniture. So the flat floor is no longer the way for the view from inside.
+- **What:** a photo sphere from both turns. The level turn is put together again out of 11 whole photos, the floor photos are solved with it, bent softly,
+  cut where they agree and evened in light. Written in Python first (two attempts, a judge, a critic, a last repair), then ported (`Sphere*.kt`).
+- **Checked:** laptop, Kotlin against Python: mean difference about 1 of 255 between +16 and -40 degrees, 3 below that. tsc, 716 app tests, all ten
+  `tools/test_*.py`. On the A52s: 63 s, stored 1.8 MB, seen all round.
+- **Found in review and repaired:** a native crash in OpenCV's optical flow when the work is stopped before its first run; a damaged new part no longer
+  costs the whole sharp room; pictures that arrive while another screen is in front are kept.
+- **Open:** a new scan with the lap; another room; the phone moved by hand; rooms without a lap in portrait full screen; the view from above.
+

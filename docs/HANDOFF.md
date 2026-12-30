@@ -7,7 +7,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
-## 0. Where we are now (2026-12-30, morning): read this first, it replaces sections 4 and 5
+## 0. Where we are now (2026-12-30, midday): read this first, it replaces sections 4 and 5
 
 - **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
 - **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
@@ -21,6 +21,16 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 - **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
   Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
   rules missed. Its model file and pictures are not in this repo.
+- **Inside view from the real photos** (branch `floor-lap`, commit 2347433, 30 Dec midday; `SphereRun.kt` and the other `Sphere*.kt`, log tag `GlintFloor`).
+  From inside, the room is no longer a model with photos glued on it: every point of the screen shows the photo of that direction, down to the feet.
+  The phone makes it after a scan with the floor lap (Settings, Developer, "Floor lap" on).
+  - Seen on the A52s with the kept sweep of 01:16: made in 63 s, app memory at most about 760 MB, 3.3 GB stayed free. Turning, looking down, 2x zoom: no
+    seam, marks on their things. Pavan: "its great".
+  - A new scan with it: not tried yet. Only one recording with a floor lap exists, so other rooms are not proven.
+  - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
+  - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
+  - The first build could end the app when the camera was opened while the picture was being made. Repaired in 2347433.
+- **From above** is still the old model: plain grey floor when the floor picture below is refused. A new one from the same photos is being ported (`Space*.kt`).
 - **Real floor in the 3D room** (branch `floor-lap`, Settings, Developer, "Floor lap", off by default; `docs/ROOMVIEW.md` 5.11 and 5.12, log tag
   `GlintFloor`). After the first turn the app asks for a second one with the phone tilted down.
   - Recording it works on the A52s (30 Dec, 01:17): 18 of 18 parts in 28 s, nothing lost.
