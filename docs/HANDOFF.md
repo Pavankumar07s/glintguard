@@ -29,8 +29,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
   - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
 - **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
-- **Build 12** (30 Dec, evening; device test pending): the wall behind the bed stands right, opening the camera costs only the step that was running, a percentage in "Adding the floor", second half of
-  the speed work, repairs of two reviews. Build 11 stays the safe version until 12 was seen on the phone. In a new scan with build 11 the floor turn had no late frame.
+- **Build 13** (30 Dec, evening; device test pending; it is build 12, which was never installed, plus a whole bed cover and fewer refused rooms): the wall behind the bed stands right, opening the camera costs only the step that was running, a percentage in "Adding the floor", second half of
+  the speed work, repairs of two reviews. Build 11 stays the safe version until 13 was seen on the phone. In a new scan with build 11 the floor turn had no late frame.
 - **Build 11** (30 Dec, afternoon; seen on the A52s with both kept sweeps: inside view 46.9 s, room from above 9.2 s; a new scan with it is still to come). One wall of the room of 14:25
   stands about 1 m too far back, being repaired:
   - **The floor photos can't be lost any more.** The scan of 14:25 had no floor from inside: the app was left and the phone restarted while it was being made, and the photos were only

@@ -421,8 +421,15 @@ internal object SpaceRoom {
       }
       val rough = better(from, true)
       val done = better(rough.take(LAST), false)
-      return judge(done[0])
+      return try { judge(done[0]) } catch (no: SpaceNo) {
+        // What was found first is no room. Often the right one is among the others: it had a little less skirting. But a second choice has to be proved, on every wall
+        val rest = (done.drop(1) + better(rough.drop(LAST), false)).sortedByDescending { it.worth + agree(it.out, it.p.copyOfRange(1, 5)) }
+        rest.firstNotNullOfOrNull { t -> try { judge(t) } catch (_: SpaceNo) { null }?.takeIf(::proved) } ?: throw no
+      }
     }
+
+    /** Above the eye, where hardly any furniture is in the way, as good as all points that way lie on the wall, for each of the four. */
+    private fun proved(b: SpaceBox): Boolean = (0..3).all { b.signs["many$it"]!! >= 5 && b.signs["up$it"]!! > PROVED }
 
     /** All combinations of the distances; a wall's foot depends on its own and its two neighbours' only, so each is asked once. */
     private fun best(turn: Double, may: Array<DoubleArray>, p: Array<FloatArray>, at: Int): List<Pair<Double, Try>> {
@@ -591,6 +598,7 @@ internal object SpaceRoom {
         signs["here$i"] = here[i].toDouble() / max(1, on[i])
         signs["gone$i"] = gone[i].toDouble() / max(1, on[i])
         signs["up$i"] = upon[i].toDouble() / max(1, up[i])
+        signs["many$i"] = up[i].toDouble()
         // what stands before a wall may hide its skirting. Then two of three have to know the wall: the points, and the upright edges at its two ends
         signs["told$i"] = (0..1).count { t.post[if (i < 2) 2 * i + it else 2 * it + i - 2] > EDGE } + if (up[i] >= 10 && 2 * upon[i] > up[i] || on[i] >= 10 && 2 * here[i] > on[i]) 1.0 else 0.0
       }
@@ -628,6 +636,8 @@ internal object SpaceRoom {
   private const val SHORT = 0.7
   /** a point so far out, against the wall, may lie on it. In 22 solves of one room each wall had at least 39 % of its points beyond, and one that was not there 1 % at most */
   private const val REACH = 0.72
+  /** a second choice counts only with more than this share of the points above the eye on each of its walls. One 13 % out had 0.91. In 1072 spoiled copies of 13 solves it let 2 wrong rooms through: the floor's height 30 % off, and one wall's points moved by a fifth */
+  private const val PROVED = 0.95
   /** at most this share of the points above the eye stands well inside the room */
   private const val FRONT = 0.08
 

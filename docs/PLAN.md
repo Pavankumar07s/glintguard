@@ -447,5 +447,7 @@ Pending, in order:
   - A stop costs only the step it was in, and the line shows a percentage (ROOMVIEW.md 5.15).
   - Second half of the speed work: 28 % less time in that half on the laptop with 3 threads, the same picture to the eye.
   - Repairs of two reviews: a lap left late lost the room picture; two big jobs at once; the lowest free memory; a new scan goes before a kept room.
-- **Known:** 4 of 27 laptop solves of that room get no room from above (the older view stays); the curtain wall is up to 20 % too near; the bed cover of one recording has a hole. All tests are of one room.
+- **Build 13** (build 12 plus this, device test pending; 12 was never installed): the hole in the bed cover is closed (`SpaceThings.seams`), and a second choice of walls counts when the points prove it: 25 of 27
+  laptop solves get the room from above, 23 before. In 1072 spoiled copies 54 more right rooms and 2 more wrong ones.
+- **Known:** the 2 other solves keep the older view; some solves that pass have one wall 11 to 25 % out; the curtain wall is up to 20 % too near. All tests are of one room.
 - **The Final:** `docs/FINAL.md`, issues and board: three lanes, three phones expected, "let's start the work of my lane".

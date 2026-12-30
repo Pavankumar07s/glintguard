@@ -379,6 +379,14 @@ the floor was the plain tone, dark, because that tone was not lifted like the ne
   It opens on the side, among the equally good ones, where no large dark back (a screen) is in the way.
 - **Rims.** Nothing tells how far a plain wall is close to a thing, so a strip of wall or floor used to stand up with the thing like torn paper. `SpaceMesh.peeled` gives it back: where
   the picture goes on from bare wall into the thing without an edge and in the wall's colour, up to 4.7 degrees wide. Wider is a thing (a white cloth before a white wall).
+- **Seams.** One thing can fall into two: the patches end on a 5 degree grid, and two halves of a bed measured 5 cm apart in height count as two level tops, which are never joined. From above
+  one saw the floor through the gap. `SpaceThings.seams` closes it where the picture goes on without an edge (three cells to both sides alike): with a long border of that kind the two are one thing,
+  and both sides are bent until they meet, up to a gap of 0.3 (ln of the distances). A short border is bent only up to 0.15, and not at all where the photos measured the step too: a black lid before a
+  black suitcase shows no edge either, and without that rule the lid was pulled back onto the suitcase. In all 24 laptop solves that were looked at the bed is whole. Where the surface moved by
+  more than 4 %, it came nearer to 68 % of the solved points (median error 0.112 -> 0.078; without the rule 50 %, 0.075 -> 0.087). Gaps in dark or small things near the walls stay as they were.
+- **A second choice.** When the four walls found first are refused, the others that were tried are judged too. One of them counts only if above the eye over 95 % of the points that way lie on the wall, on
+  each of the four, at least 5 points on each. 25 of 27 laptop solves get a room now, 23 before. In 1072 spoiled copies 54 more get the right room and 2 a wrong one (the floor's height 30 % off, one
+  wall's points moved by a fifth: there the points themselves say so).
 - **The small picture** (`RoomSmall.above`) shows it too, from the side from which it opens, turned only as far as it turns there. If it can't be drawn: the shape, then the box. JS has it
   made again when the room is "ready" (`smallPictures.ts`).
 - **"Build again"** does the same and writes `out/space.bin`, `out/solved.bin` (cameras and points, to run it again on a laptop) and `space` in `out/sphere.json` and `rebuild.json`.
