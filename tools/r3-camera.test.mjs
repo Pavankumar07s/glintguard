@@ -1347,6 +1347,30 @@ test('floor lap: what is made of the turn comes after it, and the number under "
   near(off.scan.get().work, 0.65, 1e-9);
 });
 
+test('floor lap: one touch never costs the floor (31 December: the big button was pressed at "Perfect angle")', async () => {
+  const r = await lapped();
+  const pill = () => roomPill(r.scan.get(), 'ready');
+  r.lap({ n: 2 });
+  r.scan.floorRing();
+  r.scan.floorRing();
+  assert.deepEqual([r.asked(), r.view().step, pill(), r.said.filter((x) => x === FLOOR.auto).length], [['floor true'], 'turn', { text: FLOOR.auto, warn: false }, 1]);
+  r.time.pass(LAP.autoMs);
+  assert.equal(pill().text, FLOOR.about);
+  r.scan.askSkipFloor();
+  assert.deepEqual([r.asked(), r.view().sure, pill()], [['floor true'], true, { text: FLOOR.sure, warn: true }]);
+  r.time.pass(LAP.sureMs);
+  assert.deepEqual([r.view().sure, pill().text], [false, FLOOR.about], 'forgotten');
+  r.scan.askSkipFloor();
+  assert.deepEqual(r.asked(), ['floor true'], 'that was the first one again');
+  r.scan.askSkipFloor();
+  assert.deepEqual([r.asked(), r.view()], [['floor true', 'skip floor'], null]);
+  // A call in the middle of it: they see why there is no floor
+  const cut = await lapped();
+  cut.lap({ n: 5 });
+  cut.scan.interrupt('call');
+  assert.equal(cut.scan.get().floorNote, FLOOR.noneCut);
+});
+
 test('floor lap: Skip and the news of it, or no news at all; it never pauses the scan', async () => {
   const r = await lapped();
   r.lap({ n: 2 });
@@ -1440,14 +1464,15 @@ test('floor lap: the screen, the camera and the switch', () => {
   const screen = read('screens/CameraScreen.tsx');
   const body = (from, to) => { const i = screen.indexOf(from); assert.ok(i >= 0, from); return screen.slice(i, screen.indexOf(to, i)); };
   const before = (text, a, b) => assert.ok(text.indexOf(a) >= 0 && text.indexOf(a) < text.indexOf(b), `${a} before ${b}`);
-  // The big button and Back skip the lap. They never pause a turn that is over, nor ask whether to leave
+  // The big button only answers, and Back asks once more: neither may cost the floor with one touch. They never pause a turn that is over, nor ask whether to leave
   const press = body('const press = () => {', '\n  };');
-  before(press, 'if (lap) return room.skipFloor();', "room.send({ type: 'shutter' })");
+  before(press, 'if (lap) return room.floorRing();', "room.send({ type: 'shutter' })");
   before(press, 'if (scan.floorEnds) return;', "room.send({ type: 'shutter' })");
-  before(body('const back = () => {', '\n  };'), "if (lap && lap.step !== 'wait') return room.skipFloor();", "room.send({ type: 'back' })");
+  before(body('const back = () => {', '\n  };'), "if (lap && lap.step !== 'wait') return room.askSkipFloor();", "room.send({ type: 'back' })");
   assert.match(screen, /const lap = isRoom \? scan\.floor : null;/);
   assert.match(screen, /const building = isRoom && !lap && /, '"Building your room" does not cover it');
-  assert.match(screen, /button=\{lap \? \(\s*<Shutter mode="stop" label=\{lap\.step === 'wait' \? SCAN\.leaving : FLOOR\.skip\} disabled=\{lap\.step === 'wait'\}/);
+  assert.match(screen, /button=\{lap \? \(\s*<LapRing lap=\{lap\} onPress=\{press\} \/>/);
+  assert.doesNotMatch(screen, /room\.skipFloor/, 'nothing on the screen skips it with one tap');
   assert.match(screen, /\{granted && isRoom && !over && !lap \? <Liquid /);
   assert.match(screen, /onAdd=\{canAddPlace\(m\) && !scan\.floorEnds \?/);
   assert.match(screen, /scan\.floorNote \? <Txt [^>]*accessibilityLiveRegion="polite">\{scan\.floorNote\}/);

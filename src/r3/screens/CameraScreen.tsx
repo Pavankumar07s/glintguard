@@ -24,13 +24,14 @@ import { depthNow } from '../scan/depthNow';
 import { optics, useDirection } from '../scan/direction';
 import { beforeLight } from '../scan/gate';
 import { endingScan, liquidCoverage, type PointMark, zeroOf } from '../scan/live';
+import type { FloorView } from '../scan/floorLap';
 import type { RoomScanState } from '../scan/roomScan';
 import { useAwake, useCamera } from '../scan/useCamera';
 import { keepsAwake, type Pill, readyPill, roomButton, roomPill } from '../scan/words';
 import { Caption, type Line, ObjectFrame, useBack, useCaptions, useInFront, usePermission } from '../shell';
 import { turnTo } from '../springMath';
 import { fadeOf, useFrames, usePresence, useReducedMotion } from '../springs';
-import { K, S } from '../tokens';
+import { K, S, Z } from '../tokens';
 import { DarkMode } from './camera/DarkMode';
 import { DepthCard } from './camera/DepthCard';
 import { CameraBottom, CameraTop, Fades, Grid, type ModeOptions, Notice, useLow } from './camera/Frame';
@@ -264,7 +265,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
     setOptions(false);
     if (gate !== 'start') return setPutOff(false);
     if (!isRoom) return closeUp.start();
-    if (lap) return room.skipFloor(); // never the pause of a turn that is over
+    if (lap) return room.floorRing(); // never the pause of a turn that is over, and no Skip: it is pressed like a button that takes a photo
     if (scan.floorEnds) return; // nor with a second tap
     if (m.phase !== 'ready') return room.send({ type: 'shutter' });
     const now = Glint.deviceState();
@@ -282,7 +283,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
   const back = () => {
     if (mode === 'dark' && sweep.back()) return;
     if (mode === 'wifi' && wifi.phase === 'running') return network.stop();
-    if (lap && lap.step !== 'wait') return room.skipFloor();
+    if (lap && lap.step !== 'wait') return room.askSkipFloor();
     if (isRoom) {
       // Leaving waits for the last part; building only for what is being stored. Both are over in a moment.
       if (!scan.leaving && m.phase !== 'building') room.send({ type: 'back' });
@@ -411,7 +412,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
                 </>
               }
               button={lap ? (
-                <Shutter mode="stop" label={lap.step === 'wait' ? SCAN.leaving : FLOOR.skip} disabled={lap.step === 'wait'} onPress={press} />
+                <LapRing lap={lap} onPress={press} />
               ) : isRoom ? (
                 <Shutter
                   mode={talk.shape && button.sign === 'paused' ? 'scan' : button.sign} label={button.label} onPress={press} voice={talk.shape ?? (scan.sweep === 'analysing' ? 'think' : 'quiet')} level={talk.shape === 'listen' ? talk.talk.level : undefined}
@@ -424,9 +425,11 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
                   onPress={checking ? closeUp.stop : press}
                 />
               )}
-              left={talk.on ? <TalkButton link={talk} /> : null}
+              left={lap && lap.step !== 'wait' ? (
+                <Press label={lap.sure ? FLOOR.sure : FLOOR.skip} onPress={room.askSkipFloor} style={styles.skipLap}><Txt t="chip" center>{lap.sure ? FLOOR.sureShort : FLOOR.skipShort}</Txt></Press>
+              ) : talk.on ? <TalkButton link={talk} /> : null}
               right={torch}
-              hint={lap ? (lap.step === 'wait' ? '' : FLOOR.skip) : scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
+              hint={lap ? (lap.step === 'wait' ? '' : FLOOR.auto) : scan.leaving && isRoom ? '' : isRoom ? button.hint : checking ? SCAN.tapStop : ''}
             />
           </>
         ) : null}
@@ -667,6 +670,18 @@ function NextSpot({ m, away, onSkip }: { m: Machine; /** the answer or the ready
   );
 }
 
+/** The floor turn in the place of the big button: how much of the circle is photographed. It takes the photos by itself, so a press only says that. */
+function LapRing({ lap, onPress }: { lap: FloorView; onPress: () => void }) {
+  if (lap.step === 'wait') return <Shutter mode="stop" label={SCAN.leaving} disabled onPress={onPress} />;
+  const part = lap.bins.filter(Boolean).length / lap.bins.length;
+  return (
+    <Press label={`${FLOOR.auto} ${Math.round(part * 100)}%`} onPress={onPress} sound={null} small={1} style={styles.lapRing}>
+      <View style={StyleSheet.absoluteFill}><ProgressRing value={part} size={88} /></View>
+      <Txt t="cardTitle" center maxFontSizeMultiplier={1.3}>{`${Math.round(part * 100)}%`}</Txt>
+    </Press>
+  );
+}
+
 /** 35. The number is of work that is done: parts analysed, steps of the picture, photos stored. */
 function Building({ scan, onSkip, onAdd }: { scan: RoomScanState; onSkip: () => void; /** left out: the scan is over */ onAdd?: () => void }) {
   const low = useLow();
@@ -704,6 +719,8 @@ const styles = StyleSheet.create({
   frame: { position: 'absolute' },
   tabs: { marginBottom: 20 },
   tilt: { position: 'absolute', left: 0, right: 0 },
+  lapRing: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(5,8,7,0.62)' },
+  skipLap: { width: Z.cameraButton, height: Z.cameraButton, borderRadius: Z.cameraButton / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(5,8,7,0.62)' },
   caption: { minHeight: 26, marginBottom: 50, marginHorizontal: 40 },
   card: { marginHorizontal: S.side, marginBottom: 28 },
   rounds: { justifyContent: 'center', marginBottom: 16, paddingHorizontal: S.side },

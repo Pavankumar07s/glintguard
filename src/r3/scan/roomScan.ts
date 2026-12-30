@@ -590,6 +590,8 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
     },
 
     skipFloor: floor.skip,
+    askSkipFloor: () => floor.askSkip(),
+    floorRing: floor.ring,
 
     // ---- from the camera ----
     onState(s: string) {

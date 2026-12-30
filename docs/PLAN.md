@@ -481,4 +481,7 @@ Pending, in order:
   with the angle to reach.
 - **Each of the three repairs** was made by one agent and checked by a second one on five recordings, with spoiled copies too. The second found and repaired eight faults of the first.
 - **Known:** the left side of the sofa ends in a straight edge; things from above are ragged from the side and behind; the kitchen still gets no room from above.
-- **Device test pending:** everything in build 16, first the two kept rooms, then a new scan with the guide.
+- **Build 16 on the A52s (04:41):** both kept rooms made again: whole floor, no cloud, the webcam in its circle (inside view 48 and 50 s, room from above 11 s; the kitchen still has none). Pavan: the rooms look good.
+- **Two new scans got no floor (04:49, 05:11).** In the first a phone call came up in the second the floor turn began. In the second the turn ran, first photo at 59.7 degrees, and one tap on the big button ended it: there it meant Skip.
+  Build 17: a ring instead of the button, Skip needs two taps, and an interrupted floor turn says so. For a demo: airplane mode, or a call takes the screen.
+- **Device test pending:** build 17, a whole floor turn with the guide.

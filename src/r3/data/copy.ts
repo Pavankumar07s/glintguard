@@ -664,10 +664,17 @@ export const FLOOR = {
   down: (degrees: number) => `Tilt down ${degrees}°`,
   up: (degrees: number) => `Tilt up ${degrees}°`,
   angle: 'Perfect angle',
+  /** under it, and said once */
+  go: 'Now turn all the way round',
+  /** under the ring, and when they press it: it is no button */
+  auto: 'No need to press. Just keep turning.',
   about: 'About 15 to 30 seconds for one turn',
   faster: 'You can turn faster',
   half: 'Half way.',
   skip: 'Skip the floor',
+  skipShort: 'Skip',
+  sure: 'Tap again to skip the floor',
+  sureShort: 'Sure?',
   done: 'Done. You can lower the phone.',
   skipped: 'Skipped. You can lower the phone.',
   enough: 'That’s enough. You can lower the phone.',
@@ -677,6 +684,7 @@ export const FLOOR = {
   noneTurn: 'No floor this time: the turn was not all the way round',
   nonePicture: 'No floor this time: there is no sharp picture',
   noneDepth: 'No floor this time: the 3D room can’t be made now',
+  noneCut: 'No floor this time: something came in between',
 };
 
 export const LEAVE = {
@@ -1076,6 +1084,11 @@ export const REWORDED: Record<string, string> = {
   'Now tilt the phone down and turn once more, a bit faster.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'Tilt the phone down': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'Perfect angle': 'new: the tilt guide of the floor lap (docs/ROOMVIEW.md 5.11)',
+  'Now turn all the way round': 'new: the floor lap can’t be skipped by accident (docs/ROOMVIEW.md 5.11)',
+  'No need to press. Just keep turning.': 'new: the floor lap can’t be skipped by accident (docs/ROOMVIEW.md 5.11)',
+  'Tap again to skip the floor': 'new: the floor lap can’t be skipped by accident (docs/ROOMVIEW.md 5.11)',
+  'Sure?': 'new: the floor lap can’t be skipped by accident (docs/ROOMVIEW.md 5.11)',
+  'No floor this time: something came in between': 'new: the floor lap can’t be skipped by accident (docs/ROOMVIEW.md 5.11)',
   'About 15 to 30 seconds for one turn': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'You can turn faster': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'Half way.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',

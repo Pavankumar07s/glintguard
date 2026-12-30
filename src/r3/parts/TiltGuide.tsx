@@ -38,6 +38,7 @@ export function TiltGuide({ elevation, aim }: { elevation: () => number | null; 
         <Circle cx={ex} cy={ey} r={right ? 5 : 7} fill={right ? K.onGreen : '#FFFFFF'} />
       </Svg>
       <Txt t="chip" center color={right ? K.green : '#FFFFFF'}>{right ? FLOOR.angle : missing > 0 ? FLOOR.down(missing) : FLOOR.up(-missing)}</Txt>
+      {right ? <Txt t="hint" center color="#FFFFFF">{FLOOR.go}</Txt> : null}
     </View>
   );
 }

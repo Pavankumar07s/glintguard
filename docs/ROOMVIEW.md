@@ -291,7 +291,9 @@ export type GlintRoomViewRef = {
 
 ### 5.11 The floor lap: how it is recorded (29 December). What becomes of it: 5.12
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
-- After a whole first turn one more, with the phone tilted 54 to 67 degrees down (A52s; `FloorTrack.steep` works it out from the lens, and the hint stays until 56: with less the floor under the feet is on no photo). The screen shows it: `parts/TiltGuide.tsx`, the phone from the side with the zone to reach, from `news().aim`; angles in `scan/tilt.ts`. It is for the picture only: its frames are never searched for lenses,
+- After a whole first turn one more, with the phone tilted 54 to 67 degrees down (A52s; `FloorTrack.steep` works it out from the lens, and the hint stays until 56: with less the floor under the feet is on no photo). The screen shows it: `parts/TiltGuide.tsx`, the phone from the side with the zone to reach, from `news().aim`; angles in `scan/tilt.ts`.
+  In the place of the big button is a ring with the share of the circle that is photographed. It is no button: a press only says "No need to press. Just keep turning." Skip is a small button beside it and needs two taps, the back gesture too
+  (31 December: with "Perfect angle" on the screen the big button was pressed like a shutter, and that was Skip). A call or another app in between ends the lap, and the screen says so. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
 - Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 20 s (all photos of the finds are stored first), `floorLap` news, `floorLap` with `end`, onScanComplete.
 - Nothing is made of the turn while they turn for the floor (since 30 December, 15:00). The export thread waits in `FloorLap.await`, which has a time limit, then asks again whether the
