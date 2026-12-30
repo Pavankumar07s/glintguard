@@ -139,6 +139,9 @@ internal object RoomRebuild {
       try { // what goes wrong here is not the fault of the first one, which is stored
         val own = RoomFloor.twin(ctx, s, RoomFiles.ids(ctx).filter { it !in made }) ?: return out.put("room", "none")
         val there = RoomFiles.stored(ctx, own).pano ?: return out.put("room", "none")
+        files?.let { write(File(it, "room").apply { mkdirs() }, there) } // its picture is not quite the one that was just made: to look into on the laptop
+        out.put("roomBand", JSONObject().put("top", there.topDeg.toDouble()).put("height", there.heightDeg.toDouble())
+          .put("floor", there.depth?.floor?.toDouble() ?: JSONObject.NULL).put("ceil", there.depth?.ceil?.toDouble() ?: JSONObject.NULL))
         val again = RoomFloor.join(views, there, check = stop)
         val done = again.ground != null && RoomFiles.addFloor(ctx, own, again.ground) { true }
         if (done) RoomFloor.tell(own, RoomFloor.READY)
