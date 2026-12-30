@@ -23,6 +23,7 @@ The person asking is taking over from Pavan, who built GlintGuard solo. Before y
 
 Keep `docs/HANDOFF.md` current. When a step finishes, tick it off there and add a dated entry to the "Status log" in
 `docs/PLAN.md`, so the next person (or the next Claude session) can pick up from it in the same way.
+During the Final (2 and 3 January) the comment in the issue replaces both; the Room and show lane updates the two files at hour 16 and at the end.
 
 ## The project board: always up to date
 
@@ -53,14 +54,16 @@ Don't ask which task to take. The issues of the lanes already have their person 
   (`gh issue list -R Pavankumar07s/glintguard --state all --json number,title,state,updatedAt,assignees`).
 - **Tell the others:** start = In Progress and Branch. Finish = one comment with the result and what the other lanes must know, then the merge closes the
   issue and the card goes to Done by itself. Stuck = a comment that says what is missing. Do it at that moment, not at the end of the day.
-- Take only issues of that lane, in the order of the **Hours** column, and only when everything after "After:" is closed.
+- Take only issues of that lane, in the order of the **Hours** column, and only when everything after "After:" is met. The exceptions (first hour, extras, slides,
+  what to do when nothing is free) are in `docs/FINAL.md`, which wins.
 - Change only files of that lane. For a file of another lane, write the request in that lane's issue.
 - `git pull` before every task and before every merge; small pull requests into `master`.
 
 ## Ground rules (learned the hard way; follow them)
 
-- **iQOO 16 first:** when the iQOO 16 is in hand, go through README → "First on the iQOO 16" in order before building or
-  changing anything. Stop and fix it if the torch timing or the lens check fails.
+- **iQOO 16 first:** when the iQOO 16 is in hand, the checks in README → "First on the iQOO 16" come first. At the
+  Final they are split over the issues of the three lanes: the issues and `docs/FINAL.md` give the order, and laptop parts may start at once.
+  Stop and fix it if the torch timing or the lens check fails.
 - **Deadlines:** Round 2 is done (top 15). The Final was moved to **2–3 Jan 2027**, on a loaned iQOO 16.
   Prioritise what gets scored: a working APK, the demo video, the deck and the repo.
 - **Phone work needs a human.** Stop and give clear, numbered steps whenever a test needs someone to hold the phone,
@@ -73,10 +76,13 @@ Don't ask which task to take. The issues of the lanes already have their person 
   art. A redesign like that was already rejected.
 - **Honesty in claims:** the app never says a room is "safe". Results in docs and the pitch are measured numbers,
   not targets. Features not yet tested on a phone are described as "built, device test pending".
+- **For tests build with `tools/test_app.sh`.** It makes "GlintGuard R3" next to the real app and changes nothing in this folder. The Gradle line below makes an app
+  with the real name and the public key: Android refuses it over the app that we show. Never uninstall because of that.
 - **Build on a low-RAM laptop.** Use these Gradle flags, and run builds in the background:
   `cd android && JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true" nice -n 10 ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --max-workers=2 -Dorg.gradle.parallel=false -Pkotlin.compiler.execution.strategy=in-process -Dorg.gradle.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m"`
 - **Don't download AI model files to the laptop.** The app downloads the model on the phone.
 - **Before saying "done":** `npx tsc --noEmit`, `npm test`, `python3 -I tools/test_pipeline.py`,
-  `python3 -I tools/test_closeup.py` and `python3 -I tools/test_twolight.py` all pass.
+  `python3 -I tools/test_closeup.py` and `python3 -I tools/test_twolight.py` all pass, for room code also `tools/test_floor.py` and `tools/test_room*.py`.
+  GitHub runs every `tools/test_*.py` and the lint limit (`bash .github/scripts/lint.sh`) on each pull request: no merge before it is green.
 - **Commits:** small, with clear messages. Don't commit `data/` (photos of real rooms), `dist/` or `android/`
   (generated).

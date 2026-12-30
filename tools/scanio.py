@@ -7,13 +7,14 @@ Layout:  data/scans/<scan_id>/meta.json
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-DATA = Path(__file__).resolve().parent.parent / "data"
+DATA = Path(os.environ.get("GG_DATA") or Path(__file__).resolve().parent.parent / "data").resolve()
 SCANS = DATA / "scans"
 LABELS = DATA / "labels.json"
 

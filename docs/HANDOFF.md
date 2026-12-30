@@ -9,7 +9,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ## 0. Where we are now (2026-12-30, midday): read this first, it replaces sections 4 and 5
 
-- **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
+- **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is version 2.0 from `master` (`docs/FINAL.md`). The gate below is still open on the board.
 - **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
   Scan of 29 Dec, 13:33: the webcam was 1st with one mark, Pavan called the scan perfect.
 - **On the A52s since 18:25 (commit 9e67eec):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
@@ -68,10 +68,10 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 **Next, in order**
 1. Done with build 5: opened, rooms rebuilt, "Take me there", heat (thermal 3 after a scan).
 2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
-3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
+3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise decide again what is shown, and write the result on the board card.
 4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
    Dark with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
-5. On the iQOO 16: README, "First on the iQOO 16", before anything else.
+5. On the iQOO 16: `docs/FINAL.md` and issue #5. They split README, "First on the iQOO 16", over the three lanes.
 
 ---
 
@@ -342,4 +342,4 @@ Logcat tags:
   system (Geist / IBM Plex Mono, brand blue `#456BEE`, no gradients).
 - To publish changes, commit to master, then run:
   `git push -f origin $(git commit-tree $(git rev-parse HEAD:website) -m "Website build"):refs/heads/gh-pages`
-- Commit and push only as **Pavankumar07s**, without any "Co-Authored-By" line.
+- Everybody commits and pushes with their own GitHub account, without any "Co-Authored-By" line. The website is published only by **Pavankumar07s**.
