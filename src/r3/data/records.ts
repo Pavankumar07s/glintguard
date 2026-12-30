@@ -283,7 +283,7 @@ export function pauseCutOff(rec: PlaceRecord): PlaceRecord {
 // ---- views ----
 
 /** RoomSmall.VERSION: small room pictures with a lower one, or none, are made again once (shell/smallPictures.ts). */
-export const SMALL_PICTURE = 3;
+export const SMALL_PICTURE = 4;
 /** After so many failures the old one stays for good. */
 export const SMALL_TRIES = 3;
 function smallDone(rec: PlaceRecord, r: Room): boolean {

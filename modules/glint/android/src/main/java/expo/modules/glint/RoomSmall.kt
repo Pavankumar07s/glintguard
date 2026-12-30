@@ -142,7 +142,7 @@ internal class SmallCamera private constructor(val yaw: Double) {
 internal object RoomSmall {
   private const val TAG = "GlintSmall"
   /** Goes up when all small pictures have to be made again: SMALL_PICTURE in src/r3/data/records.ts is the same number. */
-  const val VERSION = 3
+  const val VERSION = 4
   /** px of the picture, and how many are drawn for each of them, both ways */
   const val SIZE = 384
   const val FINE = 2
@@ -204,10 +204,13 @@ internal object RoomSmall {
 
   private fun shape(pano: PanoSource, lift: Double, marks: List<DoubleArray>, open: Int, free: () -> Boolean): Made {
     if (!free()) throw Busy()
-    val r = PanoBox.prepare(pano.with(floor = null)) // the plain floor, whatever the switch says: a list keeps its pictures
+    // With the photos of the inside view when the room has them, as the opened room; else the plain floor, whatever the switch says
+    val r = PanoBox.prepare(pano.with(floor = null), pano.sphere != null)
+    val new = r.source.takeIf { it.final }?.sphere
     val shape = r.shape ?: error("no shape")
     if (!free()) throw Busy()
-    fun at(c: SmallCamera, m: DoubleArray): DoubleArray? {
+    fun at(c: SmallCamera, old: DoubleArray): DoubleArray? {
+      val m = new?.moved(old[0], old[1]) ?: old // JS keeps the place in the old band
       val place = shape.place(m[0], m[1])
       val on = shape.underCut(place)
       val away = if (place[2] > shape.cut) shape.cutAway(on, c.p) else shape.turnedAway(on, c.p)

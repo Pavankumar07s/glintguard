@@ -40,6 +40,6 @@ export function startStore(): void {
   if (started) return;
   started = true;
   db.subscribe(tidyWhenReady);
-  Glint.addListener('onRoomShape', (e) => { if (e.layout && canMake()) small.shaped(e.pictureId); });
+  Glint.addListener('onRoomShape', (e) => { if ((e.layout || e.floor === 'ready') && canMake()) small.shaped(e.pictureId); }); // its distances, or the photos of its floor
   void db.open();
 }
