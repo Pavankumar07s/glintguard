@@ -29,7 +29,8 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
   - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
 - **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
-- **Build 14** (30 Dec, 23:30; device test pending): build 13 lost the floor of a room when one floor photo was blurred; repaired. "Dark" is called "Infrared" and uses the back camera.
+- **Build 15** (31 Dec, 00:45; device test pending): the order of a sweep's list (a hidden phone had been missed) and Infrared in a dark room are repaired. Next: one kitchen sweep, then infrared with a remote in a bright, a dim and a dark room.
+- **Build 14** (30 Dec, 23:30; on the A52s, in `master`): build 13 lost the floor of a room when one floor photo was blurred; repaired. "Dark" is called "Infrared" and uses the back camera.
 - **Build 13** (30 Dec, evening; three kept rooms seen on the A52s and right; it is build 12, which was never installed, plus a whole bed cover and fewer refused rooms): the wall behind the bed stands right, opening the camera costs only the step that was running, a percentage in "Adding the floor", second half of
   the speed work, repairs of two reviews. Build 11 stays the safe version until 13 was seen on the phone. In a new scan with build 11 the floor turn had no late frame.
 - **Build 11** (30 Dec, afternoon; seen on the A52s with both kept sweeps: inside view 46.9 s, room from above 9.2 s; a new scan with it is still to come). One wall of the room of 14:25
@@ -73,7 +74,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
 3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise decide again what is shown, and write the result on the board card.
 4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
-   Dark with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
+   Infrared with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
 5. On the iQOO 16: `docs/FINAL.md` and issue #5. They split README, "First on the iQOO 16", over the three lanes.
 
 ---

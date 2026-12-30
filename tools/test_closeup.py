@@ -152,6 +152,35 @@ def grille(img, x, y, angle, k):
 
 
 check("many alike are not lenses", not found(scan(grille)))
+
+
+def cloth(seed):
+    """Bright squares on black: the threshold of the whole picture goes over the point of a lens."""
+    img = np.full((H, W + 400), 14, np.float32)
+    rng = np.random.default_rng(seed)
+    for y in range(0, H, 26):
+        for x in range(0, W + 400, 26):
+            img[y:y + 17, x:x + 17] = rng.integers(50, 130)
+    return cv2.GaussianBlur(img, (0, 0), 1.2)
+
+
+def dim(draw, by=0.75):
+    """The same thing with a weaker point than the squares of the cloth are bright."""
+    def weaker(img, x, y, angle, k):
+        draw(img, x, y, angle, k)
+        near = np.hypot(XX - x, YY - y) < 12
+        img[near] *= by
+    return weaker
+
+
+on_cloth = scan(dim(lens(54, streak=False)), ground=cloth)
+low = min(analyze(on_cloth).debug["thresholds"])
+f = [t for t in analyze(on_cloth).tracks if t.band == "look_closer"]
+check("a lens on a black and white cloth is found, and only the lens", len(f) == 1 and math.hypot(2 * f[0].x0 - 620, 2 * f[0].y0 - 600) < 6,
+      str([(t.band, round(2 * t.x0), round(2 * t.y0), t.score, t.features["peak"]) for t in f]) + f" threshold {low:.0f}")
+check("(its point is under the threshold of the whole picture)", bool(f) and f[0].features["peak"] < low)
+for name, thing in {"the cloth alone": lambda *a: None, "a domed button on it": button, "a round key on it": key, "a bottle cap on it": cap}.items():
+    check(f"{name} is not a lens in a barrel", not found(scan(thing, ground=cloth)))
 one = scan(lens(45))
 check("a room sweep doesn't look for barrels", not found(one, ROOM))
 key_of = lambda t: (t.x0, t.y0, t.score, t.band, t.dropped)  # noqa: E731

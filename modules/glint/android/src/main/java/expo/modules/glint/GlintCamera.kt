@@ -215,6 +215,9 @@ class GlintCamera(
   @Volatile private var irDetect = false
   private val ir = IrDetector()
   private var lastIrMs = 0L
+  private var irLogMs = 0L
+  private var irLooks = 0
+  private var irWorkMs = 0.0
   /** Find it: recognises the surroundings of a find, or its own photo, in the preview. Null = nothing to find. */
   private var finder: SceneLock? = null
   private var findThing: SceneLock.Thing? = null
@@ -830,6 +833,7 @@ class GlintCamera(
     val w = img.width; val h = img.height
     YuvUtil.copyY(img, scratch)
     val marks = ir.process(scratch, w, h, img, sensorOrientation, mirror = facing == "front")
+    logIr(now)
     listener.camProgress(mapOf(
       "ir" to marks.map { mapOf("id" to it.id, "n" to it.n, "x" to it.x, "y" to it.y, "r" to it.r,
         "strength" to it.strength, "tint" to it.tint, "cluster" to it.cluster, "misses" to it.misses) },
@@ -837,6 +841,23 @@ class GlintCamera(
       "frameW" to (if (sensorOrientation % 180 != 0) h else w),
       "frameH" to (if (sensorOrientation % 180 != 0) w else h),
     ))
+  }
+
+  /**
+   * One line a second under GLINT_IR, to read a test on the phone afterwards: what the detector sees and with which exposure. Numbers
+   * only, no picture. The exposure is the automatic one: in the dark it is at its limit, where a compensation changes nothing, and
+   * a fixed shorter one would lose the faint lights far away. A near light blooms there, which the detector allows for.
+   */
+  private fun logIr(startMs: Long) {
+    val now = android.os.SystemClock.elapsedRealtime()
+    irLooks++
+    irWorkMs += now - startMs
+    if (now - irLogMs < 1000) return
+    val r = lastResult
+    val expMs = (r?.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) / 100_000L / 10.0
+    Log.i("GLINT_IR", "{\"cam\":\"$facing\",\"looks\":$irLooks,\"ms\":${(irWorkMs / irLooks).roundToInt()},\"expMs\":$expMs," +
+      "\"iso\":${r?.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0},${ir.note()}}")
+    irLogMs = now; irLooks = 0; irWorkMs = 0.0
   }
 
   /** Keep frames clear of both torch switches (start: mid-switch; end: next state's light at the bottom rows). */

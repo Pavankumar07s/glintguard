@@ -35,7 +35,7 @@ Sources: **G** = [iQOO global sheet](https://www.iqoo.com/en/products/param/iqoo
 | Ultrawide | 50 MP, f/2.05 (G), 1/2.75" (P) | CONFIRMED | Not for detection |
 | Torch position | Opposite top corner from the cameras ([GSMArena](https://www.gsmarena.com/heres_your_first_look_at_the_upcoming_iqoo_16-news-74573.php)); 34, 49 and 56 mm to the lenses, give or take 1 to 2 mm | REPORTED; distances OWN | Section 3 |
 | Torch levels, delay, dimming | – | UNKNOWN | Section 3, feature 3 |
-| Front camera | 32 MP, f/2.2 (G, C), fixed focus ("FF", C) | CONFIRMED; focus on the China sheet only | Two-light, Dark |
+| Front camera | 32 MP, f/2.2 (G, C), fixed focus ("FF", C) | CONFIRMED; focus on the China sheet only | Two-light; Infrared only when the back camera sees none |
 | Which camera sees infrared | – | UNKNOWN | TV remote test |
 | Infrared emitter | Listed (G, C). Reviews disagree on the place: top edge ([Jagat Review](https://gadget.jagatreview.com/2026/12/review-iqoo-16-smartphone/)) or back ([NasiLemakTech](https://nasilemaktech.com/iqoo-16-review/)) | CONFIRMED; place and use by our app UNKNOWN | Feature 7 |
 | Laser, depth sensor, ultrawideband | On no maker sheet we found | Treat as absent | Plan nothing on them |
@@ -165,11 +165,11 @@ Ranked by value against effort. No feature may change what the app does on the A
 
 ### 7. Infrared self-check
 - **User gets:** a way to see which camera sees infrared, without a TV remote, if the test below works.
-- **Why:** Dark mode is only useful with a camera that sees infrared, and today people must find a remote first.
+- **Why:** Infrared mode is only useful with a camera that sees infrared, and today people must find a remote first.
 - **Needs:** `TRANSMIT_IR` in the module's manifest, `hasIrEmitter()`, and a slow on/off pattern so the app knows its own light. Android sends only patterns shorter than 2 seconds ([docs](https://developer.android.com/reference/android/hardware/ConsumerIrManager)). The call waits until the pattern has been sent, so it must not run on the screen's thread. Find the emitter first: then use a mirror, or test a second phone with it.
 - **Allowed:** yes, a normal permission. Whether OriginOS answers our app is UNKNOWN.
 - **Risk:** low for the rest of the app. The mirror may not work.
-- **Test, 10 min:** first point it at the A52s in Dark mode, then try the mirror, front and rear.
+- **Test, 10 min:** first point it at the A52s in Infrared mode, then try the mirror, front and rear.
 - **If it fails:** the TV remote, as today. **It does not find cameras; never present it that way.**
 
 ### 8. 60 frames per second
@@ -219,7 +219,7 @@ Ranked by value against effort. No feature may change what the app does on the A
 | 25–28 | Demo three times with the real props. Backup video | Fill in the measured numbers |
 | 28–30 | Charged, cool, battery saver off, app on the report | Nothing new |
 
-- **If the answer to decision A is still no at hour 6:** Dark, and two-light if it passed Gate A, become the main demo.
+- **If the answer to decision A is still no at hour 6:** Infrared, and two-light if it passed Gate A, become the main demo.
 - **Keep a working APK at all times.** Install with `install -r`. Never uninstall: that deletes the AI model.
 - The repository locks at the freeze and is checked against HackTracker ([terms](https://iqoobuilderscup.reskilll.com/terms)). Commit small and often. Our GitHub repository is public and the phone falls under an NDA: ask before pushing probe outputs or results from it.
 - **No personal data on the phone:** the terms forbid it. No people in test pictures, no private accounts, and don't root or modify it.

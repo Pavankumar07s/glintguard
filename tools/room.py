@@ -34,6 +34,10 @@ STOP_VIEWS = 4
 LENS_LIKE = 1.0
 PART_LIKE = 0.30     # in one view: a little like a lens. The rim of our webcam's housing had 0.0 there when it lay APART_PX from the lens
 LENS_VIEWS = 3       # in so many views: look closer, whatever the detector says. The webcam had 4 to 7 such views, any other thing 1 at most
+EYE_DISC = 0.5       # in one view: the dark round disc around the point is more there than not (Look.disc)
+# Look closer, whatever the detector says: in LENS_VIEWS views it has such a disc and is this much like a lens. Between what we have:
+# the lens of a phone had 0.97, the loop of a cable on a white wall 0.80 (at 0.75 it stopped the person while turning)
+EYE_LIKE = 0.85
 NEXT_VIEW = 8.0      # degrees: views are taken every 5 or 6, so what the phone turned by less lies between neighbours
 UNKNOWN = 0.3        # likeness of what was only seen at the edge of the picture
 
@@ -152,14 +156,14 @@ def look_at(luma: np.ndarray, vu: np.ndarray | None, x: float, y: float, reach: 
         peaks = (m == cv2.dilate(m, np.ones((5, 5), np.uint8))) & (np.hypot(_XX - r, _YY - r) <= reach) & (top >= 60)
         for cy, cx in zip(*np.nonzero(peaks)):
             one = _one(m, top, cr, cb, int(cx), int(cy))
-            if one and (best is None or one.like > best.like):
-                best = one
+            if one:  # each with its disc: the shine beside a lens can be the brighter point, but only the lens lies in one
+                _in_disc(one, top, one.area)
+                if best is None or one.like > best.like:
+                    best = one
     if best is None:  # nothing stands out of the wider surroundings; in a dark disc the light housing hides a weak point
         best = _weak_point(top, r)
         if best is None:
             return Look(0, 0, 0, 0, 1, 0, x, y)
-    else:
-        _in_disc(best, top, best.area)
     best.x += x - r
     best.y += y - r
     return best
@@ -267,9 +271,17 @@ class Spot:
         return sum(1 for k in self.looks.values() if k and k.like >= LENS_LIKE)
 
     @property
+    def eye(self) -> float:
+        """So much like a lens in its dark round disc it is in LENS_VIEWS views, 0 = not in so many."""
+        got = sorted((k.like for k in self.looks.values() if k and k.disc >= EYE_DISC), reverse=True)
+        return got[LENS_VIEWS - 1] if len(got) >= LENS_VIEWS else 0.0
+
+    @property
     def like(self) -> float:
+        """The median over the views. A disc in several views counts more: beside a lens there are often other glints (its rim, the
+        flash of a phone), and the views that show one of those say nothing against the lens."""
         got = sorted(k.like for k in self.looks.values() if k)
-        return UNKNOWN if not got else (got[(len(got) - 1) // 2] + got[len(got) // 2]) / 2
+        return UNKNOWN if not got else max(self.eye, (got[(len(got) - 1) // 2] + got[len(got) // 2]) / 2)
 
     @property
     def rank(self) -> float:
@@ -479,7 +491,7 @@ class Sweep:
     def strong(self) -> list[Spot]:
         """Look closer: the detector says so in several windows and it is like a lens, or it is surely like a lens in several views.
         The second way is for a lens that slides: no window sees it stay in its place, so the detector never says it."""
-        ok = [q for q in self.once() if q.windows >= MIN_WINDOWS and q.look_windows >= MIN_LOOK_WINDOWS or q.sure >= LENS_VIEWS]
+        ok = [q for q in self.once() if q.windows >= MIN_WINDOWS and q.look_windows >= MIN_LOOK_WINDOWS or q.sure >= LENS_VIEWS or q.eye >= EYE_LIKE]
         ok = [q for q in ok if not self.rules["look"] or q.like >= LOOK_LIKE]
         return sorted(ok, key=lambda q: -q.rank)[:self.rules["max_look"]]
 

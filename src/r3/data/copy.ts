@@ -400,7 +400,7 @@ export const DARK = {
   /** the pill during the sweep: something glows in the picture now; and later, how many were kept */
   glowsHere: 'Something glows here',
   kept: (n: number) => `${n} marked. Keep turning`,
-  lightsOff: 'Too bright. Turn the lights off',
+  lightsOff: 'Too bright. Turn off lights and screens',
   tapStop: 'Tap anywhere to stop',
   saving: 'One moment',
   nothing: {
@@ -1320,7 +1320,7 @@ export const REWORDED: Record<string, string> = {
   'Lights off. Turn slowly and watch the screen: what gives off infrared gets a ring.': 'new: the same',
   'The back camera didn’t see the remote, the front one did. Lights off, screen facing the room.': 'new: the same',
   'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.': 'new: the same',
-  'Too bright. Turn the lights off': 'new: the same',
+  'Too bright. Turn off lights and screens': 'new: a bright screen in the picture is the usual reason (seen on 30 Dec)',
   'Tap anywhere to stop': 'new: the same',
   'What glows gets a ring, and it buzzes. Keep the camera uncovered.': 'was "It buzzes if something glows. You don’t need to see the screen.": Pavan wants the live picture with marks on it (28 Dec)',
   'Something glows here': 'new: the same',

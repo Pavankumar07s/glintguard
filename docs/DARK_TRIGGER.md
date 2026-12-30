@@ -99,7 +99,7 @@ glossy reflection does not follow the schedule. The result reports **what follow
 | TV remote **timed by hand** (press after dark, release when the light comes on) | follows the schedule | `reacted`, **by design**: a hand reacted. This is how the logic is tested without a camera (§8) |
 | IR lamp / illuminator with no photocell, smart-device IR, robot-vacuum beacon | steady or blinking | `steady` / can't tell (`mixed`) |
 | Glossy decoys (screws, keycaps, glasses, phone lenses) | only bright while our light is on; dark windows show nothing | `none` |
-| Photocell night light, dusk-to-dawn lamp | **reacts the same way** | Usually removed by `IrDetector`'s tint filter (warm/coloured → null) and size limit (`MAX_AREA`). A small white one can score `reacted`; the result caption says so |
+| Photocell night light, dusk-to-dawn lamp | **reacts the same way** | Usually removed by `IrDetector`'s tint filter (warm/coloured → null) and size limit (`POINT_AREA`: a light without a purple edge must be a point; a purple one may be up to `MAX_SIDE` wide). A small white one can score `reacted`; the result caption says so |
 | Auto-dimming TV / monitor / clock display | large area or coloured → filtered; small white segments could pass | failure case (rare) |
 
 **Known failure cases (listed in the doc, not hidden):**

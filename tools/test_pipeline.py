@@ -84,6 +84,10 @@ k = seen(np.where(np.hypot(xx - 60, yy - 60) > 13, 105, 68) + 1.1 * point)
 check("a lens near the torch, its glass lit, is in a disc", k.disc > 0.9 and k.like >= 1, f"{k.disc:.2f}, like {k.like:.2f}")
 k = seen(np.where((np.hypot(xx - 60, yy - 60) > 13) & ((xx > 60) | (np.abs(yy - 60) > 6)), 105, 68) + 1.1 * point)
 check("... but not surely when the edge is open on one side", k.disc < 0.9, f"{k.disc:.2f}")
+# The back of a phone: a lens in its light ring, and the white flash beside it, which is the brighter point
+away, flash = np.hypot(xx - 60, yy - 60), np.hypot(xx - 77, yy - 60)
+k = seen(45 - 25 * (away < 8) + 70 * np.exp(-(away - 9) ** 2 / 2) + 0.7 * point + 150 * (flash < 3.5), 66, 60)
+check("beside a brighter point the lens in its ring is the one that is seen", np.hypot(k.x - 60, k.y - 60) < 1.5 and k.disc > 0.5, f"at {k.x:.0f}, like {k.like:.2f}")
 for name, ground in GROUNDS.items():
     k = seen(ground + point)
     check(f"a point {name} is not in a disc", k.disc == 0, f"{k.disc:.2f}")
@@ -134,6 +138,12 @@ for name, likes, first in (("in several views goes first, whatever the detector 
     lens = spot(30, likes, 0, 0.8)
     s.spots = [other, lens]
     check(f"a strong lens signal {name}", [q is lens for q in s.strong()] == ([True, False] if first else [False]))
+for name, discs, like, first in (("in several views goes first, also when most views show something else beside it", LENS_VIEWS, 0.95, True), ("in two views only does not", LENS_VIEWS - 1, 0.95, False), ("in several views does not when it is less like one, as a loop of cable", LENS_VIEWS, 0.8, False)):
+    lens = spot(30, [like] * discs + [0.4] * 5, 0, 0.9)
+    for k in range(discs):
+        lens.looks[30 + k].disc = 1.0
+    s.spots = [other, lens]
+    check(f"a lens in its dark disc {name}", (s.listed()[0] is lens) == first and (lens in s.strong()) == first)
 
 # Side by side, each is the brighter one in half of the views: what is seen in the same view decides, not the direction
 def beside(px: float, weaker: float) -> list[Spot]:

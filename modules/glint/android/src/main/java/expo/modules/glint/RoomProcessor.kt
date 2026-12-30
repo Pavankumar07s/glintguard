@@ -60,6 +60,13 @@ class RoomProcessor(
     const val PART_LIKE = 0.30
     /** In so many views: look closer, whatever the detector says. The webcam had 4 to 7 such views, any other thing 1 at most. */
     const val LENS_VIEWS = 3
+    /** In one view: the dark round disc around the point is more there than not ([LensLook.disc]). */
+    const val EYE_DISC = 0.5
+    /**
+     * Look closer, whatever the detector says: in [LENS_VIEWS] views it has such a disc and is this much like a lens. Between what
+     * we have: the lens of a phone had 0.97, the loop of a cable on a white wall 0.80 (at 0.75 it stopped the person while turning).
+     */
+    const val EYE_LIKE = 0.85
     /** degrees: views are taken every 5 or 6, so what the phone turned by less lies between neighbours */
     const val NEXT_VIEW = 8.0
     /** Likeness of what was only seen at the edge of the picture. */
@@ -213,7 +220,15 @@ class RoomProcessor(
       return if (got.isEmpty()) null else (got[(got.size - 1) / 2] + got[got.size / 2]) / 2
     }
 
-    val like: Double get() = middle { it.like } ?: UNKNOWN
+    /** So much like a lens in its dark round disc it is in [LENS_VIEWS] views, 0 = not in so many. */
+    val eye: Double get() =
+      looks.values.filter { it != null && it.disc >= EYE_DISC }.map { it!!.like }.sortedDescending().getOrElse(LENS_VIEWS - 1) { 0.0 }
+
+    /**
+     * The median over the views. A disc in several views counts more: beside a lens there are often other glints (its rim, the
+     * flash of a phone), and the views that show one of those say nothing against the lens.
+     */
+    val like: Double get() = middle { it.like }?.let { maxOf(it, eye) } ?: UNKNOWN
     val colour: Double get() = middle { it.colour } ?: 0.0
     /** it lies in a dark round disc, as a lens does in its housing */
     val disc: Double get() = middle { it.disc } ?: 0.0
@@ -325,7 +340,7 @@ class RoomProcessor(
    * lens in several views. The second way is for a lens that slides: no window sees it stay in its place, so the detector never says it.
    */
   private fun strong(): List<Spot> =
-    once().filter { it.windows >= MIN_WINDOWS && it.lookWindows >= MIN_LOOK_WINDOWS || it.sure >= LENS_VIEWS }
+    once().filter { it.windows >= MIN_WINDOWS && it.lookWindows >= MIN_LOOK_WINDOWS || it.sure >= LENS_VIEWS || it.eye >= EYE_LIKE }
       .filter { it.like >= LOOK_LIKE }
       .sortedByDescending { it.rank }.take(MAX_LOOK)
 

@@ -33,7 +33,7 @@ Made by Team Xor7 for the iQOO Builders Cup 2026, Smart Living track.
 |:---:|:---:|:---:|
 | <img src="docs/screenshots/app/3-new-place.webp" width="240" alt="New place: hotel, house, shop or gym, other"> | <img src="docs/screenshots/app/1-turn.webp" width="240" alt="Scanning the practice room while turning"> | <img src="docs/screenshots/app/2-glint.webp" width="240" alt="A glint marked on the alarm clock in the practice room"> |
 | **1. Choose the place**<br>A hotel, a house, a changing room | **2. Turn slowly**<br>The bar shows what you've covered | **3. See what shines back**<br>Each spot gets a mark |
-| <img src="docs/screenshots/app/4-check-by-hand.webp" width="240" alt="Check by hand: smoke alarm, clock, chargers, air vent, pictures, shelf items"> | <img src="docs/screenshots/app/5-dark.webp" width="240" alt="Dark: a quick test with a TV remote before looking for infrared"> | <img src="docs/screenshots/app/6-message.webp" width="240" alt="A message to show at reception: I've found a hidden camera in my room. Please call the police."> |
+| <img src="docs/screenshots/app/4-check-by-hand.webp" width="240" alt="Check by hand: smoke alarm, clock, chargers, air vent, pictures, shelf items"> | <img src="docs/screenshots/app/5-dark.webp" width="240" alt="Infrared: a quick test with a TV remote before looking for infrared"> | <img src="docs/screenshots/app/6-message.webp" width="240" alt="A message to show at reception: I've found a hidden camera in my room. Please call the police."> |
 | **Check by hand**<br>The usual hiding places, one by one | **Look for infrared**<br>The light of night-vision cameras | **Get help**<br>A message to show, in several languages |
 
 Screens from a Samsung Galaxy A52s. Pictures 2 and 3 show the app's built-in practice room, not a real scan.
@@ -146,7 +146,7 @@ the rest depends on it. What the phone has and how we use it is in [`docs/IQOO16
 | 6 | [ ] Lights on and off | Repeat one lens scan in a lit room | Lights-on warning shows; note whether the lens is still found | Demo in the dark, or inside a dark box |
 | 7 | [ ] Leaving and coming back | Press Home, lock the phone, open the normal camera, then return to a scan | The camera comes back and the torch is off | Restart the app between demos and fix it |
 | 8 | [ ] Room scan and Find it | One full turn, then go back to a spot | The ring stays on the object | Demo Object scan only |
-| 9 | [ ] Infrared | TV remote in the dark, front and rear camera | Steady ring; note which camera sees it better | Use the camera that works, or leave it out |
+| 9 | [ ] Infrared | TV remote with the rear camera: screen on, screen dim, fully dark. Then the front camera | Steady ring; note which camera sees it better | Use the camera that works, or leave it out |
 | 10 | [ ] Two-light and Lights-off tests | [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md), sections A and B | They pass there | Leave them out of the demo |
 | 11 | [ ] Heat and battery | 10 scans in a row, unplugged. Note battery % and temperature | No heat warning | Leave gaps between scans |
 | 12 | [ ] 2× and 3× zoom | Only after everything above | The lens is still found | Stay at 1× |

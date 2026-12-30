@@ -13,7 +13,7 @@ A lane is one person with their Claude. **Only the owner changes the files of a 
 | Lane | GitHub account | Does | Owns these files |
 |---|---|---|---|
 | **Camera** | `Pavankumar07s` | Torch timing, distance, zoom, torch strength, thresholds, two-light | `GlintCamera.kt`, `GlintPipeline.kt`, `TorchLag.kt`, `CameraProbe.kt`, `ExposureLock.kt`, `ScreenLight.kt`, `TwoLight*.kt`, `MotionTracker.kt`, `YuvUtil.kt`, `ScanStore.kt`, `AppUpdate.kt`, `src/r3/screens/camera/session.ts`, `src/app/` (also the Developer page `settings.tsx`), `src/r3/screens/dev/`, `tools/pipeline.py`, `tools/eval.py`, `tools/scanio.py`, `tools/*.sh` |
-| **App** | `ekanshvcpkg` | Words, voice, AI, Dark mode, leaving and coming back, all screens, report | `LlmEngine.kt`, `ModelStore.kt`, `ModelCatalog.kt`, `DeviceBudget.kt`, `DeviceState.kt`, `GlintView.kt`, `IrDetector.kt`, `DarkSession.kt`, `NetScanner.kt`, `ReportPdf.kt`, `Vault.kt`, `ScanNotice.kt`, `ScanTile.kt`, `Widgets.kt`, `AppLock.kt`, `SpeechIn.kt`, everything else in `src/r3/` (also `data/copy.ts` and `CameraScreen.tsx`), `src/lib/` and `src/ui/`, `assets/voice/` |
+| **App** | `ekanshvcpkg` | Words, voice, AI, Infrared mode, leaving and coming back, all screens, report | `LlmEngine.kt`, `ModelStore.kt`, `ModelCatalog.kt`, `DeviceBudget.kt`, `DeviceState.kt`, `GlintView.kt`, `IrDetector.kt`, `DarkSession.kt`, `NetScanner.kt`, `ReportPdf.kt`, `Vault.kt`, `ScanNotice.kt`, `ScanTile.kt`, `Widgets.kt`, `AppLock.kt`, `SpeechIn.kt`, everything else in `src/r3/` (also `data/copy.ts` and `CameraScreen.tsx`), `src/lib/` and `src/ui/`, `assets/voice/` |
 | **Room and show** | `abhinav-genx` | Room scan, view from inside and from above, ring, heat test, results, slides, video | `Room*.kt`, `Floor*.kt`, `Sphere*.kt`, `Space*.kt`, `Pano*.kt`, `LapKeep.kt`, `DepthModel.kt`, `TargetLock.kt`, `SceneLock.kt`, `Orientation*.kt`, `src/lib/findRing.ts`, `src/r3/screens/RoomScreen.tsx`, in `src/r3/scan/`: `guide.ts`, `roomScan.ts`, `floorLap.ts`, in `src/r3/shell/`: `RoomStage.tsx`, `FloorWords.tsx`, `roomLook.ts`, `stage.ts`, `smallPictures.ts`, `tools/floorpano.py`, `tools/room*.py`, `tools/test_floor.py`, `tools/test_room*.py`, `docs/RESULTS.md`, `docs/PITCH.md`, `docs/HANDOFF.md`, `docs/PLAN.md` |
 
 To swap lanes, change the accounts in this table and merge that before anybody starts.
@@ -73,7 +73,7 @@ We expect **three iQOO 16, one for each lane** (to be confirmed by the organiser
   It has its own AI model and its own rooms.
 - **Decision A** (hour 3) is made on the Camera phone and counts for all. **Yes** = the visible lens is
   the first spot in at least 2 of 3 scans at one distance and zoom. Pinhole, decoys and the lit room are written down separately: they shape the demo and stop nobody.
-  If **no**: Camera changes the code, Room and show repeats the distances on its phone and labels the scans, App makes Dark mode ready as the other demo (#20).
+  If **no**: Camera changes the code, Room and show repeats the distances on its phone and labels the scans, App makes Infrared mode ready as the other demo (#20).
 - **Decision B** (hour 10): at most two extras. `Pavankumar07s` writes the choice as a comment in #5 and closes the other optional issues as "not planned".
 - From hour 22 one phone is the **demo phone**. The other two get the same APK and are the backup.
 

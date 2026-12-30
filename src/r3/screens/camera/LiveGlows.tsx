@@ -9,8 +9,8 @@ import { K } from '../../tokens';
 
 /**
  * A ring on everything that glows, on the live picture. White while it makes sure (the ring closes with each look that saw
- * it), amber with a "?" once it is steady: a glow is never more than "Not sure". It has its own store, so ten updates a
- * second redraw the rings and not the page.
+ * it), amber with a "?" once it is steady: a glow is never more than "Not sure". One of many white points
+ * keeps a thin plain ring: those are reflections. It has its own store, so ten updates a second redraw the rings and not the page.
  */
 export function LiveGlows({ scan, frame, stage }: { scan: DarkScan; frame: { w: number; h: number }; stage: { w: number; h: number } }) {
   const glows = useSyncExternalStore(scan.live.subscribe, scan.live.get);
@@ -38,7 +38,7 @@ function GlowRing({ glow, at, radius }: { glow: LiveGlow; at: { x: number; y: nu
       return scale.setValue(radius / 46);
     }
     Animated.parallel([
-      Animated.spring(pos, { toValue: { x: at.x, y: at.y }, stiffness: 260, damping: 30, mass: 1, useNativeDriver: true }),
+      Animated.spring(pos, { toValue: { x: at.x, y: at.y }, stiffness: 700, damping: 50, mass: 1, useNativeDriver: true }),
       Animated.spring(scale, { toValue: radius / 46, stiffness: 160, damping: 24, mass: 1, useNativeDriver: true }),
     ]).start();
   }, [at.x, at.y, radius, still, pos, scale]);
@@ -49,7 +49,7 @@ function GlowRing({ glow, at, radius }: { glow: LiveGlow; at: { x: number; y: nu
       <Svg width={BOX} height={BOX} viewBox="-56 -56 112 112" fill="none">
         <Circle r={46} stroke="rgba(0,0,0,0.45)" strokeWidth={8} />
         <Circle r={46} stroke={sure ? K.amber : 'rgba(255,255,255,0.4)'} strokeWidth={4} />
-        {!sure ? <Circle r={46} stroke="#FFFFFF" strokeWidth={5} strokeLinecap="round" transform="rotate(-90)" strokeDasharray={[round * glow.sure, round]} /> : null}
+        {!sure && glow.sure > 0 ? <Circle r={46} stroke="#FFFFFF" strokeWidth={5} strokeLinecap="round" transform="rotate(-90)" strokeDasharray={[round * glow.sure, round]} /> : null}
       </Svg>
       {sure ? <View style={styles.badge}><Icon name="sign-unsure" size={20} color="#2B1C00" /></View> : null}
     </Animated.View>

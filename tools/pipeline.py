@@ -11,7 +11,7 @@ Also: brightness_baseline() = what a plain torch / single-frame app would flag.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -185,8 +185,9 @@ def own_region(raw: np.ndarray, x: int, y: int, level: float, limit: int) -> int
 
 
 def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarray, p=PARAMS,
-                 raw: np.ndarray | None = None, lit2: np.ndarray | None = None) -> tuple[list[Blob], float]:
-    thr = max(p["diff_thresh_min"], float(th.mean() + p["diff_thresh_k"] * th.std()))
+                 raw: np.ndarray | None = None, lit2: np.ndarray | None = None, at: float | None = None) -> tuple[list[Blob], float]:
+    """at: a threshold to use in place of the one of the whole picture."""
+    thr = at if at is not None else max(p["diff_thresh_min"], float(th.mean() + p["diff_thresh_k"] * th.std()))
     mask = (th >= thr).astype(np.uint8)
     # regions of the raw (pre-top-hat) residual: a big one = a glossy surface lit by the torch
     region_area = None
@@ -304,6 +305,7 @@ class Seen:
     blobs: list[Blob]
     shift: tuple[float, float]
     lit: np.ndarray
+    weaker: list[Blob] | None = None  # only for barrels: the glints from min_peak_look on that lie in a dark disc, when the threshold is above that
 
 
 def see(i: int, view, p=PARAMS) -> Seen:
@@ -314,7 +316,14 @@ def see(i: int, view, p=PARAMS) -> Seen:
     lit2 = getattr(view, "lit2", None)
     lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
     blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
-    return Seen(th, thr, blobs, shift, lit)
+    # The threshold is one for the whole picture, and a cloth with a strong pattern lifts it over the point of a lens (webcam on
+    # a black and white check: threshold 200-206, its point 152-189). In its dark barrel that point is alone whatever lies
+    # around the thing, so there it needs no more than any lens point needs.
+    look = p["min_peak_look"]
+    weaker = None
+    if p["barrel_max"] > 0 and thr > look:
+        weaker = in_dark(lit, detect_blobs(i, lit, unlit_al, th, p, raw, lit2, look)[0], p)
+    return Seen(th, thr, blobs, shift, lit, weaker)
 
 
 def chain(n: int, match) -> list[np.ndarray | None]:
@@ -508,6 +517,7 @@ def judge(views: list[Seen], Hs: list[np.ndarray | None], p=PARAMS) -> Result:
 BARREL_WAYS = 16                    # directions
 BARREL_INSIDE = (0.72, 0.8, 0.88)   # shares of the radius: here it is dark in nearly all directions; nearer in are glass and its rings
 BARREL_AROUND = (1.1, 1.18)         # and here is the housing, which can be narrow
+BARREL_NEAR = 0.15                  # share of the radius: how far from the middle a glint can be to be tried (in_dark)
 BARREL_STEP = 15.0                  # levels: a smaller step can be noise
 BARREL_SAME = 1.3                   # the same barrel in the next view: its radius is at most this many times bigger or smaller
 BARREL_MOVE = 3.0                   # radii per view that it moves against what is behind it (webcam: up to 2.2)
@@ -525,10 +535,10 @@ class Barrel:
     py: float = 0.0
 
 
-def _ring(lit: np.ndarray, xs: np.ndarray, ys: np.ndarray, r: int, shares) -> np.ndarray:
+def _ring(lit: np.ndarray, xs: np.ndarray, ys: np.ndarray, r: int, shares, ways=slice(None)) -> np.ndarray:
     """Light on circles around many middles: [middle, direction, share]. Outside the picture it is dark."""
     h, w = lit.shape
-    way, sh = np.array(_WAYS), np.array(shares) * r
+    way, sh = np.array(_WAYS)[ways], np.array(shares) * r
     x = np.floor(xs[:, None, None] + way[None, :, 0, None] * sh + 0.5).astype(int)
     y = np.floor(ys[:, None, None] + way[None, :, 1, None] * sh + 0.5).astype(int)
     ok = (x >= 0) & (y >= 0) & (x < w) & (y < h)
@@ -550,6 +560,28 @@ def find_barrel(view: int, lit: np.ndarray, x: float, y: float, p=PARAMS) -> Bar
         if darker[k] > best:
             best, found = float(darker[k]), Barrel(view, float(xs[k]), float(ys[k]), r)
     return found
+
+
+def in_dark(lit: np.ndarray, blobs: list[Blob], p=PARAMS) -> list[Blob]:
+    """The blobs that have a dark round disc around them: a quick look, because a patterned cloth has 1000 of them in each view."""
+    near = [False] * len(blobs)
+    for r in range(p["barrel_min"], p["barrel_max"] + 1):
+        far = max(1.5, BARREL_NEAR * r)
+        reach = int(far)
+        off = [(dx, dy) for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1) if dx * dx + dy * dy <= far * far]
+        rest = [k for k, q in enumerate(blobs) if not near[k] and q.area <= p["barrel_point"] * r * r]
+        if not rest:
+            continue
+        xs, ys = np.array([blobs[k].x + dx for k in rest for dx, _ in off]), np.array([blobs[k].y + dy for k in rest for _, dy in off])
+        at = np.arange(len(xs))
+        for ways in (slice(0, None, 3), slice(None)):  # first in 6 directions: that ends it for nearly all
+            inside = _ring(lit, xs[at], ys[at], r, BARREL_INSIDE, ways).max(-1)
+            around = _ring(lit, xs[at], ys[at], r, BARREL_AROUND, ways).mean(-1)
+            darker = np.where(around - inside >= BARREL_STEP, (around - inside) / np.maximum(around, 1.0), 0.0)
+            at = at[(darker <= 1 - p["barrel_dark"]).sum(1) <= p["barrel_miss"]]
+        for k in at // len(off):
+            near[rest[k]] = True
+    return [q for q, yes in zip(blobs, near) if yes]
 
 
 def _point_in(b: Barrel, s: Seen, p) -> None:
@@ -647,6 +679,8 @@ def _barrel_track(id: int, row: list[Barrel], Hs, p) -> Track | None:
 def add_barrels(res: Result, views: list[Seen], p=PARAMS) -> None:
     """Adds the near lenses that judge() took for a part of their housing. What it already calls "look closer" stays as it is."""
     rows = barrel_finds(views, res.homographies, p)
+    if not rows and any(v.weaker is not None for v in views):
+        rows = barrel_finds([v if v.weaker is None else replace(v, blobs=v.weaker) for v in views], res.homographies, p)
     if len(rows) > p["max_crowd"] + 1:
         return  # many alike: rivets, a grille, a keyboard
     for row in rows:

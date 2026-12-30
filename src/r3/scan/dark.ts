@@ -1,5 +1,5 @@
 // Dark mode (078 to 080): first a check that a camera of this phone sees infrared at all, with a TV remote, then the sweep.
-// It uses the live detector as it is (IrDetector.kt): marks about ten times a second, each already seen in several frames.
+// It uses the live detector (IrDetector.kt): marks about ten times a second, each already seen in several frames, purple or white.
 // No React: Node tests it (tools/r3-other.test.mjs).
 import type { IrMark, ProgressEvent } from '@glint';
 import type { IrAnswer } from '@/lib/settings';
@@ -15,8 +15,18 @@ import { glintOfGlow } from '../data/glints.ts';
 export type Lens = 'front' | 'back';
 
 export const DARK_LIMITS = {
-  /** looks in which a glow must really be there before the phone buzzes: about 0.8 s. A flash or a reflection is gone by then */
-  steady: 8,
+  /** looks in which a glow must really be there before the phone buzzes: about 0.6 s, after the 0.2 s until it has a ring. A flash is gone by then */
+  steady: 6,
+  /** they need not follow each other, because remotes and motion sensors pulse: so many of this many last looks, about 1.5 s */
+  steadyOf: 15,
+  /**
+   * looks, of the same many, for a light without a purple edge: a small infrared light can look plain white, above all beside a lit
+   * screen. It counts only when no purple one is there and it is not one of a crowd: many white points are reflections
+   */
+  steadyWhite: 10,
+  whiteCrowd: 4,
+  /** looks without it until it no longer "glows here": a light that pulses is missed two or three times in a row */
+  gone: 3,
   /** again while the glow stays in the picture, so that the way to it can be felt */
   buzzEveryMs: 1500,
   /** looks at a dark room that "Nothing glowed" needs: about 3 s */
@@ -35,6 +45,10 @@ export const DARK_LIMITS = {
   quietMs: 1500,
   /** as part of the picture: a new mark this close to an old one is that one */
   sameSpot: 0.15,
+  /** closer than this, also when the old one is still seen at its place: one light under two numbers */
+  sameLight: 0.07,
+  /** looks before a light without a purple edge is asked about: most of them are reflections that a moving hand makes */
+  whiteLooks: 5,
   pressMs: 20_000,
 } as const;
 
@@ -78,7 +92,7 @@ export type DarkState = {
 /** A glow as it is in the picture right now, for the ring on it. */
 export type LiveGlow = {
   id: number; x: number; y: number; r: number;
-  /** 0 to 1: how far it is from counting as steady. It stays 1 once it was */
+  /** 0 to 1: how far it is from counting as steady. It stays 1 once it was, and 0 for one of many white points: those never count */
   sure: number;
   /** false: gone a moment ago */
   there: boolean;
@@ -100,6 +114,12 @@ export type DarkDeps = {
   after: (ms: number, run: () => void) => () => void;
   now: () => number;
 };
+
+/**
+ * Infrared is purple for a phone camera, at least at the edge of a light that is white in the middle, because the white balance lifts
+ * red and blue. A light without any purple is mostly a reflection or a white LED, so it has to do more to count (steadyWhite).
+ */
+const isPurple = (m: IrMark) => m.tint === 'purple';
 
 const IDLE: Omit<DarkState, 'frame'> = { phase: 'idle', mark: null, tooBright: false, glowing: false, kept: 0, answer: null };
 
@@ -140,8 +160,17 @@ export function createDark(deps: DarkDeps) {
 
   // ---- does this camera see infrared? ----
 
-  let old: { x: number; y: number }[] = [];
-  const isOld = (m: IrMark) => old.some((o) => Math.hypot(o.x - m.x, o.y - m.y) < DARK_LIMITS.sameSpot);
+  /** what glowed before the button was pressed. It is known by its number, and followed while the phone moves */
+  let old: { id: number; x: number; y: number; purple: boolean; here: boolean }[] = [];
+  /** of a light without a purple edge: the looks that saw it */
+  let pale = new Map<number, number>();
+  const toOld = (m: IrMark) => ({ id: m.id, x: m.x, y: m.y, purple: isPurple(m), here: m.misses === 0 });
+  /**
+   * The same number; or a new number near the place of one that is gone. Near one that is still seen there are two lights: a remote is
+   * often held close to something that shines. And a white sparkle never stands for a purple light.
+   */
+  const isOld = (m: IrMark) => old.some((o) => o.id === m.id
+    || ((o.purple || !isPurple(m)) && Math.hypot(o.x - m.x, o.y - m.y) < (o.here ? DARK_LIMITS.sameLight : DARK_LIMITS.sameSpot)));
 
   function wait() {
     cancelTimer();
@@ -154,16 +183,25 @@ export function createDark(deps: DarkDeps) {
 
   function look(marks: readonly IrMark[]) {
     const here = marks.filter((m) => m.misses === 0);
-    if (s.phase === 'quiet') old = [...old, ...here.filter((m) => !isOld(m))];
+    if (s.phase === 'quiet' || s.phase === 'press') {
+      old = old.map((o) => {
+        const m = here.find((x) => x.id === o.id);
+        return m ? { ...toOld(m), purple: o.purple || isPurple(m) } : { ...o, here: false };
+      });
+    }
+    if (s.phase === 'quiet') old = [...old, ...here.filter((m) => old.every((o) => o.id !== m.id)).map(toOld)];
     if (s.phase === 'ask') {
       // the ring stays on that light while the phone moves. The button may be let go: then it stays where it was
-      const now = marks.find((m) => m.id === s.mark?.id);
+      const now = marks.find((m) => m.id === s.mark?.id) ?? here.find((m) => isPurple(m) && !isOld(m));
+      if (now && now.id !== s.mark?.id) put({ mark: now }); // the button was pressed again
       if (now) show([liveOf(now, 1)]);
       else if (live.some((g) => g.there)) show(live.map((g) => ({ ...g, there: false })));
       return;
     }
     if (s.phase !== 'press') return;
-    const fresh = here.find((m) => !isOld(m));
+    const isNew = here.filter((m) => !isOld(m));
+    for (const m of isNew) if (!isPurple(m)) pale.set(m.id, (pale.get(m.id) ?? 0) + 1);
+    const fresh = isNew.find(isPurple) ?? isNew.find((m) => (pale.get(m.id) ?? 0) >= DARK_LIMITS.whiteLooks);
     if (!fresh) return;
     cancelTimer();
     deps.fx('detent', 'other');
@@ -180,7 +218,8 @@ export function createDark(deps: DarkDeps) {
   let bearings: number[] = [];
   let directed = false;
   let lastBuzz = -Infinity;
-  let seen = new Map<number, number>();
+  /** of each glow, for the last looks: 0 not there, 1 there, 2 there and purple */
+  let seen = new Map<number, number[]>();
   /** glows that were steady once: their ring stays amber through a missed look */
   let firm = new Set<number>();
   let glows: { at: Facing | null; on: { x: number; y: number }; photo: Promise<string | null> }[] = [];
@@ -198,17 +237,25 @@ export function createDark(deps: DarkDeps) {
       }
     }
     let glowing = false;
+    const before = seen;
+    seen = new Map();
+    const now = marks.filter((m) => m.misses <= DARK_LIMITS.gone);
+    const lone = !now.some(isPurple) && now.length < DARK_LIMITS.whiteCrowd;
+    const sure = (m: IrMark) => {
+      const l = seen.get(m.id) ?? [];
+      const purple = l.filter((x) => x === 2).length / DARK_LIMITS.steady;
+      return Math.max(purple, lone && !isPurple(m) ? l.filter(Boolean).length / DARK_LIMITS.steadyWhite : 0);
+    };
     for (const m of marks) {
-      if (m.misses > 1) seen.set(m.id, 0); // the detector holds a mark for a second after the glow has gone
-      if (m.misses > 0) continue;
-      const n = (seen.get(m.id) ?? 0) + 1;
-      seen.set(m.id, n);
-      if (n < DARK_LIMITS.steady) continue;
-      glowing = true;
+      // the detector holds a mark for a second after the glow has gone: such looks count as missed
+      seen.set(m.id, [...(before.get(m.id) ?? []), m.misses > 0 ? 0 : isPurple(m) ? 2 : 1].slice(-DARK_LIMITS.steadyOf));
+      if (sure(m) < 1) continue;
+      if (m.misses <= DARK_LIMITS.gone) glowing = true;
+      if (m.misses > 0 || firm.has(m.id)) continue;
       firm.add(m.id);
-      if (n === DARK_LIMITS.steady) keep(m);
+      keep(m);
     }
-    show(marks.map((m) => liveOf(m, firm.has(m.id) ? 1 : (seen.get(m.id) ?? 0) / DARK_LIMITS.steady)));
+    show(marks.map((m) => liveOf(m, firm.has(m.id) ? 1 : sure(m))));
     if (glowing && deps.now() - lastBuzz >= DARK_LIMITS.buzzEveryMs) {
       lastBuzz = deps.now();
       deps.buzz();
@@ -294,6 +341,7 @@ export function createDark(deps: DarkDeps) {
       if (s.phase !== 'idle' && s.phase !== 'unseen') return;
       const mine = ++turn;
       old = [];
+      pale = new Map();
       put({ ...IDLE, phase: 'quiet' });
       cancelTimer();
       cancelTimer = deps.after(DARK_LIMITS.quietMs, () => {
@@ -305,7 +353,7 @@ export function createDark(deps: DarkDeps) {
     /** "No, something else": that light doesn't count any more. */
     notThat() {
       if (s.phase !== 'ask' || !s.mark) return;
-      old = [...old, s.mark];
+      old = [...old, toOld(s.mark)];
       show([]);
       put({ phase: 'press', mark: null });
       wait();
@@ -348,7 +396,7 @@ export function createDark(deps: DarkDeps) {
   };
 }
 
-const liveOf = (m: IrMark, sure: number): LiveGlow => ({ id: m.id, x: m.x, y: m.y, r: m.r, sure: Math.min(1, sure), there: m.misses <= 1 });
+const liveOf = (m: IrMark, sure: number): LiveGlow => ({ id: m.id, x: m.x, y: m.y, r: m.r, sure: Math.min(1, sure), there: m.misses <= DARK_LIMITS.gone });
 
 /** Is the detector needed? It costs a second picture stream, so not on the pages between. While it asks, the ring follows the light. */
 export const looksForGlow = (p: DarkState['phase']) => p === 'quiet' || p === 'press' || p === 'ask' || p === 'sweeping';

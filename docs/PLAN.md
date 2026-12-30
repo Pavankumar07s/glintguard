@@ -459,3 +459,16 @@ Pending, in order:
   light map (`SpherePaint.chart`, `glare(k)!!`). In every sweep before that all 18 photos were used, so it never showed. Repaired in build 14, device test pending.
 - **Infrared (Pavan):** the mode is called "Infrared" now, not "Dark", and uses the back camera, so that the person sees the screen. The front camera is only offered when the back one did not see the remote. The
   lights-off test starts with the back camera too; two-light needs the front one, because its light is the screen.
+
+**31 December 2026, 00:45. Build 14 seen on the phone, two faults of the finding itself, build 15.**
+- **Build 14 on the A52s:** the room of 30 Dec 22:57 was made again with its floor in 49 s. Its view from above is still refused: the walls do not fit the floor there. Merged into `master` (pull request 37).
+- **A hidden phone was missed** in the kitchen sweep: seen, but about place 30, and the list holds 20. The likeness to a lens was the median over the views, and most views had hit the flash or the rim beside the lens. Now
+  a point in a dark round disc counts by its third best view, and every bright point near is tested for the disc. Replayed on the laptop: the phone is 1st, and the camera stays 1st in the other 11 sweeps with one; false
+  "look closer" marks not more in any sweep. One home, mostly one webcam: no detection rate.
+- **Infrared failed in a fully dark room:** the camera turns itself up to about ISO 3500 there, a small light blooms, and the detector refused everything wider than about 10 px. It also began to count again after every gap of a pulsing
+  light, and white reflections counted like purple light. All three repaired, checked on the recording of the test and on drawn frames. Open: violet lamps and violet text can still get a ring; exposure stays automatic.
+- **Close-ups on a patterned cloth said nothing:** the limit for a bright point rose with the pattern of the cloth. A second look now takes points from the lowest allowed level when they sit in a dark round disc. One of the three close-ups of
+  30 Dec now finds the webcam lens (0.98), the other two still don't; no other of the 36 close-ups changed.
+- **Google's ready-made model** had the true lens first in 8 of 9 sweeps, the kitchen among them. Built for the app (`LensMemory.kt`, not in the repository), then left out: with the new order it found nothing more, it would add
+  a wait of some seconds after each sweep, and it never ran on a phone. To be taken up again when the rules miss a lens that it sees.
+- **Device test pending for all of build 15:** one kitchen sweep; infrared with a remote in a bright, a dim and a fully dark room.
