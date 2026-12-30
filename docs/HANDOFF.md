@@ -29,7 +29,7 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
   - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
 - **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
-- **Build 15** (31 Dec, 00:45; device test pending): the order of a sweep's list (a hidden phone had been missed) and Infrared in a dark room are repaired. Next: one kitchen sweep, then infrared with a remote in a bright, a dim and a dark room.
+- **Build 15** (31 Dec, 01:00; on the A52s, in `master`; infrared seen working, the kitchen sweep still to do): the order of a sweep's list (a hidden phone had been missed) and Infrared in a dark room are repaired. Next: one kitchen sweep, then infrared with a remote in a bright, a dim and a dark room.
 - **Build 14** (30 Dec, 23:30; on the A52s, in `master`): build 13 lost the floor of a room when one floor photo was blurred; repaired. "Dark" is called "Infrared" and uses the back camera.
 - **Build 13** (30 Dec, evening; three kept rooms seen on the A52s and right; it is build 12, which was never installed, plus a whole bed cover and fewer refused rooms): the wall behind the bed stands right, opening the camera costs only the step that was running, a percentage in "Adding the floor", second half of
   the speed work, repairs of two reviews. Build 11 stays the safe version until 13 was seen on the phone. In a new scan with build 11 the floor turn had no late frame.

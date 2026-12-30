@@ -471,4 +471,5 @@ Pending, in order:
   30 Dec now finds the webcam lens (0.98), the other two still don't; no other of the 36 close-ups changed.
 - **Google's ready-made model** had the true lens first in 8 of 9 sweeps, the kitchen among them. Built for the app (`LensMemory.kt`, not in the repository), then left out: with the new order it found nothing more, it would add
   a wait of some seconds after each sweep, and it never ran on a phone. To be taken up again when the rules miss a lens that it sees.
-- **Device test pending for all of build 15:** one kitchen sweep; infrared with a remote in a bright, a dim and a fully dark room.
+- **Build 15 on the A52s (01:00), in `master`:** opens, the kitchen has its real floor from inside. Infrared: the purple light on the monitor that got no ring before gets one at once and keeps it, also at ISO 3400; 4 to 19 ms a look.
+- **Device test pending:** a new kitchen sweep with the hidden phone; infrared across a room and with a remote.
