@@ -330,19 +330,27 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     }
   }
 
-  /** What stands reaches down over the floor. What does not hangs on its wall and stays in the wall's picture. */
+  /**
+   * What stands reaches down over the floor. What does not hangs on its wall and stays in the wall's picture.
+   * Parts with less than 2 degrees between them count as one: thin legs and the board they carry seldom touch in the picture.
+   */
   private fun stands(on: ByteArray) {
+    val near = on.copyOf()
+    kernel(9) { k -> bytes(near) { m -> ring(m, 16) { a, o -> Imgproc.morphologyEx(a, o, Imgproc.MORPH_CLOSE, k) } } }
     val more = KW / 3 // once more behind the end: things lie across the seam
     val w = KW + more
-    val wide = ByteArray(w * KH) { on[it / w * KW + it % w % KW] }
-    val (label, size) = parts(wide, w)
-    val foot = IntArray(size.size)
+    val (label, parts) = parts(ByteArray(w * KH) { near[it / w * KW + it % w % KW] }, w)
+    val size = IntArray(parts.size)
+    val foot = IntArray(parts.size)
     for (i in label.indices) {
       val c = i / w * KW + i % w % KW
-      if (wide[i] > 0 && floor[c] && sinE[i / w] / shell[c] < q.g + .02) foot[label[i]]++
+      if (on[c] == 0.toByte()) continue
+      size[label[i]]++
+      if (floor[c] && sinE[i / w] / shell[c] < q.g + .02) foot[label[i]]++
     }
-    on.fill(0)
-    for (i in label.indices) if (label[i] > 0 && foot[label[i]] > 90 && size[label[i]] > 220) on[i / w * KW + i % w % KW] = 1
+    val stay = BooleanArray(on.size)
+    for (i in label.indices) if (label[i] > 0 && foot[label[i]] > 90 && size[label[i]] > 220) stay[i / w * KW + i % w % KW] = true
+    for (i in on.indices) if (!stay[i]) on[i] = 0
   }
 
   /** Closed: a small hole of the same thing, a crumb of it left on the wall. */
@@ -463,6 +471,7 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     val number = ranks(group.of, n).first
     val id = IntArray(KW * KH) { if (patch[it] >= 0) number[patch[it]] + 1 else 0 }
     crumbs(id)
+    seams(id, p.colour, group.near)
     val (all, count) = ranks(id, id.max() + 1)
     if (count > 255) return null.also { log("things: $count objects are too many") }
     val keep = group.wide().mapNotNull { top -> large(top, group, patch, all) }
@@ -861,6 +870,91 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     }
   }
 
+  /**
+   * One thing that fell into two. The patches end on a grid, and neighbours of one height can be measured half a hand apart: then a bed has two level tops, which [Group] never
+   * joins, and from above one looks through the gap at the floor. The picture knows better: where it goes on from one into the other without an edge, nothing ends.
+   * There both sides are bent until they meet, and two that have a long border of that kind become one. A short one stays open where the photos measured the step too.
+   */
+  private fun seams(id: IntArray, f: FloatArray, near: FloatArray) {
+    val n = id.max() + 1
+    val length = HashMap<Int, Int>()
+    val plain = HashMap<Int, Ints>() // the cells left of or above such a border, those with the border below them from KW * KH on
+    fun apart(a: Int, b: Int): Boolean {
+      var s = 0f
+      for (k in 0..2) s += (f[3 * a + k] - f[3 * b + k]).let { it * it }
+      return s >= LIKE * LIKE
+    }
+    for (k in 0..1) for (i in (if (k == 0) 0 else 3 * KW) until if (k == 0) id.size else id.size - 4 * KW) {
+      val j = if (k == 0) right(i) else i + KW
+      if (id[i] == id[j] || id[i] == 0 || id[j] == 0) continue
+      val e = min(id[i], id[j]) * n + max(id[i], id[j])
+      length.merge(e, 1, Int::plus)
+      // three cells to each side
+      var a = i
+      var b = j
+      var edge = apart(a, b)
+      for (step in 0..1) {
+        a = if (k == 0) left(a) else a - KW
+        edge = edge || apart(a, b)
+        b = if (k == 0) right(b) else b + KW
+        edge = edge || apart(a, b)
+      }
+      if (!edge) plain.getOrPut(e) { Ints() }.add(k * id.size + i)
+    }
+    val to = IntArray(n) { it }
+    val by = FloatArray(id.size) // ln
+    val far = IntArray(id.size) { BEND }
+    val way = Ints()
+    // measured against the flat faces a little beside such a border: right at it what was measured runs from one side into the other
+    fun told(i: Int, step: Int): Float {
+      var c = i
+      for (k in 0 until BESIDE) c = when (step) { 1 -> right(c); -1 -> left(c); else -> if (c + step in id.indices) c + step else c }
+      return ln(q.rho[min(c / KW / 2, NH - 1) * NW + c % KW / 2] / near[c])
+    }
+    for ((e, all) in plain) {
+      if (all.n < SEAM) continue
+      val gap = FloatArray(all.n)
+      var sum = 0f
+      var real = 0f
+      for (t in 0 until all.n) {
+        val i = all.a[t] % id.size
+        val level = all.a[t] < id.size
+        val j = if (level) right(i) else i + KW
+        val g = ln(near[j] / near[i])
+        gap[t] = g
+        sum += abs(g)
+        val d = g + told(j, if (level) 1 else KW) - told(i, if (level) -1 else -KW)
+        real += if (g < 0) -d else d
+      }
+      val some = FloatArray(all.n) { abs(gap[it]) }.also { it.sort() }
+      val one = all.n >= LONG && all.n >= .4 * length.getValue(e) && part(some, .5) < MOST / 2 && part(some, .8) < .75 * MOST
+      // black before black shows no edge either. But when the photos measured that step, one thing stands before the other
+      if (one) to[root(to, e % n)] = root(to, e / n) else if (real > .5 * sum) continue
+      for (t in 0 until all.n) {
+        val i = all.a[t] % id.size
+        val j = if (all.a[t] < id.size) right(i) else i + KW
+        if (abs(gap[t]) > if (one) MOST else MOST / 2) continue
+        for (c in intArrayOf(i, j)) if (far[c] > 0) { far[c] = 0; by[c] = if (c == i) gap[t] / 2 else -gap[t] / 2; way.add(c) }
+      }
+    }
+    var at = 0
+    while (at < way.n) {
+      val i = way.a[at++]
+      if (far[i] + 1 >= BEND) continue
+      for (k in 0..3) {
+        val j = when (k) { 0 -> left(i); 1 -> right(i); 2 -> i - KW; else -> i + KW }
+        if (j !in id.indices || id[j] != id[i] || far[j] < BEND) continue
+        far[j] = far[i] + 1
+        by[j] = by[i]
+        way.add(j)
+      }
+    }
+    for (q in 0 until way.n) way.a[q].let { near[it] = max(near[it] * exp(by[it] * (1 - far[it].toFloat() / BEND)), shell[it]) }
+    val joined = to.indices.count { to[it] != it }
+    if (way.n > 0) log("things: ${plain.values.count { it.n >= SEAM }} seams, $joined joined")
+    if (joined > 0) for (i in id.indices) id[i] = root(to, id[i])
+  }
+
   /** The object with this top, when it is so large and high that it must never be hidden. */
   private fun large(top: Int, g: Group, patch: IntArray, id: IntArray): Int? {
     if (g.topArea[top] <= .45) return null
@@ -893,6 +987,15 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     private const val GAP = .05
     /** a level top larger than this, m2, is one of its own */
     private const val TOP_AREA = .28
+    /** a border without an edge: the colours of three cells to both sides are nearer to each other than this, in as many places as [SEAM]; from [LONG] on the two are one thing */
+    private const val LIKE = .35f
+    private const val SEAM = 12
+    private const val LONG = 60
+    /** a larger gap, ln of the distances, is none that is closed, half of it between two that stay two; and so many cells far each side is bent */
+    private const val MOST = .3f
+    private const val BEND = 24
+    /** so many cells beside a border the measured distances are asked */
+    private const val BESIDE = 5
     /** ln of the distances at which a gap costs all it can */
     private const val TAU = .08f
     private const val ROUNDS = 12

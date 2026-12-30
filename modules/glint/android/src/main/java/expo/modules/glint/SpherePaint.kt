@@ -73,7 +73,7 @@ private object Fine {
   /** below this it was not a number */
   const val NONE = -0.25f
 
-  fun of(ycc: Mat): Mat = Mat().also { ycc.convertTo(it, CvType.CV_16UC3, ONE, ONE * LIFT) }
+  fun of(ycc: Mat, out: Mat = Mat()): Mat = out.also { ycc.convertTo(it, CvType.CV_16UC3, ONE, ONE * LIFT) }
   fun floats(m: Mat, out: Mat) = m.convertTo(out, CvType.CV_32F, 1 / ONE, -LIFT)
   fun of(v: Float): Short = ((v + LIFT.toFloat()) * ONE.toFloat() + 0.5f).toInt().coerceIn(0, 65535).toShort()
   fun value(v: Short): Float = (v.toInt() and 0xffff) / ONE.toFloat() - LIFT.toFloat()
@@ -127,12 +127,14 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     var ask = IntArray(0)
     floor?.use { f ->
       ask = gaps(f)
-      val off = offsets(f.cuts, signs)
-      f.cuts.close()
-      done("offsets")
       val c = b.add(Mat(SphereChart.N, SphereChart.N, CvType.CV_16UC3))
       val o = b.add(Mat(SphereChart.N, SphereChart.N, CvType.CV_8UC1))
-      chart(f, off, level, c, o)
+      Bag().use { g ->
+        val off = offsets(f.cuts, signs, g)
+        f.cuts.close()
+        done("offsets")
+        chart(f, off, level, c, o)
+      }
       chart = c
       on = o
       done("photos")
@@ -206,7 +208,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
    * What is to be added to each photo so that it meets its neighbours without a step: a field as flat as possible that jumps at the cuts by as much as the pictures
    * differ there. The band stays. ln of Y, and the colours as they are; for each photo that is shown a sheet of 3 numbers for each place.
    */
-  private fun offsets(cuts: SphereCuts, signs: MutableMap<String, Double>): Array<FloatArray?> {
+  private fun offsets(cuts: SphereCuts, signs: MutableMap<String, Double>, bag: Bag): Array<Mat?> {
     val m = SHEET
     val lab = sheet(cuts.who)
     val shown = lab.toSet().filter { it >= 0 }.map { it.toInt() }
@@ -277,7 +279,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       for (q in lab.indices) if (lab[q].toInt() == k) { on[q] = 1f; for (e in 0..2) v[3 * q + e] = x[e]!![q] }
       out[k] = onwards(v, on, m, m, 0f)
     }
-    return out
+    return Array(out.size) { k -> out[k]?.let { v -> bag.add(Mat(m, m, CvType.CV_32FC3)).also { it.put(0, 0, v) } } }
   }
 
   /** Goes on calmly past the end of what is seen ([part] over [least]): averages of ever larger surroundings. [v]: 3 numbers for each place, changed and given back. */
@@ -300,6 +302,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       val up = b.mat()
       Imgproc.pyrUp(less, up, pics[l].size())
       out = floats(up)
+      if (l == 0) break // where it is seen v stays, and elsewhere there is nothing of its own
       val a = floats(pics[l])
       floats(parts[l]).forEachIndexed { q, g ->
         if (g > 1e-3f) {
@@ -314,7 +317,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
   }
 
   /** Paints [out] and says in [on] (0 or 1) what somebody saw. */
-  private fun chart(f: Floor, off: Array<FloatArray?>, level: SphereBand, out: Mat, on: Mat) {
+  private fun chart(f: Floor, off: Array<Mat?>, level: SphereBand, out: Mat, on: Mat) {
     val many = f.maps.size
     val lab = f.cuts.who.toSet()
     val under = sheet(f.cuts.under)
@@ -349,16 +352,23 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         }.toIntArray()
       }
     }
-    val spots = Array(many) { k -> spots(f.maps[k], ons[k], f.shelf.glare(k)) }
+    // a photo that was left out (blurred, or its place is not sure) is not on the shelf
+    val spots = Array(many) { k -> if (f.cuts.used[k]) spots(f.maps[k], ons[k], f.shelf.glare(k)) else BooleanArray(SHEET * SHEET) }
     // above this only the level turn's picture is shown
     val high = SphereCompose.PT - ((0 until PH).firstOrNull { y -> (0 until PW).any { f.cuts.under[y * PW + it].toInt() != SphereCompose.BAND } } ?: PH) / PS.toDouble() + 1
-    val plan = Plan(off, paints, near, spots, high.toFloat())
+    val most = 2 * f.cuts.soft.max()
+    val plan = Plan(off, paints, near, spots, high.toFloat(), f.cuts.rim.max() + most, f.cuts.rim.min() - max(most, 0.3f))
     // small ones: then little is laid that is not shown
     tiles(SphereChart.N, SphereChart.N, 188, 188) { x0, y0, x1, y1 -> chartTile(f, plan, level, out, on, x0, y0, x1, y1) }
   }
 
-  /** What all tiles of the chart share. [off]: the offsets; [paints]: which photos are shown; [near]: who calms them; [spots]: of [spots]; [high]: no photo above this. */
-  private class Plan(val off: Array<FloatArray?>, val paints: BooleanArray, val near: Array<IntArray>, val spots: Array<BooleanArray>, val high: Float)
+  /**
+   * What all tiles of the chart share. [off]: the offsets; [paints]: which photos are shown; [near]: who calms them; [spots]: of [spots]; [high]: no photo above this;
+   * [over], [below]: above the one there is only the level turn's picture, under the other none of it.
+   */
+  private class Plan(
+    val off: Array<Mat?>, val paints: BooleanArray, val near: Array<IntArray>, val spots: Array<BooleanArray>, val high: Float, val over: Float, val below: Float,
+  )
 
   /** Places of the sheet that a photo shows near its mirror spot. All others need not be asked how near. */
   private fun spots(m: SphereMap, on: ByteArray, glare: Mat): BooleanArray {
@@ -425,80 +435,77 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     }
     val w = x1 - x0
     val h = y1 - y0
-    val sum = FloatArray(w * h * 3)
-    val part = FloatArray(w * h)
-    for (k in there.indices) if (there[k] && plan.paints[k]) {
+    val inner = Rect(x0 - ax, y0 - ay, w, h)
+    // Y, Cr, Cb each for itself, and how much of it there is
+    val sum = List(3) { b.add(Mat.zeros(h, w, CvType.CV_32F)) }
+    val part = b.add(Mat.zeros(h, w, CvType.CV_32F))
+    val owner = b.add(Mat(ah, aw, CvType.CV_8UC1))
+    owner.put(0, 0, whose)
+    for (k in there.indices) if (there[k] && plan.paints[k]) Bag().use { g ->
       check()
       // shown softly past its end
-      val own = b.add(Mat(ah, aw, CvType.CV_32FC1))
-      val mine = FloatArray(aw * ah) { if (whose[it].toInt() == k) 1f else 0f }
-      own.put(0, 0, mine)
-      Imgproc.GaussianBlur(own, own, Size(0.0, 0.0), SOFT * SphereChart.PPD)
-      own.get(0, 0, mine)
-      b.drop(own)
-      var px0 = w; var py0 = h; var px1 = 0; var py1 = 0
-      for (y in 0 until h) for (x in 0 until w) if (mine[(y + y0 - ay) * aw + x + x0 - ax] > 0) { px0 = min(px0, x); px1 = max(px1, x + 1); py0 = min(py0, y); py1 = max(py1, y + 1) }
-      if (px1 <= px0) continue
-      val bx = max(0, x0 + px0 - RIM)
-      val by = max(0, y0 + py0 - RIM)
-      val bw = min(SphereChart.N, x0 + px1 + RIM) - bx
-      val bh = min(SphereChart.N, y0 + py1 + RIM) - by
-      val (im, ok) = fused(f, plan, k, bx, by, bw, bh) ?: continue
-      val add = plan.off[k]
-      for (y in py0 until py1) {
+      val mine = g.mat()
+      Core.compare(owner, Scalar(k.toDouble()), mine, Core.CMP_EQ)
+      mine.convertTo(mine, CvType.CV_32F, 1 / 255.0)
+      Imgproc.GaussianBlur(mine, mine, Size(0.0, 0.0), SOFT * SphereChart.PPD)
+      val some = g.mat()
+      Core.compare(g.add(mine.submat(inner)), Scalar(0.0), some, Core.CMP_GT)
+      val r = Imgproc.boundingRect(some)
+      if (r.width == 0) return@use
+      val bx = max(0, x0 + r.x - RIM)
+      val by = max(0, y0 + r.y - RIM)
+      val bw = min(SphereChart.N, x0 + r.x + r.width + RIM) - bx
+      val bh = min(SphereChart.N, y0 + r.y + r.height + RIM) - by
+      val ok = fused(f, plan, k, bx, by, bw, bh, g) ?: return@use
+      val at = Rect(x0 + r.x - bx, y0 + r.y - by, r.width, r.height)
+      val much = g.add(g.add(mine.submat(Rect(inner.x + r.x, inner.y + r.y, r.width, r.height))).clone())
+      Core.bitwise_not(ok.on, some)
+      much.fill(NOTHING, g.add(some.submat(at)))
+      val own = ok.planes.map { g.add(it.submat(at)) }
+      plan.off[k]?.let { m ->
         // the offsets' sheet is 8 times smaller
-        val v = ((y + y0 + 0.5f) / 8 - 0.5f).coerceIn(0f, SHEET - 1.001f)
-        val j = v.toInt()
-        val t = v - j
-        for (x in px0 until px1) {
-          val g = mine[(y + y0 - ay) * aw + x + x0 - ax]
-          val q = (y + y0 - by) * bw + x + x0 - bx
-          if (g <= 0 || !ok[q]) continue
-          var l = im[3 * q]
-          var r = im[3 * q + 1]
-          var c = im[3 * q + 2]
-          if (add != null) {
-            val u = ((x + x0 + 0.5f) / 8 - 0.5f).coerceIn(0f, SHEET - 1.001f)
-            val i = u.toInt()
-            val s = u - i
-            val a = 3 * (j * SHEET + i)
-            val d = a + 3 * SHEET
-            fun at(e: Int) = (add[a + e] * (1 - s) + add[a + 3 + e] * s) * (1 - t) + (add[d + e] * (1 - s) + add[d + 3 + e] * s) * t
-            l = (l + 0.03f) * exp(at(0)) - 0.03f
-            r += at(1)
-            c += at(2)
-          }
-          if (!(l + r + c).isFinite()) continue
-          val o = y * w + x
-          sum[3 * o] += l * g; sum[3 * o + 1] += r * g; sum[3 * o + 2] += c * g
-          part[o] += g
-        }
+        val way = g.add(Mat(2, 3, CvType.CV_64F))
+        way.put(0, 0, 0.125, 0.0, (x0 + r.x + 0.5) / 8 - 0.5, 0.0, 0.125, (y0 + r.y + 0.5) / 8 - 0.5)
+        val add = g.mat()
+        Imgproc.warpAffine(m, add, way, r.size(), Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP, Core.BORDER_REPLICATE)
+        val one = g.mat()
+        Core.extractChannel(add, one, 0)
+        Core.exp(one, one)
+        Core.add(own[0], Scalar(0.03), own[0])
+        Core.multiply(own[0], one, own[0])
+        Core.add(own[0], Scalar(-0.03), own[0])
+        for (e in 1..2) { Core.extractChannel(add, one, e); Core.add(own[e], one, own[e]) }
       }
+      for (e in 0..2) {
+        numbers(own[e], some, much, NOTHING)
+        Imgproc.accumulateProduct(own[e], much, g.add(sum[e].submat(r)))
+      }
+      val all = g.add(part.submat(r))
+      Core.add(all, much, all)
     }
     // the level turn's picture over it, down to the cut
     val rim = f.cuts.rim
     val soft = f.cuts.soft
     val top = FloatArray(w * h)
+    val parts = FloatArray(w * h).also { part.get(0, 0, it) }
     var any = false
-    val most = 2 * soft.max()
-    val over = rim.max() + most
-    val below = rim.min() - max(most, 0.3f)
     for (y in 0 until h) for (x in 0 until w) {
       val q = (y + y0 - ay) * aw + x + x0 - ax
-      if (els[q] <= below) continue
-      if (els[q] > over) { top[y * w + x] = 1f; any = true; continue }
+      if (els[q] <= plan.below) continue
+      if (els[q] > plan.over) { top[y * w + x] = 1f; any = true; continue }
       val u = rels[q] * PS - 0.5f
       val i = floor(u).toInt()
       val s = u - i
       val i0 = (i + PW) % PW
       val i1 = (i0 + 1) % PW
       val e = rim[i0] * (1 - s) + rim[i1] * s
-      val a = if (part[y * w + x] > 0.4f) smooth((els[q] - e) / (4 * (soft[i0] * (1 - s) + soft[i1] * s)) + 0.5f) else if (els[q] > e - 0.3f) 1f else 0f
+      val a = if (parts[y * w + x] > 0.4f) smooth((els[q] - e) / (4 * (soft[i0] * (1 - s) + soft[i1] * s)) + 0.5f) else if (els[q] > e - 0.3f) 1f else 0f
       top[y * w + x] = a
       if (a > 0) any = true
     }
-    val pic = ByteArray(w * h * 3)
-    val seen = ByteArray(w * h)
+    val one = b.mat()
+    Core.max(part, Scalar(1e-3), one)
+    for (m in sum) Core.divide(m, one, m)
     if (any) {
       val s = level.perDeg.toFloat()
       val rows = level.rgb.rows()
@@ -512,143 +519,168 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       }
       val at = b.add(Mat(h, w, CvType.CV_32FC2))
       at.put(0, 0, places)
+      val over = b.add(Mat(h, w, CvType.CV_32F))
+      over.put(0, 0, top)
       val none = b.mat()
       val got = b.mat()
-      Imgproc.remap(level.rgb, got, at, none, Imgproc.INTER_LINEAR, Core.BORDER_WRAP)
-      got.get(0, 0, pic)
       Imgproc.remap(level.seen, got, at, none, Imgproc.INTER_NEAREST, Core.BORDER_WRAP)
-      got.get(0, 0, seen)
-    }
-    val row = ShortArray(3 * w)
-    val ons = ByteArray(w)
-    val c = FloatArray(3)
-    for (y in 0 until h) {
-      for (x in 0 until w) {
-        val o = y * w + x
-        val a = if (seen[o].toInt() != 0) top[o] else 0f
-        val g = max(part[o], 1e-3f)
-        if (a > 0) ycc(pic, 3 * o, c)
-        var sane = true
-        for (e in 0..2) {
-          val v = sum[3 * o + e] / g * (1 - a) + (if (a > 0) c[e] * a else 0f)
-          if (!v.isFinite()) sane = false // one such pixel would spread over the whole room
-          row[3 * x + e] = if (sane) Fine.of(v) else 0
-        }
-        ons[x] = if (sane && max(a, part[o]) > 0.4f) 1 else 0
+      Core.compare(got, Scalar(0.0), got, Core.CMP_EQ)
+      over.fill(NOTHING, got)
+      Imgproc.remap(level.rgb, got, at, none, Imgproc.INTER_LINEAR, Core.BORDER_WRAP)
+      val c = b.add(SphereLight.ycc(got))
+      val under = b.mat()
+      less(over, under)
+      for (e in 0..2) {
+        Core.multiply(sum[e], under, sum[e])
+        Core.extractChannel(c, one, e)
+        Imgproc.accumulateProduct(one, over, sum[e])
       }
-      out.put(y + y0, x0, row)
-      on.put(y + y0, x0, ons)
+      Core.max(part, over, part)
     }
+    val ons = b.mat()
+    Core.compare(part, Scalar(0.4f.toDouble()), ons, Core.CMP_GT)
+    // one px that is no number would spread over the whole room
+    val not = b.mat()
+    for (m in sum) numbers(m, not, m, NOTHING, ons)
+    Core.min(ons, Scalar(1.0), b.add(on.submat(y0, y1, x0, x1)))
+    val all = b.mat()
+    Core.merge(sum, all)
+    Fine.of(all, b.add(out.submat(y0, y1, x0, x1)))
   }
+
+  /** Where [m] is no number, [to] gets [value] (and [also] 0). [not]: of the same size, gets used up. */
+  private fun numbers(m: Mat, not: Mat, to: Mat, value: Scalar, also: Mat? = null) {
+    if (Core.checkRange(m)) return
+    Core.inRange(m, Scalar(-1e9), Scalar(1e9), not)
+    Core.bitwise_not(not, not)
+    to.fill(value, not)
+    also?.fill(value, not)
+  }
+
+  /** Y, Cr, Cb of a part of the chart, and where it can be shown at all (0 or 255). */
+  private class Fused(val planes: List<Mat>, val on: Mat)
 
   /**
    * Photo [k] on a part of the chart, calmer where others near it show the very same thing, and without the torch's mirror spot. Y Cr Cb, and where it can be shown at
-   * all; null = nowhere.
+   * all; null = nowhere. Everything belongs to [b].
    */
-  private fun fused(f: Floor, plan: Plan, k: Int, x0: Int, y0: Int, w: Int, h: Int): Pair<FloatArray, BooleanArray>? = Bag().use { b ->
-    val n = w * h
+  private fun fused(f: Floor, plan: Plan, k: Int, x0: Int, y0: Int, w: Int, h: Int, b: Bag): Fused? {
     val five = b.add(Mat.ones(5, 5, CvType.CV_8U))
-    val nine = b.add(Mat.ones(9, 9, CvType.CV_8U))
     val at = b.mat()
-    val ok = ByteArray(n)
-    if (where(f.maps[k], at, ok, x0, y0, w, h) == 0) return@use null
+    val ok = b.mat()
+    if (where(f.maps[k], at, ok, x0, y0, w, h) == 0) return null
     val laid = b.mat()
     val im = b.mat()
     val one = b.mat()
+    val two = b.mat()
     val none = b.mat()
-    /** The photo there; also a blur of it, and its fine drawing. */
-    fun lay(k: Int, low: Mat, fine: Mat): FloatArray {
+    val not = b.mat()
+    /** The photo there, each of the three for itself; also a blur of it, and its fine drawing. */
+    fun lay(k: Int, planes: List<Mat>, low: Mat, fine: Mat) {
       Imgproc.remap(f.shelf.pic(k), laid, at, none, Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
       Fine.floats(laid, im)
       Imgproc.blur(im, low, Size(9.0, 9.0))
-      Core.extractChannel(im, one, 0)
-      Imgproc.GaussianBlur(one, fine, Size(0.0, 0.0), 1.2)
+      for (e in 0..2) Core.extractChannel(im, planes[e], e)
+      Imgproc.GaussianBlur(planes[0], fine, Size(0.0, 0.0), 1.2)
       Core.extractChannel(low, one, 0)
       Core.subtract(fine, one, fine)
-      return FloatArray(3 * n).also { im.get(0, 0, it) }
     }
-    /** 0 at the photo's mirror spot, 1 away from it; null = 1 everywhere here. [at] is used up. */
-    fun away(k: Int): FloatArray? {
+    /** 0 at the photo's mirror spot, 1 away from it: into [g]. False = 1 everywhere here. [at] is used up. */
+    fun away(k: Int, g: Mat): Boolean {
       val near = plan.spots[k]
       val u = max(0, x0 / 8 - 1)..min(SHEET - 1, (x0 + w) / 8 + 1)
-      if ((max(0, y0 / 8 - 1)..min(SHEET - 1, (y0 + h) / 8 + 1)).none { y -> u.any { near[y * SHEET + it] } }) return null
+      if ((max(0, y0 / 8 - 1)..min(SHEET - 1, (y0 + h) / 8 + 1)).none { y -> u.any { near[y * SHEET + it] } }) return false
       // a quarter as wide: the middle of its first pixel is 0 too
       at.convertTo(at, -1, 0.25)
       Core.add(at, Scalar.all(0.125 - 0.5), at)
-      Imgproc.remap(f.shelf.glare(k), laid, at, none, Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
-      val g = FloatArray(n).also { laid.get(0, 0, it) }
-      for (q in g.indices) g[q] = smooth((g[q] - 1.2f) / 6)
-      return g
+      Imgproc.remap(f.shelf.glare(k), g, at, none, Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
+      smooth(g, 1 / 6.0, -0.2, one)
+      return true
     }
     val round = Size(13.0, 13.0)
-    fun around(p: Mat, q: Mat): FloatArray { Core.multiply(p, q, one); Imgproc.blur(one, one, round); return FloatArray(n).also { one.get(0, 0, it) } }
+    fun around(p: Mat, q: Mat, o: Mat) { Core.multiply(p, q, o); Imgproc.blur(o, o, round) }
 
     val low = b.mat()
     val fine = b.mat()
-    val sum = lay(k, low, fine)
-    val own = away(k)
-    val va = around(fine, fine)
-    val part = FloatArray(n)
-    for (q in 0 until n) {
-      if (sum[3 * q] < Fine.NONE) ok[q] = 0
-      val g = 0.0005f + (own?.get(q) ?: 1f)
-      part[q] = g
-      for (e in 0..2) sum[3 * q + e] *= g
+    val sum = List(3) { b.mat() }
+    lay(k, sum, low, fine)
+    val own = b.mat()
+    val spot = away(k, own)
+    val va = b.mat()
+    around(fine, fine, va)
+    // a running sum can end a hair under 0
+    Core.max(va, NOTHING, va)
+    Core.compare(sum[0], Scalar(Fine.NONE.toDouble()), not, Core.CMP_LT)
+    ok.fill(NOTHING, not)
+    val part = b.mat()
+    if (spot) {
+      Core.add(own, Scalar(0.0005), part)
+      for (m in sum) Core.multiply(m, part, m)
+      less(own, own)
+    } else {
+      part.create(h, w, CvType.CV_32F)
+      part.fill(Scalar(1.0005))
+      for (m in sum) m.convertTo(m, -1, 1.0005)
     }
+    val c = List(3) { b.mat() }
     val lower = b.mat()
     val finer = b.mat()
-    val oks = b.add(Mat(h, w, CvType.CV_8UC1))
-    val there = ByteArray(n)
-    val apart = FloatArray(n)
+    val there = b.mat()
+    val vb = b.mat()
+    val ab = b.mat()
+    val same = b.mat()
+    val off = b.mat()
     val all = b.add(Mat(1, 3, CvType.CV_32FC1, Scalar(1.0)))
     for (j in plan.near[k]) {
       check()
       val sees = where(f.maps[j], at, there, x0, y0, w, h)
       if (sees == 0) continue
-      var both = false
-      for (q in 0 until n) if (there[q].toInt() != 0 && ok[q].toInt() != 0) { both = true; break }
-      if (!both) continue
-      val c = lay(j, lower, finer)
-      val vb = around(finer, finer)
-      val ab = around(fine, finer)
+      Core.min(there, ok, not)
+      if (Core.countNonZero(not) == 0) continue
+      lay(j, c, lower, finer)
+      around(finer, finer, vb)
+      Core.max(vb, NOTHING, vb)
+      around(fine, finer, ab)
       Core.absdiff(lower, low, lower)
       Core.transform(lower, one, all)
-      Imgproc.dilate(one, one, five)
-      one.get(0, 0, apart)
-      if (sees == 1) {
-        oks.put(0, 0, there)
-        Imgproc.erode(oks, oks, nine)
-        oks.get(0, 0, there)
-      }
-      val off = away(j)
-      for (q in 0 until n) {
-        if (there[q].toInt() == 0 || c[3 * q] < Fine.NONE) continue
-        var same = 0f
-        val d = apart[q] / 0.035f
-        if (d < 4) {
-          // a thin line in both must lie in the same place. A running sum can end a hair under 0
-          val p = max(va[q], 0f)
-          val r = max(vb[q], 0f)
-          val drawn = ((sqrt(max(p, r)) - 0.004f) / 0.004f).coerceIn(0f, 1f)
-          same = exp(-d * d)
-          if (drawn > 0) same *= 1 - drawn * ((0.8f - ab[q] / sqrt(p * r + 1e-9f)) / 0.3f).coerceIn(0f, 1f)
-        }
-        // near its own mirror spot whatever the others show is better
-        if (own != null) same = max(same, 1 - own[q])
-        if (off != null) same *= off[q]
-        if (!(same > 0)) continue
-        part[q] += same
-        sum[3 * q] += c[3 * q] * same
-        sum[3 * q + 1] += c[3 * q + 1] * same
-        sum[3 * q + 2] += c[3 * q + 2] * same
-      }
+      Imgproc.dilate(one, same, five)
+      if (sees == 1) Imgproc.erode(there, there, b.add(Mat.ones(9, 9, CvType.CV_8U)))
+      Core.compare(c[0], Scalar(Fine.NONE.toDouble()), not, Core.CMP_LT)
+      there.fill(NOTHING, not)
+      // how alike they are: exp(-(apart / 0.035)^2)
+      Core.multiply(same, same, same, -1 / (0.035 * 0.035))
+      Core.exp(same, same)
+      // a thin line in both must lie in the same place: 1 - drawn x how little the drawing is the same
+      Core.multiply(va, vb, one)
+      Core.add(one, Scalar(1e-9), one)
+      Core.sqrt(one, one)
+      Core.divide(ab, one, one, -1 / 0.3)
+      Core.add(one, Scalar(0.8 / 0.3), one)
+      within(one)
+      Core.max(va, vb, two)
+      Core.sqrt(two, two)
+      two.convertTo(two, -1, 1 / 0.004, -1.0)
+      within(two)
+      Core.multiply(one, two, one)
+      less(one, one)
+      Core.multiply(same, one, same)
+      // near its own mirror spot whatever the others show is better
+      if (spot) Core.max(same, own, same)
+      if (away(j, off)) Core.multiply(same, off, same)
+      Core.compare(there, NOTHING, not, Core.CMP_EQ)
+      same.fill(NOTHING, not)
+      Core.add(part, same, part)
+      for (e in 0..2) Imgproc.accumulateProduct(c[e], same, sum[e])
     }
-    for (q in 0 until n) { val g = 1 / part[q]; for (e in 0..2) sum[3 * q + e] *= g }
-    sum to BooleanArray(n) { ok[it].toInt() != 0 && part[it] > 0.004f }
+    for (m in sum) Core.divide(m, part, m)
+    Core.compare(part, Scalar(0.004), not, Core.CMP_GT)
+    Core.compare(ok, NOTHING, ok, Core.CMP_NE)
+    Core.min(ok, not, ok)
+    return Fused(sum, ok)
   }
 
   /** Where a part of the chart lies in a photo ([at]), and whether it does ([ok], 0 or not). Gives 0 = nowhere, 2 = everywhere. */
-  private fun where(m: SphereMap, at: Mat, ok: ByteArray, x0: Int, y0: Int, w: Int, h: Int): Int = Bag().use { b ->
+  private fun where(m: SphereMap, at: Mat, ok: Mat, x0: Int, y0: Int, w: Int, h: Int): Int = Bag().use { b ->
     val less = SphereChart.LOW
     val s = 1.0 / less
     // only that part of the small map
@@ -665,13 +697,16 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     val how = Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP
     Imgproc.warpAffine(part, at, way, size, how, Core.BORDER_REPLICATE)
     // at the end of the chart nothing is
-    if (many == r.width * r.height && x0 >= less && y0 >= less && x0 + w <= SphereChart.N - less && y0 + h <= SphereChart.N - less) { ok.fill(1); return@use 2 }
+    if (many == r.width * r.height && x0 >= less && y0 >= less && x0 + w <= SphereChart.N - less && y0 + h <= SphereChart.N - less) {
+      ok.create(h, w, CvType.CV_8UC1)
+      ok.fill(Scalar(255.0))
+      return@use 2
+    }
     val f = b.mat()
     val g = b.mat()
     on.convertTo(f, CvType.CV_32F)
     Imgproc.warpAffine(f, g, way, size, how)
-    Core.compare(g, Scalar(0.99), g, Core.CMP_GT)
-    g.get(0, 0, ok)
+    Core.compare(g, Scalar(0.99), ok, Core.CMP_GT)
     1
   }
 
@@ -683,44 +718,40 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     val less = SphereChart.LOW
     val v = FloatArray(n * n * 3)
     val part = FloatArray(n * n)
-    crew.each(n / 47) { t ->
+    /** 47 rows of the small chart, the same on the chart itself, and where nothing is there */
+    fun strips(job: (Int, Mat, Mat, Bag) -> Unit) = crew.each(n / 47) { t ->
       check()
-      val row = ShortArray(3 * SphereChart.N)
-      val ons = ByteArray(SphereChart.N)
-      for (j in t * 47 until (t + 1) * 47) {
-        for (y in j * less until (j + 1) * less) {
-          chart.get(y, 0, row)
-          on.get(y, 0, ons)
-          for (x in ons.indices) if (ons[x].toInt() != 0) {
-            val o = j * n + x / less
-            part[o] += 1f
-            for (e in 0..2) v[3 * o + e] += Fine.value(row[3 * x + e])
-          }
-        }
-        for (o in j * n until (j + 1) * n) if (part[o] > 0) { for (e in 0..2) v[3 * o + e] /= part[o]; part[o] /= less * less }
+      Bag().use { b ->
+        val not = b.mat()
+        Core.compare(b.add(on.rowRange(t * 47 * less, (t + 1) * 47 * less)), NOTHING, not, Core.CMP_EQ)
+        job(t * 47, b.add(chart.rowRange(t * 47 * less, (t + 1) * 47 * less)), not, b)
       }
     }
+    strips { j, c, not, b ->
+      val m = b.mat()
+      Fine.floats(c, m)
+      m.fill(NOTHING, not)
+      Imgproc.resize(m, m, Size(n.toDouble(), 47.0), 0.0, 0.0, Imgproc.INTER_AREA)
+      // how much of each place is there
+      not.convertTo(not, CvType.CV_32F, -1 / 255.0, 1.0)
+      Imgproc.resize(not, not, m.size(), 0.0, 0.0, Imgproc.INTER_AREA)
+      val row = FloatArray(3 * n * 47).also { m.get(0, 0, it) }
+      val ons = FloatArray(n * 47).also { not.get(0, 0, it) }
+      for (o in ons.indices) if (ons[o] > 0) for (e in 0..2) row[3 * o + e] /= ons[o]
+      row.copyInto(v, 3 * j * n)
+      ons.copyInto(part, j * n)
+    }
     onwards(v, part, n, n, 0.02f)
-    crew.each(n / 47) { t ->
-      check()
-      val row = ShortArray(3 * SphereChart.N)
-      val ons = ByteArray(SphereChart.N)
-      for (y in t * 47 * less until (t + 1) * 47 * less) {
-        on.get(y, 0, ons)
-        if (ons.all { it.toInt() != 0 }) continue
-        chart.get(y, 0, row)
-        val q = ((y + 0.5f) / less - 0.5f).coerceIn(0f, n - 1.001f)
-        val j = q.toInt()
-        val f = q - j
-        for (x in ons.indices) if (ons[x].toInt() == 0) {
-          val p = ((x + 0.5f) / less - 0.5f).coerceIn(0f, n - 1.001f)
-          val i = p.toInt()
-          val g = p - i
-          val a = 3 * (j * n + i)
-          val b = a + 3 * n
-          for (e in 0..2) row[3 * x + e] = Fine.of((v[a + e] * (1 - g) + v[a + 3 + e] * g) * (1 - f) + (v[b + e] * (1 - g) + v[b + 3 + e] * g) * f)
-        }
-        chart.put(y, 0, row)
+    Bag().use { a ->
+      val all = a.add(Mat(n, n, CvType.CV_32FC3))
+      all.put(0, 0, v)
+      strips { j, c, not, b ->
+        if (Core.countNonZero(not) == 0) return@strips
+        val way = b.add(Mat(2, 3, CvType.CV_64F))
+        way.put(0, 0, 1.0 / less, 0.0, 0.5 / less - 0.5, 0.0, 1.0 / less, j + 0.5 / less - 0.5)
+        val m = b.mat()
+        Imgproc.warpAffine(all, m, way, c.size(), Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP, Core.BORDER_REPLICATE)
+        b.add(Fine.of(m)).copyTo(c, not)
       }
     }
   }
@@ -815,13 +846,15 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     val lh = (level.rgb.rows() + 7) / 8
     val less = FloatArray(lw * lh * 3)
     crew.each(lh) { j ->
-      val row = ByteArray(level.rgb.cols() * 3)
-      val sum = IntArray(lw * 3)
-      val rows = j * 8 until min(level.rgb.rows(), j * 8 + 8)
-      for (y in rows) { level.rgb.get(y, 0, row); for (x in 0 until lw * 8) for (e in 0..2) sum[3 * (x / 8) + e] += row[3 * x + e].toInt() and 255 }
-      val k = 1f / (255 * 8 * (rows.last - rows.first + 1))
+      val row = FloatArray(lw * 3)
+      Bag().use { g ->
+        val m = g.mat()
+        g.add(level.rgb.submat(j * 8, min(level.rgb.rows(), j * 8 + 8), 0, lw * 8)).convertTo(m, CvType.CV_32F, 1 / 255.0)
+        Imgproc.resize(m, m, Size(lw.toDouble(), 1.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        m.get(0, 0, row)
+      }
       val c = FloatArray(3)
-      for (x in 0 until lw) { ycc(sum[3 * x] * k, sum[3 * x + 1] * k, sum[3 * x + 2] * k, c); c.copyInto(less, 3 * (j * lw + x)) }
+      for (x in 0 until lw) { ycc(row[3 * x], row[3 * x + 1], row[3 * x + 2], c); c.copyInto(less, 3 * (j * lw + x)) }
     }
     check()
     val s = level.perDeg / 8
@@ -888,7 +921,11 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       }
     }
     sums.put(0, 0, two)
-    Imgproc.GaussianBlur(sums, sums, Size(0.0, 0.0), 30.0, 30.0, Core.BORDER_REPLICATE)
+    // on a picture 4 times smaller, as [wideBlur]
+    val few = b.mat()
+    Imgproc.resize(sums, few, Size(pw / 4.0, H / 4.0), 0.0, 0.0, Imgproc.INTER_AREA)
+    Imgproc.GaussianBlur(few, few, Size(0.0, 0.0), 7.5, 7.5, Core.BORDER_REPLICATE)
+    Imgproc.resize(few, sums, sums.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
     sums.get(0, 0, two)
     val gain = FloatArray(W * H)
     val colour = FloatArray(W * H)
@@ -970,18 +1007,18 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         val tw = x1 - x0 + 2 * rim
         val col = IntArray(tw) { (it + x0 - rim + w) % w }
         val els = FloatArray(th) { (level.top - (it + ay + 0.5) / s).toFloat() }
-        val im = FloatArray(tw * th * 3)
-        val got = BooleanArray(tw * th)
-        val row = ByteArray(3 * w)
-        val seen = ByteArray(w)
-        for (y in 0 until th) if (chart == null || els[y] > -8) {
-          level.rgb.get(y + ay, 0, row)
-          level.seen.get(y + ay, 0, seen)
-          for (x in 0 until tw) { ycc(row, 3 * col[x], im, 3 * (y * tw + x)); got[y * tw + x] = seen[col[x]].toInt() != 0 }
-        }
+        val im = b.add(Mat(th, tw, CvType.CV_32FC3))
+        // 0 = nobody saw it
+        val got = b.add(Mat(th, tw, CvType.CV_8UC1))
         // from -2 down the chart comes in, below -8 it is all
-        val from = els.indexOfFirst { it < -2 }
-        if (chart != null && from >= 0) {
+        val own = if (chart == null) th else els.indexOfFirst { it <= -8 }.let { if (it < 0) th else it }
+        val from = if (chart == null) th else els.indexOfFirst { it < -2 }.let { if (it < 0) th else it }
+        if (own > 0) {
+          val top = b.add(round(level.rgb, x0 - rim, tw, ay, own))
+          SphereLight.ycc(top, b.add(im.rowRange(0, own)))
+          b.add(round(level.seen, x0 - rim, tw, ay, own)).copyTo(b.add(got.rowRange(0, own)))
+        }
+        if (from < th) {
           val n = th - from
           val at = b.add(Mat(n, tw, CvType.CV_32FC2))
           val places = FloatArray(tw * 2)
@@ -994,23 +1031,24 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
           val m = b.mat()
           Imgproc.remap(chart, m, at, none, Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
           Fine.floats(m, m)
-          val c = FloatArray(n * tw * 3).also { m.get(0, 0, it) }
-          Imgproc.remap(on!!, m, at, none, Imgproc.INTER_NEAREST, Core.BORDER_REPLICATE)
-          val o = ByteArray(n * tw).also { m.get(0, 0, it) }
-          for (y in from until th) {
+          val o = b.mat()
+          Imgproc.remap(on!!, o, at, none, Imgproc.INTER_NEAREST, Core.BORDER_REPLICATE)
+          for (y in from until own) {
             val t = smooth((els[y] + 8) / 6)
-            for (x in 0 until tw) {
-              val q = y * tw + x
-              val p = q - from * tw
-              for (e in 0..2) im[3 * q + e] = im[3 * q + e] * t + c[3 * p + e] * (1 - t)
-              if (t < 0.5f) got[q] = o[p].toInt() != 0
-            }
+            val a = b.add(im.row(y))
+            Core.addWeighted(a, t.toDouble(), b.add(m.row(y - from)), 1.0 - t, 0.0, a)
+            if (t < 0.5f) b.add(o.row(y - from)).copyTo(b.add(got.row(y)))
+          }
+          if (own < th) {
+            b.add(m.rowRange(own - from, n)).copyTo(b.add(im.rowRange(own, th)))
+            b.add(o.rowRange(own - from, n)).copyTo(b.add(got.rowRange(own, th)))
           }
         }
         val sheet = Look(tw, th)
         sheet.gains(light) { x, y, o -> o[0] = (col[0] + x + 0.5) / s; o[1] = level.top - (y + ay + 0.5) / s }
         // only near its upper end (without a disc: any end) something else than the photo is shown
         for (y in 0 until th) if (els[y] > (if (chart == null) -91f else -3f)) sheet.ends(light, y, els[y]) { ((col[it] + 0.5) / s * 2 - 0.5).toFloat() }
+        val seen = ByteArray(tw * th).also { got.get(0, 0, it) }
         light.line?.let { l ->
           val end = FloatArray(tw * th)
           for (x in 0 until tw) {
@@ -1018,18 +1056,18 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
             val i = floor(u).toInt()
             val f = (u - i).toFloat()
             val e = l[(i + W) % W] * (1 - f) + l[(i + 1) % W] * f
-            for (y in 0 until th) { end[y * tw + x] = smooth((els[y] - e) / 2.5f); if (els[y] < e) got[y * tw + x] = false }
+            for (y in 0 until th) { end[y * tw + x] = smooth((els[y] - e) / 2.5f); if (els[y] < e) seen[y * tw + x] = 0 }
           }
           sheet.end = end
         }
-        paint(im, sheet, 1.0, rim, y0 - ay, x1 - x0, y1 - y0) { y, line -> out.put(y + y0, x0, line) }
+        paint(im, sheet, 1.0, rim, y0 - ay, b.add(out.submat(y0, y1, x0, x1)))
         // how much of it is a photo, 4 times smaller
         val part = ByteArray((x1 - x0) / 4)
         for (j in 0 until (y1 - y0 + 3) / 4) {
           val rows = 4 * j until min(y1 - y0, 4 * j + 4)
           for (i in part.indices) {
             var n = 0
-            for (y in rows) for (x in 4 * i until 4 * i + 4) if (got[(y + y0 - ay) * tw + x + rim]) n++
+            for (y in rows) for (x in 4 * i until 4 * i + 4) if (seen[(y + y0 - ay) * tw + x + rim].toInt() != 0) n++
             part[i] = (n * 255 / (4 * (rows.last - rows.first + 1))).toByte()
           }
           real.put(j + y0 / 4, x0 / 4, part)
@@ -1038,11 +1076,26 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     }
   }
 
+  /** A part of a picture that goes round the room, from column [x] on, [wide] columns; [y], [high]: its rows. */
+  private fun round(m: Mat, x: Int, wide: Int, y: Int, high: Int): Mat = Bag().use { b ->
+    val w = m.cols()
+    if (x >= 0 && x + wide <= w) return@use m.submat(y, y + high, x, x + wide)
+    val parts = ArrayList<Mat>()
+    var from = x
+    while (from < x + wide) {
+      val c = Math.floorMod(from, w)
+      val n = min(w - c, x + wide - from)
+      parts.add(b.add(m.submat(y, y + high, c, c + n)))
+      from += n
+    }
+    Mat().also { Core.hconcat(parts, it) }
+  }
+
   private fun discTiles(chart: Mat, light: Light, who: ByteArray, out: Mat, on: Mat) {
     val k = DISC / 2 / EDGE / BAND_PX
     val rim = 16
     val part = FloatArray(ON * ON)
-    out.setTo(Scalar.all(0.0))
+    out.fill(Scalar.all(0.0))
     tiles(DISC, DISC, 256, 256) { x0, y0, x1, y1 ->
       // beyond the edge it is never shown
       val far = { x: Int -> if (x <= DISC / 2 && x + 256 >= DISC / 2) 0 else min(abs(x - DISC / 2), abs(x + 256 - DISC / 2)) }
@@ -1058,7 +1111,6 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         val m = b.mat()
         Imgproc.warpAffine(chart, m, way, Size(tw.toDouble(), th.toDouble()), Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP, Core.BORDER_REPLICATE)
         Fine.floats(m, m)
-        val im = FloatArray(tw * th * 3).also { m.get(0, 0, it) }
         val sheet = Look(tw, th)
         val deg = EDGE / (DISC / 2)
         sheet.gains(light) { x, y, o ->
@@ -1082,7 +1134,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
           fun one(i: Int, j: Int) = if (who[j * PW + (i + PW) % PW].toInt() != SphereCompose.BAND) 1f else 0f
           part[y / 8 * ON + x / 8] += ((one(i, j) * (1 - f) + one(i + 1, j) * f) * (1 - g) + (one(i, j + 1) * (1 - f) + one(i + 1, j + 1) * f) * g) / 64
         }
-        paint(im, sheet, k, x0 - ax, y0 - ay, x1 - x0, y1 - y0) { y, line -> out.put(y + y0, x0, line) }
+        paint(m, sheet, k, x0 - ax, y0 - ay, b.add(out.submat(y0, y1, x0, x1)))
       }
     }
     on.put(0, 0, ByteArray(ON * ON) { (min(part[it], 1f) * 255 + 0.5f).toInt().toByte() })
@@ -1090,22 +1142,21 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
 
   /** What [Light] says for each pixel of a tile. */
   private class Look(val w: Int, val h: Int) {
-    val gain = FloatArray(w * h)
-    val colour = FloatArray(w * h)
-    /** how much of the photo is shown, and what else */
-    val keep = FloatArray(w * h) { 1f }
-    val tone = FloatArray(3 * w * h)
+    /** one row and one column for every 8 px: they change slowly */
+    val wide = w / 8 + 2
+    val gain = FloatArray(wide * (h / 8 + 2))
+    val colour = FloatArray(gain.size)
+    /** how much of the photo is shown, and what else; [some]: in which rows anything else is */
+    val keep by lazy(LazyThreadSafetyMode.NONE) { FloatArray(w * h) { 1f } }
+    val tone by lazy(LazyThreadSafetyMode.NONE) { FloatArray(3 * w * h) }
+    val some = BooleanArray(h)
     /** without a disc: 0 = below the line where the picture ends */
     var end: FloatArray? = null
 
     /** [at]: gives bearing and elevation of a place of the tile. The light changes slowly: asked every 8 px. */
     fun gains(l: Light, at: (x: Double, y: Double, out: DoubleArray) -> Unit) {
-      val nx = w / 8 + 2
-      val ny = h / 8 + 2
-      val a = FloatArray(nx * ny)
-      val b = FloatArray(nx * ny)
       val o = DoubleArray(2)
-      for (j in 0 until ny) for (i in 0 until nx) {
+      for (j in 0 until h / 8 + 2) for (i in 0 until wide) {
         at(i * 8.0, j * 8.0, o)
         val u = (o[0] * 2 - 0.5).toFloat()
         val v = ((90 - o[1]) * 2 - 0.5).toFloat().coerceIn(0f, H - 1.001f)
@@ -1115,18 +1166,8 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         val t = v - r
         val p = r * W + (c + W) % W
         val q = r * W + (c + 1) % W
-        a[j * nx + i] = (l.gain[p] * (1 - s) + l.gain[q] * s) * (1 - t) + (l.gain[p + W] * (1 - s) + l.gain[q + W] * s) * t
-        b[j * nx + i] = (l.colour[p] * (1 - s) + l.colour[q] * s) * (1 - t) + (l.colour[p + W] * (1 - s) + l.colour[q + W] * s) * t
-      }
-      for (y in 0 until h) {
-        val r = y / 8 * nx
-        val t = (y % 8) / 8f
-        for (x in 0 until w) {
-          val q = r + x / 8
-          val s = (x % 8) / 8f
-          gain[y * w + x] = (a[q] * (1 - s) + a[q + 1] * s) * (1 - t) + (a[q + nx] * (1 - s) + a[q + nx + 1] * s) * t
-          colour[y * w + x] = (b[q] * (1 - s) + b[q + 1] * s) * (1 - t) + (b[q + nx] * (1 - s) + b[q + nx + 1] * s) * t
-        }
+        gain[j * wide + i] = (l.gain[p] * (1 - s) + l.gain[q] * s) * (1 - t) + (l.gain[p + W] * (1 - s) + l.gain[q + W] * s) * t
+        colour[j * wide + i] = (l.colour[p] * (1 - s) + l.colour[q] * s) * (1 - t) + (l.colour[p + W] * (1 - s) + l.colour[q + W] * s) * t
       }
     }
 
@@ -1144,6 +1185,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         val k = smooth((l.keep[a] * (1 - s) + l.keep[b] * s) * (1 - t) + (l.keep[a + W] * (1 - s) + l.keep[b + W] * s) * t)
         if (k >= 1) continue
         val q = y * w + x
+        some[y] = true
         keep[q] = k
         for (e in 0..2) tone[3 * q + e] = (l.tone[3 * a + e] * (1 - s) + l.tone[3 * b + e] * s) * (1 - t) + (l.tone[3 * (a + W) + e] * (1 - s) + l.tone[3 * (b + W) + e] * s) * t
       }
@@ -1151,86 +1193,156 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
   }
 
   /**
-   * The last way of a tile: grain, light, colours. [im]: Y Cr Cb with a margin, changed. [k]: how big a pixel of the band is here. [out] gets each row of the inner part
-   * from [x0], [y0], [w] x [h], RGB.
+   * The last way of a tile: grain, light, colours. [im]: Y Cr Cb with a margin, changed. [k]: how big a pixel of the band is here. [out] gets the inner part from
+   * [x0], [y0] on, RGB. In parts of a few rows: so what the many small steps need stays near.
    */
-  private fun paint(im: FloatArray, l: Look, k: Double, x0: Int, y0: Int, w: Int, h: Int, out: (Int, ByteArray) -> Unit) = Bag().use { b ->
-    calm(im, l.w, l.h, k)
-    val y = FloatArray(l.w * l.h)
-    for (q in y.indices) {
-      val t = l.keep[q]
-      if (t < 1) for (e in 0..2) im[3 * q + e] = im[3 * q + e] * t + l.tone[3 * q + e] * (1 - t)
-      y[q] = im[3 * q]
-    }
-    val m = b.add(Mat(l.h, l.w, CvType.CV_32FC1))
-    m.put(0, 0, y)
-    Imgproc.blur(m, m, odd(5 * k))
-    m.get(0, 0, y)
-    val end = l.end
-    val line = ByteArray(3 * w)
-    for (j in 0 until h) {
-      for (i in 0 until w) {
-        val q = (j + y0) * l.w + i + x0
-        var v = max((im[3 * q] - 0.018f) / (1 - 0.018f), 0f) * l.gain[q]
-        if (v > 0.75f) v = 0.75f + 0.25f * (1 - exp(-(v - 0.75f) / 0.25f))
-        var c = l.colour[q] * (0.45f + 0.55f * smooth(y[q] / 0.11f))
-        if (end != null) { val t = end[q]; v = v * t + 0.13f * (1 - t); c *= t }
-        val r = (im[3 * q + 1] - 0.5f) * c
-        val u = (im[3 * q + 2] - 0.5f) * c
-        line[3 * i] = byte(v + 1.403f * r)
-        line[3 * i + 1] = byte(v - 0.714f * r - 0.344f * u)
-        line[3 * i + 2] = byte(v + 1.773f * u)
+  private fun paint(im: Mat, l: Look, k: Double, x0: Int, y0: Int, out: Mat) = Bag().use { b ->
+    val planes = List(3) { e -> b.mat().also { Core.extractChannel(im, it, e) } }
+    calm(im, planes, k)
+    if (l.some.any { it }) {
+      val row = FloatArray(l.w)
+      for (y in 0 until l.h) {
+        val o = y * l.w
+        if (!l.some[y]) continue
+        for (e in 0..2) {
+          planes[e].get(y, 0, row)
+          for (x in row.indices) { val t = l.keep[o + x]; if (t < 1) row[x] = row[x] * t + l.tone[3 * (o + x) + e] * (1 - t) }
+          planes[e].put(y, 0, row)
+        }
       }
-      out(j, line)
+    }
+    val y = b.mat()
+    Imgproc.blur(planes[0], y, odd(5 * k))
+    val w = out.cols()
+    val h = out.rows()
+    val grids = List(2) { e -> b.add(Mat(l.gain.size / l.wide, l.wide, CvType.CV_32F)).also { it.put(0, 0, if (e == 0) l.gain else l.colour) } }
+    val way = b.add(Mat(2, 3, CvType.CV_64F))
+    val end = l.end?.let { a -> b.add(Mat(l.h, l.w, CvType.CV_32F)).also { it.put(0, 0, a) } }
+    val gain = b.mat()
+    val c = b.mat()
+    val v = b.mat()
+    val high = b.mat()
+    val t = b.mat()
+    val r = b.mat()
+    val u = b.mat()
+    val some = b.mat()
+    val rgb = List(3) { b.mat() }
+    val all = b.mat()
+    for (from in 0 until h step STRIP) Bag().use { g ->
+      val n = min(STRIP, h - from)
+      val part = Rect(x0, y0 + from, w, n)
+      way.put(0, 0, 0.125, 0.0, x0 / 8.0, 0.0, 0.125, (y0 + from) / 8.0)
+      val how = Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP
+      Imgproc.warpAffine(grids[0], gain, way, part.size(), how, Core.BORDER_REPLICATE)
+      Imgproc.warpAffine(grids[1], c, way, part.size(), how, Core.BORDER_REPLICATE)
+      g.add(planes[0].submat(part)).convertTo(v, -1, 1 / (1 - 0.018), -0.018 / (1 - 0.018))
+      Core.max(v, NOTHING, v)
+      Core.multiply(v, gain, v)
+      // what is too bright comes nearer and nearer to 1
+      Core.compare(v, Scalar(0.75), some, Core.CMP_GT)
+      if (Core.countNonZero(some) > 0) {
+        v.convertTo(high, -1, -4.0, 3.0)
+        Core.exp(high, high)
+        high.convertTo(high, -1, -0.25, 1.0)
+        high.copyTo(v, some)
+      }
+      g.add(y.submat(part)).copyTo(high)
+      smooth(high, 1 / 0.11, 0.0, t)
+      high.convertTo(high, -1, 0.55, 0.45)
+      Core.multiply(c, high, c)
+      if (end != null) {
+        val e = g.add(end.submat(part))
+        // v x end + 0.13 x (1 - end)
+        Core.add(v, Scalar(-0.13), v)
+        Core.multiply(v, e, v)
+        Core.add(v, Scalar(0.13), v)
+        Core.multiply(c, e, c)
+      }
+      Core.add(g.add(planes[1].submat(part)), Scalar(-0.5), r)
+      Core.multiply(r, c, r)
+      Core.add(g.add(planes[2].submat(part)), Scalar(-0.5), u)
+      Core.multiply(u, c, u)
+      Core.scaleAdd(r, 1.403, v, rgb[0])
+      Core.scaleAdd(r, -0.714, v, rgb[1])
+      Core.scaleAdd(u, -0.344, rgb[1], rgb[1])
+      Core.scaleAdd(u, 1.773, v, rgb[2])
+      Core.merge(rgb, all)
+      all.convertTo(g.add(out.rowRange(from, from + n)), CvType.CV_8U, 255.0)
     }
   }
 
-  /** Less grain where the picture is dark and gets lifted: colour from a wider surrounding, small light steps shrink. */
-  private fun calm(im: FloatArray, w: Int, h: Int, k: Double) = Bag().use { b ->
-    val n = w * h
-    val one = b.add(Mat(h, w, CvType.CV_32FC1))
-    val y = FloatArray(n) { im[3 * it] }
-    one.put(0, 0, y)
-    val m = b.mat()
-    val dark = FloatArray(n)
-    Imgproc.blur(one, m, odd(9 * k))
-    m.get(0, 0, dark)
-    var any = false
-    for (q in 0 until n) { val d = 1 - smooth((dark[q] - 0.06f) / 0.16f); dark[q] = d; if (d > 0) any = true }
-    if (!any) return@use
+  /** Less grain where the picture is dark and gets lifted: colour from a wider surrounding, small light steps shrink. [im] stays, [planes] (the same) are changed. */
+  private fun calm(im: Mat, planes: List<Mat>, k: Double) = Bag().use { b ->
+    val y = planes[0]
+    val w = y.cols()
+    val h = y.rows()
+    val dark = b.mat()
+    Imgproc.blur(y, dark, odd(9 * k))
+    val not = b.mat()
+    // how dark it is: 0 from 0.22 on
+    if (Core.minMaxLoc(dark).minVal >= 0.22) return@use
     val less = b.mat()
-    fun soft(from: Mat, s: Double): FloatArray {
+    fun soft(from: Mat, s: Double): Mat {
+      val m = b.mat()
       if (s < 3) Imgproc.GaussianBlur(from, m, Size(0.0, 0.0), s * k) else {
         // the same on a picture half as big
         Imgproc.resize(from, less, Size((w / 2).toDouble(), (h / 2).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         Imgproc.GaussianBlur(less, less, Size(0.0, 0.0), s * k / 2)
         Imgproc.resize(less, m, from.size(), 0.0, 0.0, Imgproc.INTER_LINEAR)
       }
-      return FloatArray(n * from.channels()).also { m.get(0, 0, it) }
+      return m
     }
-    val low = soft(one, 1.6)
-    one.put(0, 0, low)
-    val lower = soft(one, 4.0)
-    val all = b.add(Mat(h, w, CvType.CV_32FC3))
-    all.put(0, 0, im)
-    val wide = soft(all, 5.0)
-    val colours = b.add(Mat(h, w, CvType.CV_32FC2))
-    val two = FloatArray(2 * n)
-    for (q in 0 until n) { two[2 * q] = im[3 * q + 1]; two[2 * q + 1] = im[3 * q + 2] }
-    colours.put(0, 0, two)
-    val near = soft(colours, 1.5)
-    for (q in 0 until n) {
-      val g = dark[q]
-      if (g <= 0) continue
-      val d = y[q] - low[q]
-      val a = (wide[3 * q] - y[q]) / 0.03f
-      val c = (abs(wide[3 * q + 1] - near[2 * q]) + abs(wide[3 * q + 2] - near[2 * q + 1])) / 0.012f
-      val s = a * a + c * c
-      if (s < 16) { val t = g * exp(-s); for (e in 1..2) im[3 * q + e] = im[3 * q + e] * (1 - t) + wide[3 * q + e] * t }
-      val u = low[q] - lower[q]
-      val p = 0.006f * g
-      val r = 0.008f * g
-      im[3 * q] = lower[q] + u * (u * u / (u * u + p * p + 1e-9f)) + d * (d * d / (d * d + r * r + 1e-9f))
+    val low = soft(y, 1.6)
+    val lower = soft(low, 4.0)
+    val wide = soft(im, 5.0)
+    val near = List(2) { soft(planes[1 + it], 1.5) }
+    val t = b.mat()
+    val one = b.mat()
+    val two = b.mat()
+    val g = b.mat()
+    val far = List(3) { b.mat() }
+    /** Small steps [d] shrink, big ones stay: d x d^2 / (d^2 + (few x g)^2). [out] += that */
+    fun shrink(d: Mat, few: Double, out: Mat) {
+      Core.multiply(d, d, one)
+      Core.multiply(g, g, two, few * few)
+      Core.add(two, one, two)
+      Core.add(two, Scalar(1e-9), two)
+      Core.divide(one, two, one)
+      Imgproc.accumulateProduct(d, one, out)
+    }
+    for (from in 0 until h step STRIP) Bag().use { a ->
+      fun part(m: Mat) = a.add(m.rowRange(from, min(from + STRIP, h)))
+      part(dark).copyTo(g)
+      smooth(g, 1 / 0.16, -0.375, t)
+      less(g, g)
+      Core.compare(g, NOTHING, not, Core.CMP_GT)
+      if (Core.countNonZero(not) == 0) return@use
+      val ys = part(y)
+      val wides = part(wide)
+      for (e in 0..2) Core.extractChannel(wides, far[e], e)
+      // colour from round about where it is the same thing: exp(-(light / 0.03)^2 - (colour / 0.012)^2)
+      Core.absdiff(far[1], part(near[0]), one)
+      Core.absdiff(far[2], part(near[1]), two)
+      Core.add(one, two, one)
+      Core.multiply(one, one, t, -1 / (0.012 * 0.012))
+      Core.subtract(far[0], ys, one)
+      Core.multiply(one, one, two, -1 / (0.03 * 0.03))
+      Core.add(t, two, t)
+      Core.exp(t, t)
+      Core.multiply(t, g, t)
+      for (e in 1..2) {
+        val c = part(planes[e])
+        Core.subtract(far[e], c, one)
+        Imgproc.accumulateProduct(one, t, c)
+      }
+      val lows = part(low)
+      val out = far[0]
+      part(lower).copyTo(out)
+      Core.subtract(lows, out, t)
+      Core.subtract(ys, lows, far[1])
+      shrink(t, 0.006, out)
+      shrink(far[1], 0.008, out)
+      out.copyTo(ys, not)
     }
   }
 
@@ -1269,9 +1381,25 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     private const val SOFT = 0.12
     /** photos up to so many degrees apart calm each other */
     private const val NEAR = 80
+    /** so many rows of a tile are worked on at a time */
+    private const val STRIP = 64
     /** px round a tile of the chart: so far the filters of [fused] look */
     private const val RIM = 12
 
+    private val NOTHING = Scalar(0.0)
+    private val ONES = Scalar(1.0)
+    /** Nothing under 0 or over 1. */
+    private fun within(m: Mat) { Core.max(m, NOTHING, m); Core.min(m, ONES, m) }
+    /** 1 - [m] */
+    private fun less(m: Mat, out: Mat) = m.convertTo(out, -1, -1.0, 1.0)
+    /** [smooth] of a whole picture x [by] + [plus]. [t]: gets used up. */
+    private fun smooth(m: Mat, by: Double, plus: Double, t: Mat) {
+      m.convertTo(m, -1, by, plus)
+      within(m)
+      m.convertTo(t, -1, -2.0, 3.0)
+      Core.multiply(m, m, m)
+      Core.multiply(m, t, m)
+    }
     private fun smooth(v: Float): Float { val t = if (v > 0) (if (v < 1) v else 1f) else 0f; return t * t * (3 - 2 * t) }
 
     /** Bearing of a place [x] to the right of and [y] ahead of the middle, 0..360: atan2 with a polynomial, right to a millionth. */
@@ -1287,7 +1415,6 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       if (y < 0) v = 180 - v
       return if (x < 0 && v > 0) 360 - v else v
     }
-    private fun byte(v: Float): Byte = (v.coerceIn(0f, 1f) * 255 + 0.5f).toInt().toByte()
     private fun middle(a: FloatArray): Float { a.sort(); return (a[(a.size - 1) / 2] + a[a.size / 2]) / 2 }
     private fun odd(v: Double): Size { val n = 2 * Math.round((v - 1) / 2) + 1.0; return Size(n, n) }
 
@@ -1358,7 +1485,7 @@ private class Flat(private val m: Int, private val free: IntArray) {
       var left = 0.0
       for (i in free) { x[i] += a * p[i]; r[i] -= a * q[i]; left += r[i] * r[i] }
       n++
-      if (left < most * 1e-10) break
+      if (left < most * 1e-8) break // a hundred times less takes a quarter more rounds and moves no tone
       val old = s
       s = helped()
       val b = s / old

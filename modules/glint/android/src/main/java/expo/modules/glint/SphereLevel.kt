@@ -199,7 +199,7 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     b.drop(pic); b.drop(seen); b.drop(at)
     for (y in 0 until WH) {
       val el = TOP - (y + 0.5) / PP
-      if (el > top - 0.3 || el < top - turn.band.h / s + 0.3) b.add(panoOn.row(y)).setTo(Scalar(0.0))
+      if (el > top - 0.3 || el < top - turn.band.h / s + 0.3) b.add(panoOn.row(y)).fill(Scalar(0.0))
     }
     val grey = b.mat()
     Imgproc.cvtColor(small, grey, Imgproc.COLOR_RGB2GRAY)

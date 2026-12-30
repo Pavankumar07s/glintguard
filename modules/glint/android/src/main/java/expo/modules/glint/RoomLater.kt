@@ -82,6 +82,8 @@ internal object RoomLater {
     runCatching { listener?.invoke(h.about + mapOf("pictureId" to h.id) + what) }
   }
 
+  private fun others() = RoomFloor.atWork || RoomRebuild.atWork
+
   private fun work(h: Held) {
     val cameras = h.ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val busy = ConcurrentHashMap.newKeySet<String>()
@@ -99,16 +101,17 @@ internal object RoomLater {
         val now = SystemClock.elapsedRealtime()
         if (now - h.born > KEEP_MS) return end(h, "hot")
         val why = if (alone()) DepthModel.whyNot(h.ctx, cool = true) else "hot"
-        if (why == "hot" || why == "memory" || RoomFloor.atWork) { calm = 0; continue } // not two big things at once
+        if (why == "hot" || why == "memory" || others()) { calm = 0; continue } // not two big things at once
         if (why != null) return end(h, why)
         if (calm == 0L) calm = now
         if (now - calm < CALM_MS) continue
         calm = 0
 
-        tries++
         val job = DepthModel.Job(h.ctx)
         h.job = job
         if (h.gone) return
+        if (others()) { h.job = null; continue } // it began in this very moment, and looks here too
+        tries++
         val shape = h.later.measure(job) { if (!alone()) job.cancel() }
         h.job = null
         if (h.gone) return

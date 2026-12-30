@@ -817,12 +817,19 @@ internal object SpaceMesh {
     other.put(0, 0, ByteArray(n) { i -> label[i].let { if (it > 0 && touch[it] && size[it] < 500) 1 else 0 } })
     val crumbs = b.add(grow(other, 5, margin = 8))
     Core.bitwise_or(close, crumbs, crumbs)
+    val pic = bytes(q.pic)
+    astray(which, q.thing, pic)?.let { a ->
+      other.put(0, 0, a)
+      val wall = b.add(grow(other, 7, margin = 8))
+      val m = bytes(wall)
+      wall.put(0, 0, ByteArray(n) { if (which[it].toInt() == FLOOR) m[it] else 0 })
+      Core.bitwise_or(wall, crumbs, crumbs)
+    }
     val holes = b.add(grow(crumbs, 5, Imgproc.MORPH_CLOSE, 16))
     val hole = bytes(holes)
 
     // the tone of each of the five, from what is bare, spread softly over the rest
     val logs = FloatArray(256) { ln(it + 8f) }
-    val pic = bytes(q.pic)
     val weight = FloatArray(n) { i ->
       if (hole[i] != 0.toByte() || skirt[i]) 0f else if (q.diff[i] < 0.9f) 1f else if (label[i] > 0 && size[label[i]] > 3000) 0.08f else 0f
     }
@@ -870,6 +877,55 @@ internal object SpaceMesh {
     })
     val s = FloatArray(n).also { show.get(0, 0, it) }
     tone to ByteArray(n) { (s[it] * 255).coerceIn(0f, 255f).toInt().toByte() }
+  }
+
+  /**
+   * Wall that the box takes for floor: cells of the floor in the colour of the walls, joined to the line where the box ends the floor. 1 = such a cell.
+   * The box is never exact, and a piece of wall lying on the floor looks broken; the plain tone of the floor does not.
+   * Null = nothing there, or floor and walls have the same colour. Only the colour counts, not the light: a shadow on the floor stays floor.
+   */
+  private fun astray(which: ByteArray, thing: ByteArray, pic: ByteArray): ByteArray? {
+    val red = FloatArray(W * H)
+    val blue = FloatArray(W * H)
+    for (i in red.indices) {
+      val r = pic[3 * i].toInt() and 255
+      val g = pic[3 * i + 1].toInt() and 255
+      val l = pic[3 * i + 2].toInt() and 255
+      red[i] = 3 * (r + 10f) / (r + g + l + 30)
+      blue[i] = 3 * (l + 10f) / (r + g + l + 30)
+    }
+    // the middle colour of the floor well below the eye, and of the walls at the height of the eye
+    fun middle(a: FloatArray, floor: Boolean, from: Int, to: Int): Float? {
+      val top = ((SpaceRoom3.TOP - to) * 4).toInt().coerceIn(0, H)
+      val end = ((SpaceRoom3.TOP - from) * 4).toInt().coerceIn(0, H)
+      val c = (top * W until end * W).filter { thing[it] == 0.toByte() && (which[it].toInt() == FLOOR) == floor }
+      return if (c.size < 500) null else FloatArray(c.size) { a[c[it]] }.also { it.sort() }[c.size / 2]
+    }
+    val r0 = middle(red, true, -62, -45) ?: return null
+    val b0 = middle(blue, true, -62, -45) ?: return null
+    val r1 = (middle(red, false, -12, 8) ?: return null) - r0
+    val b1 = (middle(blue, false, -12, 8) ?: return null) - b0
+    val apart = r1 * r1 + b1 * b1
+    if (apart < 0.075f * 0.075f) return null
+    // nearer to the wall's colour than to the floor's
+    val like = ByteArray(W * H) { i ->
+      val t = ((red[i] - r0) * r1 + (blue[i] - b0) * b1) / apart
+      if (which[i].toInt() == FLOOR && thing[i] == 0.toByte() && t > 0.6f && t < 2) 1 else 0
+    }
+    // from the line down and along
+    val out = ByteArray(W * H)
+    val todo = IntArray(W * H)
+    var last = 0
+    for (i in W until W * H) if (like[i] > 0 && which[i - W].toInt() != FLOOR) { out[i] = 1; todo[last++] = i }
+    var at = 0
+    while (at < last) {
+      val i = todo[at++]
+      val x = i % W
+      for (j in intArrayOf(i - W, i + W, if (x > 0) i - 1 else i + W - 1, if (x < W - 1) i + 1 else i - W + 1)) {
+        if (j in out.indices && like[j] > 0 && out[j] == 0.toByte()) { out[j] = 1; todo[last++] = j }
+      }
+    }
+    return if (last > 0) out else null
   }
 
   /** Four blurs on each other, each three times as wide and hundreds of times weaker: what is near decides, and far away there is still something. Colour x weight and weight, 4 numbers a px. */

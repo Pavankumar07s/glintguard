@@ -35,10 +35,11 @@ async function store(o = {}) {
 // ---- which camera ----
 
 test('dark: a camera is used only after it saw a remote, front first, and neither is said openly', () => {
-  assert.deepEqual(darkPlan({ irFront: 'unknown', irBack: 'unknown' }), { state: 'try', lens: 'front' });
-  assert.deepEqual(darkPlan({ irFront: 'seen', irBack: 'seen' }), { state: 'ready', lens: 'front' });
-  assert.deepEqual(darkPlan({ irFront: 'no', irBack: 'unknown' }), { state: 'try', lens: 'back' });
-  assert.deepEqual(darkPlan({ irFront: 'no', irBack: 'seen' }), { state: 'ready', lens: 'back' });
+  assert.deepEqual(darkPlan({ irFront: 'unknown', irBack: 'unknown' }), { state: 'try', lens: 'back' });
+  assert.deepEqual(darkPlan({ irFront: 'seen', irBack: 'seen' }), { state: 'ready', lens: 'back' });
+  assert.deepEqual(darkPlan({ irFront: 'seen', irBack: 'unknown' }), { state: 'try', lens: 'back' }, 'the back camera first, also where the front one was used before');
+  assert.deepEqual(darkPlan({ irFront: 'unknown', irBack: 'no' }), { state: 'try', lens: 'front' });
+  assert.deepEqual(darkPlan({ irFront: 'seen', irBack: 'no' }), { state: 'ready', lens: 'front' });
   assert.equal(darkPlan({ irFront: 'no', irBack: 'no' }).state, 'none');
 });
 
@@ -475,7 +476,7 @@ test('report: every other check with what it can’t say, the newest of each, an
   assert.deepEqual(r.checks[0], ['Bedroom', 'Not scanned']);
   const by = Object.fromEntries(r.checks);
   assert.equal(by['Check by hand, Bedroom'], 'Close up: Smoke alarm. Looked at by eye: Air vent.');
-  assert.match(by['In the dark, Bedroom'], /^Nothing glowed\. Many cameras .* 25 December 2026, 17:13\.$/);
+  assert.match(by['Infrared, Bedroom'], /^Nothing glowed\. Many cameras .* 25 December 2026, 17:13\.$/);
   assert.match(by['Wi-Fi'], /^3 devices answered, 1 named or answering like a camera\. Many cameras never show up there\./);
   assert.match(by['Lights-off test, experimental, Bedroom'], /Never tried on a real camera/);
   assert.match(by['Two-light test, experimental, Bedroom'], /Never tried on a real camera/);

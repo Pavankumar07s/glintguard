@@ -379,10 +379,22 @@ the floor was the plain tone, dark, because that tone was not lifted like the ne
   It opens on the side, among the equally good ones, where no large dark back (a screen) is in the way.
 - **Rims.** Nothing tells how far a plain wall is close to a thing, so a strip of wall or floor used to stand up with the thing like torn paper. `SpaceMesh.peeled` gives it back: where
   the picture goes on from bare wall into the thing without an edge and in the wall's colour, up to 4.7 degrees wide. Wider is a thing (a white cloth before a white wall).
+- **Seams.** One thing can fall into two: the patches end on a 5 degree grid, and two halves of a bed measured 5 cm apart in height count as two level tops, which are never joined. From above
+  one saw the floor through the gap. `SpaceThings.seams` closes it where the picture goes on without an edge (three cells to both sides alike): with a long border of that kind the two are one thing,
+  and both sides are bent until they meet, up to a gap of 0.3 (ln of the distances). A short border is bent only up to 0.15, and not at all where the photos measured the step too: a black lid before a
+  black suitcase shows no edge either, and without that rule the lid was pulled back onto the suitcase. In all 24 laptop solves that were looked at the bed is whole. Where the surface moved by
+  more than 4 %, it came nearer to 68 % of the solved points (median error 0.112 -> 0.078; without the rule 50 %, 0.075 -> 0.087). Gaps in dark or small things near the walls stay as they were.
+- **A second choice.** When the four walls found first are refused, the others that were tried are judged too. One of them counts only if above the eye over 95 % of the points that way lie on the wall, on
+  each of the four, at least 5 points on each. 25 of 27 laptop solves get a room now, 23 before. In 1072 spoiled copies 54 more get the right room and 2 a wrong one (the floor's height 30 % off, one
+  wall's points moved by a fifth: there the points themselves say so).
 - **The small picture** (`RoomSmall.above`) shows it too, from the side from which it opens, turned only as far as it turns there. If it can't be drawn: the shape, then the box. JS has it
   made again when the room is "ready" (`smallPictures.ts`).
 - **"Build again"** does the same and writes `out/space.bin`, `out/solved.bin` (cameras and points, to run it again on a laptop) and `space` in `out/sphere.json` and `rebuild.json`.
 - **Laptop**, 3 threads: 8 s and 600 MB for the whole program; the inside view before it 41 s and 880 MB. That one took 63 s on the A52s. This part has not been measured on a phone.
+
+- **Walls whose foot is hidden** (`SpaceRoom.kt`, build 12, device test pending): a line counts as a skirting only where the floor's colour lies in front of it (before, the upper edge of a bed did). Each wall is
+  checked against its own solved points; a hidden wall is placed by points and corner edges and refused if they don't tell, or if no solved point comes near it. `SpaceMesh.kt` lays no wall-coloured patch on the
+  floor, `SpaceThings.kt` keeps thin legs and the top they carry together. A refused room keeps the older view from above.
 
 ### 5.15 The photos of a lap wait on the phone until both views are made (30 December). Built, not yet tried on a phone
 A scan of that day had its floor from above, but nobody made the photos for the look from inside: the app was closed 80 s after the scan, and they were only in memory.
@@ -393,9 +405,15 @@ A scan of that day had its floor from above, but nobody made the photos for the 
 - **Deleted** when the room from above (5.14) is made or refused, with the room's picture (`Vault.delete`), with everything, after 3 failed tries, after 7 days, and when it is damaged or its room is gone.
 - **Goes on** (`RoomFloor.wake`) when the app starts or comes to the front: one room at a time, the newest first, under the same conditions, after 6 quiet seconds and 30 s after the last camera. A new sweep stops it and costs nothing.
 - **Tries** are written down before they begin, so a crash of the native part ends after 3. Taken back: a camera, a new sweep, too hot, out of sight. Not taken back: an error, or short memory (2 in a row, the third another time).
+- **A stop costs only the step it was in** (`SphereRest.kt`, `RoomFloor.Begun`; built 30 December, device test pending). Finished steps of the inside view stay in memory: the turn's picture (PNG), the solved cameras, the distances
+  photo by photo, the alignment round by round, the cuts. Measured on a recorded sweep: 13 to 26 MB; 40 MB at most for all rooms together. They go when memory is short, after 10 minutes, with the room and with the app, never to the disk.
+  Used again only for the same photos, places and distances (check sum); if what was kept fails, it is made again from nothing. On the laptop the result after 12 to 42 stops was the same bit for bit, on two recorded sweeps. A stop in the last second, while the result is packed, costs the turn's picture and the painting (about 16 s). The room from above
+  begins anew after a stop, but after a new sweep it no longer needs the inside view made again.
+- **How far it is.** `depthStatus().floorShare`, 0 to 1: the finished steps, weighted by what they took on the A52s (`SphereRun.TAKES`). Only `ComingWords` asks for it, once a second. No number during the first step (9 s).
 - **What is said.** `onRoomShape` and `depthStatus().floor` have `inside`: `coming`, `ready`, `failed`; `depthStatus().pending` = the rooms that wait. A room that is put off leaves `floor` and is only in `pending`.
   An event for a room of an earlier day has no `floor` until something is stored.
-- With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12.
+- **One big thing at a time** (`RoomFloor.others`): it waits for a sweep whose picture is still joined (`GlintCamera.finishing`), for distances that come later and for "Build again", of which only one runs. Free memory has to be above Android's own low mark as well, so that a short phone waits instead of using up its tries.
+- With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12. Photos older than 7 days go then too.
 - **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
 
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`

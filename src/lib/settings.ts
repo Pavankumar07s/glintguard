@@ -19,6 +19,7 @@ export type Settings = {
   grid: boolean;
   previewTorch: boolean; // torch while framing
   irCamera: 'front' | 'back';
+  irBackFirst: boolean; // since 30 December the back camera comes first; missing = a choice from before that
   aiExplain: boolean; // on-device AI explanations (nothing runs until a model is installed)
   aiModel: AiModelId | null; // null = the recommended model for this phone
   aiGpu: boolean; // experimental: try the GPU backend, falls back to CPU
@@ -60,7 +61,8 @@ const DEFAULTS: Settings = {
   views: 5,
   grid: false,
   previewTorch: false,
-  irCamera: 'front',
+  irCamera: 'back',
+  irBackFirst: true,
   aiExplain: true,
   aiModel: null,
   aiGpu: false,
@@ -92,6 +94,7 @@ function load(): Settings {
     if (saved.touch === undefined) s.touch = s.vibration; // vibration was already turned off before Round 3
     if (!LOUD.includes(s.sayFinds)) s.sayFinds = DEFAULTS.sayFinds;
     if (!LOUD.includes(s.beeps)) s.beeps = DEFAULTS.beeps;
+    if (saved.irBackFirst === undefined) s.irCamera = 'back';
     if (!IR.includes(s.irFront)) s.irFront = 'unknown';
     if (!IR.includes(s.irBack)) s.irBack = 'unknown';
     if (!KEEP.includes(s.keepFor)) s.keepFor = DEFAULTS.keepFor; // never delete because of a value nobody chose

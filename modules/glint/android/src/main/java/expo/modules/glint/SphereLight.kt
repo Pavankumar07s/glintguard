@@ -3,6 +3,8 @@ package expo.modules.glint
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.Rect
+import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import java.io.Closeable
@@ -412,9 +414,14 @@ internal class SphereLight(private val s: SphereSolved, private val photo: (Int)
     check()
     val rgb = b.add(photo(s.level + k))
     val spot = spot(k, rgb)
-    val im = b.add(ycc(rgb))
-    b.drop(rgb)
     val size = Size(w.toDouble(), h.toDouble())
+    // Y, Cr, Cb each for itself. All that is done to them goes in parts of a few rows: a whole photo in floats is 15 MB, and what is still near is quick
+    val planes = List(3) { b.add(Mat(h, w, CvType.CV_32F)) }
+    rows { from, to, g ->
+      val im = g.add(ycc(g.add(rgb.rowRange(from, to))))
+      for (e in planes.indices) Core.extractChannel(im, g.add(planes[e].rowRange(from, to)), e)
+    }
+    b.drop(rgb)
 
     // brightness and the mirrored torch change slowly: asked every 16 px
     val gw = w / 16
@@ -444,105 +451,123 @@ internal class SphereLight(private val s: SphereSolved, private val photo: (Int)
     val glare = whole(off)
 
     val soft = b.mat()
-    Core.extractChannel(im, soft, 0)
-    Imgproc.GaussianBlur(soft, soft, Size(0.0, 0.0), 3.0)
-    fun table(v: DoubleArray, from: Int) = FloatArray(256) { i ->
-      val y = (i / 255.0).toFloat()
-      val j = knot(y)
-      val t = part(y, j)
-      (v[from + j] * (1 - t) + v[from + j + 1] * t).toFloat()
+    Imgproc.GaussianBlur(planes[0], soft, Size(0.0, 0.0), 3.0)
+    // how much colour is added by brightness, and the same once more for the way to the photo's edge
+    fun table(v: DoubleArray, from: Int) = b.add(Mat(1, 256, CvType.CV_32F)).also { m ->
+      m.put(0, 0, FloatArray(256) { i ->
+        val y = (i / 255.0).toFloat()
+        val j = knot(y)
+        val t = part(y, j)
+        (v[from + j] * (1 - t) + v[from + j + 1] * t).toFloat()
+      })
     }
-    val red = table(tone.red, 0)
-    val redOut = table(tone.red, 7)
-    val blue = table(tone.blue, 0)
-    val blueOut = table(tone.blue, 7)
-    val redOwn = tone.colour[2 * k].toFloat()
-    val blueOwn = tone.colour[2 * k + 1].toFloat()
+    val tables = arrayOf(table(tone.red, 0), table(tone.red, 7), table(tone.blue, 0), table(tone.blue, 7))
 
-    // row by row: a whole photo in floats is 15 MB
-    val row = FloatArray(3 * w)
-    val ys = FloatArray(w)
-    val g = FloatArray(w)
-    val a = FloatArray(w)
-    val two = FloatArray(2 * w)
-    val cols = b.add(Mat(h, w, CvType.CV_32FC2))
-    val across = FloatArray(w) { (it - w / 2) / 800f * ((it - w / 2) / 800f) }
-    for (j in 0 until h) {
-      im.get(j, 0, row)
-      soft.get(j, 0, ys)
-      val down = (j - h / 2) / 800f * ((j - h / 2) / 800f)
-      for (i in 0 until w) {
-        val y = (ys[i].coerceIn(0f, 1f) * 255).toInt()
-        val r = across[i] + down
-        two[2 * i] = row[3 * i + 1] - 0.5f + red[y] + r * redOut[y] + redOwn
-        two[2 * i + 1] = row[3 * i + 2] - 0.5f + blue[y] + r * blueOut[y] + blueOwn
+    val across = b.add(Mat(ROWS, w, CvType.CV_32F))
+    val line = FloatArray(w) { (it - w / 2) / 800f * ((it - w / 2) / 800f) }
+    for (j in 0 until ROWS) across.put(j, 0, line)
+    rows { from, to, g ->
+      val y = g.mat()
+      g.add(soft.rowRange(from, to)).convertTo(y, CvType.CV_8U, 255.0, -0.5) // it cuts the rest off, convertTo rounds
+      val far = g.add(g.add(across.rowRange(0, to - from)).clone())
+      for (j in from until to) { val m = far.row(j - from); try { Core.add(m, Scalar(((j - h / 2) / 800f * ((j - h / 2) / 800f)).toDouble()), m) } finally { m.release() } }
+      val add = g.mat()
+      for (e in 0..1) {
+        val c = g.add(planes[1 + e].rowRange(from, to))
+        Core.LUT(y, tables[2 * e], add)
+        Core.add(c, add, c)
+        Core.LUT(y, tables[2 * e + 1], add)
+        Core.multiply(add, far, add)
+        Core.add(c, add, c)
+        Core.add(c, Scalar(tone.colour[2 * k + e] - 0.5), c)
       }
-      cols.put(j, 0, two)
     }
-    Imgproc.GaussianBlur(cols, cols, Size(0.0, 0.0), 1.6)
+    for (e in 1..2) Imgproc.GaussianBlur(planes[e], planes[e], Size(0.0, 0.0), 1.6)
     val burnt = b.add(Mat(h, w, CvType.CV_8UC1))
-    val hot = ByteArray(w)
-    val ring = Array(3) { Floats() }
-    var nearest = Float.MAX_VALUE
-    for (j in 0 until h) {
-      im.get(j, 0, row)
-      soft.get(j, 0, ys)
-      gains.get(j, 0, g)
-      glare.get(j, 0, a)
-      cols.get(j, 0, two)
-      for (i in 0 until w) {
-        val y = row[3 * i]
-        hot[i] = if (y > 0.8f && a[i] < 5) 1 else 0
-        val m = min(g[i], 1.3f)
-        row[3 * i] = (y - min(ys[i], BLACK)) * g[i] + BLACK
-        row[3 * i + 1] = two[2 * i] * m + 0.5f
-        row[3 * i + 2] = two[2 * i + 1] * m + 0.5f
-        if (a[i] < nearest) nearest = a[i]
-        if (a[i] > 10 && a[i] < 14) for (e in 0..2) ring[e].add(row[3 * i + e])
-      }
-      im.put(j, 0, row)
-      burnt.put(j, 0, hot)
+    val round = b.add(Mat(h, w, CvType.CV_8UC1)) // round the mirrored torch
+    val im = b.add(Mat(h, w, CvType.CV_32FC3))
+    rows { from, to, g ->
+      val y = g.add(planes[0].rowRange(from, to))
+      val gain = g.add(gains.rowRange(from, to))
+      val near = g.add(glare.rowRange(from, to))
+      val hot = g.add(burnt.rowRange(from, to))
+      val one = g.mat()
+      Core.compare(y, Scalar(0.8f.toDouble()), one, Core.CMP_GT)
+      Core.compare(near, Scalar(5.0), hot, Core.CMP_LT)
+      Core.min(hot, one, hot)
+      Core.inRange(near, Scalar(Math.nextUp(10f).toDouble()), Scalar(Math.nextDown(14f).toDouble()), g.add(round.rowRange(from, to)))
+      val low = g.add(soft.rowRange(from, to))
+      Core.min(low, Scalar(BLACK.toDouble()), low)
+      Core.subtract(y, low, y)
+      Core.multiply(y, gain, y)
+      Core.add(y, Scalar(BLACK.toDouble()), y)
+      Core.min(gain, Scalar(1.3f.toDouble()), gain)
+      val all = arrayListOf(y)
+      for (e in 1..2) { val c = g.add(planes[e].rowRange(from, to)); Core.multiply(c, gain, c); Core.add(c, Scalar(0.5), c); all.add(c) }
+      Core.merge(all, g.add(im.rowRange(from, to)))
     }
-    b.drop(gains); b.drop(soft); b.drop(cols)
+    b.drop(gains); b.drop(soft)
+    for (m in planes) b.drop(m)
 
-    if (nearest < 8 && ring[0].n > 3000) {
+    val many = Core.countNonZero(round)
+    if (many > 3000 && Core.minMaxLoc(glare).minVal < 8) {
       // the glow round the mirrored torch: what is brighter there than the floor round it goes, the fine drawing stays
-      val mid = FloatArray(3) { middle(ring[it].all()).toFloat() }
+      val row = FloatArray(3 * w)
+      val hot = ByteArray(w)
+      val ring = Array(3) { FloatArray(many) }
+      var n = 0
+      val wide = Imgproc.boundingRect(round)
+      for (j in wide.y until wide.y + wide.height) {
+        round.get(j, 0, hot)
+        im.get(j, 0, row)
+        for (i in wide.x until wide.x + wide.width) if (hot[i].toInt() != 0) { for (e in 0..2) ring[e][n] = row[3 * i + e]; n++ }
+      }
+      val mid = FloatArray(3) { SphereCompose.middle(ring[it], many).toFloat() }
+      // all of it lies inside of that ring, up to where the ring leaves the photo. In whole steps of the smaller picture
+      Core.compare(glare, Scalar(13.0), round, Core.CMP_LT)
+      val r = Imgproc.boundingRect(round).let { o ->
+        val x = o.x / 4 * 4
+        val y = o.y / 4 * 4
+        Rect(x, y, min((o.x + o.width + 3) / 4 * 4, w) - x, min((o.y + o.height + 3) / 4 * 4, h) - y)
+      }
       val less = b.mat()
-      val low = b.mat()
       Imgproc.resize(im, less, Size(w / 4.0, h / 4.0), 0.0, 0.0, Imgproc.INTER_AREA)
       Imgproc.GaussianBlur(less, less, Size(0.0, 0.0), 3.0)
-      Imgproc.resize(less, low, size, 0.0, 0.0, Imgproc.INTER_LINEAR)
-      val wide = b.mat()
-      val square = b.add(Mat.ones(25, 25, CvType.CV_8U))
-      Imgproc.dilate(burnt, wide, square)
-      val q = FloatArray(3 * w)
-      for (j in 0 until h) {
-        glare.get(j, 0, a)
-        var any = false
-        for (v in a) if (v < 13) { any = true; break }
-        if (any) {
-          im.get(j, 0, row)
-          low.get(j, 0, q)
-          for (i in 0 until w) if (a[i] < 13) {
-            val t = min((13 - a[i]) / 4, 1f)
-            val more = max(q[3 * i] - mid[0], 0f)
-            val keep = 1 / (1 + 2.5f * t * more / mid[0])
-            for (e in 0..2) row[3 * i + e] = q[3 * i + e] + (row[3 * i + e] - q[3 * i + e]) * keep
-            row[3 * i] -= more * t
-            val tint = t * min(more / 0.03f, 1f)
-            for (e in 1..2) row[3 * i + e] -= (q[3 * i + e] - mid[e]) * tint
-          }
-          im.put(j, 0, row)
+      // one px more on each side, for it reads between them
+      val part = b.mat()
+      val x0 = max(r.x / 4 - 1, 0)
+      val y0 = max(r.y / 4 - 1, 0)
+      val from = b.add(less.submat(Rect(x0, y0, min((r.x + r.width) / 4 + 1, w / 4) - x0, min((r.y + r.height) / 4 + 1, h / 4) - y0)))
+      Imgproc.resize(from, part, Size(from.cols() * 4.0, from.rows() * 4.0), 0.0, 0.0, Imgproc.INTER_LINEAR)
+      val low = b.add(part.submat(Rect(r.x - 4 * x0, r.y - 4 * y0, r.width, r.height)))
+      Imgproc.dilate(burnt, round, b.add(Mat.ones(25, 25, CvType.CV_8U)))
+      val q = FloatArray(3 * r.width)
+      val a = FloatArray(r.width)
+      val own = FloatArray(3 * r.width)
+      for (j in 0 until r.height) {
+        glare.get(r.y + j, r.x, a)
+        im.get(r.y + j, r.x, own)
+        low.get(j, 0, q)
+        for (i in a.indices) if (a[i] < 13) {
+          val t = min((13 - a[i]) / 4, 1f)
+          val more = max(q[3 * i] - mid[0], 0f)
+          val keep = 1 / (1 + 2.5f * t * more / mid[0])
+          for (e in 0..2) own[3 * i + e] = q[3 * i + e] + (own[3 * i + e] - q[3 * i + e]) * keep
+          own[3 * i] -= more * t
+          val tint = t * min(more / 0.03f, 1f)
+          for (e in 1..2) own[3 * i + e] -= (q[3 * i + e] - mid[e]) * tint
         }
-        // its middle is burnt out: nothing to see there
-        wide.get(j, 0, hot)
-        any = false
-        for (i in 0 until w) if (hot[i].toInt() != 0) { a[i] = 0f; any = true }
-        if (any) glare.put(j, 0, a)
+        im.put(r.y + j, r.x, own)
       }
+      // its middle is burnt out: nothing to see there
+      glare.fill(Scalar(0.0), round)
     }
     SphereLit(b.keep(im), b.keep(glare))
+  }
+
+  /** The rows of a photo in parts of [ROWS]. */
+  private inline fun rows(job: (from: Int, to: Int, g: Bag) -> Unit) {
+    for (from in 0 until h step ROWS) Bag().use { job(from, min(from + ROWS, h), it) }
   }
 
   /** Sums of a least squares problem: [a] x = [b]. Only the half below the diagonal is filled. */
@@ -576,20 +601,12 @@ internal class SphereLight(private val s: SphereSolved, private val photo: (Int)
     }
   }
 
-  /** Numbers of which nobody knows how many there will be. */
-  private class Floats {
-    private var a = FloatArray(4096)
-    var n = 0
-      private set
-    fun add(v: Float) { if (n == a.size) a = a.copyOf(2 * n); a[n++] = v }
-    fun all() = a.copyOf(n)
-  }
-
   companion object {
     private const val RAD = PI / 180
     /** as dark as the camera shows black, Y */
     const val BLACK = 0.02f
     private const val SHARED = 13
+    private const val ROWS = 64
     /** the brightnesses at which the purple is told */
     private val KNOTS = floatArrayOf(0f, 0.06f, 0.12f, 0.2f, 0.3f, 0.45f, 0.7f)
 
@@ -600,8 +617,7 @@ internal class SphereLight(private val s: SphereSolved, private val photo: (Int)
     private fun middle(a: FloatArray): Double { a.sort(); return (a[(a.size - 1) / 2] + a[a.size / 2]) / 2.0 }
 
     /** RGB, 8 bit -> Y Cr Cb, floats 0..1. */
-    fun ycc(rgb: Mat): Mat {
-      val o = Mat()
+    fun ycc(rgb: Mat, o: Mat = Mat()): Mat {
       rgb.convertTo(o, CvType.CV_32F, 1 / 255.0)
       Imgproc.cvtColor(o, o, Imgproc.COLOR_RGB2YCrCb)
       return o

@@ -437,3 +437,25 @@ Pending, in order:
 - **Fault found:** in the room of 14:25 the wall behind the bed stands about 1 m too far back (its lower edge is hidden by the bed), so a band of wall lies on the floor. Being repaired.
 - **Fault of the developer page:** the link `?build=` starts the work twice when the app was closed before. Only for us, but it doubles time and memory.
 - **Still to test:** a new scan with build 11 (no lag in the floor turn; the floor comes after closing the app).
+
+**30 December 2026, evening. A new scan on the phone; build 12; `master` is up to date; the Final is split into lanes.**
+- **New scan with build 11 (17:30, A52s):** no lag: 1053 screen frames in the floor turn, none late, worst 29 ms. 18 of 18 parts. The result came 24.5 s after the turn, the floor and the room from above
+  by themselves, 2 min 37 s after it. 40 s of that because opening the camera threw the finished part away. Camera confirmed.
+- **Build 12** (built on the laptop, device test pending):
+  - The wall behind the bed: a skirting counts only with floor colour in front of it, every wall is checked against its own solved points, wall-coloured patches no longer lie on the floor, thin legs and
+    their table top count as one thing. Three recordings of one room are right now. 172 spoiled copies: 102 right, 4 wrong, 66 refused (build 11: 44, 72, 56).
+  - A stop costs only the step it was in, and the line shows a percentage (ROOMVIEW.md 5.15).
+  - Second half of the speed work: 28 % less time in that half on the laptop with 3 threads, the same picture to the eye.
+  - Repairs of two reviews: a lap left late lost the room picture; two big jobs at once; the lowest free memory; a new scan goes before a kept room.
+- **Build 13** (build 12 plus this, device test pending; 12 was never installed): the hole in the bed cover is closed (`SpaceThings.seams`), and a second choice of walls counts when the points prove it: 25 of 27
+  laptop solves get the room from above, 23 before. In 1072 spoiled copies 54 more right rooms and 2 more wrong ones.
+- **Known:** the 2 other solves keep the older view; some solves that pass have one wall 11 to 25 % out; the curtain wall is up to 20 % too near. All tests are of one room.
+- **The Final:** `docs/FINAL.md`, issues and board: three lanes, three phones expected, "let's start the work of my lane".
+
+**30 December 2026, 23:30. Build 13 on the phone, a new scan, and what it broke; build 14.**
+- **Build 13, seen on the A52s:** the three kept rooms are right (hidden wall, bed cover, floor inside and from above). Inside view 43 s, room from above 10 s. Closed with the back swipe in the middle, it still
+  finished (103 s).
+- **New scan at 22:57:** floor turn 18 of 18, 987 screen frames, none late. But the room got **no floor and no room from above**: one floor photo was blurred and rightly left out, and the painter still asked for its
+  light map (`SpherePaint.chart`, `glare(k)!!`). In every sweep before that all 18 photos were used, so it never showed. Repaired in build 14, device test pending.
+- **Infrared (Pavan):** the mode is called "Infrared" now, not "Dark", and uses the back camera, so that the person sees the screen. The front camera is only offered when the back one did not see the remote. The
+  lights-off test starts with the back camera too; two-light needs the front one, because its light is the screen.
