@@ -50,7 +50,34 @@ PARAMS = {
     "near_radius": 8,           # work-scale px around a glint checked in the torch-off frame
     "max_unlit_near": 150,      # a light source next to it (lamp, LED, screen) -> not a reflection (lenses: <= 17)     # share of the glint that changes between two torch-on frames (screens, flicker)
     "max_area_look": 75,        # work-scale px (~300 full-res px): bigger blobs are never "look closer"         # px at work scale: overlapping tracks are merged (keep the best)
+    # Only for a room sweep (ROOM below). False / 0 = as an object scan has always done it.
+    "own_region": False,        # region = what is at least half as bright as the glint itself, not as the threshold
+    "min_line_region": 0,       # work-scale px: a region up to this size is a pinpoint whatever its isolation says
+    "max_aspect": 0.0,          # longer than this many times its width = a line, not a pinpoint
+    "crowd_same_view": False,   # only glints that were seen in the same view are a crowd
+    "crowd_drops": True,        # False: one of a crowd is "uncertain" with the reason, not dropped
+    # Only for an object scan: a near lens in its barrel (barrel_finds). barrel_max 0 = off, as in a room sweep.
+    "barrel_min": 10,           # work-scale px: radius of the dark round barrel. All numbers here are of ONE webcam, in 12 close-ups:
+                                # 10-19 from further away, 19-24 near
+    "barrel_max": 32,
+    "barrel_dark": 0.5,         # its inside is at most half as bright as what is around it (webcam: 0.16-0.38 of it)
+    "barrel_miss": 3,           # in so many of BARREL_WAYS directions it may be otherwise: a shine, a narrow housing
+    "barrel_middle": 0.1,       # share of the radius: the point is at most this far from the middle (webcam: 0.01-0.1)
+    "barrel_point": 0.2,        # area of the point / radius^2 at most: the print on a key is bigger (webcam: up to 0.07)
+    "barrel_views": 3,          # in at least so many views, and in all but one: the highlight on a round button wanders off
 }
+
+
+# A room sweep, the same as in RoomProcessor.kt. On white cloth or a lit wall everything around a lens is above half the
+# threshold, so the lens counted as "part of a larger shiny area" and was dropped without a word. Its region is measured at its
+# own strength here.
+# The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
+# track_radius: it became one track per view, and those counted each other as a crowd and were dropped. A real crowd (sequins,
+# keys) is in the same view.
+# With its own region measured, more small shiny things around a lens stay candidates, and on public pictures that made a crowd
+# around lens-like points that version 8 had listed. A doubt about the neighbours must not take a lens away without a word.
+ROOM = {**PARAMS, "persistence_in_frame": True, "own_region": True, "min_line_region": 12, "max_aspect": 3.5, "crowd_same_view": True,
+        "crowd_drops": False, "barrel_max": 0}
 
 
 @dataclass
@@ -69,6 +96,8 @@ class Blob:
     region: int = 0   # area of the surrounding raw-residual region (big = glossy surface)
     x0: float = 0.0   # mapped into view-0 coords
     y0: float = 0.0
+    aspect: float = 1.0        # length / width
+    half: float = 0.0          # work-scale px: half its longer side
 
 
 @dataclass
@@ -144,6 +173,17 @@ def torch_residual(lit: np.ndarray, unlit: np.ndarray, k: int) -> tuple[np.ndarr
     return cv2.morphologyEx(resid, cv2.MORPH_TOPHAT, kernel), resid
 
 
+def own_region(raw: np.ndarray, x: int, y: int, level: float, limit: int) -> int:
+    """How many connected pixels around (x, y) are at least `level`. Stops at `limit`."""
+    r = int(math.sqrt(limit)) + 2
+    y0, x0 = max(0, y - r), max(0, x - r)
+    part = (raw[y0:y + r + 1, x0:x + r + 1] >= level).astype(np.uint8)
+    if not part[y - y0, x - x0]:
+        return 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(part, connectivity=8)
+    return min(limit, int(st[lab[y - y0, x - x0], cv2.CC_STAT_AREA]))
+
+
 def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarray, p=PARAMS,
                  raw: np.ndarray | None = None, lit2: np.ndarray | None = None) -> tuple[list[Blob], float]:
     thr = max(p["diff_thresh_min"], float(th.mean() + p["diff_thresh_k"] * th.std()))
@@ -167,17 +207,23 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
         area = int(stats[i, cv2.CC_STAT_AREA])
         if area < p["min_area"] or area > p["max_area"]:
             continue
-        ys, xs = np.nonzero(labels == i)
+        bx, by, bw, bh = (int(v) for v in stats[i, :4])
+        comp = labels[by:by + bh, bx:bx + bw] == i
+        ys, xs = np.nonzero(comp)
+        ys, xs = ys + by, xs + bx
         w = th[ys, xs].astype(np.float32)
         cx = float((xs * w).sum() / w.sum())
         cy = float((ys * w).sum() / w.sum())
         if area >= 5:
-            comp = (labels == i).astype(np.uint8)
-            cnts, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            cnts, _ = cv2.findContours(cv2.copyMakeBorder(comp.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
             per = cv2.arcLength(cnts[0], True) if cnts else 0
             circ = float(4 * math.pi * area / (per * per)) if per > 0 else 1.0
         else:
             circ = 1.0  # tiny blobs are as round as we can measure
+        region = int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area
+        if p["own_region"] and raw is not None:
+            top = int(np.argmax(raw[ys, xs]))
+            region = own_region(raw, int(xs[top]), int(ys[top]), 0.5 * float(raw[ys[top], xs[top]]), p["max_region"] + 1)
         blobs.append(Blob(
             view=view_idx, x=cx, y=cy, area=area,
             peak=float(th[ys, xs].max()),
@@ -185,12 +231,23 @@ def detect_blobs(view_idx: int, lit: np.ndarray, unlit: np.ndarray, th: np.ndarr
             lit_peak=float(lit[ys, xs].max()),
             unlit_mean=float(unlit[ys, xs].mean()),
             circularity=min(circ, 1.0),
-            region=int(region_area[int(round(cy)), int(round(cx))]) if region_area is not None else area,
+            region=region,
+            aspect=_aspect(xs, ys) if p["max_aspect"] > 0 else 1.0,
+            half=max(bw, bh) / 2,
             instability=(float(lost[ys, xs].mean()) / max(float(diff[ys, xs].mean()), 1.0)) if lost is not None else -1.0,
             unlit_near=float(unlit[max(0, int(cy) - p["near_radius"]):int(cy) + p["near_radius"] + 1,
                                    max(0, int(cx) - p["near_radius"]):int(cx) + p["near_radius"] + 1].max()),
         ))
     return blobs, thr
+
+
+def _aspect(xs: np.ndarray, ys: np.ndarray) -> float:
+    """Length / width of the pixels of a blob, from their spread; 1/12 is the spread of a single pixel."""
+    a = float(xs.var()) + 1 / 12
+    b = float(ys.var()) + 1 / 12
+    c = float(((xs - xs.mean()) * (ys - ys.mean())).mean())
+    mid, off = (a + b) / 2, math.hypot((a - b) / 2, c)
+    return math.sqrt((mid + off) / max(mid - off, 1 / 12))
 
 
 _CLAHE = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
@@ -202,10 +259,13 @@ def align_input(lit: np.ndarray) -> np.ndarray:
     return cv2.GaussianBlur(_CLAHE.apply(lit), (3, 3), 0)
 
 
-def homography_to_ref(ref: np.ndarray, img: np.ndarray, p=PARAMS) -> np.ndarray | None:
-    orb = cv2.ORB_create(p["orb_features"])
-    k1, d1 = orb.detectAndCompute(ref, None)
-    k2, d2 = orb.detectAndCompute(img, None)
+def corners_of(img: np.ndarray, p=PARAMS):
+    return cv2.ORB_create(p["orb_features"]).detectAndCompute(img, None)
+
+
+def match_to_ref(ref, img, p=PARAMS) -> np.ndarray | None:
+    """Corners of two views -> homography img -> ref."""
+    (k1, d1), (k2, d2) = ref, img
     if d1 is None or d2 is None or len(k1) < 10 or len(k2) < 10:
         return None
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
@@ -236,48 +296,57 @@ def _probe(th: np.ndarray, x: float, y: float, r: int) -> float:
 
 # ----------------------------------------------------------------------------- main
 
-def analyze(views, p=PARAMS) -> Result:
-    """views: list of objects with .lit and .unlit uint8 luma arrays (same size, upright)."""
+@dataclass
+class Seen:
+    """What one view gives by itself, whatever window it is part of."""
+    tophat: np.ndarray
+    threshold: float
+    blobs: list[Blob]
+    shift: tuple[float, float]
+    lit: np.ndarray
+
+
+def see(i: int, view, p=PARAMS) -> Seen:
     s = p["work_scale"]
-    lits = [_resize(v.lit, s) for v in views]
-    unlits = [_resize(v.unlit, s) for v in views]
+    lit, unlit = _resize(view.lit, s), _resize(view.unlit, s)
+    unlit_al, shift = align_pair(lit, unlit)
+    th, raw = torch_residual(lit, unlit_al, p["tophat_kernel"])
+    lit2 = getattr(view, "lit2", None)
+    lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
+    blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
+    return Seen(th, thr, blobs, shift, lit)
 
-    tophats, thresholds, all_blobs, shifts = [], [], [], []
-    for i, (lit, unlit) in enumerate(zip(lits, unlits)):
-        unlit_al, shift = align_pair(lit, unlit)
-        th, raw = torch_residual(lit, unlit_al, p["tophat_kernel"])
-        lit2 = getattr(views[i], "lit2", None)
-        lit2 = align_pair(lit, _resize(lit2, s))[0] if lit2 is not None else None
-        blobs, thr = detect_blobs(i, lit, unlit_al, th, p, raw, lit2)
-        tophats.append(th)
-        thresholds.append(thr)
-        all_blobs.append(blobs)
-        shifts.append(shift)
 
-    # view_k -> view_0 homographies (and inverses to re-probe)
+def chain(n: int, match) -> list[np.ndarray | None]:
+    """View k -> view 0. match(a, b) = view b -> view a, None when they don't match.
+    Chains consecutive views (they overlap far more than view k vs view 0), composed back to view 0;
+    if a link fails, tries matching directly to view 0 so one bad pair doesn't drop the rest."""
     Hs: list[np.ndarray | None] = [np.eye(3)]
-    al = [align_input(x) for x in lits]
-    # chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
-    # if a link fails, try matching directly to view 0 so one bad pair doesn't drop the rest
-    for i in range(1, len(views)):
+    for i in range(1, n):
         H = None
         if Hs[i - 1] is not None:
-            Hc = homography_to_ref(al[i - 1], al[i], p)
+            Hc = match(i - 1, i)
             if Hc is not None:
                 H = Hs[i - 1] @ Hc
         if H is None:
-            H = homography_to_ref(al[0], al[i], p)
+            H = match(0, i)
         Hs.append(H)
-    aligned = [i for i, H in enumerate(Hs) if H is not None]
+    return Hs
 
-    # map blobs into view-0 coordinates
-    for i in aligned:
-        for b in all_blobs[i]:
-            b.x0, b.y0 = _map(Hs[i], b.x, b.y)
 
-    # greedy clustering, strongest blobs first
+def analyze(views, p=PARAMS) -> Result:
+    """views: list of objects with .lit and .unlit uint8 luma arrays (same size, upright)."""
+    seen = [see(i, v, p) for i, v in enumerate(views)]
+    corners = [corners_of(align_input(x.lit), p) for x in seen]
+    res = judge(seen, chain(len(views), lambda a, b: match_to_ref(corners[a], corners[b], p)), p)
+    if p["barrel_max"] > 0:
+        add_barrels(res, seen, p)
+    return res
+
+
+def _cluster(pool: list[Blob], p) -> list[Track]:
+    """Greedy clustering in view-0 coordinates, strongest blobs first."""
     tracks: list[Track] = []
-    pool = sorted((b for i in aligned for b in all_blobs[i]), key=lambda b: -b.peak)
     for b in pool:
         best, best_d = None, p["track_radius"]
         for t in tracks:
@@ -294,6 +363,22 @@ def analyze(views, p=PARAMS) -> Result:
         n = len(best.blobs)
         best.x0 += (b.x0 - best.x0) / n
         best.y0 += (b.y0 - best.y0) / n
+    return tracks
+
+
+def judge(views: list[Seen], Hs: list[np.ndarray | None], p=PARAMS) -> Result:
+    """From the blobs of each view to what the app may say about them."""
+    s = p["work_scale"]
+    tophats, thresholds, all_blobs = [v.tophat for v in views], [v.threshold for v in views], [v.blobs for v in views]
+    aligned = [i for i, H in enumerate(Hs) if H is not None]
+
+    # map blobs into view-0 coordinates
+    for i in aligned:
+        for b in all_blobs[i]:
+            b.x0, b.y0 = _map(Hs[i], b.x, b.y)
+
+    pool = sorted((b for i in aligned for b in all_blobs[i]), key=lambda b: -b.peak)
+    tracks = _cluster(pool, p)
 
     # features + score
     n_aligned = max(1, len(aligned))
@@ -322,6 +407,7 @@ def analyze(views, p=PARAMS) -> Result:
         region = float(np.median([b.region for b in t.blobs]))
         peak = float(np.median([b.peak for b in t.blobs]))
         isolation = region / max(area, 1.0)
+        aspect = float(np.median([b.aspect for b in t.blobs]))
         unlit_near = float(np.median([b.unlit_near for b in t.blobs]))
         inst_vals = [b.instability for b in t.blobs if b.instability >= 0]
         instability = float(np.median(inst_vals)) if inst_vals else -1.0
@@ -366,7 +452,7 @@ def analyze(views, p=PARAMS) -> Result:
         ]
         if region > p["max_region"]:
             t.dropped = "part of a larger shiny area (glossy surface, not a pinpoint)"
-        elif isolation > p["max_isolation"]:
+        elif isolation > p["max_isolation"] and region > p["min_line_region"] or p["max_aspect"] > 0 and aspect > p["max_aspect"]:
             t.dropped = "part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         elif instability > p["max_instability"]:
             t.dropped = "changes brightness on its own (a screen or flickering light, not a reflection)"
@@ -392,18 +478,191 @@ def analyze(views, p=PARAMS) -> Result:
     # crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
     cands = [t for t in tracks if t.dropped is None]  # after NMS: duplicates of one glint are not "a crowd"
     for t in cands:
-        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"])
+        crowd = sum(1 for u in cands if u is not t and math.hypot(u.x0 - t.x0, u.y0 - t.y0) < p["crowd_radius"]
+                    and (not p["crowd_same_view"] or set(u.seen_views) & set(t.seen_views)))
         t.features["crowd"] = crowd
         if crowd > p["max_crowd"] and t.band != "ordinary":
             # keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+            if not p["crowd_drops"]:
+                t.band, t.score = "uncertain", round(0.9 * t.score, 3)
+                t.reasons.append(f"One of {crowd + 1} similar reflections close together")
+                continue
             t.band = "ordinary"
             t.dropped = f"one of {crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
     tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
 
     return Result(
         tracks=tracks, n_views=len(views), aligned_views=aligned, homographies=Hs, scale=s,
-        debug={"thresholds": thresholds, "pair_shifts": shifts},
+        debug={"thresholds": thresholds, "pair_shifts": [v.shift for v in views]},
     )
+
+
+# ----------------------------------------------------------------------------- a near lens in its barrel (object scans only)
+#
+# Near by, a light housing is one big lit region, and the lens in it was dropped as part of a shiny surface or edge. But then
+# the barrel can be seen: a dark round disc with something lighter all around, and the lens's point in the middle of it. The
+# point stays in the middle while the phone moves; the highlight on a domed button wanders over it. A shiny dark BALL also
+# keeps its highlight in the middle (a knob in a public picture does), and so does a white dot printed on a black disc: this
+# can't tell them from a lens.
+
+BARREL_WAYS = 16                    # directions
+BARREL_INSIDE = (0.72, 0.8, 0.88)   # shares of the radius: here it is dark in nearly all directions; nearer in are glass and its rings
+BARREL_AROUND = (1.1, 1.18)         # and here is the housing, which can be narrow
+BARREL_STEP = 15.0                  # levels: a smaller step can be noise
+BARREL_SAME = 1.3                   # the same barrel in the next view: its radius is at most this many times bigger or smaller
+BARREL_MOVE = 3.0                   # radii per view that it moves against what is behind it (webcam: up to 2.2)
+_WAYS = [(math.cos(k * 2 * math.pi / BARREL_WAYS), math.sin(k * 2 * math.pi / BARREL_WAYS)) for k in range(BARREL_WAYS)]
+
+
+@dataclass
+class Barrel:
+    view: int
+    x: float          # its middle, work-scale coords in its own view
+    y: float
+    r: int
+    point: Blob | None = None  # the glint in its middle
+    px: float = 0.0            # where that is, from the middle
+    py: float = 0.0
+
+
+def _ring(lit: np.ndarray, xs: np.ndarray, ys: np.ndarray, r: int, shares) -> np.ndarray:
+    """Light on circles around many middles: [middle, direction, share]. Outside the picture it is dark."""
+    h, w = lit.shape
+    way, sh = np.array(_WAYS), np.array(shares) * r
+    x = np.floor(xs[:, None, None] + way[None, :, 0, None] * sh + 0.5).astype(int)
+    y = np.floor(ys[:, None, None] + way[None, :, 1, None] * sh + 0.5).astype(int)
+    ok = (x >= 0) & (y >= 0) & (x < w) & (y < h)
+    return np.where(ok, lit[np.clip(y, 0, h - 1), np.clip(x, 0, w - 1)], 0).astype(np.float64)
+
+
+def find_barrel(view: int, lit: np.ndarray, x: float, y: float, p=PARAMS) -> Barrel | None:
+    """The dark round disc whose middle is within 0.3 radii of (x, y), the darkest one against its surroundings."""
+    best, found = 1 - p["barrel_dark"], None
+    for r in range(p["barrel_min"], p["barrel_max"] + 1):
+        reach = int(0.3 * r)
+        off = [(dx, dy) for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1) if dx * dx + dy * dy <= 0.09 * r * r]
+        xs, ys = np.array([x + dx for dx, _ in off]), np.array([y + dy for _, dy in off])
+        inside = _ring(lit, xs, ys, r, BARREL_INSIDE).max(-1)
+        around = _ring(lit, xs, ys, r, BARREL_AROUND).mean(-1)
+        darker = np.where(around - inside >= BARREL_STEP, (around - inside) / np.maximum(around, 1.0), 0.0)
+        darker = np.sort(darker, 1)[:, p["barrel_miss"]]
+        k = int(np.argmax(darker))
+        if darker[k] > best:
+            best, found = float(darker[k]), Barrel(view, float(xs[k]), float(ys[k]), r)
+    return found
+
+
+def _point_in(b: Barrel, s: Seen, p) -> None:
+    """The brightest small peak of light in the middle of a barrel, if there is one: sets b.point."""
+    h, w = s.lit.shape
+    far = max(1.5, p["barrel_middle"] * b.r)
+    best = -1
+    for y in range(max(1, math.ceil(b.y - far)), min(h - 2, math.floor(b.y + far)) + 1):
+        for x in range(max(1, math.ceil(b.x - far)), min(w - 2, math.floor(b.x + far)) + 1):
+            v = int(s.lit[y, x])
+            if math.hypot(x - b.x, y - b.y) > far or v <= best or s.tophat[y, x] < p["min_peak_look"] or v < s.lit[y - 1:y + 2, x - 1:x + 2].max():
+                continue
+            # the glint that it belongs to: the lens's point and a shine on the glass are often one blob
+            of = min((q for q in s.blobs if math.hypot(q.x - x, q.y - y) <= q.half + 1), key=lambda q: math.hypot(q.x - x, q.y - y), default=None)
+            if of is not None and of.area <= p["barrel_point"] * b.r * b.r:
+                best, b.point, b.px, b.py = v, of, x - b.x, y - b.y
+
+
+def barrels_in(view: int, s: Seen, p=PARAMS) -> list[Barrel]:
+    """All barrels of one view that have a glint in them, with or without one in the middle."""
+    found: list[Barrel] = []
+    for q in sorted(s.blobs, key=lambda q: -q.peak):
+        if q.peak < p["min_peak_look"] or any(math.hypot(q.x - b.x, q.y - b.y) < b.r for b in found):
+            continue
+        b = find_barrel(view, s.lit, q.x, q.y, p)
+        if b is not None:
+            _point_in(b, s, p)
+            found.append(b)
+    return found
+
+
+def barrel_finds(views: list[Seen], Hs: list[np.ndarray | None], p=PARAMS) -> list[list[Barrel]]:
+    """Barrels that keep a point in their middle: one list for each, a barrel per view."""
+    aligned = [i for i, H in enumerate(Hs) if H is not None]
+    rows: list[list[Barrel]] = []
+    for i in aligned:
+        for b in barrels_in(i, views[i], p):
+            best, best_d = None, 1.0
+            for row in rows:
+                a = row[-1]
+                if a.view == i or max(a.r, b.r) > BARREL_SAME * min(a.r, b.r):
+                    continue
+                # against what is behind it a near thing moves far from view to view, so not by track_radius
+                (x, y), (u, v) = _map(Hs[i], b.x, b.y), _map(Hs[a.view], a.x, a.y)
+                d = math.hypot(x - u, y - v) / (BARREL_MOVE * a.r * (i - a.view))
+                if d < best_d:
+                    best, best_d = row, d
+            if best is None:
+                rows.append([b])
+            else:
+                best.append(b)
+    need = max(p["barrel_views"], len(aligned) - 1)
+    return [row for row in rows if sum(b.point is not None for b in row) >= need]
+
+
+def _barrel_track(id: int, row: list[Barrel], Hs, p) -> Track | None:
+    """A barrel with a point in its middle as a track. None = the point is a light of its own."""
+    s = p["work_scale"]
+    with_point = [b for b in row if b.point is not None]
+    pts = [b.point for b in with_point]
+    med = lambda f: float(np.median([f(b) for b in pts]))  # noqa: E731
+    gain, area, circ, peak, region = med(lambda b: b.gain), med(lambda b: b.area), med(lambda b: b.circularity), med(lambda b: b.peak), med(lambda b: b.region)
+    unlit_level, unlit_near = med(lambda b: b.unlit_mean), med(lambda b: b.unlit_near)
+    inst = [b.instability for b in pts if b.instability >= 0]
+    instability = float(np.median(inst)) if inst else -1.0
+    if instability > p["max_instability"] or unlit_level >= 120 or unlit_near > p["max_unlit_near"]:
+        return None
+    # how far the point moves in its barrel, not on what is behind it
+    mx, my = float(np.mean([b.px for b in with_point])), float(np.mean([b.py for b in with_point]))
+    drift = float(np.mean([math.hypot(b.px - mx, b.py - my) for b in with_point]))
+    total = sum(H is not None for H in Hs)
+    size_term = 1.0 if area <= 15 else max(0.0, 1.0 - (area - 15) / 85)
+    shape = 0.5 * circ + 0.5 * size_term
+    score = (p["w_gain"] * min(1.0, max(0.0, gain / p["gain_norm"])) + p["w_drift"] * (1 - min(1.0, drift / p["drift_norm"]))
+             + p["w_persist"] * len(pts) / total + p["w_shape"] * shape)
+    t = Track(id=id, blobs=pts, seen_views=[b.view for b in with_point], score=round(float(score), 3))
+    t.x0, t.y0 = _map(Hs[row[0].view], row[0].x, row[0].y)  # where it is in view 0, not a mean: it moves far from view to view
+    t.features = {
+        "torch_gain": round(gain, 1), "drift_px": round(drift / s, 2), "persistence": round(len(pts) / total, 2), "views_seen": len(pts),
+        "views_total": total, "area_px": round(area / s ** 2, 1), "circularity": round(circ, 2), "unlit_level": round(unlit_level, 1),
+        "shape": round(shape, 2), "region_px": round(region / s ** 2, 1), "peak": round(peak, 1), "isolation": round(region / max(area, 1.0), 1),
+        "instability": round(instability, 2), "crowd": 0, "barrel_px": round(float(np.median([b.r for b in row])) / s, 1),
+    }
+    t.reasons = [
+        f"brightens by {gain:.0f}/255 with the torch on",
+        f"seen in {len(pts)} of {total} views",
+        "stays in the middle of a dark round disc while you move, as the point in a lens does",
+        f"{'small and round' if shape > 0.7 else 'large or irregular'} ({area / s ** 2:.0f} px)",
+    ]
+    t.band = "look_closer" if t.score >= p["band_look"] and peak >= p["min_peak_look"] and area <= p["max_area_look"] else \
+        "uncertain" if t.score >= p["band_uncertain"] else "ordinary"
+    return t
+
+
+def add_barrels(res: Result, views: list[Seen], p=PARAMS) -> None:
+    """Adds the near lenses that judge() took for a part of their housing. What it already calls "look closer" stays as it is."""
+    rows = barrel_finds(views, res.homographies, p)
+    if len(rows) > p["max_crowd"] + 1:
+        return  # many alike: rivets, a grille, a keyboard
+    for row in rows:
+        at = {b.view: b for b in row}
+
+        def inside(t: Track) -> bool:
+            n = sum(b.view in at and math.hypot(b.x - at[b.view].x, b.y - at[b.view].y) < at[b.view].r for b in t.blobs)
+            return 2 * n > len(t.blobs)
+
+        mine = [t for t in res.tracks if inside(t)]
+        if any(t.band == "look_closer" for t in mine):
+            continue
+        new = _barrel_track(1 + max((t.id for t in res.tracks), default=-1), row, res.homographies, p)
+        if new is not None and new.band != "ordinary":
+            res.tracks = [t for t in res.tracks if not inside(t)] + [new]
+    res.tracks.sort(key=lambda t: (t.dropped is not None, BAND_RANK[t.band], -t.score))
 
 
 BAND_RANK = {"look_closer": 0, "uncertain": 1, "ordinary": 2}

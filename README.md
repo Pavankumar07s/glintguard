@@ -117,8 +117,14 @@ whole rooms this way yet. Details and misses are in [`docs/RESULTS.md`](docs/RES
 
 ## Privacy
 
-Photos, scans and AI answers stay on the phone. The app goes online only to download the AI, if you ask for it. The Wi-Fi
-check talks only to devices on your own network.
+Photos, scans and AI answers stay on the phone. The app goes online for two things:
+
+- **New versions.** Once a day it asks GitHub if there is one, and downloads it on Wi-Fi. You can switch that off in
+  Settings → Updates.
+- **The AI and the 3D room.** They come from Hugging Face, once, only if you ask for them.
+
+Both sites can see your internet address, as any website can. Nothing about your scans is sent. The Wi-Fi check talks only
+to devices on your own network.
 
 ## First on the iQOO 16: check these before anything else
 

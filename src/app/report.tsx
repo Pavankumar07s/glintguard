@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { reportTemplate, useExplanation } from '@/lib/explain';
 import { ObjectRecord, store, useStore } from '@/lib/store';
-import { TL_ENABLED } from '@/lib/twolight';
+import { useSettings } from '@/lib/settings';
 import { AiCardView } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, PrimaryButton, Row, SectionHead, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -16,6 +16,7 @@ const NOT_CHECKED = 'Bathroom, wardrobe, air vent, ceiling corners';
 export default function Report() {
   const insets = useSafeAreaInsets();
   const { objects, network, room, light } = useStore();
+  const twoLightOn = useSettings().twoLight;
   const roomLook = room ? room.spots.filter((s) => s.band === 'look_closer') : [];
   const devices = network && network.ok ? network.devices : [];
   const netReview = devices.filter((d) => d.category === 'review');
@@ -161,7 +162,7 @@ export default function Report() {
             <Row title="Lights-off test" trailing={<TextButton label="Check" onPress={() => router.push('/dark-trigger')} />} />
           </>
         ) : null}
-        {TL_ENABLED ? (
+        {twoLightOn ? (
           <>
             <Divider />
             <Row title="Two-light lens test" subtitle="Front camera and screen, 20–40 cm" trailing={<TextButton label="Check" onPress={() => router.push('/twolight')} />} />

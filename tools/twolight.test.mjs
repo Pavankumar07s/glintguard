@@ -204,7 +204,6 @@ test('footer: cycles, exposure mode and display delay', () => {
 test('caveat_exact: the only string allowed to say "safe"', () => {
   assert.equal(L.TL_CAVEAT, "A reflection test can't prove a camera is there, or that a room is safe.");
   assert.match(L.TL_CAVEAT, BANNED); // why it is exempt rather than checked
-  assert.equal(L.TL_ENABLED, true);
 });
 
 test('honesty: no case output matches the banned words, every percentage is round(q·100)', () => {

@@ -19,7 +19,8 @@ let lastReading: LuxSample | null = null;
 /** When the warning was last spoken, shared so switching screens doesn't repeat it inside SAY_GAP_MS. */
 let lastSaidAt = 0;
 
-export function useRoomLight(active: boolean): LightLevel {
+/** `say` false: the screen shows its own words (Round 3), so nothing is said here. */
+export function useRoomLight(active: boolean, say = true): LightLevel {
   const [level, setLevel] = useState<LightLevel>('unknown');
 
   useEffect(() => {
@@ -35,7 +36,7 @@ export function useRoomLight(active: boolean): LightLevel {
       lastReading = window[window.length - 1] ?? lastReading;
       const next = classifyLight(current, window);
       if (next === current) return;
-      if (next === 'bright' && Date.now() - lastSaidAt > SAY_GAP_MS) {
+      if (say && next === 'bright' && Date.now() - lastSaidAt > SAY_GAP_MS) {
         lastSaidAt = Date.now();
         feedback.say(LIGHTS_ON_SAY);
       }
@@ -61,7 +62,7 @@ export function useRoomLight(active: boolean): LightLevel {
       if (tick) clearInterval(tick);
       setLevel('unknown');
     };
-  }, [active]);
+  }, [active, say]);
 
   return level;
 }

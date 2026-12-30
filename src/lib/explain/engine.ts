@@ -53,6 +53,8 @@ export type ExplainService = {
   request(ex: Explained, onUpdate: (s: ExplainState) => void, scope?: string): () => void;
   peek(ex: Explained): ExplainState;
   resumePaused(): void;
+  /** "Try again": every explanation on the screen that was skipped, paused or failed asks once more. */
+  retry(): void;
   cancelAll(): void;
   clearCache(): void;
 };
@@ -84,6 +86,8 @@ type Listener = {
   onUpdate: (s: ExplainState) => void; job: Job | null; done: boolean;
   /** Set while the gate answered no-model / downloading: a finished download asks again (fixer finding 9). */
   waiting: { ex: Explained; scope?: string } | null;
+  /** Set while it has no answer because it was skipped (warm phone, battery saver, a newer request) or failed. */
+  held: { ex: Explained; scope?: string; why: 'skipped' | 'error' } | null;
 };
 type Job = {
   key: string; ex: Explained; model: AiModelInfo; scope?: string; subs: Set<Listener>; last: ExplainState;
@@ -155,12 +159,36 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
   let pending: Job | null = null;
   const paused = new Map<string, Job>();
   const waiting = new Set<Listener>();
+  const held = new Set<Listener>();
   const autoResumed = new Map<string, number>();
   let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** Remembers who was turned away, so that the app coming back to the front or retry() can ask again. */
+  function hold(sub: Listener, ex: Explained, scope: string | undefined, s: ExplainState) {
+    if (sub.done || (s.status !== 'skipped' && s.status !== 'error')) return;
+    sub.held = { ex, scope, why: s.status };
+    held.add(sub);
+  }
+
+  /** `all` = also those that failed: only when the user asks, so that a model that can't load isn't tried over and over. */
+  function askAgain(all: boolean) {
+    const groups = new Map<Explained, { scope?: string; subs: Listener[] }>();
+    held.forEach((sub) => {
+      if (!sub.held || (!all && sub.held.why === 'error')) return;
+      const g = groups.get(sub.held.ex) ?? { scope: sub.held.scope, subs: [] };
+      g.subs.push(sub);
+      groups.set(sub.held.ex, g);
+    });
+    groups.forEach((g, ex) => enqueue(ex, g.subs, g.scope));
+  }
+
   function emit(job: Job, s: ExplainState) {
     job.last = s;
-    job.subs.forEach((sub) => { if (!sub.done) sub.onUpdate(s); });
+    job.subs.forEach((sub) => {
+      if (sub.done) return;
+      hold(sub, job.ex, job.scope, s);
+      sub.onUpdate(s);
+    });
   }
 
   /** Every subscriber left: drop the job. A running one is cancelled but keeps the slot until native settles (M6). */
@@ -278,7 +306,8 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
           finish: r.finish, backend: r.backend,
         });
         // tuning aid (logcat only, never leaves the phone): what the model wrote when it was not used
-        if (!v.ok) console.log(`GLINT_AI_REJECTED ${JSON.stringify({ task: f.task, reason: v.reason, text: r.text.slice(0, 200) })}`);
+        // Not with names in it: rooms, places and things people named are never logged
+        if (!v.ok) console.log(`GLINT_AI_REJECTED ${JSON.stringify({ task: f.task, reason: v.reason, text: f.labels.length ? '' : r.text.slice(0, 200) })}`);
         if (v.ok) {
           cachePut(job.key, { text: v.text, modelId: model.id });
           finish(job, base(ex, 'done', { ...meta, text: v.text, source: 'model' }));
@@ -307,6 +336,7 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
   function enqueue(ex: Explained, list: Listener[], scope?: string) {
     const live = list.filter((s) => !s.done);
     if (!live.length) return;
+    live.forEach((s) => { s.held = null; held.delete(s); });
     const g = gate(ex, true);
     if ('state' in g) {
       const wait = g.state.status === 'no-model' || g.state.status === 'downloading';
@@ -337,7 +367,7 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
     try { budget = glint.aiBudget(); } catch {}
     if (budget && !budget.ok) {
       const s = base(ex, 'skipped', { detail: BUDGET_TEXT[budget.reason], modelName: g.model.name, modelId: g.model.id });
-      live.forEach((sub) => { sub.job = null; sub.onUpdate(s); });
+      live.forEach((sub) => { sub.job = null; hold(sub, ex, scope, s); sub.onUpdate(s); });
       trace('explain.skip', { reason: budget.reason, task: ex.facts.task });
       return;
     }
@@ -375,7 +405,7 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
   function installListeners() {
     if (listening) return;
     listening = true;
-    try { deps.onAppActive(() => service.resumePaused()); } catch {}
+    try { deps.onAppActive(() => { service.resumePaused(); askAgain(false); }); } catch {}
     try { deps.onSessionCleared(() => cache.clear()); } catch {}
     if (aiAvailable()) {
       try {
@@ -389,12 +419,13 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
   const service: ExplainService = {
     request(ex, onUpdate, scope) {
       installListeners();
-      const sub: Listener = { onUpdate, job: null, done: false, waiting: null };
+      const sub: Listener = { onUpdate, job: null, done: false, waiting: null, held: null };
       enqueue(ex, [sub], scope);
       return () => {
         if (sub.done) return;
         sub.done = true;
         waiting.delete(sub);
+        held.delete(sub);
         const job = sub.job;
         if (!job) return;
         job.subs.delete(sub);
@@ -409,6 +440,10 @@ export function createExplainService(deps: ExplainDeps): ExplainService {
       const jobs = [...paused.values()];
       paused.clear();
       jobs.forEach((j) => enqueue(j.ex, [...j.subs], j.scope));
+    },
+    retry() {
+      service.resumePaused();
+      askAgain(true);
     },
     cancelAll() {
       const jobs = [running, pending, ...paused.values()].filter((j): j is Job => !!j);

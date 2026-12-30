@@ -32,7 +32,19 @@ for scan in all_scans():
     base_pts = [(b["x0"] / s, b["y0"] / s) for b in brightness_baseline(scan.views[0])]
 
     def score(pts):
-        hits = sum(any(np.hypot(px - x, py - y) < R for px, py in pts) for x, y in lenses)
+        # One mark counts for one lens only: the largest number of pairs, so the order of taps and marks doesn't matter
+        taken = {}  # mark -> lens
+
+        def give(i, tried):
+            for j, (px, py) in enumerate(pts):
+                if j not in tried and np.hypot(px - lenses[i][0], py - lenses[i][1]) < R:
+                    tried.add(j)
+                    if j not in taken or give(taken[j], tried):
+                        taken[j] = i
+                        return True
+            return False
+
+        hits = sum(give(i, set()) for i in range(len(lenses)))
         fa = sum(not any(np.hypot(px - x, py - y) < R for x, y in lenses) for px, py in pts)
         return hits, fa
 

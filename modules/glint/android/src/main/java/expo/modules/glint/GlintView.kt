@@ -1,15 +1,18 @@
 package expo.modules.glint
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.TextureView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import java.io.ByteArrayOutputStream
 
 /** Camera preview + scan controller, exposed to React as <GlintCameraView/>. */
 class GlintView(context: Context, appContext: AppContext) : ExpoView(context, appContext), GlintCamera.Listener {
@@ -26,6 +29,11 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   private var camera: GlintCamera? = null
   private var active = true
   private var surfaceReady = false
+  /** The app is in the background: the camera (and torch) must be off, whatever JS last asked for. */
+  private var paused = false
+  /** Times of the automatic reopens after a lost camera, so a broken camera isn't retried for ever. */
+  private val reopens = ArrayDeque<Long>()
+  private val reopen = Runnable { maybeOpen() }
   /** The screen as a light (two-light bands, Lights-off FULL white). Created on first use; main thread only. */
   private var light: ScreenLight? = null
   /** ScreenLight generation of the running screen-mode Lights-off test (its darkScreen() calls must match it). */
@@ -80,6 +88,13 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     camera?.setFindTarget(findTarget, p?.getOrNull(0)?.toInt() ?: 120, p?.getOrNull(1)?.toInt() ?: 120)
   }
 
+  private var findScene: SceneLock.Scene? = null
+
+  internal fun setFindScene(scene: SceneLock.Scene?) {
+    findScene = scene
+    camera?.setFindScene(scene)
+  }
+
   fun setFacing(value: String) {
     val f = if (value == "front") "front" else "back"
     if (f == facing) return
@@ -102,16 +117,37 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (value == active) return
     active = value
     if (!active) hideLight() // screen blur: never leave the white panel or the brightness override behind
-    if (active) maybeOpen() else camera?.close()
+    main.removeCallbacks(reopen)
+    if (active) { reopens.clear(); maybeOpen() } else camera?.close()
+  }
+
+  /** Home, screen lock, app switcher: let go of the camera and the torch, and take them back on return. Main thread. */
+  fun setPaused(value: Boolean) {
+    if (value == paused) return
+    paused = value
+    main.removeCallbacks(reopen)
+    if (paused) { hideLight(); camera?.close() } else { reopens.clear(); maybeOpen() }
+  }
+
+  /** Another app took the camera, or it failed: try again twice, then leave it to the user. */
+  private fun reopenSoon(): Boolean {
+    val now = android.os.SystemClock.elapsedRealtime()
+    while (reopens.isNotEmpty() && now - reopens.first() > REOPEN_WINDOW_MS) reopens.removeFirst()
+    if (!active || paused || !surfaceReady || reopens.size >= MAX_REOPENS) return false
+    reopens.addLast(now)
+    main.removeCallbacks(reopen)
+    main.postDelayed(reopen, REOPEN_DELAY_MS * reopens.size)
+    return true
   }
 
   private fun maybeOpen() {
-    if (!active || !surfaceReady) return
+    if (!active || paused || !surfaceReady) return
     val cam = camera ?: GlintCamera(context, this).also { camera = it }
     cam.facing = facing
     cam.setPreviewTorch(previewTorch)
     cam.setIrDetect(irDetect)
     if (findTarget != null) cam.setFindTarget(findTarget, findPos?.getOrNull(0)?.toInt() ?: 120, findPos?.getOrNull(1)?.toInt() ?: 120)
+    if (findScene != null) cam.setFindScene(findScene)
     cam.setZoom(zoom)
     cam.open(texture.surfaceTexture!!)
     main.post { fitPreview() }
@@ -146,6 +182,22 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
 
   fun finishScan() {
     camera?.finishNow()
+  }
+
+  fun skipPicture(all: Boolean) {
+    camera?.skipPicture(all)
+  }
+
+  fun dropPicture() {
+    camera?.dropPicture()
+  }
+
+  fun startFloor(whole: Boolean) {
+    camera?.startFloor(whole)
+  }
+
+  fun skipFloor() {
+    camera?.skipFloor()
   }
 
   // ---- Lights-off test (docs/DARK_TRIGGER.md §4.2)
@@ -217,6 +269,29 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (tlRunning) { tlRunning = false; hideLight() }
   }
 
+  /**
+   * What the camera shows now, round (x, y) (0..1 of the whole upright frame, as in the infrared marks): a JPEG data URI, or
+   * null when there is no picture. getBitmap leaves out our own crop (setTransform), so this is the frame itself.
+   */
+  fun previewPhoto(x: Double, y: Double): String? {
+    val cam = camera ?: return null
+    if (!active || paused || !surfaceReady || !cam.isOpen) return null
+    val turned = cam.sensorOrientation % 180 != 0
+    val w = if (turned) cam.frameSize.height else cam.frameSize.width
+    val h = if (turned) cam.frameSize.width else cam.frameSize.height
+    if (w <= 0 || h <= 0) return null
+    val frame = texture.getBitmap(w, h) ?: return null
+    val side = minOf(w, h) / 2
+    val left = (x * w - side / 2).toInt().coerceIn(0, w - side)
+    val top = (y * h - side / 2).toInt().coerceIn(0, h - side)
+    val crop = Bitmap.createBitmap(frame, left, top, side, side)
+    val out = ByteArrayOutputStream()
+    crop.compress(Bitmap.CompressFormat.JPEG, 90, out)
+    if (crop !== frame) crop.recycle()
+    frame.recycle()
+    return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+  }
+
   private fun ensureLight(): ScreenLight? {
     val act = appContext.currentActivity ?: return null
     return light ?: ScreenLight(act).also { light = it }
@@ -233,6 +308,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   }
 
   fun destroy() {
+    main.removeCallbacks(reopen)
     hideLight()
     camera?.release()
     camera = null
@@ -248,7 +324,13 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   override fun camProgress(data: Map<String, Any?>) = main.post { onProgress(clean(data)) }.let {}
   override fun camView(data: Map<String, Any?>) = main.post { onViewCaptured(clean(data)) }.let {}
   override fun camComplete(data: Map<String, Any?>) = main.post { onScanComplete(clean(data)) }.let {}
-  override fun camError(message: String) = main.post { hideLight(); onCameraError(mapOf("message" to message)) }.let {}
+  override fun camWindow() = appContext.currentActivity?.window
+  override fun camError(message: String): Unit = main.post {
+    hideLight()
+    val closed = camera?.isOpen != true
+    val retrying = closed && reopenSoon()
+    onCameraError(mapOf("message" to message, "closed" to closed, "retrying" to retrying))
+  }.let {}
   override fun camDark(data: Map<String, Any?>) = main.post {
     if (data["kind"] == "stopped" && darkLightGen >= 0) hideLight()
     onDarkTrigger(clean(data))
@@ -260,4 +342,10 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
     if (tlRunning) { tlRunning = false; light?.hide(gen) }
     onTwoLightComplete(clean(data))
   }.let {}
+
+  private companion object {
+    const val MAX_REOPENS = 2
+    const val REOPEN_WINDOW_MS = 30_000L
+    const val REOPEN_DELAY_MS = 600L
+  }
 }

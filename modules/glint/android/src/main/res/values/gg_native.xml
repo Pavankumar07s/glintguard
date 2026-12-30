@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Words and colours of what is drawn outside the app: the note about a paused scan, the quick settings tile, the widgets.
+     Wording: handoff docs/14-wording.md, 101 to 103. -->
+<resources>
+  <string name="gg_app" translatable="false">GlintGuard</string>
+  <string name="gg_scan">Scan</string>
+  <string name="gg_scan_this_room">Scan this room</string>
+  <string name="gg_widget_place_label">Current place</string>
+  <string name="gg_widget_place_about">Your current place, and a button to scan</string>
+  <string name="gg_widget_scan_about">Goes straight to the camera</string>
+  <string name="gg_paused_channel">Paused scan</string>
+  <string name="gg_paused_title">Scan paused</string>
+  <string name="gg_paused_next">Next, %1$s</string>
+  <string name="gg_paused_spot">%1$d of %2$d</string>
+  <string name="gg_paused_end">End</string>
+  <string name="gg_paused_carry_on">Carry on</string>
+
+  <color name="gg_native_green">#2EE592</color>
+  <color name="gg_native_on_green">#04240F</color>
+  <color name="gg_native_panel">#19211E</color>
+  <color name="gg_native_text">#FFFFFF</color>
+  <color name="gg_native_text_2">#9BABA3</color>
+</resources>

@@ -2,21 +2,24 @@
   "expo": {
     "name": "GlintGuard",
     "slug": "glintguard",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#08090A",
+        "backgroundColor": "#050807",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
       "package": "com.redstring.glintguard",
+      "versionCode": 20,
       "permissions": [
         "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
         "android.permission.VIBRATE",
         "android.permission.INTERNET",
         "android.permission.ACCESS_WIFI_STATE",
@@ -29,6 +32,8 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/withGradleProps",
+      "./plugins/withBackEdge",
       [
         "expo-build-properties",
         {
@@ -47,7 +52,12 @@
             "./assets/fonts/Geist-Medium.ttf",
             "./assets/fonts/Geist-SemiBold.ttf",
             "./assets/fonts/IBMPlexMono-Regular.ttf",
-            "./assets/fonts/IBMPlexMono-Medium.ttf"
+            "./assets/fonts/IBMPlexMono-Medium.ttf",
+            "./assets/r3/fonts/RedHatDisplay-Bold.ttf",
+            "./assets/r3/fonts/RedHatText-Regular.ttf",
+            "./assets/r3/fonts/RedHatText-Medium.ttf",
+            "./assets/r3/fonts/RedHatText-SemiBold.ttf",
+            "./assets/r3/fonts/RedHatText-Bold.ttf"
           ]
         }
       ],
@@ -56,7 +66,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 72,
-          "backgroundColor": "#08090A",
+          "backgroundColor": "#050807",
           "resizeMode": "contain"
         }
       ],
@@ -66,6 +76,6 @@
       ]
     ],
     "scheme": "glintguard",
-    "backgroundColor": "#08090A"
+    "backgroundColor": "#050807"
   }
 }

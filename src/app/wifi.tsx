@@ -7,13 +7,15 @@ import Glint, { NetDevice, NetProgress } from '@glint';
 import { feedback } from '@/lib/feedback';
 import { wifiTemplate } from '@/lib/explain';
 import { store, useStore } from '@/lib/store';
+import { links } from '@/r3/screens/links';
+import { instead } from '@/r3/shell/instead';
 import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { Divider, IconButton, ModeTabs, SectionHead, Tabs, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
 
 /** 10 Wi-Fi devices: who is on this network, and which ones behave like cameras. */
-export default function Wifi() {
+function Wifi() {
   const insets = useSafeAreaInsets();
   const { network } = useStore();
   const [busy, setBusy] = useState(false);
@@ -191,3 +193,5 @@ const styles = StyleSheet.create({
   barFill: { height: 2, backgroundColor: C.focus, borderRadius: 1 },
   card: { backgroundColor: C.raised, borderRadius: 16, padding: 20, marginTop: 24 },
 });
+
+export default instead(Wifi, links.camera({ mode: 'wifi' }));

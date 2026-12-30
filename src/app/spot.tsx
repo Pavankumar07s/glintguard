@@ -7,7 +7,7 @@ import Glint from '@glint';
 import { spotTemplate } from '@/lib/explain';
 import type { SpotLike } from '@/lib/explain/types';
 import { store, useStore } from '@/lib/store';
-import { TL_ENABLED } from '@/lib/twolight';
+import { useSettings } from '@/lib/settings';
 import { AiCard } from '@/ui/AiCard';
 import { Icon } from '@/ui/Icon';
 import { IconButton, PrimaryButton, Tabs, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
@@ -17,6 +17,7 @@ import { C, T } from '@/ui/theme';
 export default function SpotScreen() {
   const insets = useSafeAreaInsets();
   const { current, selectedSpot, room, roomSpot } = useStore();
+  const twoLightOn = useSettings().twoLight;
   const { source } = useLocalSearchParams<{ source?: string }>();
   const fromRoom = source === 'room';
   const [view, setView] = useState('compare');
@@ -120,7 +121,7 @@ export default function SpotScreen() {
             <PrimaryButton label={saved ? 'Comparison saved' : 'Save comparison'} onPress={save} disabled={!!saved} style={{ flex: 1, marginLeft: 8 }} />
           </View>
           {saved ? <Txt v="caption" style={{ marginTop: 8 }}>Saved on this phone only: {saved}</Txt> : null}
-          {TL_ENABLED ? (
+          {twoLightOn ? (
             <TextButton
               label="Check with two lights"
               icon="phone"

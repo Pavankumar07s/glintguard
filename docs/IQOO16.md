@@ -106,6 +106,7 @@ Ranked by value against effort. No feature may change what the app does on the A
 | 6 | Sharper room picture | Yes, in the `room-view` work | Yes, if it lists the size | in that plan | 1 h |
 | 7 | Infrared self-check | Yes | Only that it stays hidden | 2 h | 1 h |
 | 8 | 60 frames per second | Yes | Probably not: our probe notes say 30 only | 2 h | ½ h |
+| 9 | A quick floor lap, with the wide camera if it works (optional) | Yes | Yes: with its main camera, and its own wide one if the app gets it | not estimated | not estimated |
 
 **Only before 2 January if the rules allow it** (to be asked). Row 1 comes first. The pinhole test and the Round 3 gate (30 December) go before all of them.
 
@@ -180,6 +181,18 @@ Ranked by value against effort. No feature may change what the app does on the A
 - **Test, 10 min:** torch sync test at 60, then three lens scans at 30 and at 60.
 - **If it fails:** 30.
 
+### 9. A quick floor lap (optional, asked for on 29 December)
+- **User gets:** a room picture with the real floor. Today a circle around the person was in no picture, and it gets one plain tone.
+- **How:** after the normal turn the app says "Now tilt the phone down and turn once more, a bit faster". The torch stays on without blinking (a dark room would give a black floor) and the search for lenses is off, so this lap may be quicker. It can be skipped, and the finds never wait for it; the room picture may come a little later.
+- **Why (CALCULATED, phone held level at 1.5 m):** the main camera of the A52s misses the floor up to about 2.1 m from the person, the iQOO's wide camera (98° high, from the REPORTED 15 mm) up to about 1.3 m. Tilted down by 40° or more, either one sees nearly to the feet. **So the lap helps on every phone; the wide camera only helps more.**
+- **Needs:** pictures at a second tilt joined to the band (today it is one band of the walls), the floor of the 3D room coloured from them, and words and voice for the lap. First version: main camera. Second version: the wide camera for this lap only, with its own focal length and lens correction.
+- **Speed:** not faster than the pictures stay sharp. Start with 15 seconds and measure the blur; in a dark room it has to be slower.
+- **Allowed:** the main camera, yes. Whether our app gets the wide camera is UNKNOWN: read which lens was active. Both cameras at once is not planned.
+- **Risk:** medium: a longer scan, heat, and a seam where floor and walls meet. **The wide camera is never used to find lenses:** too few pixels and too little light.
+- **Test, 15 min:** the same room with and without the lap. Compare the floor, the seam, the time and the temperature; then repeat one lens scan.
+- **If it fails:** the plain floor, as today.
+- **Order:** only after scan, result, find and report work, and it counts as one of the two extra features of Decision B.
+
 **Three scans per setting can show a clear failure, not a small gain.** If two settings look alike, keep the simpler one, and never quote these numbers as an improvement.
 
 **Not at this Final:** ARCore, NPU, the ultrawide for detection, RAW, 120 fps, Wi-Fi distance measuring.
@@ -199,7 +212,7 @@ The start time is UNKNOWN, so hours count from the moment we hold the phone. The
 | 6–9 | Features 1 and 3: zoom, then torch level | Fix what steps 5 to 9 showed |
 | 9–10 | 10-scan battery and heat test | Set the default distance and zoom, change the words on screen |
 | **10** | **Decision B:** what is in the demo? At most two more features | Write the list down |
-| 10–16 | Feature 4, then one of 5, 6 or 7 | Build, test on the A52s first |
+| 10–16 | Feature 4, then one of 5, 6, 7 or 9 | Build, test on the A52s first |
 | **16** | **Feature stop.** What does not work now is switched off | Final build |
 | 16–22 | Phone charges and cools. **Sleep in turns** | Results page, slides, pitch numbers |
 | 22–25 | New final APK: 3 lens scans, 3 decoys, Home and lock, room scan, report | Only fixes for broken demo steps |

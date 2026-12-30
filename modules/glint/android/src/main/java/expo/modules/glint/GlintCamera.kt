@@ -1,6 +1,7 @@
 package expo.modules.glint
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
@@ -17,6 +18,7 @@ import android.util.Size
 import android.view.Surface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
@@ -34,6 +36,9 @@ import kotlin.math.roundToLong
  *            estimated from brightness). Frames near a torch switch are dropped on both sides
  *            (rolling shutter bleed). Per cycle the sharpest lit + unlit frames form a pair; a pair
  *            becomes a view when the phone is steady and has turned >= stepDeg (yaw) since the last.
+ *
+ * FLOOR    : after a room scan, only with `floor` in its options (FloorLap.kt): torch steadily on, the turn's focus and white
+ *            balance, for one more turn with the phone tilted down. [endFloor] is the only way out of it, back to PREVIEW.
  *
  * DARK     : Lights-off test (docs/DARK_TRIGGER.md): exposure fixed while arming, every frame through IrDetector,
  *            samples batched to JS; the rear torch is switched by the request and acked at onCaptureStarted.
@@ -53,6 +58,8 @@ class GlintCamera(
     fun camView(data: Map<String, Any?>)
     fun camComplete(data: Map<String, Any?>)
     fun camError(message: String)
+    /** The window the preview is in, to measure how smoothly it is drawn. Null = not known. */
+    fun camWindow(): android.view.Window?
     /** Lights-off test events (docs/DARK_TRIGGER.md §5 DarkEvent) */
     fun camDark(data: Map<String, Any?>)
     /** two-light test result (docs/TWO_LIGHT.md §5 TwoLightCompleteEvent); [gen] = the run's ScreenLight generation */
@@ -105,6 +112,8 @@ class GlintCamera(
     val zoomRatio: Float = 1f,
     val room: Boolean = false,       // room scan: turn in place, views stream into RoomProcessor
     val sensitivity: String = "standard",
+    val picture: Boolean = false,    // room scan: also paint a picture of the room (RoomPicture) and keep it in the vault
+    val floor: Boolean = false,      // room scan, Developer: offer a lap with the phone tilted down after the turn (FloorLap)
   ) {
     fun validated() = copy(
       views = if (room) 1000 else views.coerceIn(1, 12),
@@ -129,12 +138,27 @@ class GlintCamera(
   private val orientation = OrientationTracker(context)
   private var room: RoomProcessor? = null
   private var roomViews = 0
+  /** Picture of the room, painted beside the analysis from the same views. Null = not asked for. */
+  private var picture: RoomPicture? = null
+  /** The sharp one (docs/ROOMVIEW.md), from the same frames. Null = not asked for, or `room.sharp` is off. */
+  private var pano: RoomPano? = null
+  /** Dev, "Save scans on this phone": the raw views of a room sweep. Null = off, the normal case. */
+  private var recorder: RoomRecorder? = null
+  /** The floor lap that has the camera now (mode "floor"). Null = none, the normal case. Changed on the camera thread only. */
+  @Volatile private var lap: FloorLap? = null
+  private var laps = 0
+  /** Why the last turn got no lap, in the words of FloorWhy (Glint.types.ts). Camera thread only. */
+  private var noLap: String? = null
+  /** Rolling shutter: from the first to the last row's exposure, as the scan's first frame reports it. */
+  private var skewNs = 0L
   /** Orientation when the chosen torch-on frame of this cycle arrived (glint pixels live in that frame). */
   private var bestLitMatrix: FloatArray? = null
   /** Camera bearing of the last room view: steps are measured as the real turn, not gyro yaw. */
   private var lastViewBearing: Double? = null
   /** Focal length in px for the 1280-wide sensor stream (same for the upright frame). */
   @Volatile private var focalPx = 1000.0
+  /** False = this phone didn't say what focalPx is made of, so it is a guess: a close-up then stores none. */
+  private var focalKnown = false
 
   private var chars: CameraCharacteristics? = null
   private var cameraId: String? = null
@@ -152,6 +176,8 @@ class GlintCamera(
   private var scanGen = 0
   private var released = false
   private var pendingOpen = false
+  /** open() was called while an earlier open had not answered yet: open again on this texture when it has. Null = no. */
+  private var wanted: SurfaceTexture? = null
 
   @Volatile private var lastResult: TotalCaptureResult? = null
   private var lastLockedResult: TotalCaptureResult? = null
@@ -164,6 +190,9 @@ class GlintCamera(
   private var frameIdx = 0
   private var lag = -1
   private var lastPh = -1
+  private var captureNoted = false
+  private var activeLens: String? = null
+  private var lensSwitches = 0
   private val calib = ArrayList<Pair<Int, Float>>()
   private val pendingPhase = HashMap<Long, Int>()
   private val flashStates = HashMap<Long, Int>()
@@ -186,12 +215,16 @@ class GlintCamera(
   @Volatile private var irDetect = false
   private val ir = IrDetector()
   private var lastIrMs = 0L
-  /** Find it: the saved crop of a room spot, matched against the preview. */
-  @Volatile private var lock: TargetLock? = null
+  /** Find it: recognises the surroundings of a find, or its own photo, in the preview. Null = nothing to find. */
+  private var finder: SceneLock? = null
+  private var findThing: SceneLock.Thing? = null
+  private var findScene: SceneLock.Scene? = null
   private var lastLockMs = 0L
   /** Zoom ratio for the preview (scans take theirs from ScanOptions). */
   @Volatile private var previewZoom = 1f
   @Volatile var hasFlash = false; private set
+  /** False once the device is gone (closed, taken by another app, failed): it has to be opened again. */
+  @Volatile var isOpen = false; private set
   private var manual = false
   private var canManualFocus = false
   private var perFrameControl = false
@@ -214,7 +247,8 @@ class GlintCamera(
   fun open(texture: SurfaceTexture) {
     handler.post {
       if (released) return@post
-      if (device != null || pendingOpen) return@post
+      if (device != null) return@post
+      if (pendingOpen) { wanted = texture; return@post }
       val myGen = ++gen
       try {
         val id = pickCamera() ?: run {
@@ -234,6 +268,7 @@ class GlintCamera(
         run {
           val fmm = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
           val phys = ch.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+          focalKnown = fmm != null && phys != null && phys.width > 0
           if (fmm != null && phys != null && phys.width > 0) focalPx = (fmm / phys.width * frameSize.width).toDouble()
         }
         texture.setDefaultBufferSize(frameSize.width, frameSize.height)
@@ -248,24 +283,40 @@ class GlintCamera(
         }
         pendingOpen = true
         cm.openCamera(id, object : CameraDevice.StateCallback() {
-          override fun onOpened(d: CameraDevice) {
+          private var answered = false
+
+          /** The first answer ends the wait. True = the camera was closed meanwhile and wanted again: it is being opened. */
+          private fun answer(): Boolean {
+            if (answered) return false // a late word about a device we had: another open may be pending by now
+            answered = true
             pendingOpen = false
-            if (myGen != gen || released || reader == null || previewSurface == null) {
+            val again = wanted
+            wanted = null
+            if (myGen == gen || again == null || released) return false
+            this@GlintCamera.open(again)
+            return true
+          }
+          override fun onOpened(d: CameraDevice) {
+            val again = answer() // only posts the next open: this device is closed first
+            if (again || myGen != gen || released || reader == null || previewSurface == null) {
               d.close(); if (released) quitSoon(); return
             }
             device = d
+            isOpen = true
+            inUse = this@GlintCamera
             createSession(myGen)
           }
           override fun onDisconnected(d: CameraDevice) {
-            pendingOpen = false
+            val again = answer()
             d.close()
-            if (device === d) teardown("Camera disconnected (another app may be using it)")
+            // myGen == gen: also when it went before it was open, or nobody would hear of it
+            if (!again && (device === d || myGen == gen)) teardown("Camera disconnected (another app may be using it)")
             if (released) quitSoon()
           }
           override fun onError(d: CameraDevice, error: Int) {
-            pendingOpen = false
+            val again = answer()
             d.close()
-            if (device === d || myGen == gen) teardown("Camera error $error")
+            if (!again && (device === d || myGen == gen)) teardown("Camera error $error")
             if (released) quitSoon()
           }
         }, handler)
@@ -280,6 +331,7 @@ class GlintCamera(
   /** Stops the camera but keeps the thread so open() can be called again. */
   fun close() {
     handler.post {
+      wanted = null
       teardown(null)
       runCatching { reader?.close() }
       reader = null
@@ -291,6 +343,9 @@ class GlintCamera(
   fun release() {
     handler.post {
       released = true
+      wanted = null
+      finder?.release()
+      finder = null
       teardown(null)
       runCatching { reader?.close() }
       reader = null
@@ -305,9 +360,16 @@ class GlintCamera(
 
   /** Single teardown path for close, disconnect, errors. Camera thread only. */
   private fun teardown(reason: String?) {
+    lap?.let { endFloorNow(it.number, "camera", preview = false) }
     orientation.stop()
     room?.cancel()
     room = null
+    picture?.cancel()
+    picture = null
+    pano?.cancel()
+    pano = null
+    recorder?.cancel()
+    recorder = null
     gen++
     scanGen++ // stale metering/timeout timers become no-ops (don't clear the queue: a pending open() may be in it)
     motion.stop()
@@ -315,6 +377,8 @@ class GlintCamera(
     session = null
     runCatching { device?.close() }
     device = null
+    isOpen = false
+    if (inUse === this) inUse = null
     // review 13 / dark review 12: the test modes count as busy too
     val busy = mode == "metering" || mode == "scanning" || mode.startsWith("tl_") || mode.startsWith("dark")
     val wasScan = mode == "metering" || mode == "scanning"
@@ -349,10 +413,32 @@ class GlintCamera(
 
   fun setFindTarget(dataUri: String?, gx: Int, gy: Int) {
     handler.post {
-      lock?.release()
-      lock = dataUri?.let { TargetLock(it, gx, gy) }?.takeIf { it.valid }
-      if (mode == "preview") startPreview()
+      findThing = dataUri?.let { SceneLock.Thing(it, gx, gy) }
+      aimFinder()
     }
+  }
+
+  /** The find in the directions of a stored room picture. Null = don't look for its surroundings. */
+  internal fun setFindScene(scene: SceneLock.Scene?) {
+    handler.post {
+      findScene = scene
+      aimFinder()
+    }
+  }
+
+  /** Camera thread. The learning and the looking are on the finder's own thread. */
+  private fun aimFinder() {
+    val wanted = !released && (findThing != null || findScene != null)
+    val had = finder != null
+    if (wanted) {
+      val f = finder ?: SceneLock(context) { listener.camProgress(it) }.also { finder = it }
+      f.setThing(findThing)
+      f.setScene(findScene)
+    } else {
+      finder?.release()
+      finder = null
+    }
+    if (had != wanted && mode == "preview") startPreview() // frames are only read when somebody wants them
   }
 
   fun setIrDetect(on: Boolean) {
@@ -427,7 +513,7 @@ class GlintCamera(
   private fun startPreview() {
     val s = session ?: return
     guard("startPreview") {
-      val b = baseRequest(withReader = irDetect || lock != null) ?: return
+      val b = baseRequest(withReader = irDetect || finder != null) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
       b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
       b.set(CaptureRequest.FLASH_MODE,
@@ -447,8 +533,10 @@ class GlintCamera(
     handler.post {
       if (session == null || device == null) { listener.camError("Camera not ready"); return@post }
       if (mode == "metering" || mode == "scanning") return@post
+      lap?.let { endFloorNow(it.number, "other") }
       opts = v
       scanGen++
+      joining?.skipBand() // that room gets the discs, and still its plan
       ScanStore.dropAll() // only the newest scan is kept in RAM
       meterThenScan()
     }
@@ -461,6 +549,8 @@ class GlintCamera(
       when (mode) {
         "scanning" -> finishScan("user")
         "metering" -> cancelScan()
+        // Before the lap was begun this is a late word about the turn, which had ended by itself: the lap goes on
+        "floor" -> lap?.let { if (it.begun) endFloorNow(it.number, "other") }
       }
     }
   }
@@ -468,12 +558,19 @@ class GlintCamera(
   fun cancelScan() {
     handler.post {
       tl?.let { endTwoLightNow(it, "cancelled", null) }
+      lap?.let { endFloorNow(it.number, "other") }
       if (mode == "metering" || mode == "scanning") {
         scanGen++
         motion.stop()
         orientation.stop()
         room?.cancel()
         room = null
+        picture?.cancel()
+        picture = null
+        pano?.cancel()
+        pano = null
+        recorder?.cancel()
+        recorder = null
         scan = null
         startPreview()
         listener.camState("cancelled", "Scan cancelled")
@@ -491,6 +588,9 @@ class GlintCamera(
     meterStartNs = System.nanoTime()
     lastLockedResult = null
     listener.camState("metering", "Hold still: locking focus and exposure")
+    // room: how directions land on the preview, for what is drawn over it during the sweep
+    if (opts.room) listener.camProgress(mapOf(
+      "focalPx" to focalPx * opts.zoomRatio, "frameW" to frameSize.height, "frameH" to frameSize.width))
     guard("metering") {
       val b = baseRequest(withReader = false) ?: return
       b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
@@ -588,6 +688,9 @@ class GlintCamera(
       sc.info.put("perFrameControl", perFrameControl)
       sc.info.put("meteredExposureNs", meteredExp)
       sc.info.put("meteredIso", meteredIso)
+      // Boost above 100 while metering means the locked frames come out darker than metered. Recorded, not corrected:
+      // the thresholds were tuned this way (FINAL_PLAN F3).
+      sc.info.put("meteredBoost", r?.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1)
       sc.info.put("exposureNs", lockedExposureNs)
       sc.info.put("iso", lockedIso)
       sc.info.put("evBias", opts.evBias)
@@ -595,9 +698,11 @@ class GlintCamera(
       sc.info.put("runLength", R)
       sc.info.put("dropFirst", opts.dropFirst)
       sc.info.put("zoomRatio", opts.zoomRatio.toDouble())
+      if (focalKnown) sc.info.put("focalPx", focalPx * opts.zoomRatio) // zoom included, as in recordRoom(); tools/lens_memory.py cuts by it
       sc.info.put("sensorOrientation", sensorOrientation)
     }
     frameIdx = 0; lag = -1; lastPh = -1
+    captureNoted = false; activeLens = null; lensSwitches = 0
     calib.clear(); pendingPhase.clear(); flashStates.clear(); diag.clear()
     resetCycle()
     scanStartNs = System.nanoTime()
@@ -618,10 +723,19 @@ class GlintCamera(
         "high" -> GlintPipeline.Params(bandLook = 0.62, minPeakLook = 70.0)
         else -> GlintPipeline.Params()
       }
-      RoomProcessor(focalPx * opts.zoomRatio, params.copy(persistenceInFrame = true)) { look ->
-        listener.camProgress(mapOf("roomLook" to look))
+      RoomProcessor.readSwitch(context)
+      RoomProcessor(focalPx * opts.zoomRatio, params.copy(persistenceInFrame = true)) { live ->
+        listener.camProgress(mapOf(
+          "roomLook" to live.look, "roomSpots" to live.spots, "roomWindows" to listOf(live.done, live.total)))
       }
     } else null
+    picture?.cancel()
+    picture = if (opts.room && opts.picture) RoomPicture(focalPx * opts.zoomRatio) else null
+    pano?.cancel()
+    pano = if (picture != null && sharpOn()) runCatching { RoomPano(memory().let { it.first || it.second.lowMemory }) }.getOrNull() else null
+    skewNs = 0L
+    recorder?.cancel()
+    recorder = if (opts.room && opts.export) recordRoom() else null
     mode = "scanning"
     guard("setRepeatingBurst") { s.setRepeatingBurst(burst, scanCallback, handler) }
     if (mode != "scanning") return
@@ -641,12 +755,38 @@ class GlintCamera(
     }
     override fun onCaptureCompleted(s: CameraCaptureSession, req: CaptureRequest, result: TotalCaptureResult) {
       lastResult = result
+      noteCapture(result)
       if (opts.diagnostic) {
         val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
         flashStates[ts] = result.get(CaptureResult.FLASH_STATE) ?: -1
         if (flashStates.size > 256) flashStates.clear()
       }
     }
+  }
+
+  /** What the phone really did with the burst: saved with the scan, and a lens switch spoils the current cycle. */
+  private fun noteCapture(r: TotalCaptureResult) {
+    val lens = r.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+    val info = scan?.info ?: return
+    if (!captureNoted) {
+      captureNoted = true
+      if (pano != null || recorder != null) skewNs = r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L
+      info.put("processing", JSONObject()
+        .put("noiseReduction", r.get(CaptureResult.NOISE_REDUCTION_MODE) ?: -1)
+        .put("edge", r.get(CaptureResult.EDGE_MODE) ?: -1)
+        .put("tonemap", r.get(CaptureResult.TONEMAP_MODE) ?: -1)
+        .put("stabilisation", r.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE) ?: -1))
+      info.put("usedBoost", r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: -1)
+      info.put("activeLens", lens ?: "unknown")
+      r.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { info.put("lensFocalMm", it.toDouble()) }
+    }
+    if (lens != null && activeLens != null && lens != activeLens) {
+      lensSwitches++
+      info.put("lensSwitches", lensSwitches)
+      cycleMaxSpeed = Double.MAX_VALUE // lit and unlit would come from different lenses: never a view
+      Log.w(tag, "lens changed during the scan: $activeLens -> $lens")
+    }
+    if (lens != null) activeLens = lens
   }
 
   private fun onImage(r: ImageReader) {
@@ -656,8 +796,9 @@ class GlintCamera(
       if (mode.startsWith("tl_")) { onTwoLightFrame(img); return }
       if (mode == "dark") { onDarkFrame(img); return }
       if (mode == "dark-arming") { onDarkProbeFrame(img); return }
-      if (mode == "preview" && lock != null) { onLockFrame(img); return }
+      if (mode == "preview" && finder != null) { onLockFrame(img); return }
       if (mode == "preview" && irDetect) { onIrFrame(img); return }
+      if (mode == "floor") { lap?.frame(img); return }
       if (mode != "scanning") return
       val ts = img.timestamp
       val phase = pendingPhase.remove(ts) ?: return
@@ -673,21 +814,12 @@ class GlintCamera(
     }
   }
 
-  /** Find it: ~8 matches a second; reports where the saved spot is in the preview, or a low score. */
+  /** Find it: at most ~8 looks a second, each reported as progress with `lock` and `facing`; the finder skips what it can't keep up with. */
   private fun onLockFrame(img: Image) {
     val now = android.os.SystemClock.elapsedRealtime()
     if (now - lastLockMs < LOCK_EVERY_MS) return
     lastLockMs = now
-    val l = lock ?: return
-    val w = img.width; val h = img.height
-    YuvUtil.copyY(img, scratch)
-    val hit = runCatching { l.process(scratch, w, h, sensorOrientation) }.getOrNull()
-    listener.camProgress(mapOf(
-      "lock" to hit?.let { mapOf("x" to it.x, "y" to it.y, "score" to it.score, "margin" to it.margin, "scale" to it.scale) },
-      "lockMs" to (android.os.SystemClock.elapsedRealtime() - now),
-      "frameW" to (if (sensorOrientation % 180 != 0) h else w),
-      "frameH" to (if (sensorOrientation % 180 != 0) w else h),
-    ))
+    finder?.onFrame(img, sensorOrientation, focalPx, previewZoom.toDouble())
   }
 
   /** ~10 analyses a second are plenty for a person panning; the rest of the frames are skipped. */
@@ -716,27 +848,19 @@ class GlintCamera(
     val R = opts.runLength
     val period = 2 * R
 
-    // 1) torch lag: 0 on per-frame-control devices, otherwise estimated over the first 3 cycles
+    // 1) torch lag, measured over the first 3 cycles on every phone (see TorchLag)
     if (lag < 0) {
       calib.add(phase to luma)
       if (opts.diagnostic) diag.add(mapOf("i" to frameIdx, "phase" to phase, "flash" to flashState, "luma" to luma, "lit" to null))
       if (calib.size < 3 * period) return
-      var bestLag = 0; var bestContrast = -1e9f
-      for (L in (if (perFrameControl) 0..0 else 0 until period)) {
-        var on = 0f; var nOn = 0; var off = 0f; var nOff = 0
-        for ((p, l) in calib) {
-          val ph = ((p - L) % period + period) % period
-          if (!keep(ph % R)) continue
-          if (ph < R) { on += l; nOn++ } else { off += l; nOff++ }
-        }
-        val c = if (nOn > 0 && nOff > 0) on / nOn - off / nOff else -1e9f
-        if (c > bestContrast) { bestContrast = c; bestLag = L }
-      }
-      lag = bestLag
+      val t = TorchLag.estimate(calib, R, ::keep)
+      lag = t.lag
       scan?.info?.put("torchLagFrames", lag)
-      scan?.info?.put("torchContrast", bestContrast.toDouble())
-      Log.i(tag, "torch lag=$lag contrast=$bestContrast perFrame=$perFrameControl")
-      if (bestContrast < 1.0f) {
+      scan?.info?.put("torchContrast", t.contrast.toDouble())
+      scan?.info?.put("torchContrastAtZero", t.contrastAtZero.toDouble())
+      scan?.info?.put("torchContrastBest", t.best.toDouble())
+      Log.i(tag, "torch lag=$lag contrast=${t.contrast} atZero=${t.contrastAtZero} best=${t.best} perFrame=$perFrameControl")
+      if (!t.usable) {
         listener.camProgress(mapOf("warning" to "The torch barely changes the picture. Move closer to the object."))
       }
       return
@@ -814,12 +938,20 @@ class GlintCamera(
         val m = bestLitMatrix ?: orientation.matrix?.copyOf()
         val bin = rp.add(ViewPair(roomViews, uw, uh, litUp, unlitUp, vMeta, lit2Up), m)
         roomViews++
+        val start = rp.startBearing
+        if (m != null && start != null) {
+          picture?.offer(litUp, uw, uh, m, start)
+          pano?.let { offerSharp(it, litUp, uw, uh, m, start) }
+        }
+        recorder?.add(roomViews - 1, uw, uh, litUp, unlitUp, JSONObject()
+          .put("matrix", RoomRecorder.matrix(middle()?.let { OrientationHub.matrixAt(it) })).put("late", RoomRecorder.matrix(m))
+          .put("startBearing", start ?: JSONObject.NULL).put("about", vMeta))
         motion.mark()
         val bearing = m?.let { OrientationTracker.forward(it).first }
         lastViewBearing = bearing ?: lastViewBearing
         val rel = if (bearing != null && rp.startBearing != null) OrientationTracker.angleDiff(bearing, rp.startBearing!!) else 0.0
         listener.camView(mapOf("index" to roomViews - 1, "count" to roomViews, "target" to 0,
-          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel, "bin" to bin))
+          "coveredDeg" to rp.coveredBins() * 10, "relBearing" to rel, "bin" to bin, "startBearing" to start))
         if (rp.coveredBins() >= 36) { finishScan("done"); return }
       } else {
         val v = ViewPair(s.views.size, uw, uh, litUp, unlitUp, vMeta, lit2Up)
@@ -846,17 +978,183 @@ class GlintCamera(
     resetCycle()
   }
 
+  private fun recordRoom(): RoomRecorder? {
+    val id = "room_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+    return RoomRecorder.open(context, id, JSONObject()
+      .put("id", id).put("device", android.os.Build.MODEL).put("focalPx", focalPx * opts.zoomRatio)
+      .put("exposureNs", lockedExposureNs).put("iso", lockedIso).put("realtime", caps?.tsRealtime == true).put("stepDeg", opts.stepDeg)
+      .put("sensitivity", opts.sensitivity).put("epoch", orientation.epoch).put("absolute", orientation.absolute))
+  }
+
+  /** When the exposure of the chosen torch-on frame was half done, on the sensors' clock. Null = not known on this phone. */
+  private fun middle(): Long? {
+    val ts = bestLitMeta?.optLong("ts") ?: return null
+    return if (ts > 0 && caps?.tsRealtime == true) ts + (lockedExposureNs + skewNs) / 2 else null
+  }
+
+  /** The same frame for the sharp picture, with the time its exposure was half done. It reads the frame, never writes it. */
+  private fun offerSharp(p: RoomPano, nv21: ByteArray, w: Int, h: Int, late: FloatArray, start: Double) {
+    val meta = bestLitMeta ?: return
+    p.offer(
+      RoomPano.Shot(
+        roomViews - 1, nv21, w, h, focalPx * opts.zoomRatio, middle(), lockedExposureNs,
+        meta.optDouble("gyroSpeed", 0.0), meta.optDouble("sharpness", 0.0), late,
+      ),
+      start,
+    )
+  }
+
+  /** The switch of docs/ROOMVIEW.md 5.8. */
+  private fun sharpOn() = context.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.sharp", null) != "off"
+
+  /** Whether this is a phone with little memory, and how much is free now. */
+  private fun memory(): Pair<Boolean, ActivityManager.MemoryInfo> {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    return am.isLowRamDevice to ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+  }
+
+  /** What JS knows as a reason for a room without distances (RoomResult.depthWhy). Everything else is "failed". */
+  private val DEPTH_WHY = setOf("hot", "memory", "failed", "slow", "absent", "unsupported")
+
+  // ------------------------------------------------------------------ the floor lap (FloorLap.kt, docs/ROOMVIEW.md 5.11)
+
+  private val floorCallback = object : CameraCaptureSession.CaptureCallback() {
+    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+      lastResult = result
+      lap?.result(result)
+    }
+  }
+
+  /**
+   * Instead of the preview after a turn, while everything of the turn is still there. Null = there is no lap, and the caller goes on
+   * exactly as without one; [noLap] says why. Whether it is really offered is known a second later, with the finds and the depth
+   * model's answer.
+   */
+  private fun beginFloor(): FloorLap? {
+    noLap = "other"
+    val dir = recorder?.hold()
+    val l = try {
+      newLap(dir)
+    } catch (e: Throwable) { // whatever it is: the finds of the turn are still to be handed on
+      Log.w(FloorLap.TAG, "no lap: ${e.javaClass.simpleName}")
+      lap?.let { it.end("other") } ?: dir?.let { RoomRecorder.release(it.name) }
+      lap = null
+      mode = "scanning" // finishScan goes on with the preview
+      return null
+    }
+    if (l == null) dir?.let { RoomRecorder.release(it.name) }
+    return l
+  }
+
+  private fun newLap(dir: File?): FloorLap? {
+    val rp = room
+    val start = rp?.startBearing
+    val bins = rp?.coveredBins() ?: 0
+    val heat = DeviceState.thermal(context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+    val why = when {
+      start == null || bins < FloorLap.WHOLE_BINS -> "turn"
+      picture == null || pano == null || !sharpOn() -> "picture"
+      !manual || !hasFlash || caps?.tsRealtime != true -> "camera"
+      heat > FloorLap.OFFER_HEAT -> "heat"
+      memory().second.lowMemory -> "memory"
+      else -> null
+    }
+    Log.i(FloorLap.TAG, "turn {\"bins\":$bins,\"heat\":$heat,\"why\":${why?.let { "\"$it\"" }}}")
+    if (why != null || start == null) {
+      noLap = why
+      return null
+    }
+    val s = session ?: return null
+    val q = floorRequest() ?: return null
+    val l = FloorLap(
+      context, ++laps, dir, start, orientation.epoch, focalPx * opts.zoomRatio, sensorOrientation, activeLens,
+      { memory().second.let { it.lowMemory to it.availMem } }, listener::camWindow, listener::camProgress,
+    )
+    lap = l
+    s.setRepeatingRequest(q, floorCallback, handler)
+    mode = "floor"
+    l.open()
+    floorTick(l)
+    return l
+  }
+
+  /** The light, focus and colours of the turn, but the torch stays on, and 10 ms at most: they turn faster now. */
+  private fun floorRequest(): CaptureRequest? {
+    val b = baseRequest(withReader = true) ?: return null
+    val exp = min(lockedExposureNs, 10_000_000L)
+    val isos = chars?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: Range(100, 3200)
+    b.set(CaptureRequest.CONTROL_AWB_LOCK, true)
+    b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+    b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, exp)
+    b.set(CaptureRequest.SENSOR_SENSITIVITY, (lockedIso * (lockedExposureNs.toDouble() / exp)).roundToInt().coerceIn(isos.lower, isos.upper))
+    b.set(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
+    if (canManualFocus) {
+      b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+      b.set(CaptureRequest.LENS_FOCUS_DISTANCE, lockedFocus)
+    } else {
+      b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+    }
+    b.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+    return b.build()
+  }
+
+  private fun floorTick(l: FloorLap) {
+    if (lap !== l) return
+    val why = l.due()
+    if (why != null) endFloorNow(l.number, why) else handler.postDelayed({ floorTick(l) }, FloorLap.TICK_MS)
+  }
+
+  /** The one way out of a lap, from any thread. Of a lap that is over it does nothing. */
+  private fun endFloor(number: Int, why: String) {
+    handler.post { endFloorNow(number, why) }
+  }
+
+  /** Camera thread. The preview first, then the result may go. [preview] = false: the camera is being closed. */
+  private fun endFloorNow(number: Int, why: String, preview: Boolean = true) {
+    val l = lap ?: return
+    if (l.number != number) return
+    lap = null // first: a preview that fails comes back here through teardown
+    if (mode == "floor") {
+      mode = "idle"
+      if (preview) startPreview()
+    }
+    l.end(why)
+  }
+
+  /** The finds are stored, and they were told to tilt the phone. [whole]: JS too says that the turn went all the way round. */
+  fun startFloor(whole: Boolean) {
+    handler.post {
+      val l = lap ?: return@post
+      if (whole) l.begin(frameSize.width * frameSize.height * 3 / 2) else endFloorNow(l.number, "other")
+    }
+  }
+
+  fun skipFloor() {
+    lap?.let { endFloor(it.number, "skip") }
+  }
+
   private fun finishScan(reason: String) {
     if (mode != "scanning") return
     scanGen++ // cancels the timeout
     motion.stop()
-    startPreview()
+    val floor = if (opts.floor) beginFloor() else null
+    if (floor == null) startPreview()
     val s = scan ?: return
+    val refused = if (opts.floor && floor == null) noLap else null
     scan = null
     val rp = room
     room = null
+    val pic = picture
+    picture = null
+    val sharp = pano
+    pano = null
+    val raw = recorder
+    recorder = null
+    if (sharp != null) joining = sharp
+    if (pic != null) making = pic
     if (rp != null) {
       orientation.stop()
+      val epoch = orientation.epoch // the same in the plan and in the result
       val base = mapOf<String, Any?>("scanId" to s.id, "views" to roomViews, "reason" to reason, "room" to true, "frames" to frameIdx)
       listener.camState("analysing", "Finishing the room map…")
       // windows still queued are analysed off the camera thread
@@ -866,15 +1164,77 @@ class GlintCamera(
             mapOf("spots" to emptyList<Any>(), "flaggedCount" to 0, "uncertainCount" to 0, "views" to 0, "windows" to 0,
               "coveredDeg" to 0, "coverage" to List(36) { false }, "startBearing" to 0.0, "error" to (it.message ?: "failed"))
           }
-          listener.camComplete(base + ("roomResult" to (result + mapOf(
+          val own = mapOf<String, Any?>(
             "absoluteBearing" to orientation.absolute,
             // what Find it needs to project a spot onto the live preview
-            "epoch" to orientation.epoch,
+            "epoch" to epoch,
             "focalPx" to focalPx, // at 1x, as the Find it preview runs
             "frameW" to frameSize.height, "frameH" to frameSize.width,
+          )
+          // The finds first, and on their own: whatever happens to the picture or the depth model, they are kept.
+          val good = result["error"] == null
+          val whyNot by lazy { if (!good) "failed" else runCatching { DepthModel.whyNot(context) }.getOrDefault("failed") }
+          val offers = floor != null && floor.running && whyNot == null
+          val aboutFloor = when {
+            offers -> mapOf("floor" to true)
+            floor != null -> mapOf("floorWhy" to when (whyNot) { null -> "other"; "hot" -> "heat"; "memory" -> "memory"; else -> "depth" })
+            refused != null -> mapOf("floorWhy" to refused)
+            else -> emptyMap()
+          }
+          if (good) listener.camProgress(mapOf("roomFinds" to (result + own + mapOf("pictureSharp" to false) + aboutFloor)))
+          if (offers) handler.post { floor.offer() } else if (floor != null) {
+            Log.i(FloorLap.TAG, "not offered {\"lap\":${floor.number},\"good\":$good,\"depth\":\"$whyNot\"}")
+            endFloor(floor.number, "other")
+          }
+          raw?.finish(JSONObject().put("skewNs", skewNs).put("reason", reason).put("room", RoomRecorder.plain(result)).put("spots", rp.everySpot()))
+          // While they turn for the floor the phone is for the camera and the screen alone. The depth model works on the chip that also draws
+          // the screen: beside it the screen stood still for up to a second, and photos of the lap were lost (30 December, A52s). The band needs its
+          // distances anyway, so all of it waits, and then goes on as it does without a lap: every time limit below begins after the lap
+          if (offers) floor.await()
+          val whyNow = if (offers) runCatching { DepthModel.whyNot(context) }.getOrDefault("failed") else whyNot // half a minute later
+          // The depth model starts only now: a graphics driver that crashes takes the whole app with it.
+          // Distances are only for the sharp picture: when that is off or not asked for, there is no reason to give.
+          val wanted = pic != null && sharpOn()
+          if (whyNow == null && sharp != null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNow")
+          if (whyNow == "hot") sharp?.keepForLater = true // it is measured when the phone has cooled (RoomLater)
+          if (offers) floor.modelBegins(whyNow)
+          // Where to go next, as soon as it is known: before the picture, which takes a few seconds more. Once, and the result says the same.
+          var told = !good
+          var layout: Map<String, Any?>? = null
+          val plan = Any()
+          fun tell(l: Map<String, Any?>?) {
+            synchronized(plan) {
+              if (told) return
+              told = true
+              layout = l
+            }
+            listener.camProgress(mapOf("roomPlan" to mapOf(
+              "coverage" to result["coverage"], "startBearing" to result["startBearing"], "epoch" to epoch, "views" to result["views"], "layout" to l)))
+          }
+          if (sharp?.deep != true) tell(null)
+          val whole = withPicture(result, pic, sharp, floor, ::tell)
+          tell(null) // no band, so nothing was told yet
+          val id = whole["pictureId"] as? String
+          val late = if (layout == null && id != null && whole["pictureSharp"] == true) sharp?.later else null
+          if (late != null && id != null) RoomLater.hold(context, late, id, mapOf(
+            "coverage" to result["coverage"], "startBearing" to result["startBearing"], "epoch" to epoch, "views" to result["views"]),
+            (whole["spots"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>())
+          floor?.await() // long over if it was offered; else it ends in this moment
+          listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
+            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNow ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
+          // The real floor, for a room that has its distances or still gets them, and what lies below the band, which needs none
+          val level = sharp?.level
+          if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null || level != null)) RoomFloor.hold(context, id, level, marksOf(whole)) { floor.whole() }
         }
-      }.onFailure { listener.camComplete(base) }
+      }.onFailure {
+        pic?.cancel()
+        sharp?.cancel()
+        raw?.cancel()
+        made(pic, sharp)
+        floor?.let { endFloorNow(it.number, "other") }
+        listener.camComplete(base)
+      }
       return
     }
     s.info.put("endReason", reason)
@@ -900,6 +1260,88 @@ class GlintCamera(
         listener.camComplete(payload)
       }
     }.onFailure { listener.camComplete(payload) }
+  }
+
+  /** The finds that have a place on the sharp picture. */
+  private fun marksOf(result: Map<String, Any?>): List<SphereMark> = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
+    val m = s as? Map<*, *>
+    val rel = (m?.get("picRel") as? Number)?.toDouble() ?: return@mapNotNull null
+    SphereMark((m["id"] as? Number)?.toInt() ?: return@mapNotNull null, rel, (m["picElevation"] as? Number)?.toDouble() ?: return@mapNotNull null)
+  }
+
+  /** Nothing is being made of these two any more. */
+  private fun made(pic: RoomPicture?, sharp: RoomPano?) {
+    if (joining === sharp) joining = null
+    if (making === pic) making = null
+  }
+
+  /**
+   * The picture of the last sweep is not wanted, or ([all] = false) only its sharp part: the result then comes at once, or in a few
+   * seconds while the depth model is at work, for where to go next still counts. Any thread.
+   */
+  fun skipPicture(all: Boolean) {
+    lap?.let { endFloor(it.number, "other") }
+    joining?.skipBand()
+    if (all) making?.cancel()
+  }
+
+  /** The last sweep itself is thrown away: nothing more is made of it, and no plan either. Any thread. */
+  fun dropPicture() {
+    lap?.let { endFloor(it.number, "other") }
+    joining?.cancel()
+    making?.cancel()
+  }
+
+  /** Adds the room picture and each spot's place in it. The finds are the same with or without it. Export thread. */
+  private fun withPicture(
+    result: Map<String, Any?>, pic: RoomPicture?, sharp: RoomPano?, floor: FloorLap?, onPlan: (Map<String, Any?>?) -> Unit,
+  ): Map<String, Any?> {
+    val without = result + mapOf("pictureSharp" to false)
+    if (pic == null || result["error"] != null) {
+      pic?.cancel()
+      sharp?.cancel()
+      made(pic, sharp)
+      return without
+    }
+    val began = SystemClock.elapsedRealtime()
+    val before = sharp?.steps ?: 0
+    fun told(done: Int) = listener.camProgress(mapOf("roomBuild" to listOf(done, before + RoomPicture.STEPS)))
+    val band = sharp?.let { s ->
+      s.marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { RoomRecorder.mark(it as? Map<*, *>) }
+      s.keepLevel = floor != null && RoomFloor.sphere(context)
+      s.freeBytes = { runCatching { memory().second.availMem }.getOrDefault(Long.MAX_VALUE) }
+      // After a lap the phone is warmer, and a warm one is slower: it may take the longer time, and gets its sharp picture for it.
+      // Without that picture the lap was for nothing
+      s.finish({ if (floor?.begun == true) 2 * RoomPicture.BAND_MS else RoomPicture.BAND_MS }, { told(it) }, onPlan)
+    }
+    // A band that took long must not cost the room its picture: storing it always gets its own time
+    val now = SystemClock.elapsedRealtime()
+    // For the dots of a report: where each find will be on the picture, as below. Nobody has judged them yet: they decide in the order
+    // of the result, the strongest first. An older find of this room that counts for more makes JS ask again (records.ts, smallDone)
+    val marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
+      val m = s as Map<*, *>
+      (if (band != null) RoomRecorder.mark(m)?.let { sharp.place(it) } else null)
+        ?: doubleArrayOf((m["relBearing"] as Number).toDouble(), (m["elevation"] as Number).toDouble())
+    }
+    val p = pic.finish(context, band, max(began + RoomPicture.ALL_MS, now + RoomPicture.STORE_MS), marks, marks.size) { told(before + it) }
+    made(pic, sharp)
+    if (p == null) return without
+    val spots = (result["spots"] as? List<*>).orEmpty().map { s ->
+      val m = s as Map<*, *>
+      // On a sharp picture a mark belongs where the picture shows the thing; the bearing is seen from the phone.
+      val on = if (p.sharp) RoomRecorder.mark(m)?.let { sharp?.place(it) } else null
+      val rel = on?.get(0) ?: (m["relBearing"] as Number).toDouble()
+      val up = on?.get(1) ?: (m["elevation"] as Number).toDouble()
+      // How far it is, where the map of distances knows. For its place in the picture that always does; as a number only when the
+      // size is known from the floor.
+      val metres = band?.source?.let { it.depth?.metres(rel, up, it.topDeg.toDouble(), it.heightDeg.toDouble()) }
+      val at = if (p.sharp && metres != null) RoomPicture.place(rel, up, metres) else RoomPicture.place(rel, up)
+      m + mapOf("x" to at[0], "y" to at[1], "z" to at[2]) +
+        (if (metres != null && band?.source?.depth?.by == "floor") mapOf("metres" to Math.round(metres * 10) / 10.0) else emptyMap()) +
+        (if (on != null) mapOf("picRel" to on[0], "picElevation" to on[1]) else emptyMap())
+    }
+    return result + mapOf(
+      "spots" to spots, "pictureId" to p.id, "thumb" to p.small?.thumb, "thumbLook" to p.small?.look, "pictureViews" to p.views, "pictureSharp" to p.sharp)
   }
 
   // ------------------------------------------------------------------ Lights-off test (docs/DARK_TRIGGER.md §4)
@@ -1898,6 +2340,15 @@ class GlintCamera(
   private fun tlLog(event: String, o: JSONObject) = twoLightLog(event, o.toString())
 
   companion object {
+    /** The view whose camera is open: small pictures of old rooms wait until there is none. */
+    @Volatile var inUse: GlintCamera? = null; private set
+    /**
+     * The sharp picture that is being joined after a sweep: a new scan needs the phone for itself. Shared, because the new
+     * scan can come from a new camera page.
+     */
+    @Volatile private var joining: RoomPano? = null
+    /** The room picture that is being made after a sweep, sharp or not: "Skip the picture" ends it. */
+    @Volatile private var making: RoomPicture? = null
     /** Find it: at most one visual match every 120 ms (the GLINT_LOCK log shows what each one costs, as lockMs) */
     const val LOCK_EVERY_MS = 120L
     const val AF_LOCK_TIMEOUT_MS = 1500L

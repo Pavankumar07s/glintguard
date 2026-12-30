@@ -9,6 +9,8 @@ import { settings, useSettings } from '@/lib/settings';
 import { store, useStore } from '@/lib/store';
 import { decideTest, traceJson, type TlDecision, type TlSpotDecision } from '@/lib/twolight';
 import { useCameraPermission } from '@/lib/useCameraPermission';
+import { links } from '@/r3/screens/links';
+import { instead } from '@/r3/shell/instead';
 import { CameraStage } from '@/ui/CameraStage';
 import { IconButton, PrimaryButton, Ring, Shutter, Tag, TextButton, TopBar, Txt } from '@/ui/controls';
 import { C, T } from '@/ui/theme';
@@ -24,7 +26,7 @@ const MAX_SHOWN = 6;
  * front camera, then from the bottom edge. The bands are drawn natively (ScreenLight.kt) so their
  * timing is exact; this screen only starts and cancels the test, speaks, and shows the result.
  */
-export default function TwoLight() {
+function TwoLight() {
   const insets = useSafeAreaInsets();
   const st = useSettings();
   const { twoLightRef } = useStore();
@@ -372,3 +374,5 @@ const styles = StyleSheet.create({
   facts: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, marginBottom: 8, borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.rule, paddingVertical: 8 },
   actions: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 12 },
 });
+
+export default instead(TwoLight, links.twoLight());

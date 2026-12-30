@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { feedback } from '@/lib/feedback';
 import { settings } from '@/lib/settings';
+import { links } from '@/r3/screens/links';
+import { instead } from '@/r3/shell/instead';
 import { Tag } from '@/ui/controls';
 import { C, DESIGN_H, DESIGN_W, T } from '@/ui/theme';
 
@@ -38,7 +40,7 @@ const SLIDES: { words: Word[]; photos?: Photo[]; art?: 'lens' | 'angles' | 'comp
 ];
 const BEAT_MS = 3400;
 
-export default function Intro() {
+function Intro() {
   const insets = useSafeAreaInsets();
   const { width, height } = Dimensions.get('window');
   const s = width / DESIGN_W;
@@ -191,3 +193,5 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.base },
   bar: { position: 'absolute', left: 20, right: 20, flexDirection: 'row', gap: 4 },
 });
+
+export default instead(Intro, links.intro({ again: '1' }));

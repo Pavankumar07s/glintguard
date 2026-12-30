@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Scan this room" (Widgets.kt): the whole widget is the button. The words shrink rather than being cut off. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@android:id/background"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/gg_widget_green"
+  android:contentDescription="@string/gg_scan_this_room"
+  android:orientation="vertical"
+  android:padding="16dp">
+
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1">
+    <ImageView
+      android:layout_width="54dp"
+      android:layout_height="match_parent"
+      android:importantForAccessibility="no"
+      android:scaleType="fitStart"
+      android:src="@drawable/gg_mark"
+      android:tint="@color/gg_native_on_green"/>
+  </FrameLayout>
+
+  <TextView
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_marginTop="8dp"
+    android:layout_weight="1"
+    android:autoSizeMaxTextSize="22sp"
+    android:autoSizeMinTextSize="11sp"
+    android:autoSizeTextType="uniform"
+    android:fontFamily="sans-serif-medium"
+    android:gravity="bottom|start"
+    android:importantForAccessibility="no"
+    android:maxLines="2"
+    android:text="@string/gg_scan_this_room"
+    android:textColor="@color/gg_native_on_green"/>
+</LinearLayout>

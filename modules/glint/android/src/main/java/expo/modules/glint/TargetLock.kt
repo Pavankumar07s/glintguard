@@ -19,12 +19,15 @@ import kotlin.math.roundToInt
  * degrees. This finds the saved crop of the spot in the live preview (normalised cross-correlation,
  * a few scales, quarter resolution) so the ring sits on the actual object.
  *
+ * It knows no turn and only sizes near 1, and nothing checks it: [SceneLock] does that, and asks this one only when there is no
+ * room picture to look in.
+ *
  * [dataUri] is the room spot's cropLit JPEG; ([gx], [gy]) is the glint inside it (px).
  */
-class TargetLock(dataUri: String, private val gx: Int, private val gy: Int) {
+class TargetLock(dataUri: String, internal val gx: Int, internal val gy: Int) {
   data class Hit(val x: Double, val y: Double, val score: Double, val margin: Double, val scale: Double)
 
-  private val template: Mat? = decode(dataUri)
+  internal val template: Mat? = decode(dataUri)
 
   val valid get() = template != null
 

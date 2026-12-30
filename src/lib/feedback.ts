@@ -21,16 +21,21 @@ let modeSet = false;
 function ensureAudioMode() {
   if (modeSet) return;
   modeSet = true;
-  setAudioModeAsync({ interruptionMode: 'mixWithOthers', shouldPlayInBackground: false }).catch(() => {
+  // playsInSilentMode must be spelled out: expo-audio passes a missing value on as "false" and then skips every
+  // prompt on a phone set to silent, without an error. The app's own Voice switch decides instead.
+  setAudioModeAsync({ interruptionMode: 'mixWithOthers', shouldPlayInBackground: false, playsInSilentMode: true }).catch(() => {
     modeSet = false; // try again on the next prompt
   });
 }
 
 function release(player: AudioPlayer) {
-  try {
-    player.remove();
-  } catch {
-    // already released
+  // On Android remove() alone leaves the player running, so the next prompt would talk over this one.
+  for (const stop of [() => player.pause(), () => player.release()]) {
+    try {
+      stop();
+    } catch {
+      // already released
+    }
   }
 }
 
@@ -40,8 +45,9 @@ function speakWithSystemVoice(text: string) {
 
 function stopAll() {
   Speech.stop();
-  if (playing) release(playing);
-  playing = null;
+  const player = playing;
+  playing = null; // first, so a late event of the old player can't act on the new one
+  if (player) release(player);
 }
 
 /** Plays the recorded clip for this prompt; false when there is none or it can't play. */
@@ -53,14 +59,18 @@ function playClip(text: string): boolean {
     ensureAudioMode();
     const player = createAudioPlayer(source);
     player.addListener('playbackStatusUpdate', (status) => {
-      if (!status.didJustFinish) return;
+      if (!status.didJustFinish && !status.error) return;
+      if (playing !== player) return; // already stopped or replaced
+      playing = null;
       release(player);
-      if (playing === player) playing = null;
+      if (status.error) speakWithSystemVoice(text); // never leave a prompt silent
     });
-    player.play();
     playing = player;
+    player.play();
     return true;
   } catch {
+    if (playing) release(playing);
+    playing = null;
     return false;
   }
 }

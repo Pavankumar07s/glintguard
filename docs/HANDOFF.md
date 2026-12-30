@@ -7,6 +7,74 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
 
 ---
 
+## 0. Where we are now (2026-12-30, midday): read this first, it replaces sections 4 and 5
+
+- **Final:** 2-3 Jan 2027, on a loaned iQOO 16. The demo is v1.4.1 unless Round 3 passes the gate below.
+- **On the A52s:** version 2.0.0 under the real name, with the four repairs of the 11:12 scan (branch `room-view`). "GlintGuard R3" is removed.
+  Scan of 29 Dec, 13:33: the webcam was 1st with one mark, Pavan called the scan perfect.
+- **On the A52s since 18:25 (commit 9e67eec):** the small room pictures on Places, in lists and in the report are drawn from the closed 3D
+  room: no black gap, straight edges (`RoomSmall.kt`, `src/r3/shell/smallPictures.ts`). Rooms that are stored already get a new one in the background,
+  once. Seen on the phone: both stored rooms were drawn from their real shape in 0.4 s each, no crash.
+- **On the A52s since 22:30 (commit 49988b8), seen working:** two faults of the build before are repaired. The room picture turns so that the most
+  important find is on it, and a report about another find makes its own (the webcam had no orange dot). The floor nobody saw takes its colour from
+  real floor, not from a blanket (`docs/ROOMVIEW.md` 5.10). Log tag `GlintSmall`: "the real shape in N ms" is good, "the box instead" gives the reason.
+- **Lens memory (mentor's question about training):** a laptop tool, not in the app (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`). It uses
+  Google's ready-made model. Our own network, trained once on Colab, was not better on our 11 lens spots. The memory has found no lens that the
+  rules missed. Its model file and pictures are not in this repo.
+- **Inside view from the real photos** (branch `floor-lap`, commit 2347433, 30 Dec midday; `SphereRun.kt` and the other `Sphere*.kt`, log tag `GlintFloor`).
+  From inside, the room is no longer a model with photos glued on it: every point of the screen shows the photo of that direction, down to the feet.
+  The phone makes it after a scan with the floor lap (Settings, Developer, "Floor lap" on).
+  - Seen on the A52s with the kept sweep of 01:16: made in 63 s, app memory at most about 760 MB, 3.3 GB stayed free. Turning, looking down, 2x zoom: no
+    seam, marks on their things. Pavan: "its great".
+  - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
+  - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
+- **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
+- **Build 11** (30 Dec, afternoon; seen on the A52s with both kept sweeps: inside view 46.9 s, room from above 9.2 s; a new scan with it is still to come). One wall of the room of 14:25
+  stands about 1 m too far back, being repaired:
+  - **The floor photos can't be lost any more.** The scan of 14:25 had no floor from inside: the app was left and the phone restarted while it was being made, and the photos were only
+    in memory. Now they are made first, kept encrypted on the phone until they are done, and it goes on by itself after a restart (`LapKeep.kt`, 5.15).
+  - **No lag when the floor turn begins:** the distance model used the graphics chip during the lap. It waits until the lap is over (5.11). The price: about 25 s of waiting after it.
+  - **A new room from above** (`Space*.kt`, 5.14): real floor, straight walls, the real furniture from the same photos. All limits come from one real room. If it doesn't fit, the old view stays.
+    Known faults: the backs of things are dark, a black chair before a black curtain is ragged, the bed has a notch behind the laptop.
+  - The room says "Adding the floor..." while it is being made.
+  - The first half of the making uses about a quarter less processor time (laptop).
+  - **To check with a new scan:** log tag `GlintFloor`, line `model` (`afterMs` small, few late frames), line `kept`; close the app 10 s after the result and open it again: the floor must come.
+- **Real floor in the 3D room** (branch `floor-lap`, Settings, Developer, "Floor lap", off by default; `docs/ROOMVIEW.md` 5.11 and 5.12, log tag
+  `GlintFloor`). After the first turn the app asks for a second one with the phone tilted down.
+  - Recording it works on the A52s (30 Dec, 01:17): 18 of 18 parts in 28 s, nothing lost.
+  - Making the floor from it: installed on the A52s on 30 Dec, 06:05 (commit 8b4ddd3), it starts; the floor itself is not tried on the phone yet. The first real floor passes on the laptop, but narrowly (11.4 mm steps, limit 12), so a new
+    scan of the same floor can be refused. Then the floor stays plain, as before.
+  - A rug or a chair close to the feet: refused on purpose (all 23 made-up hotel laps). Things that stand on the floor are not drawn on it.
+- **Ranking, a lens on a white wall** (same branch): in the scan of 30 Dec, 01:16, the webcam was only 5th. Close to the torch the glass of the lens is lit
+  too. With the repair it is 1st when the scan is replayed on the laptop; device test pending. The limit was chosen on this one scan.
+- **Version 9**, what it brought:
+  (details: last entries of the status log in `docs/PLAN.md`)
+  - **3D room** with real distances: square walls, no black patches. When the phone was hot, the shape comes later.
+  - **Detector:** the real webcam is 3rd in the newest kept recording (was 7th) and 1st in the other, replayed on the laptop.
+  - **"Take me there"** recognises the room again while walking, and says "there" only for the thing itself.
+  - **Safety card** before the first scan, honest empty results, "not confirmed" in the report, licences, privacy, terms (a draft).
+- **App updates:** the updater inside the app is written, device test pending. The release key is made (29 Dec, Pavan has it); it is pinned in the
+  build copy only, not in this branch, until the name is decided.
+- **2.0.0 under the real name** (signed with the release key) went over v1.4.1 on the A52s on 29 Dec with adb: it starts, no crash, and the camera
+  permission stayed. Still to look at: old scans, settings, AI model. The first try was refused (see the status log); `tools/release.sh` is repaired.
+- **First scan with 2.0.0 (29 Dec, 11:12)** showed four faults: the webcam was only 4th and 5th in the list (one thing, two marks), its close-up said
+  "no lens", and a photo of another thing was shown. All four are repaired in the code and pass on the laptop; device test pending. Details: status log.
+- **v1.4.1** is no longer on the A52s. Going back means uninstalling 2.0.0, which deletes its scans.
+- **CI/CD on GitHub** since 29 December: checks on every push, a test build, a release workflow that waits for the owner. See `docs/CICD.md`.
+- **New website:** live since 29 December. Its button still gives v1.2.
+- **No new public release** before the Final is over (Pavan, 29 Dec). Reason: the Cup terms say "Carrying in a completed product is not allowed"; ask the
+  organiser what may be brought along.
+
+**Next, in order**
+1. Done with build 5: opened, rooms rebuilt, "Take me there", heat (thermal 3 after a scan).
+2. Pavan scans the room again, webcam on the trolley handle, then with a different camera (a second phone) as a fair test.
+3. **Gate, 30 Dec:** Round 3 is the demo only if scan, result, find and report work 5 times in a row. Otherwise v1.4.1.
+4. Before 2 January: torch distance test on the A52s (`docs/IQOO16.md`), pinhole test (6 scans with a hidden lens, 6 without),
+   Dark with a TV remote, labelled close-ups. Watch the heat: the phone reached thermal level 3 in the version 8 test.
+5. On the iQOO 16: README, "First on the iQOO 16", before anything else.
+
+---
+
 ## 1. The project in one minute
 
 - **What:** GlintGuard is an Android app that helps you find hidden camera lenses with only a phone.
@@ -58,6 +126,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 npx tsc --noEmit
 npm test                           # 107 tests: 106 pass, 1 skipped (replay_real needs device traces not in git)
 python3 -I tools/test_pipeline.py  # ALL OK
+python3 -I tools/test_closeup.py   # ALL OK
 python3 -I tools/test_twolight.py  # ALL OK
 ```
 
@@ -104,7 +173,7 @@ python3 -I tools/test_twolight.py  # ALL OK
   the front camera's view.
 - Screen brightness is held at 1.0 and only the pixels switch, because brightness changes take about 1.4 s.
 - Spec and review: `docs/TWO_LIGHT.md`.
-- Kill switch: `TL_ENABLED` in `src/lib/twolight.ts` hides the user-facing entries.
+- Kill switch: Settings → Developer → Two-light test (`twoLight` in `src/lib/settings.ts`, off by default) shows or hides the user-facing entries.
 
 ### Commit history (newest first, before this handoff)
 - `b11bb1a` Docs: status, phone test plan, handoff.
@@ -149,9 +218,9 @@ Full pass criteria: `docs/TEST_PLAN.md` → "Next on the phone (2026-12-19)".
    python3 -I tools/twolight.py --folder data/twolight/<id> --compare twolight_log.txt
    ```
 5. Decide:
-   - **Go:** T2 passes, T0b has no ghosts and T10 has no lens. Keep `TL_ENABLED = true`, tune thresholds if needed,
+   - **Go:** T2 passes, T0b has no ghosts and T10 has no lens. Make `twoLight` default to true, tune thresholds if needed,
      and record the numbers in `docs/RESULTS.md`.
-   - **No-go:** set `TL_ENABLED = false` in `src/lib/twolight.ts`, rebuild, and write down what was measured in
+   - **No-go:** leave the Developer switch off, and write down what was measured in
      `docs/RESULTS.md` (an honest negative result is fine for the pitch). Update the README table row.
 
 ### Step 2: Lights-off test with a TV remote, about 20 minutes

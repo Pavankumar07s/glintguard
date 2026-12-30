@@ -18,13 +18,19 @@ import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.features2d.BFMatcher
 import org.opencv.features2d.ORB
+import org.opencv.imgproc.CLAHE
 import org.opencv.imgproc.Imgproc
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * On-device port of tools/pipeline.py (keep the two in step; parameters are identical).
@@ -71,13 +77,49 @@ object GlintPipeline {
     val persistenceInFrame: Boolean = false,
     val nearRadius: Int = 8,
     val maxUnlitNear: Double = 150.0,
-  )
+    // Only for a room sweep ([ofRoom]). false / 0 = as an object scan has always done it.
+    /** region = what is at least half as bright as the glint itself, not as the threshold */
+    val ownRegion: Boolean = false,
+    /** work-scale px: a region up to this size is a pinpoint whatever its isolation says */
+    val minLineRegion: Int = 0,
+    /** longer than this many times its width = a line, not a pinpoint */
+    val maxAspect: Double = 0.0,
+    /** only glints that were seen in the same view are a crowd */
+    val crowdSameView: Boolean = false,
+    /** false: one of a crowd is "uncertain" with the reason, not dropped */
+    val crowdDrops: Boolean = true,
+    // Only for an object scan: a near lens in its barrel ([barrelFinds]). barrelMax 0 = off, as in a room sweep.
+    /** work-scale px: radius of the dark round barrel */
+    val barrelMin: Int = 10,
+    val barrelMax: Int = 32,
+    /** its inside is at most this bright, as a share of what is around it */
+    val barrelDark: Double = 0.5,
+    /** in so many of [BARREL_WAYS] directions it may be otherwise: a shine, a narrow housing */
+    val barrelMiss: Int = 3,
+    /** share of the radius: the point is at most this far from the middle */
+    val barrelMiddle: Double = 0.1,
+    /** area of the point / radius^2 at most: the print on a key is bigger */
+    val barrelPoint: Double = 0.2,
+    /** in at least so many views, and in all but one: the highlight on a round button wanders off */
+    val barrelViews: Int = 3,
+  ) {
+    /**
+     * For a room sweep. On white cloth or a lit wall everything around a lens is above half the threshold, so the lens
+     * counted as part of a larger shiny area and was dropped without a word. Here its region is measured at its own strength.
+     * The arm moves the phone, so a lens at 1 m slides about 12 work-scale px per view against a wall at 2.5 m, more than
+     * [trackRadius]: it became one track per view, and those counted each other as a crowd. A real crowd is in the same view.
+     * And a doubt about its neighbours must not take a lens away without a word: it goes down in the list, with the reason.
+     */
+    fun ofRoom() = copy(persistenceInFrame = true, ownRegion = true, minLineRegion = 12, maxAspect = 3.5, crowdSameView = true, crowdDrops = false, barrelMax = 0)
+  }
 
   class Blob(
     val view: Int, val x: Double, val y: Double, val area: Int, val peak: Double, val gain: Double,
     val litPeak: Double, val unlitMean: Double, val circularity: Double, val region: Int,
     val instability: Double = -1.0, // -1 = unknown (no second torch-on frame)
     val unlitNear: Double = 0.0,    // brightest torch-off pixel around the glint (light sources)
+    val half: Double = 0.0,         // work-scale px: half its longer side
+    val aspect: Double = 1.0,       // length / width, only with maxAspect
   ) { var x0 = 0.0; var y0 = 0.0 }
 
   class Track(val id: Int, var x0: Double, var y0: Double) {
@@ -187,6 +229,7 @@ object GlintPipeline {
     val thB = ByteArray(w * h); th.get(0, 0, thB)
     val litB = ByteArray(w * h); lit.get(0, 0, litB)
     val unB = ByteArray(w * h); unlit.get(0, 0, unB)
+    val rawB = if (p.ownRegion) ByteArray(w * h).also { raw.get(0, 0, it) } else null
 
     val blobs = ArrayList<Blob>()
     for (i in 1 until n) {
@@ -198,6 +241,8 @@ object GlintPipeline {
       val bh = stats.get(i, Imgproc.CC_STAT_HEIGHT)[0].toInt()
       var sw = 0.0; var sx = 0.0; var sy = 0.0; var peak = 0.0; var gsum = 0.0; var litPeak = 0.0; var unSum = 0.0; var cnt = 0
       var lostSum = 0.0
+      var ix = 0L; var iy = 0L; var ixx = 0L; var iyy = 0L; var ixy = 0L
+      var rawTop = -1; var rawAt = 0
       for (y in by until by + bh) for (x in bx until bx + bw) {
         val idx = y * w + x
         if (lab[idx] != i) continue
@@ -207,6 +252,8 @@ object GlintPipeline {
         sw += t; sx += t * x; sy += t * y
         peak = max(peak, t); litPeak = max(litPeak, l)
         gsum += l - u; unSum += u; cnt++
+        if (p.maxAspect > 0) { val dx = (x - bx).toLong(); val dy = (y - by).toLong(); ix += dx; iy += dy; ixx += dx * dx; iyy += dy * dy; ixy += dx * dy }
+        if (rawB != null) { val v = rawB[idx].toInt() and 0xFF; if (v > rawTop) { rawTop = v; rawAt = idx } }
         if (lit2Max != null) lostSum += max(0.0, l - (lit2Max[idx].toInt() and 0xFF))
       }
       if (sw <= 0 || cnt == 0) continue
@@ -229,44 +276,102 @@ object GlintPipeline {
       }
       val ci = cy.roundToInt().coerceIn(0, h - 1) * w + cx.roundToInt().coerceIn(0, w - 1)
       val rl = rlab[ci]
-      val region = if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
+      val region = if (rawB != null) ownRegion(rawB, w, h, rawAt, 0.5 * rawTop, p.maxRegion + 1)
+        else if (rl > 0) rStats.get(rl, Imgproc.CC_STAT_AREA)[0].toInt() else area
+      val aspect = if (p.maxAspect > 0) aspectOf(cnt.toDouble(), ix, iy, ixx, iyy, ixy) else 1.0
       val instability = if (lit2Max != null) (lostSum / cnt) / max(gsum / cnt, 1.0) else -1.0
       var near = 0
       val r = p.nearRadius; val icx = cx.toInt(); val icy = cy.toInt()
       for (yy in max(0, icy - r)..min(h - 1, icy + r)) for (xx in max(0, icx - r)..min(w - 1, icx + r)) {
         near = max(near, unB[yy * w + xx].toInt() and 0xFF)
       }
-      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability, near.toDouble()))
+      blobs.add(Blob(view, cx, cy, area, peak, gsum / cnt, litPeak, unSum / cnt, min(circ, 1.0), region, instability, near.toDouble(), max(bw, bh) / 2.0, aspect))
     }
     listOf(mask, rmask, rLabels, rStats, rCents, labels, stats, cents).forEach { it.release() }
     return blobs to thr
   }
 
-  private fun homographyToRef(ref: Mat, img: Mat, p: Params): DoubleArray? {
-    val orb = ORB.create(p.orbFeatures)
-    val k1 = MatOfKeyPoint(); val d1 = Mat()
-    val k2 = MatOfKeyPoint(); val d2 = Mat()
-    orb.detectAndCompute(ref, Mat(), k1, d1)
-    orb.detectAndCompute(img, Mat(), k2, d2)
-    val kp1 = k1.toArray(); val kp2 = k2.toArray()
-    if (d1.empty() || d2.empty() || kp1.size < 10 || kp2.size < 10) return null
-    val matcher = BFMatcher.create(Core.NORM_HAMMING)
-    val knn = ArrayList<MatOfDMatch>()
-    matcher.knnMatch(d2, d1, knn, 2)
-    val good = ArrayList<DMatch>()
-    for (mm in knn) {
-      val arr = mm.toArray()
-      if (arr.size >= 2 && arr[0].distance < p.matchRatio * arr[1].distance) good.add(arr[0])
+  /** How many connected pixels around the pixel [at] are at least [level]. Stops at [limit]; looks no further than about its side. */
+  private fun ownRegion(raw: ByteArray, w: Int, h: Int, at: Int, level: Double, limit: Int): Int {
+    val r = sqrt(limit.toDouble()).toInt() + 2
+    val x0 = max(0, at % w - r); val x1 = min(w - 1, at % w + r)
+    val y0 = max(0, at / w - r); val y1 = min(h - 1, at / w + r)
+    val side = x1 - x0 + 1
+    val seen = BooleanArray(side * (y1 - y0 + 1))
+    val todo = IntArray(limit)
+    todo[0] = at; seen[(at / w - y0) * side + at % w - x0] = true
+    var n = 1; var next = 0
+    while (next < n) {
+      val o = todo[next++]
+      for (y in max(y0, o / w - 1)..min(y1, o / w + 1)) for (x in max(x0, o % w - 1)..min(x1, o % w + 1)) {
+        val s = (y - y0) * side + x - x0
+        if (seen[s] || (raw[y * w + x].toInt() and 0xFF) < level) continue
+        if (n >= limit) return limit
+        seen[s] = true; todo[n++] = y * w + x
+      }
     }
-    if (good.size < p.minInliers) return null
-    val src = MatOfPoint2f(*good.map { kp2[it.queryIdx].pt }.toTypedArray())
-    val dst = MatOfPoint2f(*good.map { kp1[it.trainIdx].pt }.toTypedArray())
-    val inl = Mat()
-    val H = Calib3d.findHomography(src, dst, Calib3d.RANSAC, 3.0, inl)
-    if (H.empty() || Core.countNonZero(inl) < p.minInliers) return null
-    val out = DoubleArray(9); H.get(0, 0, out)
-    listOf(k1, k2, d1, d2, src, dst, inl, H).forEach { it.release() }
-    return out
+    return n
+  }
+
+  /** Length / width of the pixels of a blob, from their spread; 1/12 is the spread of a single pixel. */
+  private fun aspectOf(n: Double, ix: Long, iy: Long, ixx: Long, iyy: Long, ixy: Long): Double {
+    val a = ixx / n - (ix / n) * (ix / n) + 1.0 / 12
+    val b = iyy / n - (iy / n) * (iy / n) + 1.0 / 12
+    val c = ixy / n - (ix / n) * (iy / n)
+    val mid = (a + b) / 2; val off = hypot((a - b) / 2, c)
+    return sqrt((mid + off) / max(mid - off, 1.0 / 12))
+  }
+
+  /** ORB corners of one view and what they look like. [looks] is native memory: release it. */
+  private class Corners(val points: Array<Point>, val looks: Mat)
+
+  private fun cornersOf(img: Mat, p: Params): Corners {
+    val keys = MatOfKeyPoint(); val everywhere = Mat(); val looks = Mat()
+    val orb = ORB.create(p.orbFeatures)
+    try {
+      orb.detectAndCompute(img, everywhere, keys, looks)
+      java.lang.ref.Reference.reachabilityFence(orb) // not freed as garbage while it still works
+      return Corners(keys.toArray().map { it.pt }.toTypedArray(), looks)
+    } finally {
+      keys.release(); everywhere.release()
+    }
+  }
+
+  private fun homographyToRef(ref: Mat, img: Mat, p: Params): DoubleArray? {
+    val c1 = cornersOf(ref, p); val c2 = cornersOf(img, p)
+    try {
+      return matchToRef(c1, c2, p)
+    } finally {
+      c1.looks.release(); c2.looks.release()
+    }
+  }
+
+  private fun matchToRef(ref: Corners, img: Corners, p: Params): DoubleArray? {
+    val d1 = ref.looks; val d2 = img.looks
+    if (d1.empty() || d2.empty() || ref.points.size < 10 || img.points.size < 10) return null
+    val knn = ArrayList<MatOfDMatch>() // one Mat for each corner
+    val mats = ArrayList<Mat>()
+    try {
+      val matcher = BFMatcher.create(Core.NORM_HAMMING)
+      matcher.knnMatch(d2, d1, knn, 2)
+      java.lang.ref.Reference.reachabilityFence(matcher) // not freed as garbage while it still works
+      val good = ArrayList<DMatch>()
+      for (mm in knn) {
+        val arr = mm.toArray()
+        if (arr.size >= 2 && arr[0].distance < p.matchRatio * arr[1].distance) good.add(arr[0])
+      }
+      if (good.size < p.minInliers) return null
+      val src = MatOfPoint2f(*good.map { img.points[it.queryIdx] }.toTypedArray()).also { mats.add(it) }
+      val dst = MatOfPoint2f(*good.map { ref.points[it.trainIdx] }.toTypedArray()).also { mats.add(it) }
+      val inl = Mat().also { mats.add(it) }
+      val H = Calib3d.findHomography(src, dst, Calib3d.RANSAC, 3.0, inl).also { mats.add(it) }
+      if (H.empty() || Core.countNonZero(inl) < p.minInliers) return null
+      val out = DoubleArray(9); H.get(0, 0, out)
+      return out
+    } finally {
+      knn.forEach { it.release() }
+      mats.forEach { it.release() }
+    }
   }
 
   private fun mul3(a: DoubleArray, b: DoubleArray): DoubleArray {
@@ -307,9 +412,54 @@ object GlintPipeline {
 
   // ------------------------------------------------------------------ main
 
+  /** What one view gives by itself, whatever window it is part of. */
+  private class Seen(val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>)
+
+  private fun see(i: Int, view: ViewPair, lit: Mat, unlit: Mat, p: Params): Seen {
+    val w = lit.cols(); val h = lit.rows(); val s = p.workScale
+    val unAl = alignPair(lit, unlit)
+    val (th, raw) = torchResidual(lit, unAl, p.tophatKernel)
+    // second torch-on frame: aligned to lit, dilated (tolerates 1-2 px shake), as bytes
+    val lit2Max: ByteArray? = view.lit2?.let { l2 ->
+      val m2 = lumaMat(l2, view.width, view.height, s)
+      val al2 = alignPair(lit, m2)
+      Imgproc.dilate(al2, al2, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
+      val b = ByteArray(w * h); al2.get(0, 0, b)
+      m2.release(); al2.release()
+      b
+    }
+    val (blobs, thr) = detectBlobs(i, lit, unAl, th, raw, p, lit2Max)
+    val thB = ByteArray(w * h); th.get(0, 0, thB)
+    unAl.release(); th.release(); raw.release()
+    return Seen(thB, thr, blobs)
+  }
+
+  /** Views are matched on contrast-equalised LIT frames: unlit frames can be black in a dark room. */
+  private fun equalised(clahe: CLAHE, lit: Mat): Mat {
+    val o = Mat(); clahe.apply(lit, o); Imgproc.GaussianBlur(o, o, Size(3.0, 3.0), 0.0)
+    return o
+  }
+
+  /** View k -> view 0 for [n] views. [match] (a, b) = view b -> view a, null when they don't match. */
+  private fun chain(n: Int, match: (Int, Int) -> DoubleArray?): List<DoubleArray?> {
+    val Hs = ArrayList<DoubleArray?>()
+    Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+    // chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
+    // if a link fails, match directly to view 0 so one bad pair doesn't drop the rest
+    for (i in 1 until n) {
+      var H: DoubleArray? = null
+      val prev = Hs[i - 1]
+      if (prev != null) match(i - 1, i)?.let { H = mul3(prev, it) }
+      if (H == null) H = match(0, i)
+      Hs.add(H)
+    }
+    return Hs
+  }
+
   class Analysis(val tracks: List<Track>, val alignedViews: List<Int>, val scale: Double, val baseline: List<Pair<Double, Double>>, val ms: Long)
 
-  fun analyze(scan: Scan, p: Params = Params()): Analysis {
+  /** [withBaseline]: also what a single bright frame would show. Room scans don't use it. */
+  fun analyze(scan: Scan, p: Params = Params(), withBaseline: Boolean = true): Analysis {
     ensureOpenCv()
     val t0 = System.currentTimeMillis()
     val s = p.workScale
@@ -318,48 +468,34 @@ object GlintPipeline {
     val unlits = views.map { lumaMat(it.unlit, it.width, it.height, s) }
     val w = lits[0].cols(); val h = lits[0].rows()
 
-    val tophats = ArrayList<ByteArray>(); val thresholds = ArrayList<Double>(); val allBlobs = ArrayList<List<Blob>>()
-    for (i in views.indices) {
-      val unAl = alignPair(lits[i], unlits[i])
-      val (th, raw) = torchResidual(lits[i], unAl, p.tophatKernel)
-      // second torch-on frame: aligned to lit, dilated (tolerates 1-2 px shake), as bytes
-      val lit2Max: ByteArray? = views[i].lit2?.let { l2 ->
-        val m2 = lumaMat(l2, views[i].width, views[i].height, s)
-        val al2 = alignPair(lits[i], m2)
-        Imgproc.dilate(al2, al2, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
-        val b = ByteArray(w * h); al2.get(0, 0, b)
-        m2.release(); al2.release()
-        b
-      }
-      val (blobs, thr) = detectBlobs(i, lits[i], unAl, th, raw, p, lit2Max)
-      val thB = ByteArray(w * h); th.get(0, 0, thB)
-      tophats.add(thB); thresholds.add(thr); allBlobs.add(blobs)
-      unAl.release(); th.release(); raw.release()
-    }
+    val seen = views.indices.map { see(it, views[it], lits[it], unlits[it], p) }
 
-    // align on contrast-equalised LIT frames: unlit frames can be black in a dark room
     val clahe = Imgproc.createCLAHE(3.0, Size(8.0, 8.0))
-    val al = lits.map { val o = Mat(); clahe.apply(it, o); Imgproc.GaussianBlur(o, o, Size(3.0, 3.0), 0.0); o }
-    val Hs = ArrayList<DoubleArray?>()
-    Hs.add(doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
-    // chain consecutive views (they overlap far more than view k vs view 0), compose back to view 0;
-    // if a link fails, match directly to view 0 so one bad pair doesn't drop the rest
-    for (i in 1 until views.size) {
-      var H: DoubleArray? = null
-      val prev = Hs[i - 1]
-      if (prev != null) homographyToRef(al[i - 1], al[i], p)?.let { H = mul3(prev, it) }
-      if (H == null) H = homographyToRef(al[0], al[i], p)
-      Hs.add(H)
-    }
+    val al = lits.map { equalised(clahe, it) }
+    val Hs = chain(views.size) { a, b -> homographyToRef(al[a], al[b], p) }
     al.forEach { it.release() }
+    val (judged, aligned) = judge(seen, Hs, w, h, p)
+    val tracks = if (p.barrelMax > 0) {
+      val lit = lits.map { m -> ByteArray(w * h).also { m.get(0, 0, it) } }
+      addBarrels(judged, seen.indices.map { BarrelView(lit[it], seen[it].tophat, w, h, seen[it].blobs) }, Hs, p)
+    } else judged
+
+    val baseline = if (withBaseline) brightnessBaseline(lits[0], p) else emptyList()
+    (lits + unlits).forEach { it.release() }
+    return Analysis(tracks, aligned, s, baseline, System.currentTimeMillis() - t0)
+  }
+
+  /** From the blobs of each view to what the app may say about them. */
+  private fun judge(views: List<Seen>, Hs: List<DoubleArray?>, w: Int, h: Int, p: Params): Pair<List<Track>, List<Int>> {
+    val s = p.workScale
     val aligned = Hs.indices.filter { Hs[it] != null }
 
-    for (i in aligned) for (b in allBlobs[i]) {
+    for (i in aligned) for (b in views[i].blobs) {
       val (x0, y0) = mapPt(Hs[i]!!, b.x, b.y); b.x0 = x0; b.y0 = y0
     }
 
     val tracks = ArrayList<Track>()
-    val pool = aligned.flatMap { allBlobs[it] }.sortedByDescending { it.peak }
+    val pool = aligned.flatMap { views[it].blobs }.sortedByDescending { it.peak }
     for (b in pool) {
       var best: Track? = null; var bestD = p.trackRadius
       for (t in tracks) {
@@ -382,11 +518,11 @@ object GlintPipeline {
       val probes = ArrayList<Double>()
       for (i in aligned) {
         val (x, y) = mapPt(invs[i]!!, t.x0, t.y0)
-        val v = probe(tophats[i], w, h, x, y, p.probeRadius)
+        val v = probe(views[i].tophat, w, h, x, y, p.probeRadius)
         probes.add(v)
         if (v < 0 && p.persistenceInFrame) continue
         inView++
-        if (v >= p.probeThreshFrac * thresholds[i]) seen++
+        if (v >= p.probeThreshFrac * views[i].threshold) seen++
       }
       val persistence = seen.toDouble() / max(1, inView)
       val mx = t.blobs.map { it.x0 }.average(); val my = t.blobs.map { it.y0 }.average()
@@ -400,6 +536,7 @@ object GlintPipeline {
       val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
       val isolation = region / max(area, 1.0)
       val unlitNear = median(t.blobs.map { it.unlitNear })
+      val aspect = median(t.blobs.map { it.aspect })
       val instVals = t.blobs.map { it.instability }.filter { it >= 0 }
       val instability = if (instVals.isEmpty()) -1.0 else median(instVals)
       val shape = 0.5 * circ + 0.5 * sizeTerm
@@ -431,7 +568,7 @@ object GlintPipeline {
       )
       t.dropped = when {
         region > p.maxRegion -> "Part of a larger shiny area (glossy surface, not a pinpoint)"
-        isolation > p.maxIsolation -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
+        isolation > p.maxIsolation && region > p.minLineRegion || p.maxAspect > 0 && aspect > p.maxAspect -> "Part of a bright line or edge (glossy edge highlight, not a pinpoint)"
         instability > p.maxInstability -> "Changes brightness on its own (a screen or flickering light, not a reflection)"
         darkTerm < 1 || unlitNear > p.maxUnlitNear -> "Bright even without the torch (a light or LED, not a reflection)"
         persistence < p.minPersistence -> "Appeared in too few views (glare from a shiny surface)"
@@ -454,19 +591,274 @@ object GlintPipeline {
     // crowding: a real lens is alone; a cluster of look-alike glints is a textured glossy surface
     val cands = tracks.filter { it.dropped == null } // after NMS: duplicates of one glint are not "a crowd"
     for (t in cands) {
-      val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius }
+      val crowd = cands.count { it !== t && hypot(it.x0 - t.x0, it.y0 - t.y0) < p.crowdRadius &&
+        (!p.crowdSameView || it.seenViews.any { v -> v in t.seenViews }) }
       t.features = t.features + ("crowd" to crowd)
       if (crowd > p.maxCrowd && t.band != "ordinary") {
         // keycaps, sequins, glossy textures: many look-alike glints together are not a lens
+        if (!p.crowdDrops) {
+          t.band = "uncertain"
+          t.score *= 0.9
+          t.reasons = t.reasons + "One of ${crowd + 1} similar reflections close together"
+          continue
+        }
         t.band = "ordinary"
         t.dropped = "One of ${crowd + 1} similar reflections close together (e.g. keyboard, glossy texture)"
       }
     }
     tracks.sortWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
+    return tracks to aligned
+  }
 
-    val baseline = brightnessBaseline(lits[0], p)
-    (lits + unlits).forEach { it.release() }
-    return Analysis(tracks, aligned, s, baseline, System.currentTimeMillis() - t0)
+  // ------------------------------------------------------------------ a near lens in its barrel (object scans only)
+  //
+  // The twin of barrel_finds in tools/pipeline.py, which says why. No OpenCV in here, so it can be run on a computer.
+
+  internal const val BARREL_WAYS = 16
+  private val BARREL_INSIDE = doubleArrayOf(0.72, 0.8, 0.88)
+  private val BARREL_AROUND = doubleArrayOf(1.1, 1.18)
+  private const val BARREL_STEP = 15.0
+  private const val BARREL_SAME = 1.3
+  private const val BARREL_MOVE = 3.0
+  private val WAY_X = DoubleArray(BARREL_WAYS) { cos(it * 2 * PI / BARREL_WAYS) }
+  private val WAY_Y = DoubleArray(BARREL_WAYS) { sin(it * 2 * PI / BARREL_WAYS) }
+
+  internal class BarrelView(val lit: ByteArray, val tophat: ByteArray, val w: Int, val h: Int, val blobs: List<Blob>) {
+    /** Outside the picture it is dark. */
+    fun at(x: Int, y: Int) = if (x < 0 || y < 0 || x >= w || y >= h) 0 else lit[y * w + x].toInt() and 0xFF
+  }
+
+  /** [x], [y]: its middle, work-scale coords in its own view. [point]: the glint in its middle, [px], [py] from the middle. */
+  internal class Barrel(val view: Int, val x: Double, val y: Double, val r: Int) {
+    var point: Blob? = null
+    var px = 0.0
+    var py = 0.0
+  }
+
+  /** The dark round disc whose middle is within 0.3 radii of (x, y), the darkest one against its surroundings. */
+  internal fun findBarrel(view: Int, v: BarrelView, x: Double, y: Double, p: Params): Barrel? {
+    var best = 1 - p.barrelDark
+    var found: Barrel? = null
+    val darker = DoubleArray(BARREL_WAYS)
+    fun light(cx: Double, cy: Double, way: Int, far: Double) =
+      v.at(floor(cx + WAY_X[way] * far + 0.5).toInt(), floor(cy + WAY_Y[way] * far + 0.5).toInt())
+    for (r in p.barrelMin..p.barrelMax) {
+      val reach = (0.3 * r).toInt()
+      for (dy in -reach..reach) for (dx in -reach..reach) {
+        if (dx * dx + dy * dy > 0.09 * r * r) continue
+        val cx = x + dx; val cy = y + dy
+        var misses = 0 // directions that are no better than the best disc so far: with too many of them this one can't be
+        var k = 0
+        while (k < BARREL_WAYS && misses <= p.barrelMiss) {
+          var inside = 0
+          for (f in BARREL_INSIDE) inside = max(inside, light(cx, cy, k, f * r))
+          var around = 0.0
+          for (f in BARREL_AROUND) around += light(cx, cy, k, f * r)
+          around /= BARREL_AROUND.size
+          darker[k] = if (around - inside >= BARREL_STEP) (around - inside) / max(around, 1.0) else 0.0
+          if (darker[k] <= best) misses++
+          k++
+        }
+        if (misses > p.barrelMiss) continue
+        best = darker.sortedArray()[p.barrelMiss]
+        found = Barrel(view, cx, cy, r)
+      }
+    }
+    return found
+  }
+
+  /** The brightest small peak of light in the middle of a barrel, if there is one: sets b.point. */
+  private fun pointIn(b: Barrel, v: BarrelView, p: Params) {
+    val far = max(1.5, p.barrelMiddle * b.r)
+    var best = -1
+    for (y in max(1, ceil(b.y - far).toInt())..min(v.h - 2, floor(b.y + far).toInt())) {
+      for (x in max(1, ceil(b.x - far).toInt())..min(v.w - 2, floor(b.x + far).toInt())) {
+        val light = v.at(x, y)
+        if (hypot(x - b.x, y - b.y) > far || light <= best || (v.tophat[y * v.w + x].toInt() and 0xFF) < p.minPeakLook) continue
+        var top = 0
+        for (yy in y - 1..y + 1) for (xx in x - 1..x + 1) top = max(top, v.at(xx, yy))
+        if (light < top) continue
+        // the glint that it belongs to: the lens's point and a shine on the glass are often one blob
+        val of = v.blobs.filter { hypot(it.x - x, it.y - y) <= it.half + 1 }.minByOrNull { hypot(it.x - x, it.y - y) }
+        if (of != null && of.area <= p.barrelPoint * b.r * b.r) {
+          best = light; b.point = of; b.px = x - b.x; b.py = y - b.y
+        }
+      }
+    }
+  }
+
+  /** All barrels of one view that have a glint in them, with or without one in the middle. */
+  internal fun barrelsIn(view: Int, v: BarrelView, p: Params): List<Barrel> {
+    val found = ArrayList<Barrel>()
+    for (q in v.blobs.sortedByDescending { it.peak }) {
+      if (q.peak < p.minPeakLook || found.any { hypot(q.x - it.x, q.y - it.y) < it.r }) continue
+      val b = findBarrel(view, v, q.x, q.y, p) ?: continue
+      pointIn(b, v, p)
+      found.add(b)
+    }
+    return found
+  }
+
+  /** Barrels that keep a point in their middle: one list for each, a barrel per view. */
+  internal fun barrelFinds(views: List<BarrelView>, Hs: List<DoubleArray?>, p: Params): List<List<Barrel>> {
+    val aligned = Hs.indices.filter { Hs[it] != null }
+    val rows = ArrayList<ArrayList<Barrel>>()
+    for (i in aligned) for (b in barrelsIn(i, views[i], p)) {
+      var best: ArrayList<Barrel>? = null; var bestD = 1.0
+      for (row in rows) {
+        val a = row.last()
+        if (a.view == i || max(a.r, b.r) > BARREL_SAME * min(a.r, b.r)) continue
+        // against what is behind it a near thing moves far from view to view, so not by trackRadius
+        val (x, y) = mapPt(Hs[i]!!, b.x, b.y); val (u, v) = mapPt(Hs[a.view]!!, a.x, a.y)
+        val d = hypot(x - u, y - v) / (BARREL_MOVE * a.r * (i - a.view))
+        if (d < bestD) { best = row; bestD = d }
+      }
+      if (best == null) rows.add(arrayListOf(b)) else best.add(b)
+    }
+    val need = max(p.barrelViews, aligned.size - 1)
+    return rows.filter { row -> row.count { it.point != null } >= need }
+  }
+
+  /** A barrel with a point in its middle as a track. null = the point is a light of its own. */
+  private fun barrelTrack(id: Int, row: List<Barrel>, Hs: List<DoubleArray?>, p: Params): Track? {
+    val s = p.workScale; val sq = s * s
+    val withPoint = row.filter { it.point != null }
+    val pts = withPoint.map { it.point!! }
+    val gain = median(pts.map { it.gain }); val area = median(pts.map { it.area.toDouble() }); val circ = median(pts.map { it.circularity })
+    val peak = median(pts.map { it.peak }); val region = median(pts.map { it.region.toDouble() })
+    val unlitLevel = median(pts.map { it.unlitMean }); val unlitNear = median(pts.map { it.unlitNear })
+    val inst = pts.map { it.instability }.filter { it >= 0 }
+    val instability = if (inst.isEmpty()) -1.0 else median(inst)
+    if (instability > p.maxInstability || unlitLevel >= 120 || unlitNear > p.maxUnlitNear) return null
+    // how far the point moves in its barrel, not on what is behind it
+    val mx = withPoint.map { it.px }.average(); val my = withPoint.map { it.py }.average()
+    val drift = withPoint.map { hypot(it.px - mx, it.py - my) }.average()
+    val total = Hs.count { it != null }
+    val sizeTerm = if (area <= 15) 1.0 else max(0.0, 1.0 - (area - 15) / 85)
+    val shape = 0.5 * circ + 0.5 * sizeTerm
+    val persistence = pts.size.toDouble() / total
+    val (x0, y0) = mapPt(Hs[row[0].view]!!, row[0].x, row[0].y) // where it is in view 0, not a mean: it moves far from view to view
+    val t = Track(id, x0, y0)
+    t.blobs.addAll(pts); t.seenViews.addAll(withPoint.map { it.view })
+    t.score = p.wGain * min(1.0, max(0.0, gain / p.gainNorm)) + p.wDrift * (1 - min(1.0, drift / p.driftNorm)) + p.wPersist * persistence + p.wShape * shape
+    t.features = mapOf(
+      "torchGain" to round1(gain),
+      "driftPx" to round1(drift / s),
+      "persistence" to round1(persistence * 100) / 100,
+      "viewsSeen" to pts.size,
+      "viewsTotal" to total,
+      "areaPx" to round1(area / sq),
+      "circularity" to round1(circ * 100) / 100,
+      "unlitLevel" to round1(unlitLevel),
+      "shape" to round1(shape * 100) / 100,
+      "regionPx" to round1(region / sq),
+      "peak" to round1(peak),
+      "isolation" to round1(region / max(area, 1.0)),
+      "instability" to round1(instability * 100) / 100,
+      "crowd" to 0,
+      "barrelPx" to round1(median(row.map { it.r.toDouble() }) / s),
+    )
+    t.reasons = listOf(
+      "Brightens by ${gain.roundToInt()}/255 with the torch on",
+      "Seen in ${pts.size} of $total views",
+      "Stays in the middle of a dark round disc while you move, as the point in a lens does",
+      if (shape > 0.7) "Small and round (${(area / sq).roundToInt()} px)" else "Large or irregular (${(area / sq).roundToInt()} px)",
+    )
+    t.band = when {
+      t.score >= p.bandLook && peak >= p.minPeakLook && area <= p.maxAreaLook -> "look_closer"
+      t.score >= p.bandUncertain -> "uncertain"
+      else -> "ordinary"
+    }
+    return t
+  }
+
+  /** Adds the near lenses that [judge] took for a part of their housing. What it already calls "look closer" stays as it is. */
+  internal fun addBarrels(judged: List<Track>, views: List<BarrelView>, Hs: List<DoubleArray?>, p: Params): List<Track> {
+    val rows = barrelFinds(views, Hs, p)
+    if (rows.isEmpty() || rows.size > p.maxCrowd + 1) return judged // many alike: rivets, a grille, a keyboard
+    var tracks = judged
+    for (row in rows) {
+      val at = row.associateBy { it.view }
+      fun inside(t: Track) = 2 * t.blobs.count { b -> at[b.view]?.let { hypot(b.x - it.x, b.y - it.y) < it.r } == true } > t.blobs.size
+      val mine = tracks.filter { inside(it) }
+      if (mine.any { it.band == "look_closer" }) continue
+      val new = barrelTrack(1 + (tracks.maxOfOrNull { it.id } ?: -1), row, Hs, p) ?: continue
+      if (new.band != "ordinary") tracks = tracks.filter { !inside(it) } + new
+    }
+    val bandRank = mapOf("look_closer" to 0, "uncertain" to 1, "ordinary" to 2)
+    return tracks.sortedWith(compareBy<Track>({ it.dropped != null }, { bandRank[it.band] ?: 3 }, { -it.score }))
+  }
+
+  // ------------------------------------------------------------------ a room: each view once
+
+  /** ORB corners kept on the Java heap, so nobody has to release them. */
+  internal class KeptCorners(val points: Array<Point>, val rows: Int, val cols: Int, val type: Int, val looks: ByteArray)
+
+  internal class KeptView(val w: Int, val h: Int, val tophat: ByteArray, val threshold: Double, val blobs: List<Blob>, val corners: KeptCorners)
+
+  /** What was worked out for the views of one sweep, by their number in the sweep. For one thread at a time. */
+  class RoomCache {
+    internal val views = HashMap<Int, KeptView>()
+    /** (a, b) = view b -> view a. A null value: they were tried and don't match. */
+    internal val pairs = HashMap<Pair<Int, Int>, DoubleArray?>()
+
+    fun dropBefore(view: Int) {
+      views.keys.removeAll { it < view }
+      pairs.keys.removeAll { it.first < view }
+    }
+  }
+
+  private fun keep(v: ViewPair, p: Params): KeptView {
+    val lit = lumaMat(v.lit, v.width, v.height, p.workScale)
+    val unlit = lumaMat(v.unlit, v.width, v.height, p.workScale)
+    try {
+      val seen = see(0, v, lit, unlit, p)
+      val al = equalised(Imgproc.createCLAHE(3.0, Size(8.0, 8.0)), lit)
+      val c = try { cornersOf(al, p) } finally { al.release() }
+      val d = c.looks
+      try {
+        val bytes = ByteArray(d.rows() * d.cols())
+        if (bytes.isNotEmpty()) d.get(0, 0, bytes)
+        return KeptView(lit.cols(), lit.rows(), seen.tophat, seen.threshold, seen.blobs, KeptCorners(c.points, d.rows(), d.cols(), d.type(), bytes))
+      } finally {
+        d.release()
+      }
+    } finally {
+      lit.release(); unlit.release()
+    }
+  }
+
+  private fun unpack(c: KeptCorners): Corners {
+    if (c.looks.isEmpty()) return Corners(c.points, Mat())
+    val m = Mat(c.rows, c.cols, c.type)
+    m.put(0, 0, c.looks)
+    return Corners(c.points, m)
+  }
+
+  /**
+   * The same answer as [analyze] for a window of a room sweep, but every view and every pair is worked out once and kept in
+   * [cache] for the next window. [first] = the number of the first view in the sweep. RoomProcessor.parity compares the two.
+   */
+  fun analyzeRoom(views: List<ViewPair>, first: Int, cache: RoomCache, p: Params): Analysis {
+    ensureOpenCv()
+    val t0 = System.currentTimeMillis()
+    val kept = views.mapIndexed { k, v -> cache.views.getOrPut(first + k) { keep(v, p) } }
+    // copies: a blob says which view of the window it is in, and where it lies in the first one
+    val seen = kept.mapIndexed { k, v ->
+      Seen(v.tophat, v.threshold, v.blobs.map { b ->
+        Blob(k, b.x, b.y, b.area, b.peak, b.gain, b.litPeak, b.unlitMean, b.circularity, b.region, b.instability, b.unlitNear, b.half, b.aspect)
+      })
+    }
+    val Hs = chain(views.size) { a, b ->
+      val key = (first + a) to (first + b)
+      if (key !in cache.pairs) {
+        val c1 = unpack(kept[a].corners); val c2 = unpack(kept[b].corners)
+        cache.pairs[key] = try { matchToRef(c1, c2, p) } finally { c1.looks.release(); c2.looks.release() }
+      }
+      cache.pairs[key]
+    }
+    val (tracks, aligned) = judge(seen, Hs, kept[0].w, kept[0].h, p)
+    return Analysis(tracks, aligned, p.workScale, emptyList(), System.currentTimeMillis() - t0)
   }
 
   /** What a single torch-on frame shows: the brightest small spots, no physics checks. */

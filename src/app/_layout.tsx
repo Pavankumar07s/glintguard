@@ -1,25 +1,28 @@
-import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View } from 'react-native';
+import { useEffect } from 'react';
 
+import { LockGate } from '@/r3/lock/LockGate';
+import { startOutside } from '@/r3/outside';
+import { startStore } from '@/r3/shell/start';
+import { startUpdates, UpdateWatch } from '@/r3/update';
 import { C } from '@/ui/theme';
 
+// The fonts are in the app itself: app.json, plugin expo-font. The name of the file is the name of the family.
 export default function RootLayout() {
-  const [loaded] = useFonts({
-    'Geist-Regular': require('../../assets/fonts/Geist-Regular.ttf'),
-    'Geist-Medium': require('../../assets/fonts/Geist-Medium.ttf'),
-    'Geist-SemiBold': require('../../assets/fonts/Geist-SemiBold.ttf'),
-    'IBMPlexMono-Regular': require('../../assets/fonts/IBMPlexMono-Regular.ttf'),
-    'IBMPlexMono-Medium': require('../../assets/fonts/IBMPlexMono-Medium.ttf'),
-  });
-  if (!loaded) return <View style={{ flex: 1, backgroundColor: C.base }} />;
+  useEffect(() => {
+    startStore();
+    startOutside();
+    startUpdates();
+  }, []);
   const dev = { headerShown: false };
   return (
-    <>
+    <LockGate>
       <StatusBar style="light" />
+      <UpdateWatch />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.base }, animation: 'fade' }}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="r3" />
         <Stack.Screen name="intro" />
         <Stack.Screen name="welcome" />
         <Stack.Screen name="scan" />
@@ -35,10 +38,11 @@ export default function RootLayout() {
         <Stack.Screen name="guide" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="dark-trigger" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="twolight" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="r3-parts" options={{ ...dev, title: 'Round 3 parts' }} />
         <Stack.Screen name="probe" options={{ ...dev, title: 'Camera probe' }} />
         <Stack.Screen name="sync" options={{ ...dev, title: 'Torch sync test' }} />
         <Stack.Screen name="parity" options={{ ...dev, title: 'Pipeline parity' }} />
       </Stack>
-    </>
+    </LockGate>
   );
 }

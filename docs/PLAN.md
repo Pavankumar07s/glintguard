@@ -273,3 +273,167 @@ Pending, in order:
 - `npm install` fails with ERESOLVE (react-dom 19.3.1 against react 19.3.0); `npm install --legacy-peer-deps` works.
 - v1.3 (`GlintGuard-1.3.apk`) installed on the A52s over the Dec 19 build. Device tests still pending: voice prompts,
   lights-on warning, Find it ring, Two-light Gate A, Lights-off D0–D9.
+
+### 2026-12-27 (evening) — v1.4.1 on the A52s; Round 3 screens in progress
+- **Final fixes (branch `final-fixes`, v1.4.1, installed on the A52s):** torch lag is measured on every phone
+  (`TorchLag.kt`), the camera closes in the background and recovers after errors, object scans stay at 1x, scans record
+  what the phone did (lag, boost, lens, processing), one voice at a time, and prompts play when the phone is on silent.
+- **Checked on the A52s:** lag 0 in the sync test and in the object and room scans; camera back after Home and after lock; no crashes.
+  Metered boost was 100 in both saved scans, so the "locked frames too dark" risk did not show there.
+- **Voice bug (since v1.1):** expo-audio skipped every recorded prompt on a silent phone because `playsInSilentMode`
+  was not passed. Confirmed on the phone: prompts started once the ringer was on. To check on v1.4.1: voice on silent.
+- **Heat:** after about 7 minutes of testing on USB power the phone reported thermal status 3 and the AI text was
+  skipped. Plan demos with a cool, unplugged phone.
+- **Round 3 (branch `round3-ui`):** foundation done and its Kotlin compiles; the main path screens are being written.
+  Nothing of Round 3 has run on a phone yet. It will be tested as a separate app, "GlintGuard R3".
+- **Next:** 1) voice on silent; 2) merge `final-fixes` into `master`; 3) build GlintGuard R3 and test the main path;
+  4) pinhole test, by 30 Dec (6 scans with a hidden lens, 6 without, labelled); 5) the remaining Round 3 screens.
+
+### 2026-12-28, 07:55: Round 3 complete in code, version 7 on the phone, new website started
+
+- **Round 3 (`round3-ui`):** all remaining parts written, reviewed and fixed (5 findings; the worst: back closed the app on Android 13
+  to 15). 457 tests pass and tsc is clean. Versions 5 to 7 were built and installed as "GlintGuard R3" on the A52s, with no crash so far.
+- **New icon and splash:** the Round 3 logo in green on Night.
+- **From phone tests:** a full circle now counts as done, at most 5 "not sure" marks, marks stay on the picture, the same buttons in every
+  find. Dark shows the live camera with a ring on each glow (white, then amber once steady) in place of the design's black page, and its
+  photos have a ring too. **The live rings were not yet tried on a phone.**
+- **A page-by-page check over adb** was cut short because the phone was in use: most of the new pages are still untested.
+- **Known:** in a room that isn't fully dark, Dark may mark a reflection (two of three sweeps in a dim room did). Always "Not sure".
+- **Idle load:** 5 to 17% of one core on a still page. Not the motion sensor (same with it off). React Native's animation tick is part of it.
+- **Website v2:** opening and walk scenes done; how, scan, room, try, features and found being built; then results, questions, end, review.
+- **Next:** see `docs/HANDOFF.md`, section 0.
+
+### 2026-12-28, 18:45: version 8 failed its test, version 9 in work
+
+- **Version 8 on the A52s:** webcam not found, room picture fell back to the old blurry view ("no band: seams 59 px", limit 20), always
+  three rounds, up to 77 spots of which the list showed 12. The phone reached thermal level 3, so the AI explanations were skipped.
+- **Recorder:** with "Save scans on this phone" on, each room sweep keeps its raw pictures, so rules can be tested on the laptop.
+- **What a real sweep showed:** the webcam lens shines back red inside a dark ring, while most false marks are white shine. The old
+  detector looked at brightness only.
+- **Rounds as needed** (`src/r3/scan/plan.ts`): one full turn, then at most three more places, only for parts that were missed, hidden or
+  too far for the torch. The next place can be shown while the picture is still being made. 544 tests: 543 pass, 1 skipped.
+- **3D viewer** (`RoomMesh.kt`): the picture on a surface with the room's real shape. Tested on made-up rooms on the laptop only.
+- **In work:** distance map and layout, detector port, tests on public pictures of real rooms, website.
+- **Not run on a phone yet:** all of version 9.
+
+### 2026-12-29: updates of the app, written, not run on a phone yet
+
+- **What:** once a day the app reads `update.json` of the latest GitHub release, downloads a newer APK on Wi-Fi, checks it (size, SHA-256,
+  package, higher versionCode, minSdk, the pinned release certificate) and installs it when "Update now" is pressed. "Install by itself"
+  (off) does it after 10 minutes in the background, Android 12 and later. Rules: `src/r3/update`, phone side: `AppUpdate.kt`.
+- **Not set up yet:** without the release certificate in `AppUpdate.kt` it does nothing. `tools/release.sh` makes the key, pins it, and signs
+  with a hand-over from the old public debug key, so that people with older versions keep their data. Tried with throwaway keys only.
+- **Checked again in the code and repaired:** Android's question may stay open as long as it takes, nothing installs while a panel is open, an AI
+  download goes first, and `tools/release.sh` ran through with a full-size APK and a throwaway key.
+- **Device test pending:** the update itself, on the A52s and on the iQOO 16.
+- **Repaired, 29 Dec 11:09:** Android refused 2.0.0 over v1.4.1 (`INSTALL_FAILED_DUPLICATE_PERMISSION`). The hand-over took the "permission" right
+  from the old key, and AndroidX declares a permission in the app's name in both versions. `tools/release.sh` now leaves that right, checks it, and a
+  test holds it. Signed again, 2.0.0 went over v1.4.1 on the A52s (Android 14) with adb. Not tried: other Android versions, the updater itself.
+
+### 2026-12-29: what the app has to say, written, not built and not run on a phone yet
+
+- **Before the first scan**, once: the torch blinks about 4 times a second, and what else to know. "Look without the light" leads to a list for
+  the eyes. Before the first Wi-Fi check, once: what it asks. Both texts have a version in `src/r3/data/copyLegal.ts`: raise it when they change.
+- **"Nothing found"** is grey everywhere, with what that does not mean and "Check by hand". Reports say what they are, "not confirmed" until the
+  person confirms, and with which app and phone they were made. The message to show says "I think there is".
+- **India's women's helpline is 181.** Every number has its official page beside it in `copy.ts`.
+- **In files that others read** (the PDF, the export) a confirmed camera is "Marked as a camera by the guest". The end of a scan has no tick.
+- **Old links** such as `glintguard://scan`, `room`, `wifi`, `twolight` and `intro` open the Round 3 pages while Round 3 is on.
+- **Settings:** Privacy, Terms and limits, Open source licences. The list of licences is made by `node tools/licences.mjs [folder of the release
+  build]` after a release build: run it again whenever a dependency changes. `CONTACT` in `copyLegal.ts` is empty until Pavan decides.
+- **Open:** native speakers for the Hindi, Portuguese, Spanish and French message. Rules kept by `tools/r3-legal.test.mjs`.
+
+### 2026-12-29, night: everything for the next test version is in (device test pending)
+
+- **"Take me there"** recognises the room picture again while you walk (`SceneLock.kt`, twin `tools/scene_lock.py`). The tight ring and "There"
+  come only when the place itself was recognised. Until then: a wide dashed circle and "It's about here". Laptop, two real sweeps of one room:
+  57 of 72 and 61 of 69 frames recognised, at most 1.4 degrees off. In made-up rooms wrong sure answers are rare, not gone (7 of 145).
+- **Webcam** 7th -> 3rd place in the recording of 28 Dec 22:45, 1st in the other. **Room:** no black, square walls. **Hot phone:** shape comes later.
+- **Safety and honest words:** card before the first scan, grey empty results, "not confirmed" in the report, a question before the Wi-Fi check,
+  licences, privacy and terms (a draft; a lawyer has to read them; `CONTACT` in `copyLegal.ts` is empty).
+- **Next:** build, install as the test app, rebuild both kept sweeps, look at time and memory of the recognition (`GLINT_SCENE`, `lockMs`).
+
+### 2026-12-29 (morning) — version 9, build 6: the ring sits on the thing
+- **Why it was off:** a mark was placed from the view that saw the find best, but the room picture shows each place from one view, often another. The hand
+  moves between the two, so near things shift: the real webcam lay 3.7 degrees beside its ring.
+- **Now:** the mark is placed in the view the picture shows there: from what the detector saw in it, else by matching a small piece (`RoomPlace.kt`).
+  Laptop: 63 of 65 pairs of sightings in three real scans were matched for sure, none of them more than 12 px off. Phone: 0.9 s for 20 marks,
+  and the webcam's ring is on its lens. When nothing matches, the old place stays.
+- **Photo of a find:** the torch on/off line rested on the thing itself. It now rests beside it, with a ring on the thing.
+
+### 2026-12-29 (midday): four faults of the first 2.0.0 scan repaired (device test pending)
+- **Order:** three clear lens-like views now also give "look closer" (`LENS_LIKE` 1.0, `LENS_VIEWS` 3 in `room.py` and `RoomProcessor.kt`).
+  The webcam is 1st, with one mark, in all four kept recordings, replayed 10 times each on the laptop (it was 1st, 3rd, 3rd and 4th).
+- **Double mark:** sightings that are surely a lens are joined first. Two points clearly apart in one view stay two things.
+- **Close-up:** a lens in its dark barrel is found, only in the close-up (`pipeline.py`, `GlintPipeline.kt`, new `tools/test_closeup.py`).
+  The three close-ups of the webcam all find it. When only something outside the corners shines, the app says "not inside the corners".
+- **Photo and report:** an unclear close-up no longer replaces a good one, and a later close-up says so in the sheet.
+- **Labelled scans** (used for tuning, so not a fair test): 9 of 10 lenses, 1.50 false alarms per scan. It was "10 of 10" while one mark could count for two lenses; that count is corrected (`tools/eval.py`).
+- **Limits:** the evidence is one webcam in one room. Two lenses 7 to 9 cm apart can still share one mark (36 of 60 drawn scenes, 33 before).
+- **Next:** a full scan with this build, a close-up of the webcam, then the same with a second phone as the camera.
+
+### 2026-12-29 (evening): small room pictures without the black gap; lens memory as a laptop tool (device test pending)
+- **Small room pictures** (Places, lists, report): one frame of the closed 3D room, drawn off the screen (`RoomSmall.kt`). Before, the part of the floor
+  that no picture saw was black and the upper edge was wavy. If the graphics chip fails, a plain box with straight walls is drawn and the real one is
+  tried again, three times at most. Rooms that are stored get a new picture once, in the background, never while a camera is open.
+- **A sweep of only part of the circle:** the unseen part was drawn as black furniture, also in the opened room from above. Now nothing is put there, and
+  the plain floor and walls show. In four such sweeps on the laptop 10 to 17% of the room was black, now none.
+- **Report:** the dot of a find uses the place that was worked out for that picture. No place, no dot.
+- **Lens memory** (`tools/lens_memory.py`, `add_examples.py`, `lens_eval.py`): stores a thing from a few pictures without training, and can forget it.
+  Not in the app. With Google's ready-made model all 11 lens spots of our own scans pass with their own day held out, with our own network 9; that can be
+  chance, so the ready-made one stays. **Not shown:** that it learns a kind of lens it did not know, or finds one that the rules missed.
+- **Close-ups** now store their focal length, which that tool needs.
+- **Limits:** nothing of this ran on a phone yet. A room without distances keeps a plain round patch on its floor.
+- **Next:** install, look at Places and at the log tag `GlintSmall`, then one new scan. After that the quick floor lap (`docs/IQOO16.md`, feature 9).
+
+### 2026-12-29 (night): the find is on the room picture, a calmer floor
+- **Seen on the phone with commit 9e67eec:** the Places pictures are right, but the report of the webcam had no orange dot, and the floor was wine red.
+- **Dot:** the picture was always taken from one side, which can cut away the wall with the find. It now turns to the most important open find. A report
+  about another find makes its own picture while it is open. A find on the ceiling has its dot at the cut, straight below. No dot only when no side shows it.
+- **Floor:** the unseen part took the colour of a blanket. Only real floor counts now; with too little of it a calm middle tone. Mean colour distance to the
+  floor that was really seen, laptop, 19 full turns: 8.4 before, 5.6 now; 226 part turns: 10.3 and 7.1, of which 24 got more than 1 worse.
+- **Seen on the A52s, 22:31:** the report of the webcam has its dot on the bag with the webcam, the floor is grey, both stored rooms were drawn again in
+  0.5 to 0.6 s each. Not tried yet: a new scan with this build, the PDF, a report about another find.
+- **Limits:** the recording used for the measurement is a stand-in on the laptop. A floor that really is red and is measured too high turns grey.
+
+### 2026-12-30 (night): the real floor in the 3D room, and a lens on a white wall (device test pending)
+- **First real floor lap on the A52s (01:17):** asked 0.7 s after the turn, 18 of 18 parts, 28 s, 33 MB, nothing lost. Before that the app did not ask,
+  because the phone was at heat 3 after the turn; the limit is 4 now.
+- **From the lap to the floor** (`FloorPano.kt`, `RoomFloor.kt`, Python twin `tools/floorpano.py`): the phone joins the pictures after the scan, checks them
+  and lays the floor into the room, also into one that is open. In a room with a real floor you can look down to 72 degrees. The result panel says
+  whether the floor is being made, is ready, or did not fit together. "Build again" on a kept sweep makes it too.
+- **Measured on the laptop:** 34 of 34 made-up tile and wood laps with normal sensor error are shown and right. All 23 hotel laps with a rug and a chair near
+  the feet are refused. Of 15 shown laps with raised error 7 are wrong by the truth. The real lap passes with 11.4 mm (limit 12); with a little noise added an
+  earlier version refused 6 of 12 copies.
+- **Drawn, not only measured:** tile joints are drawn 3 times as dark as the camera saw them, because its noise filter wipes thin lines away. Where they lie
+  is measured. What no camera saw is a plain tone.
+- **Ranking:** a dark disc whose edge is there in all 16 directions needs a smaller step now. The webcam goes from 5th to 1st in the 01:16 scan, the other six
+  rooms with a known truth stay as they are, 240 public sweeps: 7 better, 0 worse. The limit was chosen on the same scan that it repairs.
+- **On the A52s since 06:05 (commit 8b4ddd3):** it starts, no crash. The phone was locked, so the floor itself is not tried there yet.
+- **Next:** "Build again" on the kept sweep of 01:16, note the time and the "Floor:" line; then a new scan with the lap; then a scan with another camera.
+
+### 30 December 2026, midday: the inside view is real photos now
+
+- **Why:** Pavan saw the floor of last night (06:31 on the A52s: shown for the rebuilt room, 16 s, 6 mm steps; refused for the stored one, "band") and did
+  not accept the look: a drawn edge between wall and floor, smeared furniture. So the flat floor is no longer the way for the view from inside.
+- **What:** a photo sphere from both turns. The level turn is put together again out of 11 whole photos, the floor photos are solved with it, bent softly,
+  cut where they agree and evened in light. Written in Python first (two attempts, a judge, a critic, a last repair), then ported (`Sphere*.kt`).
+- **Checked:** laptop, Kotlin against Python: mean difference about 1 of 255 between +16 and -40 degrees, 3 below that. tsc, 716 app tests, all ten
+  `tools/test_*.py`. On the A52s: 63 s, stored 1.8 MB, seen all round.
+- **Found in review and repaired:** a native crash in OpenCV's optical flow when the work is stopped before its first run; a damaged new part no longer
+  costs the whole sharp room; pictures that arrive while another screen is in front are kept.
+- **Open:** a new scan with the lap; another room; the phone moved by hand; rooms without a lap in portrait full screen; the view from above.
+
+### 2026-12-30, afternoon: build 11, floor photos are kept, no lag in the floor turn, a new room from above
+- **Found in the scan of 14:25:** the floor was there from above but not from inside. The inside view was made last, from photos in memory; the app was left and the phone restarted 2 minutes
+  after the scan. Now: inside view first, then the room from above, photos kept encrypted on the phone until both are done, resumed by itself, 3 tries at most (`LapKeep.kt`, `RoomFloor.kt`).
+- **Lag in the first seconds of the floor turn:** in the log of 01:17 the distance model ran beside the lap; one frame took 985 ms, 31 frames were skipped. The model now starts when the lap is over.
+- **Room from above from the photos** (`SpaceFar`, `SpaceRoom`, `SpaceThings`, `SpaceMesh`, `SpaceDraw`, `SpaceRun`), also in the small pictures. It turns all the way round.
+- **Checked on the laptop:** whole module compiles, tsc, npm test (721 pass, 1 skipped), test_floor, test_roomview, test_closeup, test_pipeline, test_twolight; whole chain on the recording of 01:16
+  (inside view and room from above stored); all ways through `RoomFloor` with stand-ins for Android (closed app, new sweep, deleted room, full disk, damaged photos, camera, short memory).
+- **Not done:** device test; other rooms; the second half of the making is not faster yet.
+- **Seen on the A52s with build 11 (16:45 to 16:55), both kept sweeps built again:** the inside view with its floor is in the room of 14:25 now, and both rooms have the new room from above. No crash.
+  Alone on the phone: inside view 46.9 s (was 63), room from above 9.2 s, app memory at most 611 MB. The webcam is 1st and confirmed in the scan of 14:25.
+- **Fault found:** in the room of 14:25 the wall behind the bed stands about 1 m too far back (its lower edge is hidden by the bed), so a band of wall lies on the floor. Being repaired.
+- **Fault of the developer page:** the link `?build=` starts the work twice when the app was closed before. Only for us, but it doubles time and memory.
+- **Still to test:** a new scan with build 11 (no lag in the floor turn; the floor comes after closing the app).

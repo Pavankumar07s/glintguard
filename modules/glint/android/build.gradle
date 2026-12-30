@@ -24,4 +24,9 @@ dependencies {
   implementation 'org.opencv:opencv:4.13.0'
   // On-device LLM runtime (pinned; never latest.release). Needs Kotlin >= 2.3 (it pulls kotlin-reflect 2.4.0).
   implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
+  // DepthModel. The very LiteRT that litertlm-android 0.21.0 already brings (with litert-ynnpack and litert-gpu 2.5.0), named
+  // because we call it ourselves: keep the two in step. NOT the artifact 'litert': that has a second libLiteRt.so.
+  implementation 'com.google.ai.edge.litert:litert-api:2.5.0'
+  // BackEdgeModule. Already in the app through React Native: compileOnly, so this never decides its version.
+  compileOnly 'androidx.activity:activity:1.8.1'
 }
