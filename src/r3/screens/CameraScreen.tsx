@@ -16,7 +16,7 @@ import { arrow, canAddPlace, canFinishNow, LIMITS, liveCoverage, type Machine, o
 import type { Find, HandThing, PlaceType, RoomKind } from '../data/types';
 import { notice } from '../outside';
 import { liveScan } from '../outside/live';
-import { CameraPill, Chip, Chips, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, Txt, useTextScale } from '../parts';
+import { CameraPill, Chip, Chips, EdgeArrow, HoldRing, message, MessageHost, ModeTabs, Panel, Press, ProgressRing, RoundButton, Shutter, Spinner, SpotCard, TiltGuide, Txt, useTextScale } from '../parts';
 import { type CloseUpAnswer, closeUpPill, cornersOn } from '../scan/closeUp';
 import { darkPlan, looksForGlow } from '../scan/dark';
 import { offersDepth } from '../scan/depth';
@@ -399,6 +399,7 @@ function Camera({ start, storeFailed, storeReady }: { start: Start; storeFailed:
                 coverage={coverage}
               />
             </CameraTop>
+            {lap && lap.step !== 'wait' ? <View pointerEvents="none" style={[styles.tilt, { top: insets.top + 118 }]}><TiltGuide elevation={() => session.hooks.direction?.now?.elevation ?? null} aim={lap.aim} /></View> : null}
             <CameraBottom
               above={
                 <>
@@ -702,6 +703,7 @@ const styles = StyleSheet.create({
   middle: { alignItems: 'center', justifyContent: 'center' },
   frame: { position: 'absolute' },
   tabs: { marginBottom: 20 },
+  tilt: { position: 'absolute', left: 0, right: 0 },
   caption: { minHeight: 26, marginBottom: 50, marginHorizontal: 40 },
   card: { marginHorizontal: S.side, marginBottom: 28 },
   rounds: { justifyContent: 'center', marginBottom: 16, paddingHorizontal: S.side },

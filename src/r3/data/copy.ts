@@ -660,6 +660,10 @@ export const FLOOR = {
   offer: 'Now tilt the phone down and turn once more, a bit faster.',
   tilt: 'Tilt the phone down',
   higher: 'A little higher',
+  /** under the tilt guide: whole degrees still to go */
+  down: (degrees: number) => `Tilt down ${degrees}°`,
+  up: (degrees: number) => `Tilt up ${degrees}°`,
+  angle: 'Perfect angle',
   about: 'About 15 to 30 seconds for one turn',
   faster: 'You can turn faster',
   half: 'Half way.',
@@ -1071,6 +1075,7 @@ export const REPORT = {
 export const REWORDED: Record<string, string> = {
   'Now tilt the phone down and turn once more, a bit faster.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'Tilt the phone down': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
+  'Perfect angle': 'new: the tilt guide of the floor lap (docs/ROOMVIEW.md 5.11)',
   'About 15 to 30 seconds for one turn': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'You can turn faster': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',
   'Half way.': 'new: the floor lap (docs/ROOMVIEW.md 5.11), a test behind a switch',

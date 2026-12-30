@@ -291,7 +291,7 @@ export type GlintRoomViewRef = {
 
 ### 5.11 The floor lap: how it is recorded (29 December). What becomes of it: 5.12
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
-- After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
+- After a whole first turn one more, with the phone tilted 54 to 67 degrees down (A52s; `FloorTrack.steep` works it out from the lens, and the hint stays until 56: with less the floor under the feet is on no photo). The screen shows it: `parts/TiltGuide.tsx`, the phone from the side with the zone to reach, from `news().aim`; angles in `scan/tilt.ts`. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
 - Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 20 s (all photos of the finds are stored first), `floorLap` news, `floorLap` with `end`, onScanComplete.
 - Nothing is made of the turn while they turn for the floor (since 30 December, 15:00). The export thread waits in `FloorLap.await`, which has a time limit, then asks again whether the

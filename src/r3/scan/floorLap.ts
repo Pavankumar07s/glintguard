@@ -8,9 +8,11 @@ import type { FxName } from '../tokens';
 import type { Pill } from './words';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { FLOOR, SCAN } from '../data/copy.ts';
+// @ts-ignore TS5097
+import { AIM, type Aim } from './tilt.ts';
 
 /** wait: the turn is over, and it is not known yet whether there is a lap. */
-export type FloorView = { step: 'wait' | 'tilt' | 'turn'; pill: Pill; bins: readonly number[]; /** where bin 0 begins */ zero: Heading | null };
+export type FloorView = { step: 'wait' | 'tilt' | 'turn'; pill: Pill; bins: readonly number[]; /** where bin 0 begins */ zero: Heading | null; /** how far down the phone has to look */ aim: Aim };
 
 export const LAP = {
   /** of the turn's 36 parts: with fewer it was not all the way round */
@@ -223,7 +225,7 @@ export function createFloorLap(deps: FloorLapDeps) {
     /** `between`: the turn is over and its result is not in. */
     view(between: boolean): FloorView | null {
       if (!on() && !((step === 'wait' || step === 'asking') && between)) return null;
-      return { step: on() ? (step as 'tilt' | 'turn') : 'wait', pill: pill(), bins: (news?.bins ?? new Array<boolean>(LAP.bins).fill(false)).map(Number), zero };
+      return { step: on() ? (step as 'tilt' | 'turn') : 'wait', pill: pill(), bins: (news?.bins ?? new Array<boolean>(LAP.bins).fill(false)).map(Number), zero, aim: news?.aim ?? AIM };
     },
     /** For the screen, also with the voice off: the last line, then why there is no floor. */
     note: (): string | null => lastLine ?? none,

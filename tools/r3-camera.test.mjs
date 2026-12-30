@@ -20,6 +20,7 @@ import { floorOn } from '../src/r3/shell/roomLook.ts';
 import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
 import { createTarget } from '../src/r3/scan/target.ts';
 import { readyPill, roomButton, roomPill } from '../src/r3/scan/words.ts';
+import { AIM, arcPath, tiltOf } from '../src/r3/scan/tilt.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -1513,6 +1514,25 @@ test('floor lap: what the pill and the voice say, and how often', async () => {
   assert.deepEqual([r.m().phase, pill().text], ['scanning', FLOOR.about]);
 });
 
+test('floor lap: the tilt guide asks for the angle that leaves no hole under the feet', async () => {
+  const r = await lapped();
+  assert.deepEqual(r.view().aim, AIM, 'before the native side has said it');
+  r.lap({ step: 'tilt', tilt: 'high', aim: [54, 65] });
+  assert.deepEqual(r.view().aim, [54, 65]);
+  // elevation of the camera -> degrees still to go: over 0 = further down
+  for (const [elevation, missing] of [[10, 56], [0, 56], [-13.2, 43], [-46, 10], [-55.4, 1], [-56, 0], [-60, 0], [-67, 0], [-70.5, -4], [-95, -23]]) {
+    assert.equal(tiltOf(elevation, AIM).missing, missing, `${elevation}`);
+  }
+  assert.deepEqual([tiltOf(12, AIM).down, tiltOf(-95, AIM).down], [0, 90]);
+  assert.deepEqual([FLOOR.down(10), FLOOR.up(4)], ['Tilt down 10°', 'Tilt up 4°']);
+  assert.equal(arcPath(0, 0, 10, 0, 90), 'M 10.00 0.00 A 10 10 0 0 1 0.00 10.00');
+  // the native side works the same angle out of the lens: 56 on the A52s, whose picture ends 35.3 degrees below its middle
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/FloorLap.kt', import.meta.url), 'utf8');
+  const [, sum] = kt.match(/fun steep\(half: Double\) = \(([\d.]+) - half\)/);
+  assert.equal(Number(sum) - 35.3, AIM[0]);
+  assert.match(kt, new RegExp(`DOWN_MORE = ${AIM[1] - AIM[0]}\\.0`));
+});
+
 test('floor lap: hidden, too warm, left, thrown away or taken from the screen: it ends without a line', async () => {
   for (const [name, stop, phase] of [
     ['hidden', (r) => r.scan.interrupt('hidden'), 'paused'], ['hot', (r) => r.scan.send({ type: 'heat', thermal: 5 }), 'paused'], ['left', (r) => r.scan.send({ type: 'back' }), 'leaving'],
@@ -1561,7 +1581,7 @@ test('floor lap: the wait for the result begins again when it is over', async ()
 });
 
 test('floor lap: its words are about the floor and nothing else', () => {
-  for (const s of Object.values(FLOOR)) assert.doesNotMatch(s, /lens|camera|find|check|look|safe|hidden|scan/i);
+  for (const s of Object.values(FLOOR)) assert.doesNotMatch(typeof s === 'function' ? s(9) : s, /lens|camera|find|check|look|safe|hidden|scan/i);
 });
 
 test('3D room: a later place makes no picture, so it changes nothing about the distances', async () => {

@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -50,6 +51,8 @@ internal class FloorTrack(private val born: Long) {
   private var slow = false
   private var fast = false
   private var tilt: String? = null
+  /** Degrees below the horizon that leave no hole, for the guide on the screen. Null until the first frame. */
+  private var aim: List<Double>? = null
 
   val running: Boolean @Synchronized get() = began >= 0
   val filled: Int @Synchronized get() = best.count { it != NONE }
@@ -69,14 +72,17 @@ internal class FloorTrack(private val born: Long) {
     return true
   }
 
-  /** One frame. [rel]: bearing; [down]: degrees below the horizon; [speed]: degrees a second, in any direction. */
+  /** One frame. [rel]: bearing; [down]: degrees below the horizon; [half]: from the middle of the picture to its lower edge; [speed]: degrees a second, in any direction. */
   @Synchronized
-  fun look(now: Long, rel: Double, down: Double, speed: Double, sharp: Double, sameLens: Boolean): Look {
+  fun look(now: Long, rel: Double, down: Double, half: Double, speed: Double, sharp: Double, sameLens: Boolean): Look {
     val at = (rel % 360 + 360) % 360
     last?.let { yaw += OrientationTracker.angleDiff(at, it) }
     last = at
-    val right = down in DOWN_MIN..DOWN_MAX
-    tilt = if (right) null else if (down < DOWN_MIN) "high" else "low"
+    val want = steep(half)
+    if (aim == null) aim = listOf(want, want + DOWN_MORE)
+    val right = down in want - DOWN_LESS..want + DOWN_MORE
+    // they stop tilting where the hint goes away, so it stays until the floor under them is in the picture
+    tilt = if (down < want) "high" else if (right) null else "low"
     if (right && turnAt < 0) {
       turnAt = now
       partAt = now
@@ -134,14 +140,22 @@ internal class FloorTrack(private val born: Long) {
   /** For JS: ProgressEvent.floorLap. */
   @Synchronized
   fun news(): Map<String, Any?> =
-    mapOf("step" to if (turnAt < 0) "tilt" else "turn", "bins" to best.map { it != NONE }, "slow" to slow, "fast" to fast, "tilt" to tilt)
+    mapOf("step" to if (turnAt < 0) "tilt" else "turn", "bins" to best.map { it != NONE }, "slow" to slow, "fast" to fast, "tilt" to tilt, "aim" to aim)
 
   companion object {
     const val PARTS = 18
     const val PART_DEG = 360.0 / PARTS
-    /** degrees below the horizon */
-    const val DOWN_MIN = 42.0
-    const val DOWN_MAX = 66.0
+    /**
+     * How far down the phone must look, in degrees below the horizon, so that the 18 photos leave no hole under the feet. On the A52s (35.3 degrees to the lower edge) that is 56:
+     * all of the floor. At 48 a third of the last 10 degrees is seen, at 52 five sixths (measured on the scans of 30 and 31 December, docs/PLAN.md).
+     */
+    fun steep(half: Double) = (91.3 - half).coerceIn(DOWN_LEAST, DOWN_MOST)
+    /** for a lens that says nothing sensible: with less the floor has a hole, with more there is too little in common with the turn's photos */
+    private const val DOWN_LEAST = 50.0
+    private const val DOWN_MOST = 60.0
+    /** taken from here on, although the hint still asks for more */
+    private const val DOWN_LESS = 2.0
+    private const val DOWN_MORE = 11.0
     /** degrees a second */
     const val TAKE_SPEED = 36.0
     const val SLOW = 12.0
@@ -400,7 +414,7 @@ internal class FloorLap(
       val degrees = Math.toDegrees(speed)
       val had = track.filled
       val l = track.look(
-        SystemClock.elapsedRealtime(), OrientationTracker.angleDiff(bearing, start), -elevation, degrees, sharp,
+        SystemClock.elapsedRealtime(), OrientationTracker.angleDiff(bearing, start), -elevation, Math.toDegrees(atan(f.h / 2 / focalPx)), degrees, sharp,
         lens == null || s.lens == null || s.lens == lens,
       )
       speeds.add(degrees)

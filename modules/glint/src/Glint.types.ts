@@ -95,6 +95,8 @@ export type FloorLapNews = {
   fast?: boolean;
   /** the phone points too high, or too far down */
   tilt?: 'high' | 'low' | null;
+  /** degrees below the horizon, from and to: held between them the photos leave no hole under the feet */
+  aim?: [number, number];
   /** only 'done' is a whole one */
   end?: 'done' | 'skip' | 'tilt' | 'still' | 'long' | 'silent' | 'heat' | 'memory' | 'camera' | 'other';
 };

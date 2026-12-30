@@ -14,6 +14,7 @@ export * from './CameraPill';
 export * from './CameraControls';
 export * from './EdgeArrow';
 export * from './HoldRing';
+export * from './TiltGuide';
 export * from './Marker';
 export * from './Rows';
 export * from './CompareSlider';
