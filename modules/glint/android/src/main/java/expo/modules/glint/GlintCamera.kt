@@ -58,6 +58,8 @@ class GlintCamera(
     fun camView(data: Map<String, Any?>)
     fun camComplete(data: Map<String, Any?>)
     fun camError(message: String)
+    /** The window the preview is in, to measure how smoothly it is drawn. Null = not known. */
+    fun camWindow(): android.view.Window?
     /** Lights-off test events (docs/DARK_TRIGGER.md §5 DarkEvent) */
     fun camDark(data: Map<String, Any?>)
     /** two-light test result (docs/TWO_LIGHT.md §5 TwoLightCompleteEvent); [gen] = the run's ScreenLight generation */
@@ -1066,7 +1068,7 @@ class GlintCamera(
     val q = floorRequest() ?: return null
     val l = FloorLap(
       context, ++laps, dir, start, orientation.epoch, focalPx * opts.zoomRatio, sensorOrientation, activeLens,
-      { memory().second.let { it.lowMemory to it.availMem } }, listener::camProgress,
+      { memory().second.let { it.lowMemory to it.availMem } }, listener::camWindow, listener::camProgress,
     )
     lap = l
     s.setRepeatingRequest(q, floorCallback, handler)
@@ -1185,11 +1187,17 @@ class GlintCamera(
             endFloor(floor.number, "other")
           }
           raw?.finish(JSONObject().put("skewNs", skewNs).put("reason", reason).put("room", RoomRecorder.plain(result)).put("spots", rp.everySpot()))
+          // While they turn for the floor the phone is for the camera and the screen alone. The depth model works on the chip that also draws
+          // the screen: beside it the screen stood still for up to a second, and photos of the lap were lost (30 December, A52s). The band needs its
+          // distances anyway, so all of it waits, and then goes on as it does without a lap: every time limit below begins after the lap
+          if (offers) floor.await()
+          val whyNow = if (offers) runCatching { DepthModel.whyNot(context) }.getOrDefault("failed") else whyNot // half a minute later
           // The depth model starts only now: a graphics driver that crashes takes the whole app with it.
           // Distances are only for the sharp picture: when that is off or not asked for, there is no reason to give.
           val wanted = pic != null && sharpOn()
-          if (whyNot == null && sharp != null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNot")
-          if (whyNot == "hot") sharp?.keepForLater = true // it is measured when the phone has cooled (RoomLater)
+          if (whyNow == null && sharp != null) sharp.startDepth(DepthModel.Job(context)) else Log.i("GlintDepth", "not used: $whyNow")
+          if (whyNow == "hot") sharp?.keepForLater = true // it is measured when the phone has cooled (RoomLater)
+          if (offers) floor.modelBegins(whyNow)
           // Where to go next, as soon as it is known: before the picture, which takes a few seconds more. Once, and the result says the same.
           var told = !good
           var layout: Map<String, Any?>? = null
@@ -1211,9 +1219,9 @@ class GlintCamera(
           if (late != null && id != null) RoomLater.hold(context, late, id, mapOf(
             "coverage" to result["coverage"], "startBearing" to result["startBearing"], "epoch" to epoch, "views" to result["views"]),
             (whole["spots"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>())
-          floor?.await() // everything is done: only the person is still turning
+          floor?.await() // long over if it was offered; else it ends in this moment
           listener.camComplete(base + ("roomResult" to (whole + own + mapOf(
-            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNot ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
+            "layout" to layout, "depthWhy" to if (layout != null || !wanted) null else if (late != null) "later" else (whyNow ?: sharp?.depthWhy).takeIf { it != null && it in DEPTH_WHY } ?: "failed",
           ))))
           // The real floor, for a room that has its distances or still gets them, and what lies below the band, which needs none
           val level = sharp?.level
@@ -1302,9 +1310,9 @@ class GlintCamera(
       s.marks = (result["spots"] as? List<*>).orEmpty().mapNotNull { RoomRecorder.mark(it as? Map<*, *>) }
       s.keepLevel = floor != null && RoomFloor.sphere(context)
       s.freeBytes = { runCatching { memory().second.availMem }.getOrDefault(Long.MAX_VALUE) }
-      // A lap beside it makes a phone slower. Asked once, when the distances are done: if the lap ends right after that, a slow phone
-      // may still take the longer time, and gets its sharp picture for it
-      s.finish({ if (floor?.running == true) 2 * RoomPicture.BAND_MS else RoomPicture.BAND_MS }, { told(it) }, onPlan)
+      // After a lap the phone is warmer, and a warm one is slower: it may take the longer time, and gets its sharp picture for it.
+      // Without that picture the lap was for nothing
+      s.finish({ if (floor?.begun == true) 2 * RoomPicture.BAND_MS else RoomPicture.BAND_MS }, { told(it) }, onPlan)
     }
     // A band that took long must not cost the room its picture: storing it always gets its own time
     val now = SystemClock.elapsedRealtime()

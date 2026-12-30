@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Icon, Press, StateBadge, Txt, useTextScale } from '../parts';
@@ -20,7 +21,7 @@ export function RoomTiles({ groups, space, onOpen }: { groups: RoomGroup<RoomIte
         <View key={row.rooms[0].id} style={styles.group}>
           {row.label ? <Txt t="tileLabel" heading color={K.text2} style={styles.label}>{row.label}</Txt> : null}
           <View style={styles.row}>
-            {row.rooms.map((r) => <Tile key={r.id} room={r} size={row.size} unit={groups.length > 1 ? r.unit : ''} onPress={() => onOpen(r.id)} />)}
+            {row.rooms.map((r) => <Tile key={r.id} room={r} size={row.size} unit={groups.length > 1 ? r.unit : ''} onOpen={onOpen} />)}
           </View>
         </View>
       ))}
@@ -28,11 +29,11 @@ export function RoomTiles({ groups, space, onOpen }: { groups: RoomGroup<RoomIte
   );
 }
 
-function Tile({ room, size, unit, onPress }: { room: RoomItem; size: number; unit: string; onPress: () => void }) {
+const Tile = memo(function Tile({ room, size, unit, onOpen }: { room: RoomItem; size: number; unit: string; onOpen: (roomId: string) => void }) {
   const { status } = room;
   const unseen = isUnseen(status);
   return (
-    <Press label={[room.name, unit, status.words].filter(Boolean).join(', ')} inList onPress={onPress} style={styles.tile}>
+    <Press label={[room.name, unit, status.words].filter(Boolean).join(', ')} inList onPress={() => onOpen(room.id)} style={styles.tile}>
       <View style={[styles.centre, { width: size, height: size }]}>
         {unseen ? (
           <View style={[styles.centre, styles.plus, { width: Math.min(90, size * 0.5), height: Math.min(90, size * 0.5) }]}>
@@ -48,7 +49,7 @@ function Tile({ room, size, unit, onPress }: { room: RoomItem; size: number; uni
       </View>
     </Press>
   );
-}
+});
 
 const styles = StyleSheet.create({
   all: { position: 'absolute', left: 0, right: 0 },

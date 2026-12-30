@@ -26,11 +26,18 @@ Read this, then the newest entry in `docs/PLAN.md` → "Status log".
   The phone makes it after a scan with the floor lap (Settings, Developer, "Floor lap" on).
   - Seen on the A52s with the kept sweep of 01:16: made in 63 s, app memory at most about 760 MB, 3.3 GB stayed free. Turning, looking down, 2x zoom: no
     seam, marks on their things. Pavan: "its great".
-  - A new scan with it: not tried yet. Only one recording with a floor lap exists, so other rooms are not proven.
   - Nothing above about +16 degrees (no photo) and a plain patch of 14 degrees below the feet. Rooms without a lap show the photos of the turn alone.
   - Switch "Inside view from the photos" (Settings, Developer) off = the old view.
-  - The first build could end the app when the camera was opened while the picture was being made. Repaired in 2347433.
-- **From above** is still the old model: plain grey floor when the floor picture below is refused. A new one from the same photos is being ported (`Space*.kt`).
+- **From above** (builds 9 and 10, seen on the A52s: "3d is looking good"): the floor is the same photo as from inside (`docs/ROOMVIEW.md` 5.13), also in the small pictures.
+- **Build 11** (30 Dec, afternoon; checked on the laptop, device test pending):
+  - **The floor photos can't be lost any more.** The scan of 14:25 had no floor from inside: the app was left and the phone restarted while it was being made, and the photos were only
+    in memory. Now they are made first, kept encrypted on the phone until they are done, and it goes on by itself after a restart (`LapKeep.kt`, 5.15).
+  - **No lag when the floor turn begins:** the distance model used the graphics chip during the lap. It waits until the lap is over (5.11). The price: about 25 s of waiting after it.
+  - **A new room from above** (`Space*.kt`, 5.14): real floor, straight walls, the real furniture from the same photos. All limits come from one real room. If it doesn't fit, the old view stays.
+    Known faults: the backs of things are dark, a black chair before a black curtain is ragged, the bed has a notch behind the laptop.
+  - The room says "Adding the floor..." while it is being made.
+  - The first half of the making uses about a quarter less processor time (laptop).
+  - **To check with a new scan:** log tag `GlintFloor`, line `model` (`afterMs` small, few late frames), line `kept`; close the app 10 s after the result and open it again: the floor must come.
 - **Real floor in the 3D room** (branch `floor-lap`, Settings, Developer, "Floor lap", off by default; `docs/ROOMVIEW.md` 5.11 and 5.12, log tag
   `GlintFloor`). After the first turn the app asks for a second one with the phone tilted down.
   - Recording it works on the A52s (30 Dec, 01:17): 18 of 18 parts in 28 s, nothing lost.

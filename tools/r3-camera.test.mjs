@@ -223,6 +223,10 @@ test('progress is only made of real counts', () => {
   near(w({ windows: [5, 10] }), 0.425, 1e-9);
   near(w({ windows: [10, 10], wantsPicture: true }), 0.65, 1e-9);
   near(w({ windows: [10, 10], picture: [2, 4], wantsPicture: true }), 0.75, 1e-9);
+  // After a floor lap only the picture is still to come: the number has further to go, and never stands still for long
+  near(w({ windows: [10, 10], wantsPicture: true, lap: true }), 0.25, 1e-9);
+  near(w({ windows: [10, 10], picture: [12, 24], wantsPicture: true, lap: true }), 0.55, 1e-9);
+  near(w({ windows: [10, 10], picture: [24, 24], wantsPicture: true, lap: true }), 0.85, 1e-9);
   near(L.workDone({ ...L.NO_WORK, photos: [1, 4] }, true), 0.8875, 1e-9);
   assert.ok(L.betterPicture(90, null) && L.betterPicture(360, 360) && L.betterPicture(280, 360) && !L.betterPicture(100, 200));
 });
@@ -1314,6 +1318,32 @@ test('floor lap: every way it ends gives one result and one line', async () => {
     await r.settle();
     assert.deepEqual([r.m().phase, r.m().outcome, endLines(r), r.rec().finds.length, r.rec().rooms[0].pictureId, r.dropped], ['done', 'finished', [line], 2, 'roompic.a', []], end);
   }
+});
+
+test('floor lap: what is made of the turn comes after it, and the number under "Building your room" goes on from there', async () => {
+  const r = await lapped({ layout: null });
+  r.scan.onProgress({ roomWindows: [16, 16] }, 10);
+  r.lap({ n: 5 });
+  r.over('done');
+  const seen = [r.scan.get().work];
+  assert.ok(L.endingScan(r.m()) && r.view() === null, 'Building your room');
+  for (let k = 1; k <= 24; k++) {
+    r.scan.onProgress({ roomBuild: [k, 24] }, 20 + k);
+    seen.push(r.scan.get().work);
+  }
+  near(seen[0], 0.25, 1e-9);
+  near(seen.at(-1), 0.85, 1e-9);
+  assert.ok(seen.every((x, i) => i === 0 || x > seen[i - 1] + 0.02), 'every step is seen');
+  // The time for that begins with the end of the lap: a slow phone may take its time
+  r.time.pass(WAIT.analyse - 1_000);
+  assert.equal(r.m().phase, 'scanning');
+  r.end({ layout: null });
+  await r.settle();
+  assert.equal(r.m().outcome, 'finished');
+  // Without a lap it is as it was
+  const off = await found({});
+  off.scan.onProgress({ roomWindows: [16, 16] }, 10);
+  near(off.scan.get().work, 0.65, 1e-9);
 });
 
 test('floor lap: Skip and the news of it, or no news at all; it never pauses the scan', async () => {

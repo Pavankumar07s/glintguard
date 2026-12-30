@@ -42,6 +42,8 @@ internal object RoomLater {
 
   /** The room picture that still gets its distances. Null = none. */
   val pictureId: String? get() = synchronized(this) { held?.id }
+  /** It is being measured this very moment. */
+  val atWork: Boolean get() = synchronized(this) { held?.job != null }
 
   fun hold(ctx: Context, later: RoomPano.Later, id: String, about: Map<String, Any?>, spots: List<Map<*, *>>) {
     drop()
@@ -97,7 +99,7 @@ internal object RoomLater {
         val now = SystemClock.elapsedRealtime()
         if (now - h.born > KEEP_MS) return end(h, "hot")
         val why = if (alone()) DepthModel.whyNot(h.ctx, cool = true) else "hot"
-        if (why == "hot" || why == "memory") { calm = 0; continue }
+        if (why == "hot" || why == "memory" || RoomFloor.atWork) { calm = 0; continue } // not two big things at once
         if (why != null) return end(h, why)
         if (calm == 0L) calm = now
         if (now - calm < CALM_MS) continue

@@ -83,17 +83,19 @@ internal class SmallCamera private constructor(val yaw: Double) {
      * to the first find for the same reason. "Shows" means that it is also seen when the picture is turned by [ROUND] to
      * either side, and not at the edge: a wall that is seen almost from its side is a line with a dot on it. Only where no yaw is as good
      * as that, one that shows it with its neighbours will do, and then one that just shows it. [at]:
-     * where a mark is on the picture of such a camera, null = on a wall that is left out, or behind something.
+     * where a mark is on the picture of such a camera, null = on a wall that is left out, or behind something. [usual]: another usual side;
+     * [may]: of the others only these yaws, as the opened room doesn't turn further either.
      */
     fun choose(
       x: FloatArray, y: FloatArray, low: Double, high: Double, marks: List<DoubleArray>, at: (SmallCamera, DoubleArray) -> DoubleArray?,
+      usual: Double = YAW, may: (Double) -> Boolean = { true },
     ): SmallCamera {
-      var left = (0 until 360 / TURN).toList()
+      var left = (0 until 360 / TURN).filter { it == 0 || may(usual + it * TURN) }
       if (marks.isNotEmpty()) {
         val some = x.indices.filter { it % THIN == 0 || x.size < 40 }
         val sx = FloatArray(some.size) { x[some[it]] }
         val sy = FloatArray(some.size) { y[some[it]] }
-        val cams = left.map { of(sx, sy, low, high, YAW + it * TURN) }
+        val cams = List(360 / TURN) { of(sx, sy, low, high, usual + it * TURN) }
         for (m in marks) {
           val on = cams.map { at(it, m) }
           fun shows(k: Int) = on[Math.floorMod(k, on.size)] != null
@@ -103,7 +105,7 @@ internal class SmallCamera private constructor(val yaw: Double) {
         }
       }
       val k = left.minBy { min(it, 360 / TURN - it) }
-      return of(x, y, low, high, YAW + k * TURN)
+      return of(x, y, low, high, usual + k * TURN)
     }
 
     /** ([x], [y]) = the outline of what is drawn, from [low] to [high]. */
@@ -132,9 +134,9 @@ internal class SmallCamera private constructor(val yaw: Double) {
 }
 
 /**
- * The small picture of a room, for lists and reports (docs/ROOMVIEW.md, 5.10): the opened room seen from above. With a map of
- * distances it is that room: the same [RoomShape], drawn once by [PanoBox] into a picture nobody sees. Without one, or when that
- * fails for any reason, it is the assumed box, worked out here without the graphics chip: straight walls of one height and a floor,
+ * The small picture of a room, for lists and reports (docs/ROOMVIEW.md, 5.10): the opened room seen from above. With the room from above
+ * ([SpaceView]) or a map of distances it is that room: the same one, or the same [RoomShape], drawn once by [PanoBox] into a picture nobody
+ * sees. Without them, or when that fails for any reason, it is the assumed box, worked out here without the graphics chip: straight walls of one height and a floor,
  * with the picture where a view saw it and else a plain tone taken from what was seen next to it.
  *
  * Round the room it is transparent. Nothing here throws for want of graphics; what is left is an entry that can't be read.
@@ -184,7 +186,7 @@ internal object RoomSmall {
    */
   fun of(pano: PanoSource, lift: Double, marks: List<DoubleArray>, open: Int, ms: Long, free: () -> Boolean = { true }): Made {
     val t = SystemClock.elapsedRealtime()
-    val real = pano.depth != null
+    val real = pano.depth != null || pano.sphere?.space != null
     if (real) {
       try {
         if (ms - BOX_MS < SHAPE_LEAST_MS) error("no time")
@@ -207,6 +209,15 @@ internal object RoomSmall {
     // With the photos of the inside view when the room has them, as the opened room; else the plain floor, whatever the switch says
     val r = PanoBox.prepare(pano.with(floor = null), pano.sphere != null)
     val new = r.source.takeIf { it.final }?.sphere
+    r.space?.let { v ->
+      if (!free()) throw Busy()
+      try {
+        return above(r, v, lift, marks, open)
+      } catch (e: Throwable) { // incl. OutOfMemoryError: the shape can still be drawn, as on the opened room
+        if (e is InterruptedException) throw e
+        Log.w(TAG, "the shape instead: ${e.message ?: e.javaClass.simpleName}")
+      }
+    }
     val shape = r.shape ?: error("no shape")
     if (!free()) throw Busy()
     fun at(c: SmallCamera, old: DoubleArray): DoubleArray? {
@@ -218,6 +229,24 @@ internal object RoomSmall {
       return if (gone) null else c.onto(on[0], on[1], on[2])
     }
     val c = SmallCamera.choose(shape.rimX, shape.rimY, shape.ground - RoomShape.PLATE_THICK, shape.cut, marks.take(open), ::at)
+    val plain = if (r.space == null) r else r.run { PanoBox.Ready(source, previewW, previewH, preview, soft, seen, seenW, seenH, shape, floor, sphere, low) }
+    return Made(pack(draw(plain, lift, c)), look("shape", false, marks, open) { at(c, it) })
+  }
+
+  /** The room from above, from the side from which it opens: only as far round as it turns there. */
+  private fun above(r: PanoBox.Ready, v: SpaceView, lift: Double, marks: List<DoubleArray>, open: Int): Made {
+    val gone = HashMap<SmallCamera, BooleanArray>()
+    val spots = HashMap<DoubleArray, SpaceView.Spot>()
+    fun at(c: SmallCamera, old: DoubleArray): DoubleArray? {
+      val spot = spots.getOrPut(old) { (r.source.sphere?.moved(old[0], old[1]) ?: old).let { v.place(it[0], it[1]) } }
+      if (v.hides(spot, c.p, gone.getOrPut(c) { v.room.hidden(c.p[0], c.p[1], c.p[2]) })) return null
+      return c.onto(spot.at[0], spot.at[1], min(spot.at[2], SpaceRoom3.WALL_TOP.toDouble()))
+    }
+    val ends = v.room.ends
+    val c = SmallCamera.choose(
+      FloatArray(8) { ends[2 * it] }, FloatArray(8) { ends[2 * it + 1] }, v.room.g.toDouble(), SpaceRoom3.WALL_TOP.toDouble(), marks.take(open), ::at,
+      v.best,
+    ) { v.nearest(it) == it }
     return Made(pack(draw(r, lift, c)), look("shape", false, marks, open) { at(c, it) })
   }
 
@@ -342,13 +371,14 @@ internal object RoomSmall {
       box.created()
       var k = 0
       while (!box.up && k++ < SLICES) box.step(0L, 1.0)
-      if (!box.up || box.shape == null) error("not drawn")
+      fun whole() = box.up && if (r.space != null) box.space != null else box.shape != null
+      if (!whole()) error("not drawn")
       val eye = floatArrayOf(0f, 0f, RoomPicture.EYE.toFloat())
       val m = RoomModel(0, FloatArray(3), FloatArray(3), eye, FloatArray(3), 1.0, lift, 1, 1, ByteBuffer.allocateDirect(4))
       val at = DoubleArray(3) { c.p[it] + eye[it] }
       val camera = PanoBox.Camera(at, Math.toRadians(c.yaw), -Math.toRadians(SmallCamera.PITCH), 0.0, SmallCamera.LONG, 0.5, 1.0, 1.0, 1.0)
       box.draw(side, side, m, camera, WHOLE, 0.0, 0.0, 1.0, FloatArray(72) { 1f })
-      if (box.shape == null) error("not drawn") // it fell back to a box of its own
+      if (!whole()) error("not drawn") // it fell back to the shape, or to a box of its own
       return read(side)
     } finally { // everything that was made goes with the context
       EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)

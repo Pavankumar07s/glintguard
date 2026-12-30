@@ -116,8 +116,9 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     val lab = labels(ring)
     if (ring.size > 2) {
       // where two of them meet they are drawn together once more, then laid again
-      warps(ring.map { shots[it.a] }, 2, ring.map { c -> IntArray(WH) { HALF * PP + PP / CS * c.path[min(it / (PP / CS), CH - 1)] } })
-      crew.each(shots.size) { ask(); lay(shots[it], sheet) }
+      val some = ring.map { shots[it.a] }
+      warps(some, 2, ring.map { c -> IntArray(WH) { HALF * PP + PP / CS * c.path[min(it / (PP / CS), CH - 1)] } })
+      crew.each(some.size) { ask(); lay(some[it], sheet) } // the others lie where they lay
     }
     for (p in shots) p.close()
     repair(lab)
@@ -373,7 +374,7 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     crew.each(jobs.size) { ask(); got[it] = jobs[it]() }
     val all = got.filterNotNull()
     if (all.isEmpty()) error("nothing in common")
-    val soft = SphereSoft(n, MW, MH, 0.1)
+    val soft = SphereSoft(n, MW, MH, 0.1, crew)
     val start = Array(n) { k -> DoubleArray(MW * MH * 2) { some[k].warp[it] * PP } }
     val x = soft.solve(all, STIFF, 1e-3, SOFT[round], start = start, check = ::ask)
     for (k in 0 until n) some[k].warp = DoubleArray(MW * MH * 2) { some[k].warp[it] + x[k][it] / PP }
@@ -404,10 +405,10 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     g.convertTo(g, CvType.CV_32F)
     val m = b.mat()
     val d = b.mat()
-    Imgproc.GaussianBlur(g, m, Size(0.0, 0.0), 14.0)
+    wideBlur(g, m, 14.0)
     Core.subtract(g, m, g)
     Core.multiply(g, g, d)
-    Imgproc.GaussianBlur(d, d, Size(0.0, 0.0), 14.0)
+    wideBlur(d, d, 14.0)
     Core.max(d, Scalar(0.0), d)
     Core.sqrt(d, d)
     Core.add(d, Scalar(4.0), d)
@@ -1206,7 +1207,7 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
  * All together that is up to 14,000 unknowns. Each photo alone is a narrow matrix that is solved at once; conjugate gradients with that as the helper
  * bring them together in a few dozen steps.
  */
-internal class SphereSoft(private val photos: Int, private val mw: Int, private val mh: Int, private val first: Double) {
+internal class SphereSoft(private val photos: Int, private val mw: Int, private val mh: Int, private val first: Double, private val crew: Crew? = null) {
   /** Places where the warp of photo [plus] minus that of photo [minus] (-1 = none) was measured. */
   class Same(val plus: Int, val minus: Int, val n: Int, val weight: Double) {
     /** the upper left node and the shares of the four nodes, for each of the two */
@@ -1239,6 +1240,10 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
   private val row = band + 1
   /** the smoothness of one photo: lower half, row by row, the diagonal last */
   private val calm = DoubleArray(size * row)
+  /** what of a row of it is not 0, left of the diagonal: from [begin] of the row on, the columns [near] and the numbers [much] */
+  private val begin = IntArray(size + 1)
+  private val near: IntArray
+  private val much: DoubleArray
   /** steps the last [solve] took */
   var steps = 0
     private set
@@ -1261,6 +1266,14 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
       if (y + 2 < mh) add(intArrayOf(i, i + mw, i + 2 * mw), two)
       if (x + 1 < mw && y + 1 < mh) add(intArrayOf(i, i + 1, i + mw, i + mw + 1), mix)
     }
+    val c = ArrayList<Int>()
+    val v = ArrayList<Double>()
+    for (r in 0 until size) {
+      for (q in r - 1 downTo max(0, r - band)) if (calm[r * row + band - r + q] != 0.0) { c.add(q); v.add(calm[r * row + band - r + q]) }
+      begin[r + 1] = c.size
+    }
+    near = c.toIntArray()
+    much = v.toDoubleArray()
   }
 
   /**
@@ -1345,13 +1358,7 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
     for (r in 0 until size) {
       var sum = calm[r * row + band] * x[r]
       val xr = times * x[r]
-      // right and down have nothing to do with each other
-      var c = r - 2
-      while (c >= 0 && c >= r - band) {
-        val v = calm[r * row + band - r + c]
-        if (v != 0.0) { sum += v * x[c]; to[c] += v * xr }
-        c -= 2
-      }
+      for (i in begin[r] until begin[r + 1]) { val c = near[i]; val v = much[i]; sum += v * x[c]; to[c] += v * xr }
       to[r] += times * sum
     }
   }
@@ -1373,7 +1380,7 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
         if (z != q) t[r * row + band - r + c + 1] += g * w[a][3 * i + 1]
       }
     }
-    for (t in out) for (r in 0 until size) {
+    each { p -> val t = out[p]; for (r in 0 until size) {
       val at = r * row + band - r // t[at + c] = row r, column c
       val from = max(0, r - band)
       for (c in from..r) {
@@ -1382,8 +1389,14 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
         for (q in max(from, c - band) until c) v -= t[at + q] * t[up + q]
         t[at + c] = if (c < r) v / t[up + c] else sqrt(max(v, 1e-12))
       }
-    }
+    } }
     return out
+  }
+
+  /** [job] for each photo, in portions, side by side if somebody helps. */
+  private fun each(job: (Int) -> Unit) {
+    val many = min(PORTIONS, photos)
+    if (crew == null) for (p in 0 until photos) job(p) else crew.each(many) { e -> for (p in photos * e / many until photos * (e + 1) / many) job(p) }
   }
 
   private fun solved(t: DoubleArray, b: DoubleArray, x: DoubleArray) {
@@ -1406,41 +1419,54 @@ internal class SphereSoft(private val photos: Int, private val mw: Int, private 
     all: List<Same>, w: Array<DoubleArray>, k: Double, own: Double, alone: Array<DoubleArray>, b: Array<DoubleArray>, x: Array<DoubleArray>, check: () -> Unit,
   ): Int {
     val o = DoubleArray(2)
-    fun times(p: Array<DoubleArray>, to: Array<DoubleArray>) {
-      for (i in 0 until photos) { val t = to[i]; val v = p[i]; for (j in 0 until size) t[j] = own * v[j]; smooth(v, t, k) }
+    /** what is beside the photos' own smoothness */
+    fun join(p: Array<DoubleArray>, to: Array<DoubleArray>) {
       for ((a, m) in all.withIndex()) for (i in 0 until m.n) {
         value(m, i, p, o)
         spread(m, i, w[a][3 * i] * o[0] + w[a][3 * i + 1] * o[1], w[a][3 * i + 1] * o[0] + w[a][3 * i + 2] * o[1], to)
       }
     }
-    fun dot(p: Array<DoubleArray>, q: Array<DoubleArray>): Double { var v = 0.0; for (i in 0 until photos) for (j in 0 until size) v += p[i][j] * q[i][j]; return v }
+    fun alike(v: DoubleArray, t: DoubleArray) { for (j in 0 until size) t[j] = own * v[j]; smooth(v, t, k) }
+    fun dot(p: DoubleArray, q: DoubleArray): Double { var v = 0.0; for (j in 0 until size) v += p[j] * q[j]; return v }
     fun empty() = Array(photos) { DoubleArray(size) }
     val r = empty()
     val z = empty()
     val p = empty()
     val q = empty()
-    for (i in 0 until photos) solved(alone[i], b[i], z[i])
-    val end = 1e-16 * dot(b, z)
-    times(x, r)
-    for (i in 0 until photos) { for (j in 0 until size) r[i][j] = b[i][j] - r[i][j]; solved(alone[i], r[i], z[i]); z[i].copyInto(p[i]) }
-    var now = dot(r, z)
+    val part = DoubleArray(photos) // of a sum, by photo
+    each { i -> solved(alone[i], b[i], z[i]); part[i] = dot(b[i], z[i]); alike(x[i], r[i]) }
+    val end = NEAR * part.sum()
+    join(x, r)
+    each { i -> for (j in 0 until size) r[i][j] = b[i][j] - r[i][j]; solved(alone[i], r[i], z[i]); part[i] = dot(r[i], z[i]) }
+    var now = part.sum()
+    var f = 0.0
     var n = 0
     while (n < MOST && now > end) {
       if (n % 16 == 0) check()
       n++
-      times(p, q)
-      val a = now / dot(p, q)
-      for (i in 0 until photos) { for (j in 0 until size) { x[i][j] += a * p[i][j]; r[i][j] -= a * q[i][j] }; solved(alone[i], r[i], z[i]) }
-      val next = dot(r, z)
+      each { i -> val a = p[i]; val c = z[i]; for (j in 0 until size) a[j] = c[j] + f * a[j]; alike(a, q[i]) }
+      join(p, q)
+      for (i in 0 until photos) part[i] = dot(p[i], q[i])
+      val a = now / part.sum()
+      each { i ->
+        val c = x[i]; val d = p[i]; val e = r[i]; val g = q[i]
+        for (j in 0 until size) { c[j] += a * d[j]; e[j] -= a * g[j] }
+        solved(alone[i], e, z[i])
+        part[i] = dot(e, z[i])
+      }
+      val next = part.sum()
       if (!next.isFinite()) error("the warps run away")
-      val f = next / now
+      f = next / now
       now = next
-      for (i in 0 until photos) for (j in 0 until size) p[i][j] = z[i][j] + f * p[i][j]
     }
     return n
   }
 
   private companion object {
     const val MOST = 400
+    /** What may be left, squared: a hundred thousandth of the warps. For a hundred millionth it takes twice the steps. */
+    const val NEAR = 1e-10
+    /** The photos are shared out in so many portions. */
+    const val PORTIONS = 6
   }
 }

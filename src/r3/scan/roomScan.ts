@@ -171,7 +171,11 @@ export function createRoomScan(deps: RoomScanDeps, kind: RoomKind, saved?: Pick<
 
   const floor = createFloorLap({
     after: deps.after, say: (text) => deps.say(text, 'other'), fx: (name) => deps.fx(name, 'other'),
-    start: driver.startFloor, skip: driver.skipFloor, ended: driver.floorEnded, changed,
+    start: (whole) => {
+      if (whole) work = { ...work, lap: true };
+      driver.startFloor(whole);
+    },
+    skip: driver.skipFloor, ended: driver.floorEnded, changed,
   });
 
   // ---- events in, effects out, one after the other ----

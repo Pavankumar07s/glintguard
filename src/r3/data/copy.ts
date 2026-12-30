@@ -187,6 +187,11 @@ export const INSIDE = {
   dark: 'I didn’t look here.',
   failed: 'This is the small picture. The sharp one didn’t open.',
   old: 'This picture is from before sharp pictures, or the sharp one didn’t work. Scan again for a sharper one.',
+  // why there is no floor to look down on yet, after a turn with the phone tilted down (roomLook.ts, floorLine)
+  floorComing: 'Adding the floor. A minute or two, keep GlintGuard open.',
+  floorWaits: 'The floor is added when the phone is free.',
+  floorUnfit: 'The floor photos didn’t fit together. Scan again with the floor turn.',
+  floorFailed: 'I couldn’t add the floor. Scan again with the floor turn.',
   // the strip of directions
   direction: 'Direction',
   next: 'Next mark',
@@ -705,12 +710,16 @@ export const RESULT = {
   },
   /** instead of flat.hot, while the app still means to do it (depthStatus().later) */
   later: 'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.',
-  /** the real floor from the floor lap (depthStatus().floor) */
+  /** the real floor from the floor lap (depthStatus().floor and .pending) */
   floor: {
-    coming: 'The real floor is being made. It can take some minutes. Keep the app open.',
+    coming: 'The real floor is being added. That takes a minute or two. Keep GlintGuard open.',
+    /** its photos are kept, and it goes on by itself */
+    waits: 'The real floor is added when the phone is free.',
     ready: 'The real floor is in your room now.',
-    unfit: 'The floor pictures didn’t fit together, so the floor stays plain.',
+    unfit: 'The floor photos didn’t fit together, so the floor stays plain.',
     failed: 'I couldn’t make the real floor this time, so it stays plain.',
+    /** it is there from above only */
+    above: 'You can see the real floor from above. From inside I couldn’t add it.',
   },
   /** some directions were turned past without a distance, so nobody was sent to what may be hidden there */
   unmeasured: (degrees: number) => `I couldn’t measure ${degrees}° of this room, so something may be hidden there.`,
@@ -1433,9 +1442,15 @@ export const REWORDED: Record<string, string> = {
   'It gave off light in the dark. A remote, a charger or a sensor can do that too.': 'new: the same',
   'A sweep in the dark': 'new: the same',
   'Your phone is warm. The room’s shape comes when it has cooled, if you keep the app open.': 'new: docs/ROOM3D.md, a room that is measured later',
-  'The real floor is being made. It can take some minutes. Keep the app open.': 'new: docs/ROOMVIEW.md 5.12, the real floor of a room',
+  'The real floor is being added. That takes a minute or two. Keep GlintGuard open.': 'new: docs/ROOMVIEW.md 5.12, the real floor of a room',
+  'The real floor is added when the phone is free.': 'new: the same',
   'The real floor is in your room now.': 'new: the same',
-  'The floor pictures didn’t fit together, so the floor stays plain.': 'new: the same',
+  'The floor photos didn’t fit together, so the floor stays plain.': 'new: the same',
+  'You can see the real floor from above. From inside I couldn’t add it.': 'new: the same',
+  'Adding the floor. A minute or two, keep GlintGuard open.': 'new: the same, over the room picture',
+  'The floor is added when the phone is free.': 'new: the same, over the room picture',
+  'The floor photos didn’t fit together. Scan again with the floor turn.': 'new: the same, over the room picture',
+  'I couldn’t add the floor. Scan again with the floor turn.': 'new: the same, over the room picture',
   'I couldn’t make the real floor this time, so it stays plain.': 'new: the same',
   'Your phone was too warm to measure the room.': 'new: docs/ROOM3D.md, a room without distances',
   'Your phone was short of memory, so the room wasn’t measured.': 'new: the same',

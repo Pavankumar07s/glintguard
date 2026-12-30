@@ -131,6 +131,7 @@ object Vault {
   fun delete(ctx: Context, name: String) {
     checkName(name)
     RoomFiles.forget(name)
+    if (name.startsWith(RoomFiles.PREFIX)) LapKeep.gone(ctx, name) // and the photos its floor was still to be made of
     remove(File(dir(ctx), name))
   }
 

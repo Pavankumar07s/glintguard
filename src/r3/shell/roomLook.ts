@@ -1,6 +1,8 @@
 // Standing inside the room picture (docs/ROOMVIEW.md, section 3): where to look first, which mark comes next, what the strip of
 // directions shows, how far the zoom steps go, and which line of words is due. The camera itself is in the native view, which
 // tells how it stands through `onLook`. Pure: Node runs it directly (tools/r3-room.test.mjs).
+import type { FloorNews } from '@glint';
+
 import type { StageMarker } from './stage';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { DECIDED_WORDS, FIND_WORDS, GAP, INSIDE, SHELL } from '../data/copy.ts';
@@ -223,8 +225,39 @@ export function pictureWords(mode: RoomMode, marks: readonly StageMarker[], look
   ].join('. ') + '.';
 }
 
+// ---- the floor that still comes ----
+
+/** What the phone still does for room pictures (depthStatus). Pictures are named by their id. */
+export type RoomWork = {
+  /** gets its distances when the phone has cooled; its floor comes after them */
+  later: string | null;
+  /** the last one with a floor turn, and what becomes of it. `inside`: the photos of it for the look from inside; missing = an older native part */
+  floor: (FloorNews & { inside?: 'coming' | 'ready' | 'failed' }) | null;
+  /** the photos of their floor turn are kept, and wait */
+  pending: readonly string[];
+};
+export const NO_WORK: RoomWork = { later: null, floor: null, pending: [] };
+
+/** The news come for every room, and mostly nothing is new here: then the screen isn't drawn again. */
+export const sameWork = (a: RoomWork, b: RoomWork): boolean =>
+  a.later === b.later && a.floor?.id === b.floor?.id && a.floor?.state === b.floor?.state && a.floor?.inside === b.floor?.inside && a.pending.join() === b.pending.join();
+
+/** Why the look from inside has no floor yet, or won't have one. The names are those of the words in INSIDE. */
+export type FloorLine = 'floorComing' | 'floorWaits' | 'floorUnfit' | 'floorFailed' | null;
+
+/** Null = the floor is there, or nobody turned for it. */
+export function floorLine(pictureId: string | null, { later, floor, pending }: RoomWork): FloorLine {
+  if (pictureId === null) return null;
+  const news = floor?.id === pictureId ? floor : null;
+  const now = news ? (news.inside ?? news.state) : null; // an older native part has one word for both
+  if (now === 'ready') return null;
+  if (now === 'coming') return later === pictureId ? 'floorWaits' : 'floorComing';
+  if (pending.includes(pictureId)) return 'floorWaits';
+  return news === null ? null : news.state === 'unfit' ? 'floorUnfit' : 'floorFailed';
+}
+
 /** The one line of words over the controls. */
-export type Line = 'dark' | 'limit' | 'failed' | 'swipe' | 'old' | null;
+export type Line = 'dark' | 'limit' | 'failed' | 'swipe' | 'old' | FloorLine;
 /** The most pressing one. `dark` and `limit` are about what is on the screen now, so they come before the rest. */
 export function lineOf(s: {
   mode: RoomMode; sharp: 'none' | 'preview' | 'full' | 'failed'; dark: boolean;
@@ -232,6 +265,7 @@ export function lineOf(s: {
   limit: boolean;
   /** still to be shown */
   swipe: boolean; old: boolean;
+  floor?: FloorLine;
 }): Line {
   if (s.sharp === 'none') return s.old ? 'old' : null;
   if (s.mode === 'inside') {
@@ -239,6 +273,8 @@ export function lineOf(s: {
     if (s.limit) return 'limit';
   }
   if (s.sharp === 'failed') return 'failed';
+  // From above there is always a floor, a plain one, so that it stays like that is not worth a line there
+  if (s.floor && (s.mode === 'inside' || s.floor === 'floorComing' || s.floor === 'floorWaits')) return s.floor;
   return s.mode === 'inside' && s.swipe ? 'swipe' : null;
 }
 

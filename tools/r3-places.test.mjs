@@ -10,6 +10,7 @@ import { createOpeners } from '../src/r3/panels/find/openers.ts';
 import { gapsOf } from '../src/r3/data/gaps.ts';
 import { summaryOfPlace } from '../src/r3/report/summary.ts';
 import * as L from '../src/r3/screens/lists.ts';
+import { NO_WORK } from '../src/r3/shell/roomLook.ts';
 import { BUSY_MS, createSmallPictures, inTurn, GAP_MS } from '../src/r3/shell/smallPictures.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
@@ -411,19 +412,27 @@ test('a room that was too warm to be measured gets its shape later: its place, t
   const slices = Array.from({ length: 72 }, (_, i) => ({ wall: i === 0 ? 3 : 2, hidden: 0, behind: null, seen: 1 }));
   const e = { pictureId: 'roompic.a', layout: { slices, floor: -1.5, ceiling: null, sure: true }, spots: [{ id: 1, picRel: 175, picElevation: -20, metres: 2.4 }] };
 
-  const words = (later) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId), later).sub.split('\n').at(-1);
+  const said = (work) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId), { ...NO_WORK, ...work }).sub.split('\n').at(-1);
+  const words = (later) => said({ later });
   assert.equal(words('roompic.a'), Copy.RESULT.later);
   assert.equal(words('roompic.b'), Copy.RESULT.flat.hot);
   assert.equal(words(null), Copy.RESULT.flat.hot);
 
   // The real floor, on a line of its own; the distances have to come first
-  const ground = (state, id = 'roompic.a', later = null) => L.resultOf(roomView(db.getPlace(placeId).rec, roomId), later, state && { id, state }).sub.split('\n').at(-1);
+  const ground = (state, id = 'roompic.a', later = null) => said({ later, floor: state && { id, state } });
   for (const state of ['coming', 'ready', 'unfit', 'failed']) {
     assert.equal(ground(state), Copy.RESULT.floor[state]);
     assert.equal(ground(state, 'roompic.b'), Copy.RESULT.flat.hot, 'another room');
     assert.equal(ground(state, 'roompic.a', 'roompic.a'), Copy.RESULT.later);
   }
   assert.equal(ground(null), Copy.RESULT.flat.hot);
+  // from above and from inside it comes one after the other, and either can fail alone
+  const both = (state, inside, pending = []) => said({ floor: { id: 'roompic.a', state, inside }, pending });
+  assert.deepEqual([both('coming', 'coming'), both('ready', 'coming'), both('ready', 'ready'), both('ready', 'failed'), both('unfit', 'failed'), both('failed', 'failed')],
+    [Copy.RESULT.floor.coming, Copy.RESULT.floor.coming, Copy.RESULT.floor.ready, Copy.RESULT.floor.above, Copy.RESULT.floor.unfit, Copy.RESULT.floor.failed]);
+  assert.equal(both('failed', 'failed', ['roompic.a']), Copy.RESULT.floor.waits, 'stopped, and its photos are kept');
+  assert.equal(said({ pending: ['roompic.b', 'roompic.a'] }), Copy.RESULT.floor.waits, 'after a new start of the app nothing else is known');
+  assert.equal(said({ pending: ['roompic.b'] }), Copy.RESULT.flat.hot, 'another room');
 
   assert.equal(db.shapeRoom({ ...e, pictureId: 'roompic.b' }), false);
   assert.equal(db.shapeRoom({ ...e, layout: null }), false);

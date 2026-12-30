@@ -167,13 +167,17 @@ export type SmallLook = { v: number; from: 'shape' | 'box'; again?: boolean; ope
 /** With a layout the stored picture has its map: load it again. Without one the room stays as it is, and depthWhy says why. */
 /** The real floor of a room: being made, there, its pictures didn't fit together, or it couldn't be made. */
 export type FloorState = 'coming' | 'ready' | 'unfit' | 'failed';
+/** The real photos of the floor for the look from inside: being made or kept until they can be, there, or nothing more comes of them. */
+export type FloorInside = 'coming' | 'ready' | 'failed';
 /** The last room with a whole floor lap, as long as the app runs. */
-export type FloorNews = { id: string; state: FloorState };
+export type FloorNews = { id: string; state: FloorState; /** missing = an older native part */ inside?: FloorInside };
 export type RoomShapeEvent = RoomPlan & {
   pictureId: string;
   depthWhy: string | null;
   /** what becomes of its real floor, from above and from inside (RoomFloor.kt). Then layout is null. A room that is open lays it out itself */
   floor?: FloorState;
+  /** the same for the look from inside alone. It can come without `floor`: a room that was scanned earlier and still waited */
+  inside?: FloorInside;
   /**
    * of the result's spots, those with a place on the picture. metres null = not known, or the size of the room is a guess.
    * With `floor`: only those that the photos of the floor show elsewhere than the picture did before; `was` = [rel, elevation] there

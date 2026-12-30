@@ -4,10 +4,14 @@ import android.content.Context
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.media.Image
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.FrameMetrics
+import android.view.Window
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -159,12 +163,50 @@ internal class FloorTrack(private val born: Long) {
 }
 
 /**
+ * How smoothly the window was drawn while they turned, for the log: the only proof on a phone that the lap has it for itself. Android measures each
+ * frame from when it was due until the graphics chip was done with it.
+ */
+internal class ScreenFrames(private val window: Window) : Window.OnFrameMetricsAvailableListener {
+  private val main = Handler(Looper.getMainLooper())
+  private val from = SystemClock.elapsedRealtime()
+  private var all = 0 // these: guarded by this
+  private var late = 0
+  private var lateFirst = 0
+  private var worst = 0L
+
+  /** [on]: any thread with a looper. */
+  fun begin(on: Handler) { main.post { runCatching { window.addOnFrameMetricsAvailableListener(this, on) } } }
+  fun end() { main.post { runCatching { window.removeOnFrameMetricsAvailableListener(this) } } }
+
+  override fun onFrameMetricsAvailable(w: Window, m: FrameMetrics, dropped: Int) {
+    val ms = m.getMetric(FrameMetrics.TOTAL_DURATION) / 1_000_000
+    synchronized(this) {
+      all++
+      worst = max(worst, ms)
+      if (ms <= LATE_MS) return
+      late++
+      if (SystemClock.elapsedRealtime() - from < FIRST_MS) lateFirst++
+    }
+  }
+
+  /** JSON. */
+  @Synchronized fun told() = "{\"frames\":$all,\"late\":$late,\"lateFirst\":$lateFirst,\"worstMs\":$worst}"
+
+  private companion object {
+    /** The camera gives a frame every 33 ms: from here on one of them wasn't shown in its turn. */
+    const val LATE_MS = 33L
+    /** The part of the lap in which it stuttered on 30 December. */
+    const val FIRST_MS = 10_000L
+  }
+}
+
+/**
  * The floor lap (docs/ROOMVIEW.md 5.11): after the turn one more, with the phone tilted down. [RoomFloor] makes the real floor of the
  * room from it (5.12); with "Save scans on this phone" it is also kept. It is never used to look for lenses.
  *
- * It runs beside the distances and the picture. GlintCamera has the camera and decides when it is over (endFloor); this class picks
- * the frames and writes them. Camera thread: everything public except [await] and [running]. Frames are looked at on an own thread of
- * low priority, [EVERY_MS] apart at the least.
+ * Nothing else is made meanwhile: the distances and the picture begin when it is over ([await]). GlintCamera has the camera and decides when that
+ * is (endFloor); this class picks the frames and writes them. Camera thread: everything public except [await], [modelBegins] and [running]. Frames
+ * are looked at on an own thread of low priority, [EVERY_MS] apart at the least.
  */
 internal class FloorLap(
   context: Context,
@@ -179,6 +221,7 @@ internal class FloorLap(
   /** The lens of the turn; null = this phone doesn't say. */
   private val lens: String?,
   private val freeBytes: () -> Pair<Boolean, Long>,
+  private val window: () -> Window?,
   private val tell: (Map<String, Any?>) -> Unit,
 ) {
   private class Shot(val exposureNs: Long, val iso: Int, val skewNs: Long, val lens: String?)
@@ -205,6 +248,9 @@ internal class FloorLap(
   private var waitingSince = 0L
   private var lookedAt = 0L
   private var checkedAt = 0L
+  @Volatile private var screen: ScreenFrames? = null
+  /** When it was over. 0 = it isn't. */
+  @Volatile private var endedAt = 0L
 
   // ---- set on one thread, read on another
   private val spare = ConcurrentLinkedQueue<ByteArray>()
@@ -264,6 +310,7 @@ internal class FloorLap(
     } catch (e: OutOfMemoryError) {
       noMemory = true
     }
+    screen = runCatching { window()?.let { w -> ScreenFrames(w).also { it.begin(Handler(Looper.myLooper()!!)) } } }.getOrNull()
     Log.i(TAG, "start {\"lap\":$number,\"answerMs\":${track.answerMs}}")
   }
 
@@ -429,7 +476,9 @@ internal class FloorLap(
       tell(mapOf("floorLap" to mapOf("step" to "end", "end" to why, "bins" to track.news()["bins"])))
     }
     val ms = ms()
+    endedAt = SystemClock.elapsedRealtime()
     latch.countDown()
+    screen?.end()
     waiting = null
     shots.clear()
     exec.execute { close(why, ms) }
@@ -438,12 +487,23 @@ internal class FloorLap(
     sensing = false
   }
 
-  /** The result waits here, on its own thread, until the lap is over. Never for ever: a camera thread that hangs can't hold it. */
+  /** From the end of the lap until now. -1 = it isn't over. */
+  private fun sinceEnd() = endedAt.let { if (it == 0L) -1L else SystemClock.elapsedRealtime() - it }
+
+  /** For the log, right after the depth model was started, or not, because of [why]. */
+  fun modelBegins(why: String?) {
+    Log.i(TAG, "model {\"lap\":$number,\"afterMs\":${sinceEnd()},\"why\":${why?.let { "\"$it\"" }},\"screen\":${screen?.told()}}")
+  }
+
+  /**
+   * What is made of the turn waits here, on its own thread, until the lap is over, and at the very end the result once more: "afterMs" is then what the
+   * person waited after the lap. Never for ever: a camera thread that hangs can't hold it.
+   */
   fun await() {
     val left = born + FloorTrack.ALL_MS + SPARE_MS - SystemClock.elapsedRealtime()
     val from = SystemClock.elapsedRealtime()
     val ok = runCatching { latch.await(max(0L, left), TimeUnit.MILLISECONDS) }.getOrDefault(false)
-    Log.i(TAG, "result {\"lap\":$number,\"waitedMs\":${SystemClock.elapsedRealtime() - from},\"over\":$ok}")
+    Log.i(TAG, "result {\"lap\":$number,\"waitedMs\":${SystemClock.elapsedRealtime() - from},\"over\":$ok,\"afterMs\":${sinceEnd()}}")
   }
 
   /** The pictures for the join ([RoomFloor]), once, when the lap's thread is done. Null = the lap is not whole. Waits: never on the camera thread. */
@@ -530,7 +590,7 @@ internal class FloorLap(
     private const val NEEDS_BYTES = 100_000_000L
     private const val MB = 1_000_000L
 
-    /** Java memory that has to stay free for the room picture, which is made at the same time. */
+    /** Java memory that has to stay free for the room picture, which is made right after. */
     private const val HEAP_LEFT = 96_000_000L
     private fun roomy() = Runtime.getRuntime().let { it.maxMemory() - (it.totalMemory() - it.freeMemory()) } > HEAP_LEFT
 

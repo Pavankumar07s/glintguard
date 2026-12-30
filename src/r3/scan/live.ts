@@ -158,6 +158,8 @@ export type Work = {
   /** steps of making the room picture */
   picture: readonly [done: number, total: number] | null;
   wantsPicture: boolean;
+  /** a floor lap ran: nothing of the picture was made before it was over, and all that they wait for now is the picture */
+  lap?: boolean;
   /** photos that are stored */
   photos: readonly [done: number, total: number] | null;
 };
@@ -169,7 +171,7 @@ const part = (p: readonly [number, number] | null) => (p && p[1] > 0 ? clamp(p[0
 export function workDone(w: Work, resultIsIn: boolean): number | null {
   if (resultIsIn) return 0.85 + 0.15 * (w.photos && w.photos[1] > 0 ? part(w.photos) : 0);
   if (!w.windows && !w.picture) return null;
-  const share = w.wantsPicture ? 0.65 : 0.85;
+  const share = !w.wantsPicture ? 0.85 : w.lap ? 0.25 : 0.65;
   return share * (w.picture ? 1 : part(w.windows)) + (0.85 - share) * part(w.picture);
 }
 

@@ -40,6 +40,7 @@ export function startStore(): void {
   if (started) return;
   started = true;
   db.subscribe(tidyWhenReady);
-  Glint.addListener('onRoomShape', (e) => { if ((e.layout || e.floor === 'ready') && canMake()) small.shaped(e.pictureId); }); // its distances, or the photos of its floor
+  // Its distances, or the photos of its floor. While those for the look from inside still come, it would be drawn twice, and slow them down
+  Glint.addListener('onRoomShape', (e) => { if ((e.layout || (e.floor === 'ready' && (e as { inside?: string }).inside !== 'coming')) && canMake()) small.shaped(e.pictureId); });
   void db.open();
 }

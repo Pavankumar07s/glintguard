@@ -1108,6 +1108,12 @@ same(
     "val away = if (place[2] > shape.cut) shape.cutAway(on, c.p) else shape.turnedAway(on, c.p)",
     "val gone = away || shape.hides(on, c.p, shape.cut) || shape.covered(on, c.p)",
     "return if (gone) null else c.onto(on[0], on[1], on[2])",
+    # the room from above has no shape on the chip: it is drawn itself, and only without it the shape. Before that every such room got the box
+    "val real = pano.depth != null || pano.sphere?.space != null",
+    "return above(r, v, lift, marks, open)",
+    "fun whole() = box.up && if (r.space != null) box.space != null else box.shape != null",
+    "if (v.hides(spot, c.p, gone.getOrPut(c) { v.room.hidden(c.p[0], c.p[1], c.p[2]) })) return null",
+    ") { v.nearest(it) == it }",
     "val away = (0..1).any { k -> abs(q[k]) > half - 1e-6 && leftOut(c, k, q[k] > 0) }",
     "val air = q[2] > BOX_CUT && RoomShape.inTheAir(q, c.p, half - max(abs(q[0]), abs(q[1])))",
     "return if (away || air) null else c.onto(q[0], q[1], min(q[2], BOX_CUT) - RoomPicture.EYE)",

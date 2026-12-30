@@ -220,6 +220,46 @@ test('one line of words at a time, the most pressing one', () => {
   assert.equal(line({ sharp: 'none', dark: true, limit: true }), null);
   assert.equal(line({ sharp: 'none', old: true }), 'old');
   assert.equal(line({ sharp: 'preview', old: true }), null);
+  // the floor: what is on the screen now comes first, and from above only that it still comes
+  assert.equal(line({ floor: 'floorComing', swipe: true }), 'floorComing');
+  assert.equal(line({ floor: 'floorComing', dark: true }), 'dark');
+  assert.equal(line({ floor: 'floorComing', sharp: 'none' }), null, 'from above only, so there is nothing to look down on');
+  assert.deepEqual(['floorComing', 'floorWaits', 'floorUnfit', 'floorFailed', null].map((floor) => line({ floor, mode: 'above' })), ['floorComing', 'floorWaits', null, null, null]);
+});
+
+test('why there is no floor to look down on: said while it comes or waits and when it failed, gone when it is there', () => {
+  const of = (work, id = 'a') => L.floorLine(id, { ...L.NO_WORK, ...work });
+  const news = (state, inside, more = {}) => of({ floor: { id: 'a', state, ...(inside ? { inside } : {}) }, ...more });
+  assert.equal(of({}), null, 'nobody turned for it');
+  assert.equal(of({ floor: { id: 'b', state: 'coming' }, pending: ['b'] }), null, 'another room');
+  assert.equal(of({ floor: { id: 'a', state: 'coming' }, pending: ['a'] }, null), null, 'a room without a picture');
+  assert.deepEqual([news('coming', 'coming'), news('ready', 'coming'), news('coming')], ['floorComing', 'floorComing', 'floorComing']);
+  assert.equal(news('coming', 'coming', { later: 'a' }), 'floorWaits', 'its distances first, and they wait until the phone has cooled');
+  assert.deepEqual([news('ready', 'ready'), news('unfit', 'ready'), news('ready')], [null, null, null], 'it is there');
+  assert.equal(news('ready', 'ready', { pending: ['a'] }), null, 'its photos are only not thrown away yet');
+  // kept photos: also after a new start of the app, and after a try that was stopped
+  assert.deepEqual([of({ pending: ['b', 'a'] }), news('failed', 'failed', { pending: ['a'] })], ['floorWaits', 'floorWaits']);
+  assert.deepEqual([news('ready', 'failed'), news('failed', 'failed'), news('failed'), news('unfit', 'failed'), news('unfit')],
+    ['floorFailed', 'floorFailed', 'floorFailed', 'floorUnfit', 'floorUnfit'], 'and only the check may say that the photos don’t fit');
+  for (const line of ['floorComing', 'floorWaits', 'floorUnfit', 'floorFailed']) assert.ok(INSIDE[line].length < 75, line);
+});
+
+test('news that change nothing for a screen are the same news', () => {
+  const work = () => ({ later: null, floor: { id: 'a', state: 'ready', inside: 'coming' }, pending: ['a', 'b'] });
+  assert.ok(L.sameWork(work(), work()));
+  assert.ok(L.sameWork(L.NO_WORK, { ...L.NO_WORK, pending: [] }));
+  for (const o of [{ later: 'a' }, { floor: null }, { floor: { ...work().floor, id: 'b' } }, { floor: { ...work().floor, state: 'coming' } }, { floor: { ...work().floor, inside: 'ready' } }, { pending: ['a'] }]) {
+    assert.ok(!L.sameWork(work(), { ...work(), ...o }) && !L.sameWork({ ...work(), ...o }, work()), JSON.stringify(o));
+  }
+});
+
+test('turning the room draws only what moves: the page, the panel and the controls are not made again', () => {
+  const stage = source('r3/shell/RoomStage.tsx');
+  assert.match(stage, /pictureWords\(mode, stage\.markers, reader \? look\.get\(\) : null\)/);
+  const project = stage.slice(stage.indexOf('const project = ('), stage.indexOf('// Turned so that the chosen find'));
+  assert.match(project, /places\.see\(seen\);/);
+  assert.doesNotMatch(project, /\bset[A-Z]\w*\(/, 'no state of the room itself: this comes 30 times a second');
+  assert.match(stage, /const inView = useSyncExternalStore\(places\.subscribe, \(\) => places\.isSeen\(marker\.id\)\);/);
 });
 
 test('hints: once, three times, once for each room; a phone that can’t keep them shows none', () => {
@@ -243,7 +283,7 @@ test('the new words never promise anything, and never say how far or how fine', 
   for (const s of Object.values(INSIDE)) if (typeof s === 'string' && s !== 'ahead') assert.ok(s in REWORDED, s);
   assert.equal(INSIDE.dark, 'I didn’t look here.');
   // what the new files show or say, without their comments
-  for (const f of ['r3/shell/RoomStrip.tsx', 'r3/shell/ViewSwitch.tsx', 'r3/shell/LookAround.tsx', 'r3/shell/roomLook.ts', 'r3/shell/RoomStage.tsx']) {
+  for (const f of ['r3/shell/RoomStrip.tsx', 'r3/shell/ViewSwitch.tsx', 'r3/shell/LookAround.tsx', 'r3/shell/FloorWords.tsx', 'r3/shell/roomLook.ts', 'r3/shell/RoomStage.tsx']) {
     const strings = source(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/^.*\bfrom '.*$/gm, '').match(/'[^'\n]*'|>[^<>{}\n]*[a-z]{3}[^<>{}\n]*</g) ?? [];
     for (const s of strings) assert.doesNotMatch(s, /\bsafe\b|\bclear\b|\b4K\b|\bVR\b|\bnothing here\b/i, `${f}: ${s}`);
   }
@@ -360,10 +400,18 @@ test('the real floor: its switch writes the setting, its news reaches the screen
   assert.match(settings, /label="Floor lap" value=\{floor === 'on'\} onChange=\{\(v\) => setFloor\(setPref\(FLOOR_LAP, v \? 'on' : 'off'\)\)\}/);
   assert.match(source('r3/shell/RoomStage.tsx'), /addListener\('onRoomShape', \(e\) => \{ if \(e\.layout && e\.pictureId === pictureId\) setTries/, 'the open view lays the floor itself: angle, zoom and place stay');
   const room = source('r3/screens/RoomScreen.tsx');
-  assert.match(room, /Glint\.depthStatus\(\)\.floor \?\? null/);
-  assert.match(room, /addListener\('onRoomShape', \(\) => setGround\(floorNow\(\)\)\)/);
-  assert.match(room, /resultOf\(view, later, ground\)/);
-  assert.match(source('r3/update/index.ts'), /s\.floor\?\.state === 'coming'/, 'no new version while it is only in memory');
+  assert.match(room, /const \{ later, floor, pending \} = Glint\.depthStatus\(\) as Partial<RoomWork>;/);
+  assert.match(room, /addListener\('onRoomShape', read\)/);
+  assert.match(room, /return sameWork\(was, next\) \? was : next;/);
+  assert.match(room, /resultOf\(view, work\)/);
+  // over the picture, unless the result says it on the same screen; with only the picture on the screen always
+  assert.match(room, /floor: nav\.current\?\.id === 'result' && bare === null \? null : floorLine\(pictureId, work\)/);
+  const stage = source('r3/shell/RoomStage.tsx');
+  assert.match(stage, /floor && usable && bare === 'tap' \? \(\s+<View pointerEvents="none"[^>]*><FloorWords key=\{floor\} line=\{floor\} \/>/);
+  assert.match(stage, /<LookAround [^>]*floor=\{floor\}/);
+  assert.match(source('r3/shell/FloorWords.tsx'), /accessibilityLiveRegion="polite"/);
+  assert.match(source('r3/update/index.ts'), /s\.floor\?\.state === 'coming' \|\| s\.floor\?\.inside === 'coming'/, 'no new version while it is made');
+  assert.match(source('r3/shell/start.ts'), /e\.layout \|\| \(e\.floor === 'ready' && \(e as \{ inside\?: string \}\)\.inside !== 'coming'\)/, 'the small picture once, when all of the floor is there');
   // the same words on both sides
   const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/RoomFloor.kt', import.meta.url), 'utf8');
   const types = readFileSync(new URL('../modules/glint/src/Glint.types.ts', import.meta.url), 'utf8');

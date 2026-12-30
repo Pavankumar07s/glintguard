@@ -162,10 +162,20 @@ export function createDb(storage: Storage, options: DbOptions = {}) {
     firstScanAt: null, lastScanAt: null, zone: null, guarded: true,
   });
 
+  /** The same object again as long as nothing about that place changed, so that its row isn't drawn again for another one. */
+  const listed = new WeakMap<PlaceSummary, PlacesSnapshot['places'][number]>();
+  function listedOf({ id, summary, problem }: Slot): PlacesSnapshot['places'][number] {
+    const had = summary && listed.get(summary);
+    if (had && had.problem === problem) return had;
+    const made = { ...(summary ?? unknownPlace(id)), problem };
+    if (summary) listed.set(summary, made);
+    return made;
+  }
+
   function getPlaces(): PlacesSnapshot {
     placesCache ??= {
       state,
-      places: [...slots.values()].filter((s) => !placeHidden(s.id)).map((s) => ({ ...(s.summary ?? unknownPlace(s.id)), problem: s.problem })),
+      places: [...slots.values()].filter((s) => !placeHidden(s.id)).map(listedOf),
       saveError, photosLost,
     };
     return placesCache;

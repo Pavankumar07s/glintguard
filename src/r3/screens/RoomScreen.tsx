@@ -1,7 +1,7 @@
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import Glint, { type FloorNews } from '@glint';
+import Glint from '@glint';
 
 import { GAP, HAND, NEW_PLACE, PLACE, PLACES, ROOM, ROOM_NAMES, SHELL, STATUS } from '../data/copy';
 import { db, placeTime, usePlace, usePlaces, useRoom } from '../data';
@@ -10,7 +10,7 @@ import type { RoomKind } from '../data/types';
 import { type Anchor, Menu, type MenuItem, message } from '../parts';
 import { type FindPanels, findPanels, openFind, type PanelMenu, useFindOpener } from '../panels/find';
 import { settingsPanels, type SettingsPanels } from '../panels/settings';
-import { type Bare, type Layer, PanelScreen, sharpOn, TopBar, useBack, usePanels, useStage } from '../shell';
+import { type Bare, floorLine, type Layer, NO_WORK, PanelScreen, type RoomWork, sameWork, sharpOn, TopBar, useBack, usePanels, useStage } from '../shell';
 import { fx } from '../fx';
 import { InSpace, offerUndo, PlaceProblem, sayNotSaved, useNow, useSaveError } from './common';
 import { gapComparable, GapPanel, HistoryPanel } from './HistoryPanels';
@@ -22,20 +22,13 @@ import { ResultPanel, RoomPanel, SpotsPanel } from './RoomPanels';
 
 type Params = { placeId: string; roomId: string; from?: string; result?: string; find?: string };
 type Panels = { room: undefined; result: undefined; spots: undefined; rename: undefined; history: undefined; gap: { gapId: string } } & FindPanels & SettingsPanels;
-/** The room picture that still gets its distances */
-const laterNow = (): string | null => {
+/** What the phone still does for room pictures: distances that come later, and real floors */
+const workNow = (): RoomWork => {
   try {
-    return Glint.depthStatus().later ?? null;
+    const { later, floor, pending } = Glint.depthStatus() as Partial<RoomWork>;
+    return { later: later ?? null, floor: floor ?? null, pending: pending ?? [] };
   } catch {
-    return null; // an older native part
-  }
-};
-/** What becomes of the real floor of the room that was scanned last */
-const floorNow = (): FloorNews | null => {
-  try {
-    return Glint.depthStatus().floor ?? null;
-  } catch {
-    return null; // an older native part
+    return NO_WORK; // an older native part
   }
 };
 const sharpNow = () => sharpOn({ get: (key) => Glint.getPref(key) });
@@ -111,18 +104,19 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const gapGone = params?.gapId !== undefined && !gap;
   useEffect(() => { if (gapGone) closeAll(); }, [closeAll, gapGone]);
   // Too warm to be measured: is it still coming? With distances `flat` goes away by itself, without them the event says so
-  const waits = view?.scans[0]?.flat === 'hot' ? view.room.pictureId : null;
-  const [later, setLater] = useState<string | null>(null);
+  const pictureId = view?.room.pictureId ?? null;
+  const waits = view?.scans[0]?.flat === 'hot';
+  const [work, setWork] = useState(NO_WORK);
   useEffect(() => {
-    setLater(waits === null ? null : laterNow());
-    const sub = Glint.addListener('onRoomShape', () => setLater(laterNow()));
+    if (pictureId === null) return;
+    const read = () => setWork((was) => {
+      const next = workNow();
+      return sameWork(was, next) ? was : next;
+    });
+    read();
+    const sub = Glint.addListener('onRoomShape', read);
     return () => sub.remove();
-  }, [waits]);
-  const [ground, setGround] = useState(floorNow);
-  useEffect(() => {
-    const sub = Glint.addListener('onRoomShape', () => setGround(floorNow()));
-    return () => sub.remove();
-  }, []);
+  }, [pictureId, waits]);
 
   /** Spots belong to a kind of room, so a half-finished scan keeps the kind it was started with. */
   const rename = (name: string, floor?: string, kind: RoomKind | null = kindOfName(name)) => {
@@ -201,7 +195,7 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
   const sub = !rec ? undefined
     : layer === 'checked' && stage.coverage ? SHELL.checkedNote
       : readOnly && stay ? [unit, placeDates(stay, now)].filter(Boolean).join(', ') : placeLine(unit, rooms.length);
-  const result = view ? resultOf(view, later, ground) : null;
+  const result = view ? resultOf(view, work) : null;
   const chosen = params?.findId;
   const hasPhoto = chosen !== undefined && !!rec?.photos.some((x) => x.findId === chosen);
 
@@ -215,6 +209,8 @@ function RoomPage({ placeId, roomId, from, result: showResult, find }: Params) {
           inside={sharp ? {
             roomId, fresh, bare, onBare: setBare, mayHide: MAY_HIDE.has(nav.current?.id ?? ''), onLower: panel.tall ? () => panel.to(0) : undefined,
             onPhoto: hasPhoto && nav.current?.id === 'find' ? () => panel.to(1) : undefined, canScan: !readOnly,
+            // The result says it too, so not twice on one screen
+            floor: nav.current?.id === 'result' && bare === null ? null : floorLine(pictureId, work),
           } : undefined}
           control={replay} stage={stage} space={space} selectedId={params?.findId ?? params?.gapId ?? null}
           onMarker={(id) => (isGapId(id) ? openGap(id) : openFind(placeId, id))} layer={layer} onLayer={setLayer}

@@ -31,7 +31,11 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
   private var miss = DoubleArray(0)
   private var ground = 0.0
 
+  /** threads that help: those of the step before */
+  private var help: Crew? = null
+
   fun run(found: SphereSpots): SphereSolved {
+    help = found.crew
     join(found)
     if (t.isEmpty()) error("no spots in common")
     start()
@@ -128,39 +132,47 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
   private var byCam = DoubleArray(0)
   private var byPoint = DoubleArray(0)
 
-  private fun look(how: Boolean) {
+  private fun room() {
     val n = t.size
     if (off.size != 2 * n) { off = DoubleArray(2 * n); byCam = DoubleArray(12 * n); byPoint = DoubleArray(6 * n) }
     if (miss.size != n) miss = DoubleArray(n)
+  }
+
+  private fun look(how: Boolean) {
+    room()
+    val n = t.size
     val q = DoubleArray(3)
-    for (o in 0 until n) {
-      val cam = cams[c[o]]
-      val r = cam.rows
-      val vx = points[3 * t[o]] - cam.at[0]
-      val vy = points[3 * t[o] + 1] - cam.at[1]
-      val vz = points[3 * t[o] + 2] - cam.at[2]
-      lens.pixel(cam, vx, vy, vz, q)
-      val bad = q[2] < 0.05 // behind it
-      off[2 * o] = if (bad) 500.0 else q[0] - p[2 * o]
-      off[2 * o + 1] = if (bad) 500.0 else q[1] - p[2 * o + 1]
-      miss[o] = sqrt(off[2 * o] * off[2 * o] + off[2 * o + 1] * off[2 * o + 1])
-      if (!how) continue
-      val a = vx * r[0] + vy * r[1] + vz * r[2]
-      val b = vx * r[3] + vy * r[4] + vz * r[5]
-      val z = max(vx * r[6] + vy * r[7] + vz * r[8], 0.05)
-      val k = if (bad) 0.0 else lens.f / z
-      for (i in 0..1) {
-        val s = if (i == 0) k else -k
-        val far = if (i == 0) -k * a / z else k * b / z
-        val jx = s * r[3 * i] + far * r[6]
-        val jy = s * r[3 * i + 1] + far * r[7]
-        val jz = s * r[3 * i + 2] + far * r[8]
-        val e = 6 * o + 3 * i
-        byPoint[e] = jx; byPoint[e + 1] = jy; byPoint[e + 2] = jz
-        val g = 12 * o + 6 * i
-        byCam[g] = jy * vz - jz * vy; byCam[g + 1] = jz * vx - jx * vz; byCam[g + 2] = jx * vy - jy * vx
-        byCam[g + 3] = -jx; byCam[g + 4] = -jy; byCam[g + 5] = -jz
-      }
+    for (o in 0 until n) look(o, how, q)
+  }
+
+  /** The [o]th time that a point was seen. [q]: 3 numbers to work with. */
+  private fun look(o: Int, how: Boolean, q: DoubleArray) {
+    val cam = cams[c[o]]
+    val r = cam.rows
+    val vx = points[3 * t[o]] - cam.at[0]
+    val vy = points[3 * t[o] + 1] - cam.at[1]
+    val vz = points[3 * t[o] + 2] - cam.at[2]
+    lens.pixel(cam, vx, vy, vz, q)
+    val bad = q[2] < 0.05 // behind it
+    off[2 * o] = if (bad) 500.0 else q[0] - p[2 * o]
+    off[2 * o + 1] = if (bad) 500.0 else q[1] - p[2 * o + 1]
+    miss[o] = sqrt(off[2 * o] * off[2 * o] + off[2 * o + 1] * off[2 * o + 1])
+    if (!how) return
+    val a = vx * r[0] + vy * r[1] + vz * r[2]
+    val b = vx * r[3] + vy * r[4] + vz * r[5]
+    val z = max(vx * r[6] + vy * r[7] + vz * r[8], 0.05)
+    val k = if (bad) 0.0 else lens.f / z
+    for (i in 0..1) {
+      val s = if (i == 0) k else -k
+      val far = if (i == 0) -k * a / z else k * b / z
+      val jx = s * r[3 * i] + far * r[6]
+      val jy = s * r[3 * i + 1] + far * r[7]
+      val jz = s * r[3 * i + 2] + far * r[8]
+      val e = 6 * o + 3 * i
+      byPoint[e] = jx; byPoint[e + 1] = jy; byPoint[e + 2] = jz
+      val g = 12 * o + 6 * i
+      byCam[g] = jy * vz - jz * vy; byCam[g + 1] = jz * vx - jx * vz; byCam[g + 2] = jx * vy - jy * vx
+      byCam[g + 3] = -jx; byCam[g + 4] = -jy; byCam[g + 5] = -jz
     }
   }
 
@@ -179,26 +191,79 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
     val of = IntArray(many)
     for (o in 0 until many) of[fill[t[o]]++] = o
 
+    room()
     val size = 6 * nc
-    val a = Array(size) { DoubleArray(it + 1) } // the lower half: it is symmetric
-    val g = DoubleArray(size)
+    val portions = min(PORTIONS, max(n, 1))
+    val sums = Array(portions) { Sum(size) }
     val v = DoubleArray(6 * n)
     val gx = DoubleArray(3 * n)
     val mix = DoubleArray(18 * many) // camera (6) x point (3)
     val out = DoubleArray(18 * many) // the same times what the point gives
-    val way = DoubleArray(3)
+    val ends = IntArray(portions + 1) { (n.toLong() * it / portions).toInt() }
     var steps = 0
     for (step in 0 until now.times) {
       check()
       steps++
       put()
-      look(true)
-      for (r in a) r.fill(0.0)
-      g.fill(0.0); v.fill(0.0); gx.fill(0.0)
-      for (o in 0 until many) {
+      v.fill(0.0); gx.fill(0.0)
+      each(portions) { e -> add(now, sums[e], ends[e], ends[e + 1], from, of, v, gx, mix, out) }
+      val a = sums[0].a
+      val g = sums[0].g
+      for (e in 1 until portions) {
+        val m = sums[e]
+        for (i in 0 until size) { val r = a[i]; val q = m.a[i]; for (j in 0..i) r[j] += q[j]; g[i] += m.g[i] }
+      }
+      hold(a, g)
+      for (i in 0 until size) a[i][i] *= 1 + 1e-6
+      solve(a, g)
+      var most = 0.0
+      var moved = 0.0
+      for (i in 0 until size) if (i % 6 < 3) most = max(most, abs(g[i])) else moved = max(moved, abs(g[i]))
+      if (!(most < 1e6 && moved < 1e6)) error("the poses run away")
+      val s = if (most > 0) min(1.0, 3 * RAD / most) else 1.0
+      for (i in 0 until size) x[i] += s * g[i]
+      each(portions) { e ->
+        val way = DoubleArray(3)
+        for (k in ends[e] until ends[e + 1]) {
+          for (h in from[k] until from[k + 1]) for (j in 0..2) {
+            val o = of[h]
+            var q = 0.0
+            for (i in 0..5) q += mix[18 * o + 3 * i + j] * g[6 * c[o] + i]
+            gx[3 * k + j] -= q
+          }
+          times3(v, 6 * k, gx[3 * k], gx[3 * k + 1], gx[3 * k + 2], way, 0)
+          val l = sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])
+          val u = s * min(1.0, 0.5 / max(l, 1e-9))
+          for (i in 0..2) points[3 * k + i] += way[i] * u
+        }
+      }
+      if (most < 1e-5 && moved < 1e-4) break
+    }
+    put()
+    look(false)
+    say("cut ${now.cut}: $steps steps, px 50% ${two(PanoMath.median(miss))} 90% ${two(PanoMath.share(miss, 0.9))}, $many of $n points")
+    drop(now.cut)
+  }
+
+  /** What a portion of the points says about the cameras: the lower half of the matrix, for it is symmetric, and the right side. */
+  private class Sum(size: Int) {
+    val a = Array(size) { DoubleArray(it + 1) }
+    val g = DoubleArray(size)
+  }
+
+  /** The points [k0] until [k1]. [of], from [from] of a point on: the times it was seen; the cameras in it only grow. */
+  private fun add(now: Round, sum: Sum, k0: Int, k1: Int, from: IntArray, of: IntArray, v: DoubleArray, gx: DoubleArray, mix: DoubleArray, out: DoubleArray) {
+    val a = sum.a
+    val g = sum.g
+    for (r in a) r.fill(0.0)
+    g.fill(0.0)
+    val at = DoubleArray(3)
+    for (k in k0 until k1) {
+      for (h in from[k] until from[k + 1]) {
+        val o = of[h]
+        look(o, true, at)
         val e = miss[o]
         val w = if (e < 400) 1 / sqrt(1 + (e / now.soft) * (e / now.soft)) / (1.2 * 1.2) else 0.0
-        val k = t[o]
         val b = 6 * c[o]
         val rx = off[2 * o]
         val ry = off[2 * o + 1]
@@ -218,69 +283,50 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
           gx[3 * k + i] -= s * rx + u * ry
         }
       }
-      for (k in 0 until n) {
-        // what is about as low as the floor lies on it
-        if (now.wide > 0) {
-          val dz = points[3 * k + 2] - ground
-          if (abs(dz) < 2 * now.wide) {
-            val s = 1 + (dz / now.wide) * (dz / now.wide)
-            val w = 1 / (s * s) / (FLOOR_SD * FLOOR_SD)
-            v[6 * k + 5] += w
-            gx[3 * k + 2] -= w * dz
-          }
+      // what is about as low as the floor lies on it
+      if (now.wide > 0) {
+        val dz = points[3 * k + 2] - ground
+        if (abs(dz) < 2 * now.wide) {
+          val s = 1 + (dz / now.wide) * (dz / now.wide)
+          val w = 1 / (s * s) / (FLOOR_SD * FLOOR_SD)
+          v[6 * k + 5] += w
+          gx[3 * k + 2] -= w * dz
         }
-        // a weak hold: a point far away along its way stays
-        val hold = 1e-3 * (v[6 * k] + v[6 * k + 3] + v[6 * k + 5]) / 3 + 1
-        v[6 * k] += hold; v[6 * k + 3] += hold; v[6 * k + 5] += hold
-        invert3(v, 6 * k)
-        for (h in from[k] until from[k + 1]) {
-          val o = of[h]
+      }
+      // a weak hold: a point far away along its way stays
+      val hold = 1e-3 * (v[6 * k] + v[6 * k + 3] + v[6 * k + 5]) / 3 + 1
+      v[6 * k] += hold; v[6 * k + 3] += hold; v[6 * k + 5] += hold
+      invert3(v, 6 * k)
+      for (h in from[k] until from[k + 1]) {
+        val o = of[h]
+        val b = 6 * c[o]
+        for (i in 0..5) {
+          val m = 18 * o + 3 * i
+          times3(v, 6 * k, mix[m], mix[m + 1], mix[m + 2], out, m)
+          g[b + i] -= out[m] * gx[3 * k] + out[m + 1] * gx[3 * k + 1] + out[m + 2] * gx[3 * k + 2]
+        }
+        for (h2 in from[k]..h) {
+          val o2 = of[h2]
+          val b2 = 6 * c[o2]
           for (i in 0..5) {
+            val row = a[b + i]
             val m = 18 * o + 3 * i
-            times3(v, 6 * k, mix[m], mix[m + 1], mix[m + 2], out, m)
-            g[6 * c[o] + i] -= out[m] * gx[3 * k] + out[m + 1] * gx[3 * k + 1] + out[m + 2] * gx[3 * k + 2]
-          }
-          for (h2 in from[k]..h) {
-            val o2 = of[h2]
-            val b2 = 6 * c[o2]
-            for (i in 0..5) {
-              val row = a[6 * c[o] + i]
-              val m = 18 * o + 3 * i
-              for (j in 0..(if (h2 == h) i else 5)) {
-                val m2 = 18 * o2 + 3 * j
-                row[b2 + j] -= out[m] * mix[m2] + out[m + 1] * mix[m2 + 1] + out[m + 2] * mix[m2 + 2]
-              }
+            val p = out[m]
+            val q = out[m + 1]
+            val r = out[m + 2]
+            var m2 = 18 * o2
+            for (j in 0..(if (h2 == h) i else 5)) {
+              row[b2 + j] -= p * mix[m2] + q * mix[m2 + 1] + r * mix[m2 + 2]
+              m2 += 3
             }
           }
         }
       }
-      hold(a, g)
-      for (i in 0 until size) a[i][i] *= 1 + 1e-6
-      solve(a, g)
-      var most = 0.0
-      var moved = 0.0
-      for (i in 0 until size) if (i % 6 < 3) most = max(most, abs(g[i])) else moved = max(moved, abs(g[i]))
-      if (!(most < 1e6 && moved < 1e6)) error("the poses run away")
-      val s = if (most > 0) min(1.0, 3 * RAD / most) else 1.0
-      for (i in 0 until size) x[i] += s * g[i]
-      for (o in 0 until many) for (j in 0..2) {
-        var q = 0.0
-        for (i in 0..5) q += mix[18 * o + 3 * i + j] * g[6 * c[o] + i]
-        gx[3 * t[o] + j] -= q
-      }
-      for (k in 0 until n) {
-        times3(v, 6 * k, gx[3 * k], gx[3 * k + 1], gx[3 * k + 2], way, 0)
-        val l = sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])
-        val u = s * min(1.0, 0.5 / max(l, 1e-9))
-        for (i in 0..2) points[3 * k + i] += way[i] * u
-      }
-      if (most < 1e-5 && moved < 1e-4) break
     }
-    put()
-    look(false)
-    say("cut ${now.cut}: $steps steps, px 50% ${two(PanoMath.median(miss))} 90% ${two(PanoMath.share(miss, 0.9))}, $many of $n points")
-    drop(now.cut)
   }
+
+  /** [job] for each portion, side by side if somebody helps. */
+  private fun each(n: Int, job: (Int) -> Unit) { val h = help; if (h == null) for (k in 0 until n) job(k) else h.each(n, job) }
 
   private fun two(v: Double) = Math.rint(v * 100) / 100
 
@@ -355,6 +401,8 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
 
   private companion object {
     const val RAD = PI / 180
+    /** The points are added up in so many portions, side by side. Always as many: so the same photos give the same room on every phone. */
+    const val PORTIONS = 6
     val ROUNDS = listOf(Round(60.0, 4.0, 8, 0.0), Round(12.0, 3.0, 8, 0.0), Round(8.0, 2.0, 6, 0.15), Round(6.0, 1.5, 6, 0.07), Round(5.0, 1.5, 8, 0.035))
     // how far off the start may be: degrees round x, y, z of the room, and metres
     val LEVEL_TURN = doubleArrayOf(0.4, 0.4, 0.3)
@@ -407,21 +455,23 @@ internal class SphereSolve(private val all: SphereIn, private val say: (String) 
     /** a x = y (Cholesky). [a]: the lower half, is used up. [y] becomes x. */
     fun solve(a: Array<DoubleArray>, y: DoubleArray) {
       val n = a.size
+      // where each row begins: photos that share nothing leave much of it empty
+      val first = IntArray(n) { j -> var i = 0; while (i < j && a[j][i] == 0.0) i++; i }
       for (j in 0 until n) {
         val r = a[j]
-        for (k in 0 until j) {
+        for (k in first[j] until j) {
           var s = r[k]
           val q = a[k]
-          for (i in 0 until k) s -= r[i] * q[i]
+          for (i in max(first[j], first[k]) until k) s -= r[i] * q[i]
           r[k] = s / q[k]
         }
         var d = r[j]
-        for (i in 0 until j) d -= r[i] * r[i]
+        for (i in first[j] until j) d -= r[i] * r[i]
         if (!(d > 0)) error("the poses hang on nothing")
         r[j] = sqrt(d)
       }
-      for (i in 0 until n) { var s = y[i]; val r = a[i]; for (k in 0 until i) s -= r[k] * y[k]; y[i] = s / r[i] }
-      for (i in n - 1 downTo 0) { y[i] /= a[i][i]; val v = y[i]; val r = a[i]; for (k in 0 until i) y[k] -= r[k] * v }
+      for (i in 0 until n) { var s = y[i]; val r = a[i]; for (k in first[i] until i) s -= r[k] * y[k]; y[i] = s / r[i] }
+      for (i in n - 1 downTo 0) { y[i] /= a[i][i]; val v = y[i]; val r = a[i]; for (k in first[i] until i) y[k] -= r[k] * v }
     }
   }
 }

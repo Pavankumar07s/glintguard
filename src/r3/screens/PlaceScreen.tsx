@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { PLACE, PLACES } from '../data/copy';
 import { db, shortWhen, usePlace, usePlaces } from '../data';
@@ -36,8 +36,10 @@ function PlacePage({ placeId, from }: Params) {
   const nav = usePanels<Panels>(rec ? 'place' : null);
   const readOnly = from !== undefined;
 
-  const rooms = rec ? roomsOf(rec) : [];
-  const groups = rec ? groupRooms(rooms, rec.place.unit) : [];
+  // The same ones as long as the place is, so that a change of another place doesn't draw every picture again
+  const rooms = useMemo(() => (rec ? roomsOf(rec) : []), [rec]);
+  const groups = useMemo(() => (rec ? groupRooms(rooms, rec.place.unit) : []), [rec, rooms]);
+  const openRoom = useCallback((roomId: string) => router.navigate(links.room(placeId, roomId, { from })), [placeId, from]);
   const listed = places.find((x) => x.id === placeId);
   const earlier = rec?.place.previousStayId ? places.find((x) => x.id === rec.place.previousStayId) : undefined;
   const floors = rec?.place.type === 'house' || rooms.some((r) => r.floor !== '');
@@ -74,7 +76,7 @@ function PlacePage({ placeId, from }: Params) {
         ? <TopBar title={rec.place.name} sub={[rec.place.unit, listed ? placeDates(listed, now) : ''].filter(Boolean).join(', ')} onBack={goUp} onPhotos={openPhotos} onSettings={openSettings} />
         : <TopBar title={PLACES.title} sub={places.length > 0 ? PLACES.count(places.length) : PLACES.none} onBack={goUp} onPhotos={rec ? openPhotos : undefined} onSettings={openSettings} />}
       stage={(space) => (rec ? (
-        <RoomTiles groups={groups} space={space} onOpen={(roomId) => router.navigate(links.room(placeId, roomId, { from }))} />
+        <RoomTiles groups={groups} space={space} onOpen={openRoom} />
       ) : (
         <InSpace space={space}>
           {leaving ? null : (

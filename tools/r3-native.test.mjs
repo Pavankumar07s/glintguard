@@ -213,7 +213,7 @@ test('floor lap: without its switch a scan ends as it always did, and nothing el
   assert.deepEqual([/WHOLE_BINS = (\d+)/.exec(files['FloorLap.kt'])[1], /wholeBins: (\d+)/.exec(lapTs)[1]], ['33', '33'], 'the same on both sides');
   // Whatever goes wrong while it is made: the finds of the turn are handed on, with the preview as ever
   assert.match(bodyOf(cameraKt, 'private fun beginFloor('), /catch \(e: Throwable\)[\s\S]*lap = null\n\s+mode = "scanning"[^\n]*\n\s+return null/);
-  // The result waits for the lap at the very end, when everything else is done
+  // It waits once more at the very end: for a lap that was made and never offered
   assert.match(end, /floor\?\.await\(\)[^\n]*\n\s+listener\.camComplete\(/);
   // On the export thread the camera is only asked, never touched
   const exported = end.slice(end.indexOf('exportExecutor.execute {'), end.indexOf('}.onFailure {', end.indexOf('camComplete(base +')));
@@ -228,10 +228,32 @@ test('floor lap: a turn that warmed the phone to severe still gets its lap, and 
   assert.match(lap, /if \(heat\(\) >= TOO_HOT\) return "heat"/);
   const ms = (text, re) => Number(re.exec(text)[1].replaceAll('_', ''));
   assert.ok(ms(read(root, '../../src/r3/scan/floorLap.ts'), /lostMs: ([\d_]+)/) > ms(lap, /ALL_MS = ([\d_]+)L/) + 5_000);
-  // The answer waits for some 80 encrypted writes beside the depth model, and a slow lap takes 110 s. The machine gives up 150 s after the turn
+  // The answer waits for some 80 encrypted writes, and a slow lap takes 110 s. The machine gives up 150 s after the turn
   assert.ok(ms(lap, /ANSWER_MS = ([\d_]+)L/) >= 15_000);
   const all = ms(lap, /ALL_MS = ([\d_]+)L/);
   assert.ok(all >= 125_000 && all + 10_000 < ms(read(root, '../../src/r3/scan/sweepDriver.ts'), /analyse: ([\d_]+)/));
+});
+
+test('floor lap: while somebody turns, nothing is made of the turn; the depth model begins when the lap is over, however it ended', () => {
+  const end = bodyOf(cameraKt, 'private fun finishScan(');
+  const order = ['listener.camProgress(mapOf("roomFinds"', 'handler.post { floor.offer() }', 'if (offers) floor.await()', 'if (offers) runCatching { DepthModel.whyNot(context) }', 'sharp.startDepth(DepthModel.Job(context))', 'floor.modelBegins(whyNow)', 'withPicture(result, pic, sharp, floor, ::tell)'];
+  const at = order.map((x) => end.indexOf(x));
+  assert.ok(at.every((x) => x > 0), JSON.stringify(at));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b), 'the finds first, then the lap, then the model and the picture');
+  assert.equal(all(cameraKt, /(DepthModel\.Job\()/g).length, 1, 'nothing else starts it');
+  // Asked again after the lap: the phone may be too hot by then, and the room is then measured later
+  assert.match(end, /else whyNot \/\/[^\n]*\n/);
+  assert.match(end, /if \(whyNow == "hot"\) sharp\?\.keepForLater = true/);
+  assert.match(end, /else \(whyNow \?: sharp\?\.depthWhy\)/);
+  // A lap that is over lets go in the same moment, whoever ended it, and the wait has an end of its own
+  const lap = files['FloorLap.kt'];
+  assert.match(bodyOf(lap, '  fun end(why: String) {'), /endedAt = SystemClock\.elapsedRealtime\(\)\n\s+latch\.countDown\(\)\n\s+screen\?\.end\(\)/);
+  assert.match(bodyOf(lap, '  fun await() {'), /latch\.await\(max\(0L, left\), TimeUnit\.MILLISECONDS\)/);
+  // The model, the band and storing it come after the lap now: the screen's time, which begins again then, is longer
+  const ms = (text, re) => Number(re.exec(text)[1].replaceAll('_', ''));
+  const after = ms(files['DepthModel.kt'], /LIMIT_MS = ([\d_]+)L/) + 2 * ms(files['RoomPicture.kt'], /BAND_MS = ([\d_]+)L/) + ms(files['RoomPicture.kt'], /STORE_MS = ([\d_]+)L/);
+  assert.ok(2 * after < ms(read(root, '../../src/r3/scan/sweepDriver.ts'), /analyse: ([\d_]+)/), String(after));
+  assert.match(cameraKt, /s\.finish\(\{ if \(floor\?\.begun == true\) 2 \* RoomPicture\.BAND_MS else RoomPicture\.BAND_MS \}/);
 });
 
 test('floor lap: one way out, and every place that needs the camera takes it first', () => {

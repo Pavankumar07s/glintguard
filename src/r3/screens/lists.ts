@@ -1,7 +1,5 @@
 // What the pages of places and rooms decide before anything is drawn: which room to open, what is next, how rooms and places
 // are grouped, and what a scan's result may say. Pure: Node runs it directly (tools/r3-places.test.mjs).
-import type { FloorNews } from '@glint';
-
 import type { FindState } from '../parts/Marker';
 import type { Find, PlaceRecord, PlaceType, Room, RoomKind, SpotKey } from '../data/types';
 import type { PlaceSummary, Problem, RoomSummary, RoomView } from '../data/records';
@@ -18,6 +16,8 @@ import { degreesOf, nameOfPlace } from '../data/scanMachine.ts';
 import { foundNothing, roomStatus, scansOf, shownAs } from '../data/verdict.ts';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { unmeasured } from '../scan/plan.ts';
+// @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
+import { floorLine, NO_WORK, type RoomWork } from '../shell/roomLook.ts';
 
 export type ListedPlace = PlaceSummary & { problem: Problem | null };
 
@@ -198,14 +198,24 @@ export type Result = {
 
 const turnedWords = (degrees: number) => (degrees >= 355 ? RESULT.allRound : RESULT.degrees(degrees));
 
-/** `later`: depthStatus().later, the picture that still gets its distances. `floor`: depthStatus().floor, what becomes of a real floor. What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. */
-export function resultOf(view: RoomView, later: string | null = null, floor: FloorNews | null = null): Result {
+const FLOOR_WORDS = { floorComing: RESULT.floor.coming, floorWaits: RESULT.floor.waits, floorUnfit: RESULT.floor.unfit, floorFailed: RESULT.floor.failed } as const;
+
+/** What becomes of the real floor of the room with this picture. Null = nobody turned for it, or that was before the app was started. */
+function floorWords(pictureId: string | null, work: RoomWork): string | null {
+  const line = floorLine(pictureId, work);
+  const there = work.floor?.id === pictureId && work.floor?.state === 'ready'; // from above at least
+  if (line === null) return pictureId !== null && work.floor?.id === pictureId ? RESULT.floor.ready : null;
+  return there && line === 'floorFailed' ? RESULT.floor.above : FLOOR_WORDS[line];
+}
+
+/** What may be said after a scan. "Nothing found" only when at least one spot was finished and none was left halfway. `work`: what the phone still does for room pictures. */
+export function resultOf(view: RoomView, work: RoomWork = NO_WORK): Result {
   const r = resultWords(view);
   const scan = view.scans[0];
   const blind = scan?.state === 'done' ? unmeasured(scan.spots[0]) : 0;
-  const more = scan?.flat && later !== null && later === view.room.pictureId ? RESULT.later : scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
+  const more = scan?.flat && work.later !== null && work.later === view.room.pictureId ? RESULT.later : scan?.flat ? RESULT.flat[scan.flat] : blind > 0 ? RESULT.unmeasured(blind) : null;
   // The distances come first, and the floor after them
-  const ground = more !== RESULT.later && floor !== null && floor.id === view.room.pictureId ? RESULT.floor[floor.state] : null;
+  const ground = more === RESULT.later ? null : floorWords(view.room.pictureId, work);
   // On lines of their own: they are about the room's shape, not about what was found
   return more || ground ? { ...r, sub: [r.sub, more, ground].filter(Boolean).join('\n') } : r;
 }

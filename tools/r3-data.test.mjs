@@ -301,7 +301,13 @@ test('snapshots keep their identity until something changes', async () => {
   let calls = 0;
   const off = db.subscribe(() => calls++);
   db.renameFind(other.placeId, 'no such find', 'x');
+  // the row of a place in the list is drawn again only when that place changed
+  const row = (id) => db.getPlaces().places.find((x) => x.id === id);
+  const [mine, others] = [row(p.placeId), row(other.placeId)];
   db.updateRoom(p.placeId, p.roomId, { name: 'Loft' });
+  assert.equal(row(other.placeId), others);
+  assert.notEqual(row(p.placeId), mine);
+  assert.equal(row(p.placeId).rooms[0].name, 'Loft');
   assert.notEqual(db.getPlace(p.placeId), a);
   assert.ok(calls > 0);
   off();

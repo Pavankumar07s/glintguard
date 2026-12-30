@@ -1,6 +1,7 @@
 import { Gyroscope } from 'expo-sensors';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type AccessibilityActionEvent, AccessibilityInfo, Animated, AppState, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Glint, { GlintRoomView, type GlintRoomViewRef, type RoomProjectEvent } from '@glint';
 
@@ -18,10 +19,11 @@ import { turnTo } from '../springMath';
 import { useReducedMotion, useSpringTo } from '../springs';
 import { K, S, Z } from '../tokens';
 import { FlatMap } from './FlatMap';
+import { FloorWords } from './FloorWords';
 import { type Layer, LayerSwitch } from './LayerSwitch';
 import { LookAround } from './LookAround';
 import {
-  type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, farWords, firstLook, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
+  type Aim, atLimit, type Bare, createHints, createLook, createTicker, directionWords, farWords, firstLook, type FloorLine, type Line, lineOf, LOW, LOW_HEIGHT, type LookStore, MARK_ZOOM,
   markAt, markOrder, markWords, nextMark, pictureWords, type RoomMode, roomFor, sphereOn, START, TURN_STEP, zoomSteps,
 } from './roomLook';
 import { RoomStrip } from './RoomStrip';
@@ -55,6 +57,8 @@ export type RoomInside = {
   onPhoto?: () => void;
   /** it can be scanned again */
   canScan: boolean;
+  /** why there is no floor to look down on; null = there is one, or nobody turned for it */
+  floor: FloorLine;
 };
 
 export type RoomStageProps = {
@@ -130,10 +134,12 @@ export function RoomStage({ stage, space, selectedId = null, onMarker, layer = '
 /** dp a marker's middle keeps from the panel, so it is never cut in half by it */
 const MARKER_CLEAR = 14;
 
-/** Where the markers are, moved without rendering anything: this comes 30 times a second. */
+/** Where the markers are and which are in view, without rendering the room again: this comes 30 times a second. */
 function createPlaces() {
   const places = new Map<string, Animated.ValueXY>();
   const middles = new Map<string, { x: number; y: number }>();
+  let inView: ReadonlySet<string> = new Set();
+  const listeners = new Set<() => void>();
   const placeOf = (id: string) => {
     let p = places.get(id);
     if (!p) places.set(id, (p = new Animated.ValueXY({ x: 0, y: 0 })));
@@ -147,8 +153,20 @@ function createPlaces() {
       placeOf(id).setValue({ x: x - half, y: y - half });
     },
     middleOf: (id: string) => middles.get(id) ?? null,
+    /** Only a marker that comes or goes is drawn again. */
+    see(now: ReadonlySet<string>) {
+      if (inView.size === now.size && [...now].every((id) => inView.has(id))) return;
+      inView = now;
+      [...listeners].forEach((l) => l());
+    },
+    isSeen: (id: string) => inView.has(id),
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
   };
 }
+type Places = ReturnType<typeof createPlaces>;
 
 type Sharp = 'none' | 'preview' | 'full' | 'failed';
 const NO_INSETS = { top: 0, bottom: 0 };
@@ -201,11 +219,11 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
   const reader = useScreenReader();
   const inFront = useInFront();
   const canLook = useTurning();
+  const insets = useSafeAreaInsets();
   const view = useRef<GlintRoomViewRef>(null);
   const [look] = useState(createLook);
   const [ticks] = useState(() => createTicker<StageMarker>());
-  const [{ placeOf, put, middleOf }] = useState(createPlaces);
-  const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
+  const [places] = useState(createPlaces);
   const [sharp, setSharp] = useState<Sharp>('none');
   const [mode, setMode] = useState<RoomMode>(() => (inside?.fresh && !sphereOn({ get: (key) => Glint.getPref(key) }) ? 'above' : 'inside'));
   /** the first look is there: until then the picture would be seen jumping to it */
@@ -312,7 +330,8 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
 
   // Words that come only once: not before they can be read
   const clear = own && ready && placed && !hidden && shown && fits.note && bare === null;
-  const swipeDue = clear && sharp !== 'none' && mode === 'inside';
+  const floor = inside?.floor ?? null;
+  const swipeDue = clear && sharp !== 'none' && mode === 'inside' && floor === null; // it is said once, so not under another line
   useEffect(() => {
     if (!swipeDue || !hints.swipe()) return;
     after(0, () => setHint((h) => ({ ...h, swipe: true })));
@@ -355,7 +374,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
     if (m.id !== selectedId) onMarker(m.id);
     else if (!looking) face.current(m);
   };
-  const seenNow = (id: string) => shown && (placed || !inside) && inView.has(id);
+  const marked = shown && (placed || !inside);
   const press = (id: string) => {
     const m = stage.markers.find((x) => x.id === id);
     if (m && usable) choose(m);
@@ -394,7 +413,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
     if (looking && look.get()?.motion === 'paused') return goOn();
     // The picture draws the marks and takes the finger, so that a swipe can begin on one. TalkBack has its own buttons for them
     const mark = usable && !reader ? markAt(stage.markers.flatMap((m) => {
-      const at = seenNow(m.id) ? middleOf(m.id) : null;
+      const at = marked && places.isSeen(m.id) ? places.middleOf(m.id) : null;
       return at ? [{ id: m.id, ...at, half: markerArea(m.state) / 2 }] : [];
     }), x, y) : null;
     if (mark !== null) {
@@ -408,7 +427,8 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
 
   // ---- without seeing it ----
 
-  const words = useSyncExternalStore(look.subscribe, () => pictureWords(mode, stage.markers, look.get()));
+  // What one faces is only for a screen reader: for everybody else the room is not drawn again while it is turned
+  const words = useSyncExternalStore(look.subscribe, () => pictureWords(mode, stage.markers, reader ? look.get() : null));
   const act = (e: AccessibilityActionEvent) => {
     const { actionName } = e.nativeEvent;
     const at = look.get();
@@ -433,11 +453,11 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
     for (const p of points) {
       const m = stage.markers.find((x) => x.id === p.id);
       if (!m) continue;
-      put(p.id, p.x, p.y, markerArea(m.state) / 2);
+      places.put(p.id, p.x, p.y, markerArea(m.state) / 2);
       // Only over the picture itself: not under the top bar, and not where the panel is
       if (p.visible && p.y > top && p.y < bottom) seen.add(p.id);
     }
-    setInView((was) => (was.size === seen.size && [...seen].every((id) => was.has(id)) ? was : seen));
+    places.see(seen);
   };
 
   // Turned so that the chosen find is on the far wall, facing us. One that can be stood in is turned with lookAt instead, and
@@ -490,7 +510,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
           {usable && mode === 'inside' ? <Animated.View pointerEvents="none" style={[styles.fadeTop, { opacity: bars }]} /> : null}
           {stage.markers.map((m, i) => (
             <PlacedMarker
-              key={m.id} marker={m} place={placeOf(m.id)} shown={seenNow(m.id)} selected={m.id === selectedId} onPress={press} drawn={!usable}
+              key={m.id} marker={m} places={places} shown={marked} selected={m.id === selectedId} onPress={press} drawn={!usable}
               touch={!usable || reader} over={stage.markers.length - i}
             />
           ))}
@@ -504,7 +524,7 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
             <Animated.View pointerEvents={bare ? 'none' : 'box-none'} style={[StyleSheet.absoluteFill, styles.top, { opacity: bars }]}>
               <Note
                 look={look} bottom={space.bottom + (usable && fits.controls ? LOW_HEIGHT : 0)} shown={shown && (!usable || fits.note)} more={fits.note ? stage.elsewhere : 0}
-                mode={usable ? mode : 'above'} sharp={usable ? sharp : 'none'} chosen={!!selected && selected.state !== 'unseen'} metres={selected?.metres} swipe={hint.swipe} old={hint.old}
+                mode={usable ? mode : 'above'} sharp={usable ? sharp : 'none'} chosen={!!selected && selected.state !== 'unseen'} metres={selected?.metres} swipe={hint.swipe} old={hint.old} floor={usable ? floor : null}
                 onRetry={() => void ask((v) => v.reload())} onPhoto={inside?.onPhoto}
               />
             </Animated.View>
@@ -514,9 +534,12 @@ function Picture({ pictureId, stage, space, selectedId, onMarker, layer, onLayer
               <LayerSwitch value={layer} onChange={onLayer} />
             </Animated.View>
           ) : null}
+          {floor && usable && bare === 'tap' ? (
+            <View pointerEvents="none" style={[styles.note, styles.top, { bottom: insets.bottom + 24 }]}><FloorWords key={floor} line={floor} /></View>
+          ) : null}
           {looking ? (
             <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.top]}>
-              <LookAround look={look} chosen={selected ?? null} size={space} hint={hint.phone} wake={wake} onCentre={centre} onResume={goOn} onClose={() => inside?.onBare(null)} />
+              <LookAround look={look} chosen={selected ?? null} size={space} hint={hint.phone} floor={floor} wake={wake} onCentre={centre} onResume={goOn} onClose={() => inside?.onBare(null)} />
             </View>
           ) : null}
         </>
@@ -574,18 +597,20 @@ function Zoom({ look, onZoom }: { look: LookStore; onZoom: (zoom: number) => voi
   return <ZoomSteps zoom={zoom} steps={steps} onStep={onZoom} />;
 }
 
-function PlacedMarker({ marker, place, shown, selected, drawn, touch, over, onPress }: {
-  marker: StageMarker; place: Animated.ValueXY; shown: boolean; selected: boolean; over: number; onPress: (id: string) => void;
+function PlacedMarker({ marker, places, shown: marked, selected, drawn, touch, over, onPress }: {
+  marker: StageMarker; places: Places; /** any marker may be seen now */ shown: boolean; selected: boolean; over: number; onPress: (id: string) => void;
   /** false: the picture draws it, and this is only its name for TalkBack */
   drawn: boolean;
   /** false: a finger goes through to the picture, which finds out itself what was tapped */
   touch: boolean;
 }) {
+  const inView = useSyncExternalStore(places.subscribe, () => places.isSeen(marker.id));
+  const shown = marked && inView;
   return (
     <Animated.View
       pointerEvents={shown && touch ? 'box-none' : 'none'}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-      style={[styles.marker, { zIndex: over, opacity: shown ? 1 : 0, transform: place.getTranslateTransform() }]}
+      style={[styles.marker, { zIndex: over, opacity: shown ? 1 : 0, transform: places.placeOf(marker.id).getTranslateTransform() }]}
     >
       <Marker state={marker.state} name={marker.name} said={marker.said} selected={selected} drawn={drawn} onPress={() => onPress(marker.id)} />
     </Animated.View>
@@ -594,24 +619,25 @@ function PlacedMarker({ marker, place, shown, selected, drawn, touch, over, onPr
 
 const LINES: Record<NonNullable<Line>, string> = {
   dark: INSIDE.dark, limit: INSIDE.limit, failed: INSIDE.failed, swipe: INSIDE.swipe, old: INSIDE.old,
+  floorComing: INSIDE.floorComing, floorWaits: INSIDE.floorWaits, floorUnfit: INSIDE.floorUnfit, floorFailed: INSIDE.floorFailed,
 };
 
 /**
  * The words under the picture, just above the panel or the controls. From above it always says that the shape is
  * approximate: the walls are of an assumed size (ROUND3 decision 6), or guessed from the picture.
  */
-function Note({ look, bottom, shown, more, mode, sharp, chosen, metres, swipe, old, onRetry, onPhoto }: {
+function Note({ look, bottom, shown, more, mode, sharp, chosen, metres, swipe, old, floor, onRetry, onPhoto }: {
   look: LookStore; bottom: number; shown: boolean; more: number; mode: RoomMode; sharp: Sharp;
   /** a find, not a part that nobody saw */
   chosen: boolean;
   /** how far the chosen one is, about */
   metres?: number;
-  swipe: boolean; old: boolean; onRetry: () => void; onPhoto?: () => void;
+  swipe: boolean; old: boolean; floor: FloorLine; onRetry: () => void; onPhoto?: () => void;
 }) {
   const y = useSpringTo(-bottom, 'pnH');
   const line = useSyncExternalStore(look.subscribe, () => {
     const l = look.get();
-    return lineOf({ mode, sharp, dark: look.dark(), limit: chosen && l !== null && atLimit(l), swipe: swipe && !l?.byHand, old });
+    return lineOf({ mode, sharp, dark: look.dark(), limit: chosen && l !== null && atLimit(l), swipe: swipe && !l?.byHand, old, floor });
   });
   if (!shown) return null;
   const fixed = [...(metres !== undefined ? [farWords(metres)] : []), ...(mode === 'above' ? [BUILDING.approximate] : []), ...(more > 0 ? [SHELL.notMarked(more)] : [])].join('. ');

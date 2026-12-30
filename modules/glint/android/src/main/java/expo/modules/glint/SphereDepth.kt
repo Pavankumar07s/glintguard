@@ -32,12 +32,17 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
   /** grey, half size, with the same contrast everywhere */
   private val small = arrayOfNulls<Mat>(s.cams.size)
   private val locks = Array(s.cams.size) { Any() }
+  /** each pixel's own place in a half picture */
+  private val itself = Mat()
   private val sights = Array(floors) { k -> s.cam.indices.filter { s.cam[it] == s.level + k }.toIntArray() }
 
   init { require(lens.w == W && lens.h == H) { "photo ${lens.w} x ${lens.h}" } }
 
   /** One mesh of [GW] x [GH] for each photo of the floor lap. Throws what [check] throws. */
   fun run(): Array<FloatArray> {
+    val row = FloatArray(2 * HW * HH) { (if (it % 2 == 0) it / 2 % HW else it / 2 / HW).toFloat() }
+    itself.create(HH, HW, CvType.CV_32FC2)
+    itself.put(0, 0, row)
     val out = arrayOfNulls<FloatArray>(floors)
     crew.each(floors) { k -> out[k] = Photo(s.level + k).solve() }
     return Array(floors) { out[it]!! }
@@ -57,7 +62,7 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
     }.also { small[k] = it }
   }
 
-  fun close() { for (k in small.indices) { small[k]?.release(); small[k] = null } }
+  fun close() { itself.release(); for (k in small.indices) { small[k]?.release(); small[k] = null } }
 
   private fun turned(a: Double, x: Double, y: Double, o: DoubleArray) {
     if (a == 0.0) { o[0] = x; o[1] = y; return }
@@ -116,46 +121,64 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
     private val xx = FloatArray(SPOTS)
     private val yy = FloatArray(SPOTS)
     private val xy = FloatArray(SPOTS)
-    // two numbers for each pixel of the half picture, used again for each neighbour
-    private val map = FloatArray(2 * HW * HH)
-    private val step = FloatArray(2 * HW * HH)
-    private val way = FloatArray(2 * HW * HH)
-    private val flow = DISOpticalFlow.create(DISOpticalFlow.PRESET_MEDIUM)
-    /** the finest scale of its last run, 0 = it never ran */
-    private var ran = 0
+    // where a neighbour shows them, half size; -99 = not at all
+    private val fu = FloatArray(SPOTS)
+    private val fv = FloatArray(SPOTS)
+    /** the ways of the nodes into the room */
+    private val ways = DoubleArray(3 * GW * GH)
+    /** pictures, used again for each neighbour: asking for new ones costs as much as some of the sums */
+    private val desk = Bag()
+    /** the photo, half size, as floats */
+    private val own = desk.mat()
+    private val nodes = desk.add(Mat(GH, GW, CvType.CV_32FC2))
+    private val more = desk.mat()
+    /** where each pixel lies in the neighbour; a part of [more], for a node lies in the corner of a pixel and not in its middle */
+    private val uv = desk.mat()
+    private val ok = desk.mat()
+    private val laid = desk.mat()
+    private val a = desk.add(Mat(HH, HW, CvType.CV_8UC1))
+    private val b = desk.add(Mat(HH, HW, CvType.CV_8UC1))
+    private val moved = desk.mat()
+    private val way = desk.mat()
+    private val found = desk.mat()
+    private val soft = desk.mat()
+    private val bent = desk.mat()
+    private val t = desk.mat()
+    private val none = desk.mat()
+    /** It ends at a quarter of the half picture. One step finer takes four times as long and moves the mesh less than saving the same photos a little differently does. */
+    private val flow = DISOpticalFlow.create(DISOpticalFlow.PRESET_MEDIUM).also { it.finestScale = 2 }
+    private var ran = false
 
     fun solve(): FloatArray {
-      val at = s.cams[k].at
-      for (i in floor.indices) {
-        ray(k, (i % GW * G).toDouble(), (i / GW * G).toDouble(), o)
-        floor[i] = (o[2] / (s.ground - at[2])).let { if (it > 0.12) it else 0.0 }
-      }
-      val pts = points()
-      val typical = if (pts.n > 0) middle(pts.q) else 0.5
-      val q = DoubleArray(floor.size) { if (floor[it] > 0) floor[it] else typical }
-      fit(q, listOf(pts), 4)
-      drawing()
-      val near = neighbours(k)
       try {
+        val at = s.cams[k].at
+        for (i in floor.indices) {
+          ray(k, (i % GW * G).toDouble(), (i / GW * G).toDouble(), o)
+          o.copyInto(ways, 3 * i)
+          floor[i] = (o[2] / (s.ground - at[2])).let { if (it > 0.12) it else 0.0 }
+        }
+        val pts = points()
+        val typical = if (pts.n > 0) middle(pts.q) else 0.5
+        val q = DoubleArray(floor.size) { if (floor[it] > 0) floor[it] else typical }
+        fit(q, listOf(pts), 4)
+        drawing()
+        val near = neighbours(k)
         for (turn in 0..1) {
           val sets = arrayListOf(pts)
-          // the first turn only has to come near, and most of the time goes into this
-          flow.finestScale = if (turn == 0) 2 else 1
+          // the first turn only has to come near
           for (i in near.indices step if (turn == 0) 2 else 1) {
             check()
             measure(q, near[i], if (turn == 0) 24.0 else 9.0)?.let { sets.add(it) }
           }
           fit(q, sets, if (turn == 0) 3 else 4)
         }
+        return FloatArray(q.size) { q[it].toFloat() }
       } finally {
-        // It holds many MB. But OpenCV crashes, and the app with it, when it never ran (stopped before that) or its scale is another one by now
-        if (ran > 0) {
-          flow.finestScale = ran
-          flow.collectGarbage()
-        }
+        // It holds many MB. But OpenCV crashes, and the app with it, when it never ran (stopped before that)
+        if (ran) flow.collectGarbage()
         Reference.reachabilityFence(flow) // not freed as garbage while it still works
+        desk.close()
       }
-      return FloatArray(q.size) { q[it].toFloat() }
     }
 
     /** The points of the solve that this photo shows: only those whose distance is known at all. */
@@ -239,9 +262,8 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
 
     /** What does not depend on the neighbour. */
     private fun drawing() = Bag().use { m ->
-      val a = m.mat()
+      val a = own
       small(k).convertTo(a, CvType.CV_32F)
-      val t = m.mat()
       box(a, t); pick(t, mean)
       Core.multiply(a, a, t); box(t, t); pick(t, spread)
       for (i in mean.indices) spread[i] -= mean[i] * mean[i]
@@ -261,79 +283,56 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
     private fun measure(q: DoubleArray, j: Int, reach: Double): Told? = Bag().use { m ->
       val c = s.cams[k].at
       val to = s.cams[j].at
-      val bx = FloatArray(q.size)
-      val by = FloatArray(q.size)
+      // where the neighbour shows each node, and between them each pixel of this photo; both in half size
+      val at = FloatArray(2 * q.size)
       for (i in q.indices) {
-        ray(k, (i % GW * G).toDouble(), (i / GW * G).toDouble(), o)
-        lens.pixel(s.cams[j], c[0] + o[0] / q[i] - to[0], c[1] + o[1] / q[i] - to[1], c[2] + o[2] / q[i] - to[2], o)
-        if (o[2] < 0.1) { bx[i] = -9999f; by[i] = -9999f } else { lens.bent(o[0], o[1], o); bx[i] = o[0].toFloat(); by[i] = o[1].toFloat() }
+        lens.pixel(s.cams[j], c[0] + ways[3 * i] / q[i] - to[0], c[1] + ways[3 * i + 1] / q[i] - to[1], c[2] + ways[3 * i + 2] / q[i] - to[2], o)
+        if (o[2] < 0.1) { at[2 * i] = -5000f; at[2 * i + 1] = -5000f } else { lens.bent(o[0], o[1], o); at[2 * i] = (o[0] / 2 - 0.5).toFloat(); at[2 * i + 1] = (o[1] / 2 - 0.5).toFloat() }
       }
-      // where each pixel of this photo lies in the neighbour, both in half size
-      val on = ByteArray(HW * HH)
-      var many = 0
-      for (y in 0 until HH) {
-        val gy = (y + 0.5f) / 8
-        val v = gy - gy.toInt()
-        val n = gy.toInt() * GW
-        for (x in 0 until HW) {
-          val gx = (x + 0.5f) / 8
-          val u = gx - gx.toInt()
-          val a = n + gx.toInt()
-          val d = a + GW
-          val i = y * HW + x
-          val px = ((bx[a] * (1 - u) + bx[a + 1] * u) * (1 - v) + (bx[d] * (1 - u) + bx[d + 1] * u) * v) / 2 - 0.5f
-          val py = ((by[a] * (1 - u) + by[a + 1] * u) * (1 - v) + (by[d] * (1 - u) + by[d + 1] * u) * v) / 2 - 0.5f
-          map[2 * i] = px
-          map[2 * i + 1] = py
-          if (px > 4 && py > 4 && px < HW - 5 && py < HH - 5) { on[i] = -1; many++ }
-        }
-      }
-      if (many < 0.06 * HW * HH) return null
-      val none = m.mat()
-      val uv = m.add(Mat(HH, HW, CvType.CV_32FC2)).also { it.put(0, 0, map) }
-      val ok = m.add(Mat(HH, HW, CvType.CV_8UC1)).also { it.put(0, 0, on) }
-      val a = m.add(Mat(HH, HW, CvType.CV_8UC1)).also { it.setTo(GREY); small(k).copyTo(it, ok) }
-      val laid = m.mat()
+      nodes.put(0, 0, at)
+      Imgproc.resize(nodes, more, Size(GW * 8.0, GH * 8.0), 0.0, 0.0, Imgproc.INTER_LINEAR)
+      m.add(more.submat(4, 4 + HH, 4, 4 + HW)).copyTo(uv)
+      Core.inRange(uv, INNER, OUTER, ok)
+      if (Core.countNonZero(ok) < 0.06 * HW * HH) return null
+      a.setTo(GREY)
+      small(k).copyTo(a, ok)
       Imgproc.remap(small(j), laid, uv, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, GREY)
-      val b = m.add(Mat(HH, HW, CvType.CV_8UC1)).also { it.setTo(GREY); laid.copyTo(it, ok) }
-      val moved = m.mat()
+      b.setTo(GREY)
+      laid.copyTo(b, ok)
       flow.calc(a, b, moved)
-      ran = flow.finestScale
-      moved.get(0, 0, step)
-      for (i in 0 until HW * HH) { way[2 * i] = i % HW + step[2 * i]; way[2 * i + 1] = i / HW + step[2 * i + 1] }
-      moved.put(0, 0, way)
-      val found = m.mat() // where in the neighbour that is
-      Imgproc.remap(uv, found, moved, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar.all(-99.0))
-      found.get(0, 0, map)
+      ran = true
+      Core.add(moved, itself, way)
+      Imgproc.remap(uv, found, way, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, Scalar.all(-99.0)) // where in the neighbour that is
 
       // does it look alike there?
-      small(j).convertTo(laid, CvType.CV_32F)
-      val bw = m.mat()
-      Imgproc.remap(laid, bw, found, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, GREY)
-      val own = m.mat()
-      small(k).convertTo(own, CvType.CV_32F)
-      val t = m.mat()
+      small(j).convertTo(soft, CvType.CV_32F)
+      Imgproc.remap(soft, bent, found, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, GREY)
       val mb = FloatArray(SPOTS)
       val vb = FloatArray(SPOTS)
       val ab = FloatArray(SPOTS)
-      box(bw, t); pick(t, mb)
-      Core.multiply(bw, bw, t); box(t, t); pick(t, vb)
-      Core.multiply(own, bw, t); box(t, t); pick(t, ab)
+      box(bent, t); pick(t, mb)
+      Core.multiply(bent, bent, t); box(t, t); pick(t, vb)
+      Core.multiply(own, bent, t); box(t, t); pick(t, ab)
 
       val good = IntArray(SPOTS)
       var n = 0
+      val on = ByteArray(HW)
+      val step = FloatArray(2 * HW)
+      val place = FloatArray(2 * HW)
       for (i in 0 until SPOTS) {
-        val e = spot(i)
-        val fu = map[2 * e]
-        val fv = map[2 * e + 1]
-        if (on[e].toInt() == 0 || !(fu > 3 && fv > 3 && fu < HW - 4 && fv < HH - 4) || hypot(step[2 * e], step[2 * e + 1]) >= reach) continue
+        if (i % SW == 0) { val y = i / SW * 4 + 2; ok.get(y, 0, on); moved.get(y, 0, step); found.get(y, 0, place) }
+        val e = i % SW * 4 + 2
+        val u = place[2 * e]
+        val v = place[2 * e + 1]
+        if (on[e].toInt() == 0 || !(u > 3 && v > 3 && u < HW - 4 && v < HH - 4) || hypot(step[2 * e], step[2 * e + 1]) >= reach) continue
+        fu[i] = u; fv[i] = v
         if ((ab[i] - mean[i] * mb[i]) / sqrt(max(spread[i] * (vb[i] - mb[i] * mb[i]), 1f)) > 0.6f) good[n++] = i
       }
       if (n < LEAST) return null
       depths(j, good, n)
     }
 
-    /** From the places found in [j] (now in [map], half size) to 1 / depth. */
+    /** From the places found in [j] (now in [fu] and [fv], half size) to 1 / depth. */
     private fun depths(j: Int, good: IntArray, n: Int): Told? {
       val c = s.cams[k].at
       val to = s.cams[j].at
@@ -348,7 +347,7 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
         val py = e / HW * 2.0 + 1
         ray(k, px, py, d)
         // the place in j without the bend of the lens
-        lens.flat(map[2 * e] * 2.0 + 1, map[2 * e + 1] * 2.0 + 1, o)
+        lens.flat(fu[i] * 2.0 + 1, fv[i] * 2.0 + 1, o)
         val u = (o[0] - W / 2) / f
         val v = -(o[1] - H / 2) / f
         val turn = -s.cams[j].spin * (o[0] / W - 0.5)
@@ -477,6 +476,9 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
     /** fewer say nothing */
     private const val LEAST = 30
     private val GREY = Scalar.all(128.0)
+    /** more than 4 px inside of a half picture; both ends count */
+    private val INNER = Scalar.all(4.0005)
+    private val OUTER = Scalar(HW - 5.0005, HH - 5.0005)
 
     private fun spot(i: Int) = (i / SW * 4 + 2) * HW + i % SW * 4 + 2
     private fun sq(v: Double) = v * v

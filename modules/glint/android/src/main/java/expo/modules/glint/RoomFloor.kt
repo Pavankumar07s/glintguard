@@ -98,6 +98,10 @@ internal class FloorViews private constructor(
       return of(there, start, said.getDouble("focalPx"), said.getInt("sensorOrientation")) { nv21(file(dir, it).readBytes(), it.getInt("w"), it.getInt("h")) }
     }
 
+    /** As they were kept until the inside view is made ([LapKeep]). */
+    fun kept(k: LapPhotos): FloorViews =
+      FloorViews(k.w, k.h, k.lap.map { it.part }, k.lap.map { it.told }, DoubleArray(k.lap.size) { k.lap[it].spin }, k.focal) { jpeg(k.lap[it].jpeg) }
+
     private fun file(dir: File, v: JSONObject) = File(dir, "f${v.getInt("part")}.nv21")
     private fun matrix(v: JSONObject, name: String): FloatArray? = v.optJSONArray(name)?.let { a -> FloatArray(9) { a.getDouble(it).toFloat() } }
     private fun yaw(m: FloatArray, start: Double) = PanoMath.rows(m, start).let { Math.toDegrees(atan2(it[6], it[7])) }
@@ -136,25 +140,38 @@ internal class FloorViews private constructor(
 }
 
 /**
- * Puts the real floor into a room that had a floor lap (docs/ROOMVIEW.md, 5.12). The pictures of the lap wait in memory until the room is
- * stored and has its distances and nobody uses a camera; then [FloorPano] joins them, slowly and with low priority, and the stored
- * picture gets its floor if the check finds nothing wrong with it. Any failure = the floor stays as it always was.
+ * Makes the real pictures of a room that had a floor lap (docs/ROOMVIEW.md, 5.12 to 5.15). The photos of the lap wait until the room is stored and has its
+ * distances and nobody uses a camera. Then, slowly and with low priority, one after the other:
+ * 1. "disc": [SphereRun] makes the pictures for the look from inside out of these photos and those of the turn ([RoomSphere]). They are stored and shown at once,
+ *    also in the old shape of the view from above.
+ * 2. "space": [SpaceRun] makes the room from above out of those very pictures ([SpaceRoom3]). Whatever becomes of it, 1 is there.
+ * 3. "floor": only when 1 could not be done, [FloorPano] joins the lap to a floor for the old shape, if the check finds nothing wrong with it.
  *
- * After that, and whatever came of it, [SphereRun] makes the pictures for the look from inside out of the same photos and those of the turn
- * ([RoomSphere]). It needs neither the floor from above nor distances. Any failure = one sees the band alone.
+ * The photos are also written to the disk at once ([LapKeep]) and stay there until 2 is over. So a new sweep, a closed app or a phone that is switched off only puts it
+ * off: [wake] goes on with the rooms that still wait, the newest first. One room at a time, on one thread.
  *
- * One room at a time. It is dropped when the next sweep starts, when the picture is deleted, and with the app. JS hears that it is being
- * made and how it ended through [listener] (event onRoomShape, "floor") and [news]; a room that is open lays it out itself ([watchers]).
+ * JS hears what becomes of a room through [listener] (event onRoomShape), [news] and [pending]; a room that is open lays it out itself ([watchers]).
  */
 internal object RoomFloor {
   private const val TAG = FloorLap.TAG
-  private const val LOOK_MS = 1_000L
-  private const val CALM_MS = 4_000L
+  private const val LOOK_MS = 500L
+  /** So long nobody has to need the phone. Short: a room that was just scanned is looked at now, and a stop costs only time. */
+  private const val CALM_MS = 2_000L
+  /** The same for a room that was scanned earlier: the app starts first, and what follows a sweep comes first ([AFTER_SWEEP_MS] after the last camera). */
+  private const val CALM_LATER_MS = 6_000L
+  private const val AFTER_SWEEP_MS = 30_000L
+  /** So long it waits for distances that come later ([RoomLater]): without them the picture of the turn isn't made again. But a phone too hot for them can be cool enough for this. */
+  private const val DISTANCES_MS = 5 * 60_000L
+  /** So long the photos stay in memory; after that they are read from the disk. */
   private const val KEEP_MS = 20 * 60_000L
+  /** Out of sight for so long, nothing waits any more: [wake] begins again. */
+  private const val LEFT_MS = 10_000L
   private const val TRIES = 3
+  /** Of the [LapKeep.TRIES] of a kept room, so many at most one after the other: the last one is for another time. */
+  private const val AT_ONCE = 2
   /** Out of sight, too hot, or the AI answers: so long it waits where it is. After that it lets go of its memory and begins again later. */
   private const val PAUSE_MS = 2 * 60_000L
-  /** The same while the inside view is made: that holds far more, and Android ends big apps that nobody sees. */
+  /** The same while the inside view or the room from above is made: that holds far more, and Android ends big apps that nobody sees. */
   private const val DISC_PAUSE_MS = 12_000L
   /** So much of Java's own memory stays free for the app itself: running out would end it, not only this work. */
   private const val HEAP_LEFT = 32_000_000L
@@ -162,10 +179,14 @@ internal object RoomFloor {
   private const val NEEDS_BYTES = 500_000_000L
   /** The same for the inside view: on the laptop it holds about 600 MB beyond the photos at most, Java's part (200) counted. Not measured on a phone. */
   private const val DISC_NEEDS_BYTES = 700_000_000L
+  /** The same for the room from above. */
+  private const val SPACE_NEEDS_BYTES = 500_000_000L
   /** Low, but not among what Android gives hardly any time at all (from 10 on): somebody waits for it a little. */
   private const val PRIORITY = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE
   private const val THREADS = 2
   private const val QUALITY = 88
+  /** Of the photos of a lap on the disk ([LapKeep]), as those of the turn. */
+  private const val KEEP_QUALITY = 95
   /** Most of the disc's work is one photo at a time. */
   private const val DISC_THREADS = 3
   /** The second one only when a room gets too big for its entry with the first. */
@@ -176,7 +197,7 @@ internal object RoomFloor {
   const val READY = "ready"
   /** The check has found something wrong with it. */
   private const val UNFIT = "unfit"
-  private const val FAILED = "failed"
+  const val FAILED = "failed"
 
   @Volatile var listener: ((Map<String, Any?>) -> Unit)? = null
   /** Rooms that are on the screen: each is told the id of a picture that has its floor now. Any thread. */
@@ -188,18 +209,61 @@ internal object RoomFloor {
   /** The switch for the look from inside as photos (room.sphere). Only "off" switches it off; discs that are stored are not shown then either. */
   fun sphere(ctx: Context) = ctx.getSharedPreferences("glintguard", Context.MODE_PRIVATE).getString("room.sphere", null) != "off"
 
-  private class Held(val ctx: Context, val id: String, val level: RoomPano.Level?, val marks: List<SphereMark>, val lap: () -> FloorViews?) {
+  /** [lap]: null = it was scanned earlier, and what it is made of is on the disk ([LapKeep]). */
+  private class Held(val ctx: Context, val id: String, val level: RoomPano.Level?, val marks: List<SphereMark>, /** of the disc, so far */ var tries: Int, val lap: (() -> FloorViews?)?) {
     val born = SystemClock.elapsedRealtime()
+    /** Nothing is made of it now. [deleted]: the room itself has gone. */
     @Volatile var gone = false
-    /** Something of the lap is in the room already, whatever becomes of the rest. */
+    @Volatile var deleted = false
+    @Volatile var over = false
+    /** Its photos are being written to the disk; they are there, and wait until its disc is made. */
+    @Volatile var keeping = false
+    @Volatile var kept = lap == null
+    /** Something of the lap is in the room already, whatever becomes of the rest. [inside]: also in the look from inside. */
     @Volatile var stored = false
+    @Volatile var inside = false
+    @Volatile var unfit = false
+    /** The lap was a whole one: only then JS hears of it. */
+    @Volatile var whole = false
+    var told: String? = null // guarded by RoomFloor
+    private var counted = false
+
+    /** Counts the try that begins, and takes it back when it ends through no fault of the room. False = it could not be written down. From any thread. */
+    fun count(on: Boolean): Boolean = synchronized(this) {
+      if (counted == on) return true
+      counted = on
+      tries += if (on) 1 else -1
+      !kept || LapKeep.count(ctx, id, if (on) 1 else -1, level?.arm)
+    }
+    /** It has ended, and stays counted. */
+    fun counted() = synchronized(this) { counted = false }
   }
 
-  private var held: Held? = null // guarded by this
-  private var said: Pair<String, String>? = null // guarded by this
+  private class News(val id: String, val floor: String, val inside: String)
+
+  // all guarded by this
+  /** What is wanted: it is being made, or comes next. */
+  private var held: Held? = null
+  /** What the thread is at, also when it is no longer wanted. */
+  private var now: Held? = null
+  private var worker: Thread? = null
+  private var woken = false
+  /** Kept rooms that did not work out: not again before [wake]. */
+  private val tired = HashSet<String>()
+  private var said: News? = null
+
+  /** When the last sweep began. */
+  @Volatile private var swept = -AFTER_SWEEP_MS
+  @Volatile private var waiting: List<String> = emptyList()
+  /** A room is being made this very moment: nothing else that is big should begin. */
+  @Volatile var atWork = false
+    private set
 
   /** The last room with a whole lap and what becomes of its floor, as long as the app runs. */
-  val news: Map<String, String>? get() = synchronized(this) { said }?.let { mapOf("id" to it.first, "state" to it.second) }
+  val news: Map<String, String>? get() = synchronized(this) { said }?.let { mapOf("id" to it.id, "state" to it.floor, "inside" to it.inside) }
+
+  /** The rooms whose photos are kept and still wait to be put into the look from inside. Cheap. */
+  val pending: List<String> get() = waiting
 
   /**
    * [lap] is asked on a thread of its own and may wait. It gives the pictures once; null = no whole lap. [level]: the photos of the turn, null =
@@ -207,57 +271,130 @@ internal object RoomFloor {
    */
   fun hold(ctx: Context, id: String, level: RoomPano.Level?, marks: List<SphereMark>, lap: () -> FloorViews?) {
     drop()
-    val h = Held(ctx.applicationContext, id, level, marks, lap)
-    synchronized(this) { held = h }
-    Thread({
-      Process.setThreadPriority(PRIORITY)
-      val end = try {
-        work(h)
-      } catch (e: Throwable) { // incl. OutOfMemoryError: the room stays as it is
-        Log.w(TAG, "no floor: ${e.message?.take(60) ?: e.javaClass.simpleName}")
-        if (h.stored) READY else FAILED
-      }
-      if (end != null) say(h, end) else synchronized(this) { if (held === h) held = null }
-    }, "glint-ground").start()
+    val app = ctx.applicationContext
+    val h = Held(app, id, level, marks, 0, lap)
+    h.keeping = level != null && on(app) && sphere(app)
+    synchronized(this) { held = h; start(app) }
   }
 
-  /** Nothing is said any more of one that was dropped or forgotten. */
-  private fun say(h: Held, state: String) {
+  /** The app has started or come to the front: on with the rooms that still wait. Any thread, returns at once. */
+  fun wake(ctx: Context) = synchronized(this) {
+    tired.clear()
+    woken = true
+    start(ctx.applicationContext)
+  }
+
+  private fun start(ctx: Context) { // guarded by this
+    if (worker == null) worker = Thread({ all(ctx) }, "glint-ground").apply { start() }
+  }
+
+  /** The thread: one room after the other, until none is left or nobody looks. */
+  private fun all(ctx: Context) {
+    Process.setThreadPriority(PRIORITY)
+    while (true) {
+      val h = next(ctx)
+      if (h != null && run(h)) continue
+      synchronized(this) { if (held == null && !woken) { worker = null; return } }
+    }
+  }
+
+  private fun next(ctx: Context): Held? {
+    synchronized(this) { woken = false; held?.let { now = it; return it } }
+    Thread.sleep(LOOK_MS) // the app may just be starting, and the vault has one thread for all
+    val left = if (!on(ctx) || !sphere(ctx)) emptyList() else runCatching { LapKeep.list(ctx) }.onFailure { Log.w(TAG, "kept rooms: ${it.javaClass.simpleName}") }.getOrDefault(emptyList())
     synchronized(this) {
-      if (held !== h) return
-      said = h.id to state
-      if (state != COMING) held = null
+      waiting = left.filter { !it.shown }.map { it.id }
+      held?.let { now = it; return it }
+      val e = left.firstOrNull { it.id !in tired } ?: return null
+      return Held(ctx, e.id, null, emptyList(), e.tries, null).also {
+        if (e.shown) { it.stored = true; it.inside = true; it.told = "$READY $READY false" } // the look from inside is there: only the room from above is still to come
+        held = it
+        now = it
+      }
     }
-    tell(h.id, state)
   }
 
-  /** The phone is needed for something else. JS is told that nothing more comes, if it was told that a floor is coming. */
+  /** False = nobody looks at the app any more. */
+  private fun run(h: Held): Boolean {
+    tell(h)
+    val here = try {
+      work(h)
+    } catch (e: Throwable) { // incl. OutOfMemoryError: the room stays as it is
+      Log.w(TAG, "no floor: ${e.message?.take(60) ?: e.javaClass.simpleName}")
+      synchronized(this) { tired.add(h.id) }
+      true
+    }
+    h.keeping = false
+    h.over = true
+    synchronized(this) {
+      if (held === h) held = null
+      now = null
+    }
+    tell(h)
+    return here
+  }
+
+  /** The phone is needed for something else, a new sweep. What is on the disk is made later; of the rest JS is told that nothing more comes. */
   fun drop() {
-    val (h, end) = synchronized(this) {
-      val h = held ?: return
-      h.gone = true
-      held = null
-      if (said?.first != h.id) return
-      val end = if (h.stored) READY else FAILED
-      said = h.id to end
-      h to end
-    }
-    tell(h.id, end)
+    swept = SystemClock.elapsedRealtime()
+    val h = synchronized(this) { held?.also { it.gone = true; held = null } } ?: return
+    if (h.told != null) tell(h)
   }
 
-  /** The picture has been deleted (null = perhaps all of them): nobody has to be told. */
+  /** The picture has been deleted (null = perhaps all of them): nobody has to be told. What is on the disk goes with it ([Vault.delete], [Vault.wipe]). */
   fun forget(id: String?) = synchronized(this) {
-    held?.takeIf { id == null || it.id == id }?.let { it.gone = true; held = null }
-    if (id == null || said?.first == id) said = null
+    for (h in listOfNotNull(held, now)) if (id == null || h.id == id) {
+      h.deleted = true
+      h.gone = true
+      if (held === h) held = null
+    }
+    if (id == null || said?.id == id) said = null
+    waiting = if (id == null) emptyList() else waiting - id
   }
 
-  /** Stopped from outside: worth another try. [counts]: one of [TRIES]. */
+  /** Stopped from outside: worth another try. [counts]: one of its tries. */
   private class Stopped(val counts: Boolean = true) : Exception("stopped")
 
-  /** How it ended; null = there was nothing to make a floor of. */
-  private fun work(h: Held): String? {
-    val lap = h.lap() ?: return null.also { Log.i(TAG, "no floor: the lap is not whole") }
-    say(h, COMING)
+  /** Writes the photos of a room that was just scanned to the disk: it needs them only until the disc is made, but that may be another day. */
+  private fun keep(h: Held, lap: FloorViews, level: RoomPano.Level) {
+    val shots = lap.parts.indices.map { k ->
+      val rgb = lap.view(k)
+      try {
+        Imgproc.cvtColor(rgb, rgb, Imgproc.COLOR_RGB2BGR)
+        LapShot(lap.parts[k], lap.told[k], lap.spin[k], encoded(".jpg", rgb, KEEP_QUALITY))
+      } finally {
+        rgb.release()
+      }
+    }
+    if (LapKeep.put(h.ctx, h.id, LapPhotos(lap.w, lap.h, lap.focal, shots, level.sides, level.arm, h.marks)) { !h.deleted }) synchronized(this) {
+      h.kept = true
+      if (!h.deleted) waiting = listOf(h.id) + (waiting - h.id)
+    }
+  }
+
+  /** The disc is made, or never will be. */
+  private fun unkeep(h: Held) {
+    if (!h.kept) return
+    h.kept = false
+    synchronized(this) { waiting = waiting - h.id }
+    LapKeep.remove(h.ctx, h.id)
+  }
+
+  /** False = nobody looks at the app any more. */
+  private fun work(h: Held): Boolean {
+    var level = h.level
+    var marks = h.marks
+    var lap: FloorViews? = null
+    var came = 0L
+    if (h.lap != null) {
+      if (!OpenCVLoader.initLocal()) error("no OpenCV")
+      lap = h.lap.invoke() ?: return true.also { Log.i(TAG, "no floor: the lap is not whole") }
+      h.whole = true
+      came = SystemClock.elapsedRealtime()
+      tell(h)
+      if (h.keeping && level != null) runCatching { keep(h, lap, level) }.onFailure { Log.w(TAG, "not kept: ${it.javaClass.simpleName}") }
+      h.keeping = false
+    }
     val power = h.ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
     val cameras = h.ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val busy = ConcurrentHashMap.newKeySet<String>()
@@ -267,70 +404,135 @@ internal object RoomFloor {
     }
     fun calm() = inFront() && DeviceState.thermal(power) < FloorLap.TOO_HOT && LlmEngine.state !in AI_AT_WORK
     var looked = 0L // guarded by h
-    val big = AtomicBoolean(false) // the inside view is being made; asked from every thread
+    val big = AtomicBoolean(false) // the inside view or the room from above is being made; asked from every thread
+    val counting = AtomicBoolean(false) // the inside view: only its tries are written down
     /** From every thread of the join. A camera or short memory stops it; for the rest it waits a while right here. */
     fun check() {
-      if (h.gone) throw Stopped()
+      if (h.gone) throw Stopped(counts = false)
       val from = SystemClock.elapsedRealtime()
       if (!synchronized(h) { (from - looked > 250).also { if (it) looked = from } }) return
+      var waits = false
       while (true) {
-        if (h.gone || busy.isNotEmpty() || memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()
-        if (calm()) return
+        if (h.gone || busy.isNotEmpty()) throw Stopped(counts = false)
+        if (memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()
+        if (calm()) {
+          if (waits && counting.get()) h.count(true)
+          return
+        }
+        if (!waits && counting.get()) h.count(false) // if Android ends the app while nobody sees it, it wasn't this room's fault
+        waits = true
         if (SystemClock.elapsedRealtime() - from > (if (big.get()) DISC_PAUSE_MS else PAUSE_MS)) throw Stopped(counts = false)
         Thread.sleep(250)
       }
     }
     cameras.registerAvailabilityCallback(watch, Handler(Looper.getMainLooper()))
     try {
-      // how each of the two ended; null = still to do
+      // how each of the three ended; null = still to do
+      var disc: String? = if (h.lap == null || level != null && sphere(h.ctx)) null else FAILED
+      var space: String? = if (disc == null) null else FAILED
       var floor: String? = null
-      var disc: String? = if (h.level != null && sphere(h.ctx)) null else FAILED
-      var tries = 0
-      var since = 0L // when it became quiet; 0 = it is not
-      while (!h.gone && (floor == null || disc == null)) {
-        if (tries >= TRIES) { // it was stopped too often: the disc gets its own tries
-          if (floor == null) floor = FAILED else disc = FAILED
-          tries = 0
+      var from: Disc? = null // what the room from above is made of
+      var tries = 0 // of the floor
+      var stops = 0 // of the disc, then of the room from above
+      var since = came // when it became quiet; 0 = it is not
+      var used = 0L // when a camera was last seen in use
+      var left = 0L // since when the app is out of sight; 0 = it is not
+      while (!h.gone && (disc == null || space == null || floor == null)) {
+        if (space != null && tries >= TRIES) { // it was stopped too often
+          floor = FAILED
           continue
         }
         Thread.sleep(LOOK_MS)
         val now = SystemClock.elapsedRealtime()
-        if (now - h.born > KEEP_MS) break
-        val m = memory(h.ctx)
-        val free = busy.isEmpty() && !m.lowMemory && m.availMem >= (if (floor == null) NEEDS_BYTES else DISC_NEEDS_BYTES) && calm()
-        if (!free || RoomLater.pictureId == h.id) { since = 0; continue } // its distances first
-        if (since == 0L) since = now
-        if (now - since < CALM_MS) continue
-        since = 0
-        tries++
-        val hot = DeviceState.thermal(power) >= PowerManager.THERMAL_STATUS_SEVERE
-        big.set(floor != null)
-        Log.i(TAG, "${if (big.get()) "disc" else "floor"} begins, ${m.availMem / 1_000_000} MB free, ${heapLeft() / 1_000_000} of Java's")
-        val room = RoomFiles.stored(h.ctx, h.id).pano ?: return if (h.stored) READY else FAILED
-        try {
-          if (floor == null) {
-            floor = part("floor") { ground(h, lap, room, if (hot) 1 else THREADS, ::check) }
-            if (floor == READY) {
-              h.stored = true
-              if (disc == null) for (w in watchers) runCatching { w(h.id) } // the disc takes minutes more
-            }
-          } else {
-            disc = part("disc") { below(h, lap, room, if (hot) 2 else DISC_THREADS, ::check) }
-          }
-          tries = 0
-        } catch (e: Stopped) {
-          Log.i(TAG, "${if (floor == null) "floor" else "disc"} stopped, try $tries")
-          if (!e.counts) tries--
+        if (h.lap != null && now - h.born > KEEP_MS) break
+        if (busy.isNotEmpty()) used = now
+        if (h.lap == null) {
+          if (!on(h.ctx) || !sphere(h.ctx)) return true // switched off just now
+          if (inFront()) left = 0 else if (left == 0L) left = now else if (now - left > LEFT_MS) return false
         }
+        val m = memory(h.ctx)
+        val needs = if (disc == null) DISC_NEEDS_BYTES else if (space == null) SPACE_NEEDS_BYTES else NEEDS_BYTES
+        val free = busy.isEmpty() && !m.lowMemory && m.availMem >= needs && calm()
+        val others = RoomLater.atWork || RoomLater.pictureId != null && now - h.born < DISTANCES_MS || h.lap == null && now - max(used, swept) < AFTER_SWEEP_MS
+        if (!free || others) { since = 0; continue } // distances first
+        if (since == 0L) since = now
+        if (now - since < (if (h.lap != null) CALM_MS else CALM_LATER_MS)) continue
+        val hot = DeviceState.thermal(power) >= PowerManager.THERMAL_STATUS_SEVERE
+        val name = if (disc == null) "disc" else if (space == null) "space" else "floor"
+        val room = RoomFiles.stored(h.ctx, h.id).pano ?: run {
+          unkeep(h) // nothing to put it into
+          error("the room has no sharp picture")
+        }
+        if (h.lap == null && disc == null) {
+          if (room.sphere?.low != null && room.sphere.space != null) { // made in the meantime ("Build again"), or the app ended before it was said
+            h.stored = true
+            h.inside = true
+            unkeep(h)
+            return true
+          }
+          if (room.floor != null) floor = READY
+        }
+        if (lap == null) {
+          val k = try {
+            LapKeep.open(h.ctx, h.id)
+          } catch (e: IllegalStateException) {
+            unkeep(h) // damaged: it never will be better
+            throw e
+          } ?: error("the kept photos can't be read now")
+          lap = FloorViews.kept(k)
+          level = RoomPano.Level(k.sides).also { it.sized(DepthMath.Size(k.arm, null, "floor")) } // the arm as it was known then
+          marks = k.marks
+        }
+        // Not written down: with the photos in memory it goes on, but a kept one that crashes could begin again for ever
+        if (disc == null && !h.count(true) && h.lap == null) error("the try can't be counted")
+        big.set(name != "floor")
+        counting.set(disc == null)
+        atWork = true
+        Log.i(TAG, "$name begins, ${if (h.lap == null) "kept, " else ""}try ${if (disc == null) h.tries else if (space == null) stops + 1 else tries + 1}, ${m.availMem / 1_000_000} MB free, ${heapLeft() / 1_000_000} of Java's")
+        try {
+          when (name) {
+            "disc" -> {
+              disc = part("disc") { below(h, lap!!, level!!, marks, room, if (hot) 2 else DISC_THREADS, ::check) { from = it } }
+              if (disc == READY) floor = READY // the old shape shows the same photos
+              if (disc != READY || from?.solved == null) space = FAILED // without the lap there is nothing to make it of
+              h.counted()
+              stops = 0
+            }
+            "space" -> {
+              space = part("space") { above(h, lap!!, level!!, marks, room, from!!, if (hot) 2 else DISC_THREADS, ::check) }
+            }
+            else -> {
+              tries++
+              floor = part("floor") { ground(h, lap!!, room, if (hot) 1 else THREADS, ::check) }
+              if (floor == UNFIT) h.unfit = true
+            }
+          }
+        } catch (e: Stopped) {
+          Log.i(TAG, "$name stopped${if (e.counts) "" else ", not counted"}")
+          since = 0
+          if (disc == null) {
+            if (e.counts) h.counted() else h.count(false)
+            if (e.counts && ++stops >= (if (h.kept) AT_ONCE else TRIES)) { disc = FAILED; space = FAILED } // that often one after the other: for now
+            if (h.lap == null) { lap = null; level = null } // read again when it is wanted again
+          } else if (space == null) {
+            if (e.counts && ++stops >= TRIES) space = FAILED // the old shape stays, with the real floor
+          } else if (!e.counts) tries--
+        } finally {
+          atWork = false
+        }
+        if (space != null) from = null
+        if (h.tries >= LapKeep.TRIES && disc != null && disc != READY) unkeep(h)
+        if (h.inside && space != null) unkeep(h) // nothing is made of them any more
       }
-      Log.i(TAG, "lap over {\"floor\":\"$floor\",\"disc\":\"$disc\",\"s\":${(SystemClock.elapsedRealtime() - h.born) / 1000},\"wanted\":${!h.gone}}")
-      return if (h.stored) READY else if (floor == UNFIT) UNFIT else FAILED
+      Log.i(TAG, "lap over {\"disc\":\"$disc\",\"space\":\"$space\",\"floor\":\"$floor\",\"s\":${(SystemClock.elapsedRealtime() - h.born) / 1000},\"wanted\":${!h.gone},\"kept\":${h.kept}}")
+      if (disc != null && h.kept && !h.gone) synchronized(this) { tired.add(h.id) } // stopped by a new sweep, it goes on after that
+      return true
     } finally {
       cameras.unregisterAvailabilityCallback(watch)
     }
   }
 
-  /** One of the two must not cost the room the other. */
+  /** None of the three must cost the room another. */
   private fun part(name: String, run: () -> String): String = try {
     run()
   } catch (e: Stopped) {
@@ -347,28 +549,74 @@ internal object RoomFloor {
     val ground = made.ground ?: return UNFIT
     if (!RoomFiles.addFloor(h.ctx, h.id, ground) { !h.gone }) return FAILED.also { Log.i(TAG, "no floor: not stored") }
     Log.i(TAG, "floor stored after ${(SystemClock.elapsedRealtime() - h.born) / 1000} s")
-    return READY
-  }
-
-  /** The pictures for the look from inside. */
-  private fun below(h: Held, lap: FloorViews, room: PanoSource, threads: Int, check: () -> Unit): String {
-    val made = disc(h.ctx, h.id, views(lap, h.level!!, room, h.marks), threads, null, { !h.gone }, check)
-    if (!made.stored) return FAILED
     h.stored = true
-    // Dropped in the very moment it was stored, by a new sweep: nobody else says it any more
-    if (h.gone) {
-      synchronized(this) { if (said?.first == h.id) said = h.id to READY }
-      tell(h.id, READY)
-    }
+    tell(h, true)
     return READY
   }
 
-  /** What becomes of the floor of this room. The finds keep their places in the old band; the screen moves them with [RoomSphere.moved]. */
-  fun tell(id: String, state: String) {
-    if (state == READY) for (w in watchers) runCatching { w(id) }
+  /** The pictures for the look from inside. READY = with the photos of the floor. [made]: hears what was stored. */
+  private fun below(
+    h: Held, lap: FloorViews, level: RoomPano.Level, marks: List<SphereMark>, room: PanoSource, threads: Int, check: () -> Unit, made: (Disc) -> Unit,
+  ): String {
+    val d = disc(h.ctx, h.id, views(lap, level, room, marks), threads, null, { !h.deleted }, check) // once it is made it is stored, also when a new sweep begins
+    if (!d.stored) return FAILED
+    made(d)
+    h.stored = true
+    h.inside = d.alone == null
+    // The turn alone is stored and shown too. The floor may still come, but not from photos that don't say where they belong
+    if (d.alone in ALONE_FOR_GOOD) unkeep(h)
+    // The photos stay for the room from above, but nobody has to be told that they wait
+    if (h.inside && h.kept) {
+      synchronized(this) { waiting = waiting - h.id }
+      LapKeep.shown(h.ctx, h.id)
+    }
+    Log.i(TAG, "disc stored after ${(SystemClock.elapsedRealtime() - h.born) / 1000} s")
+    tell(h, true)
+    return if (h.inside) READY else FAILED
+  }
+
+  /** The room from above, out of what [from] stored. */
+  private fun above(
+    h: Held, lap: FloorViews, level: RoomPano.Level, marks: List<SphereMark>, room: PanoSource, from: Disc, threads: Int, check: () -> Unit,
+  ): String {
+    val d = space(h.ctx, h.id, from, SphereRun.photos(views(lap, level, room, marks).views), room, threads, null, { !h.deleted }, check)
+    if (!d.stored) return FAILED
+    Log.i(TAG, "space stored after ${(SystemClock.elapsedRealtime() - h.born) / 1000} s")
+    tell(h, true)
+    return READY
+  }
+
+  /** [SphereRun.Made.alone], when another try would end the same way. */
+  private val ALONE_FOR_GOOD = setOf("no lap", "trust")
+
+  /** Says what becomes of [h], if that is new or there is something new to see ([again]). What waits on the disk is still coming. */
+  private fun tell(h: Held, again: Boolean = false) {
+    val (floor, inside) = synchronized(this) {
+      if (h.deleted || h.lap != null && !h.whole) return
+      val ends = h.gone || h.over
+      val more = !h.inside && (h.kept || h.keeping || !ends)
+      // a room from before: nobody asks for its floor from above any more, and it may have one
+      val floor = if (h.stored) READY else if (h.lap == null) null else if (more) COMING else if (h.unfit) UNFIT else FAILED
+      val inside = if (h.inside) READY else if (more) COMING else FAILED
+      val new = "$floor $inside ${ends && more}"
+      if (!again && h.told == new) return
+      h.told = new
+      // Put off: from now on only [pending] speaks of it
+      if (ends && more) { if (said?.id == h.id) said = null } else if (h.lap != null) said = News(h.id, floor!!, inside)
+      floor to inside
+    }
+    tell(h.id, floor, inside)
+  }
+
+  /**
+   * What becomes of the floor of this room: [floor] as FloorState, [inside] as FloorInside in Glint.types.ts, null = nothing to say about it. The finds keep their
+   * places in the old band; the screen moves them with [RoomSphere.moved].
+   */
+  fun tell(id: String, floor: String?, inside: String? = null) {
+    if (floor == READY) for (w in watchers) runCatching { w(id) }
     runCatching {
-      listener?.invoke(mapOf("pictureId" to id, "floor" to state, "layout" to null, "depthWhy" to null, "spots" to emptyList<Any>(),
-        "coverage" to emptyList<Any>(), "startBearing" to 0.0, "epoch" to 0, "views" to 0))
+      listener?.invoke(mapOf("pictureId" to id, "layout" to null, "depthWhy" to null, "spots" to emptyList<Any>(),
+        "coverage" to emptyList<Any>(), "startBearing" to 0.0, "epoch" to 0, "views" to 0) + (floor?.let { mapOf("floor" to it) } ?: emptyMap()) + (inside?.let { mapOf("inside" to it) } ?: emptyMap()))
     }
   }
 
@@ -419,8 +667,8 @@ internal object RoomFloor {
     return SphereRoom(views, { SphereViews.rgb(level.sides[it].jpeg) }, s.depth?.mm, s.depth?.w ?: 0, s.depth?.h ?: 0)
   }
 
-  /** [alone]: as [SphereRun.Made.alone]. [about]: numbers only. */
-  class Disc(val alone: String?, val stored: Boolean, val about: JSONObject)
+  /** [alone]: as [SphereRun.Made.alone]. [about]: numbers only. [sphere]: the last that was packed, stored or not, and [solved], what it was painted with: see [space]. */
+  class Disc(val alone: String?, val stored: Boolean, val about: JSONObject, val sphere: RoomSphere?, val solved: SphereSolved?)
 
   /**
    * Builds the inside view and stores it with the room [id] (null = nowhere). [files]: dev, a folder for the picture and what there is to say about
@@ -440,16 +688,19 @@ internal object RoomFloor {
           .put("stepMb", JSONObject(made.steps.associate { it.name to it.most })).put("signs", numbers(made.signs))
           .put("marks", JSONArray().also { a -> made.painted.marks.forEach { m -> a.put(JSONArray(listOf(m.id, m.rel, m.elevation, m.sure))) } })
         var stored = false
+        var last: RoomSphere? = null
         for (quality in DISC_QUALITY) {
           if (stored || !keep()) break
           val parts = SphereParts.of(made.painted, v.band, quality, check)
           about.put("kB", parts.bytes / 1000).put("quality", quality).put("look", about(parts.look))
           if (quality == DISC_QUALITY[0]) files?.let { write(it, parts) }
+          val sphere = sphere(parts, v.marks)
+          last = sphere
           if (id == null) break
-          stored = RoomFiles.addSphere(ctx, id, sphere(parts, v.marks), keep)
+          stored = RoomFiles.addSphere(ctx, id, sphere, keep)
         }
         about.put("stored", stored)
-        return Disc(made.alone, stored, about)
+        return Disc(made.alone, stored, about, last, made.solved)
       } finally {
         made.close()
       }
@@ -460,6 +711,56 @@ internal object RoomFloor {
       about.put("ms", SystemClock.elapsedRealtime() - since).put("memory", most.told())
       Log.i(TAG, "disc $about")
       files?.let { f -> runCatching { File(f, "sphere.json").writeText(JSONObject(about.toString()).put("log", JSONArray(synchronized(log) { log.toList() })).toString()) } }
+    }
+  }
+
+  /** [why]: null = it was made. Else as [SpaceRun.Made.why]: this room can't be shown so, and the view from above stays as it was. */
+  class Space(val why: String?, val stored: Boolean, val about: JSONObject)
+
+  /**
+   * Builds the room from above out of the inside view [from] and stores it with the room [id] (null = nowhere), which must have that very view. [photo]: [SphereRun.photos]
+   * of what [from] was made of; [frame]: the room, for the size of its band. [files]: dev, a folder for space.bin, solved.bin and what there is to say about it, in the
+   * sphere.json that is there. Slow; throws what [check] throws.
+   */
+  fun space(ctx: Context, id: String?, from: Disc, photo: (Int) -> Mat, frame: PanoSource, threads: Int, files: File?, keep: () -> Boolean, check: () -> Unit): Space {
+    if (!OpenCVLoader.initLocal()) error("no OpenCV")
+    val since = SystemClock.elapsedRealtime()
+    val log = Collections.synchronizedList(ArrayList<String>())
+    val about = JSONObject().put("threads", threads)
+    val most = Most()
+    try {
+      val s = from.sphere
+      val low = s?.low
+      val solved = from.solved
+      if (s == null || low == null || solved == null) {
+        about.put("why", "no lap").put("stored", false)
+        return Space("no lap", false, about)
+      }
+      files?.let { f -> runCatching { SpaceRun.write(File(f, "solved.bin"), solved) } }
+      val photos = SpacePhotos(StoredBand(frame.width, frame.height, s.topDeg.toDouble(), frame.heightDeg.toDouble(), s.tiles, s.seen), low.px, low.tiles, low.on)
+      val made = most.use { crewed(threads) { crew -> SpaceRun.run(photos, solved, photo, crew, { log.add(it) }, check) } }
+      about.put("why", made.why ?: JSONObject.NULL).put("steps", JSONObject(made.steps.associate { it.name to it.ms }))
+        .put("stepMb", JSONObject(made.steps.associate { it.name to it.most })).put("signs", numbers(made.signs))
+      var stored = false
+      made.room?.let { room ->
+        val packed = room.pack()
+        about.put("kB", packed.size / 1000)
+        files?.let { File(it, "space.bin").writeBytes(packed) }
+        if (id != null && keep()) stored = RoomFiles.addSpace(ctx, id, packed, s, keep)
+      }
+      about.put("stored", stored)
+      return Space(made.why, stored, about)
+    } catch (e: Throwable) {
+      about.put("why", "failed").put("error", e.message?.take(120) ?: e.javaClass.simpleName)
+      throw e
+    } finally {
+      about.put("ms", SystemClock.elapsedRealtime() - since).put("memory", most.told())
+      Log.i(TAG, "space $about")
+      files?.let { f -> runCatching {
+        val all = File(f, "sphere.json")
+        val said = runCatching { JSONObject(all.readText()) }.getOrDefault(JSONObject())
+        all.writeText(said.put("space", JSONObject(about.toString()).put("log", JSONArray(synchronized(log) { log.toList() }))).toString())
+      } }
     }
   }
 

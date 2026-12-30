@@ -195,6 +195,7 @@ class GlintModule : Module() {
       ModelStore.depthListener = depthDownloadListener
       RoomLater.listener = roomShapeListener
       RoomFloor.listener = roomShapeListener
+      runCatching { RoomFloor.wake(context) } // rooms whose photos still wait (LapKeep.kt)
       ScanNotice.listener = noticeListener
       runCatching { fx() } // decode the sounds before the first button press
       runCatching { ShareFiles.sweep(context) }
@@ -235,6 +236,7 @@ class GlintModule : Module() {
     }
     OnActivityEntersForeground {
       LlmEngine.onForeground()
+      runCatching { RoomFloor.wake(context) }
       if (secure) Intents.secure(appContext.currentActivity, true)
       appContext.currentActivity?.runOnUiThread { cameraActive.keys.toList().forEach { it.setPaused(false) } }
     }
@@ -264,7 +266,7 @@ class GlintModule : Module() {
     Function("aiTrace") { step: String, data: String -> android.util.Log.i(LlmEngine.TAG, "step=$step $data"); Unit }
 
     // ---- The depth model: the real shape of a room (docs/ROOM3D.md, DepthModel.kt). Errors as for aiDownload.
-    Function("depthStatus") { DepthModel.status(context) }
+    Function("depthStatus") { DepthModel.status(context) + ("pending" to RoomFloor.pending) }
     // sourceUrl as in aiDownload; progress: onDepthDownload
     AsyncFunction("downloadDepth") Coroutine { sourceUrl: String? ->
       val done = ModelStore.download(context, ModelCatalog.depth, sourceUrl)

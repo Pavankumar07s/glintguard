@@ -40,7 +40,12 @@ internal class StoredBand(
     for (k in tiles.indices) {
       val t = tile(k)
       val to = out.colRange(k * each, (k + 1) * each)
-      try { t.copyTo(to) } finally { t.release(); to.release() }
+      try {
+        if (t.size() != to.size()) error("sizes") // copyTo would leave it black
+        t.copyTo(to)
+      } finally {
+        t.release(); to.release()
+      }
     }
     return out
   }

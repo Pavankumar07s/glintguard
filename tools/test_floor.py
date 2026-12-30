@@ -20,8 +20,8 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import floorpano as F  # noqa: E402
 
 KT = os.path.join(ROOT, "modules/glint/android/src/main/java/expo/modules/glint")
-PANO, FLOOR, MESH, BOX, FILES, LAP, CAM, MODULE, VIEW, SMALL, AGAIN = (open(os.path.join(KT, n + ".kt"), encoding="utf-8").read() for n in (
-    "FloorPano", "RoomFloor", "RoomMesh", "PanoBox", "RoomPicture", "FloorLap", "GlintCamera", "GlintModule", "RoomGlView", "RoomSmall", "RoomRebuild"))
+PANO, FLOOR, MESH, BOX, FILES, LAP, CAM, MODULE, VIEW, SMALL, AGAIN, SPACE, SPHERE, KEEP, VAULT = (open(os.path.join(KT, n + ".kt"), encoding="utf-8").read() for n in (
+    "FloorPano", "RoomFloor", "RoomMesh", "PanoBox", "RoomPicture", "FloorLap", "GlintCamera", "GlintModule", "RoomGlView", "RoomSmall", "RoomRebuild", "SpaceRun", "SphereRun", "LapKeep", "Vault"))
 RAD = math.pi / 180
 fails = 0
 cv2.setNumThreads(2)
@@ -47,30 +47,43 @@ same(LAP, "packed[h.part] = !roomy()", "pictures[h.part] = if (packed[h.part]) Y
 same(CAM, 'if (floor != null && id != null && whole["pictureSharp"] == true && (layout != null || late != null || level != null)) RoomFloor.hold(context, id, level, marksOf(whole)) { floor.whole() }',
      "s.keepLevel = floor != null && RoomFloor.sphere(context)")
 # only while nobody needs the phone, and only a floor that passed the check
-same(FLOOR, "override fun onCameraUnavailable(cameraId: String) { busy.add(cameraId) }", "val free = busy.isEmpty() && !m.lowMemory && m.availMem >= (if (floor == null) NEEDS_BYTES else DISC_NEEDS_BYTES) && calm()",
-     "if (!free || RoomLater.pictureId == h.id) { since = 0; continue }", "if (h.gone || busy.isNotEmpty() || memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()",
+same(FLOOR, "override fun onCameraUnavailable(cameraId: String) { busy.add(cameraId) }", "val needs = if (disc == null) DISC_NEEDS_BYTES else if (space == null) SPACE_NEEDS_BYTES else NEEDS_BYTES",
+     "val free = busy.isEmpty() && !m.lowMemory && m.availMem >= needs && calm()",
+     "val others = RoomLater.atWork || RoomLater.pictureId != null && now - h.born < DISTANCES_MS || h.lap == null && now - max(used, swept) < AFTER_SWEEP_MS", "if (!free || others) { since = 0; continue }",
+     "if (h.gone || busy.isNotEmpty()) throw Stopped(counts = false)", "if (memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()",
      "fun calm() = inFront() && DeviceState.thermal(power) < FloorLap.TOO_HOT && LlmEngine.state !in AI_AT_WORK", 'private val AI_AT_WORK = setOf("loading", "busy")',
      "return Made(if (out.why == null) pack(out, from.ground) else null, out, from.ground, ms, log)", "val ground = made.ground ?: return UNFIT",
      "if (!RoomFiles.addFloor(h.ctx, h.id, ground) { !h.gone }) return FAILED", "Imgproc.cvtColor(rgb, rgb, Imgproc.COLOR_RGB2BGR)")
 # said, and laid into the room that is open
-same(FLOOR, "return READY\n", "return if (h.stored) READY else if (floor == UNFIT) UNFIT else FAILED", "if (end != null) say(h, end)", "    tell(h.id, state)\n  }", "if (state == READY) for (w in watchers) runCatching { w(id) }", 'listener?.invoke(mapOf("pictureId" to id, "floor" to state')
+same(FLOOR, "return READY\n", "val floor = if (h.stored) READY else if (h.lap == null) null else if (more) COMING else if (h.unfit) UNFIT else FAILED", "val inside = if (h.inside) READY else if (more) COMING else FAILED",
+     "    tell(h.id, floor, inside)\n  }", "if (floor == READY) for (w in watchers) runCatching { w(id) }", 'listener?.invoke(mapOf("pictureId" to id,', '(floor?.let { mapOf("floor" to it) } ?: emptyMap()) + (inside?.let { mapOf("inside" to it) } ?: emptyMap())')
 same(MODULE, "RoomFloor.listener = roomShapeListener")
 same(VIEW, "RoomFloor.watchers.add(floorCame)", "RoomFloor.watchers.remove(floorCame)", "main.post { layFloor(id) }", "RoomFiles.stored(app, id).pano", "pano.floor?.let { PanoBox.floor(it) }", "if (pano.sphere != null && sharpOn(app) && sphereOn(app)) PanoBox.prepare(pano, true) else null", "surface.queue { room.lay(floor, next, mine) }",
-     "if (opening != this.opening) return\n      if (next != null && pano.open && !pano.shows(next.source.sphere)) swap = next", "else floor?.let { pano.lay(it) }", "      pano.show(next)\n      settleMarks()")
+     "if (opening != this.opening) return\n      if (next != null && (pano.open || pano.waits) && !pano.shows(next.source.sphere)) swap = next", "floor?.let { pano.lay(it) }", "next?.space?.let { pano.lay(it) }", "      pano.show(next)\n      settleMarks()")
 same(BOX, "if (p.shape == null) null else s.floor?.let { floor(it) }", "ground = next?.floor", "else if (!floorTried()) uploadFloor(ground!!) else surface.send(s)", "if (shape != null && !floorTried()) {",
      "private fun floorTried() = ground == null || floor != 0 || floorOff", "val f = if (floor != 0) ground else null", 'bind(6, floor, q, "Gr")')
 same(MESH, "if (floored == null) floored = floorFrag()?.let { GlProgram(MESH_VERT, it) }\n    return floored != null", "val p = (if (floor) floored else program) ?: return")
 same(FILES, "val (head, whole) = floored(old, g) ?: return@onVault false\n      if (!keep()) return@onVault false\n      Vault.writeBytes(ctx, id, whole)", "old, listOf(FLOOR to g.picture, FLOOR_ON to g.on), FLOOR,",
      "?.with(floor = runCatching { floor(o.optJSONObject(FLOOR), ground, groundOn) }.getOrNull())")
-same(SMALL, "PanoBox.prepare(pano.with(floor = null))")
+same(SMALL, "PanoBox.prepare(pano.with(floor = null), pano.sphere != null)")
 same(AGAIN, 'val lapped = File(dir, "floor.json").exists()', 'band?.source?.takeIf { lapped }?.let { s ->', 'out.put("floor", floor(ctx, dir, meta, s,', "if (first.ground != null && id != null)", "val done = again.ground != null && RoomFiles.addFloor(ctx, own, again.ground) { true }",
      "val first = RoomFloor.join(views, s, check = stop)")
-# what lies below the band as photos (RoomLow): built after the floor, whatever became of that, and stored on its own
-same(FLOOR, 'floor = part("floor") { ground(h, lap, room, if (hot) 1 else THREADS, ::check) }', 'disc = part("disc") { below(h, lap, room, if (hot) 2 else DISC_THREADS, ::check) }', "while (!h.gone && (floor == null || disc == null)) {",
-     "stored = RoomFiles.addSphere(ctx, id, sphere(parts, v.marks), keep)", '.getString("room.sphere", null) != "off"')
+# the inside view first, shown as soon as it is stored; then the room from above made of it; the floor for the old shape only when there is no inside view
+same(FLOOR, 'disc = part("disc") { below(h, lap!!, level!!, marks, room, if (hot) 2 else DISC_THREADS, ::check) { from = it } }', "if (disc == READY) floor = READY",
+     'space = part("space") { above(h, lap!!, level!!, marks, room, from!!, if (hot) 2 else DISC_THREADS, ::check) }', 'floor = part("floor") { ground(h, lap!!, room, if (hot) 1 else THREADS, ::check) }',
+     "while (!h.gone && (disc == null || space == null || floor == null)) {", "stored = RoomFiles.addSphere(ctx, id, sphere, keep)", "stored = RoomFiles.addSpace(ctx, id, packed, s, keep)", '.getString("room.sphere", null) != "off"')
 same(FILES, "val (head, whole) = sphered(old, sphere) ?: return@onVault false\n      if (!keep()) return@onVault false\n      Vault.writeBytes(ctx, id, whole)", "LOW_TILE -> if (photos) lowTiles.add(part())", "if (photos) it else it.with(sphere = null)",
-     "band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull())")
-same(AGAIN, 'out.put("sphere", sphere(ctx, dir, meta, s, pano.level, at,', "pano.keepLevel = lapped && RoomFloor.sphere(ctx)")
+     "band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull()?.let { s -> s.with(space?.takeIf {",
+     "return if (made(now) != made(of)) null else replaced(old, listOf(SPACE to space), SPACE,")
+same(SPHERE, "solved.takeIf { alone == null })", "if (k < v.level.size) v.levelView(k) else v.floorView(k - v.level.size)")
+same(SPACE, "if (size !in SIZE) throw SpaceNo(", "if (!(moved < MOVED)) throw SpaceNo(", "why = if (e is SpaceNo) e.message else", "ask.passes(e)")
+same(AGAIN, "val above = sphere(ctx, dir, meta, s, pano.level, at,", "if (!above) {", "pano.keepLevel = lapped && RoomFloor.sphere(ctx)")
+# the photos of a lap wait on the disk until then: encrypted, in no backup, whole or not at all (the head last), gone with their room, and a try is counted before it begins
+same(KEEP, "private const val PREFIX = Vault.LOCAL_ONLY + \"lap.\"", 'photos.forEachIndexed { n, b -> write("$name.$n", b) }\n      write(name, LapFormat.head(k)', "if (wanted()) Vault.writeBytes(ctx, entry, b) else error(", "if (tries >= TRIES) error(", "const val TRIES = 3", "private const val OLD_MS = 7 * 24 * 3_600_000L",
+     'change(ctx, id) { it.put("shown", true) }')
+same(VAULT, "if (name.startsWith(RoomFiles.PREFIX)) LapKeep.gone(ctx, name)", 'filter { !it.startsWith(LOCAL_ONLY) }')
+same(FLOOR, "if (disc == null && !h.count(true) && h.lap == null) error(", "h.keeping = level != null && on(app) && sphere(app)", "if (d.alone in ALONE_FOR_GOOD) unkeep(h)", "if (h.inside && space != null) unkeep(h)", "val left = if (!on(ctx) || !sphere(ctx)) emptyList()")
+assert MODULE.count("runCatching { RoomFloor.wake(context) }") == 2 and '("pending" to RoomFloor.pending)' in MODULE, "kept rooms go on when the app starts and when it comes to the front"
 check("the way from the lap to the screen is there", True)
 
 # ---------------------------------------------------------------------------------------------- 1. the same numbers

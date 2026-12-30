@@ -12,7 +12,8 @@ import { useAwake } from '../scan/useCamera';
 import { turnTo } from '../springMath';
 import { useSpring, useSpringTo } from '../springs';
 import { S, Z } from '../tokens';
-import { type Look, type LookStore, outOfView, quarter } from './roomLook';
+import { FloorWords } from './FloorWords';
+import { type FloorLine, type Look, type LookStore, outOfView, quarter } from './roomLook';
 import type { StageMarker } from './stage';
 import { useScreenReader } from './useFade';
 
@@ -26,10 +27,12 @@ const motionOf = (l: Look | null) => l?.motion ?? 'on';
  * Over the room while the phone is the window: a cross, "Centre", and an arrow to the chosen mark when it is out of view. The
  * picture and the sensor are in the native view. `wake` changes when the picture was tapped.
  */
-export function LookAround({ look, chosen, size, hint, wake, onCentre, onResume, onClose }: {
+export function LookAround({ look, chosen, size, hint, floor, wake, onCentre, onResume, onClose }: {
   look: LookStore; chosen: StageMarker | null; size: { width: number; height: number };
   /** "Move the phone to look around." for 3 s */
   hint: boolean;
+  /** why there is no floor to look down on */
+  floor: FloorLine;
   wake: number; onCentre: () => void; onResume: () => void; onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -76,7 +79,7 @@ export function LookAround({ look, chosen, size, hint, wake, onCentre, onResume,
         <RoundButton label={INSIDE.stop} sound="off" onPress={onClose} icon="close" turn={upright} />
       </Animated.View>
       <View pointerEvents="box-none" style={[styles.low, { bottom: insets.bottom + 40 }]}>
-        {words ? <Txt t="spoken" center accessibilityLiveRegion="polite" style={styles.words}>{words}</Txt> : null}
+        {words ? <Txt t="spoken" center accessibilityLiveRegion="polite" style={styles.words}>{words}</Txt> : floor ? <FloorWords key={floor} line={floor} /> : null}
         {motion === 'paused' ? (
           <Press label={INSIDE.paused} onPress={onResume} style={styles.pill}>
             <Glass radius={Z.minTouch / 2} style={StyleSheet.absoluteFill} />

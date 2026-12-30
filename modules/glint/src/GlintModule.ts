@@ -77,6 +77,8 @@ declare class GlintModule extends NativeModule<GlintModuleEvents> {
     later?: string | null;
     /** the last room with a floor lap. null = none, missing = an older native part */
     floor?: FloorNews | null;
+    /** room pictures whose photos of the floor are kept on this phone and still wait to be made into the look from inside (LapKeep.kt). Missing = an older native part */
+    pending?: string[];
     name: string; maker: string; bytes: number; partialBytes: number; license: string; licenseUrl: string;
     downloading: { bytes: number; total: number } | null; freeBytes: number; metered: boolean;
   };

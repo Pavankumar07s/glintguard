@@ -46,6 +46,8 @@ internal object SphereRun {
     val steps: List<Step>,
     /** numbers that say how well it went, for the log */
     val signs: Map<String, Double>,
+    /** the cameras and points this was painted with, for the room from above ([SpaceRun]); null = without the floor lap. Small, and stays after [close] */
+    val solved: SphereSolved?,
   ) : Closeable {
     val ms: Map<String, Long> get() = steps.associate { it.name to it.ms }
     override fun close() = painted.close()
@@ -67,8 +69,9 @@ internal object SphereRun {
         signs["again"] = if (again) 1.0 else 0.0
         var alone: String? = null
         var painted: SpherePainted? = null
+        var solved: SphereSolved? = null
         if (v.floor.isEmpty() || v.level.isEmpty()) alone = "no lap" else try {
-          val floor = floor(v, level, crew, log, ask, w, signs)
+          val floor = floor(v, level, crew, log, ask, w, signs) { solved = it }
           if (floor == null) alone = "trust" else floor.use { painted = paint(v, level, again, it, crew, log, ask, w) }
         } catch (e: Throwable) { // incl. OutOfMemoryError: the level turn alone needs far less
           ask.passes(e)
@@ -77,7 +80,7 @@ internal object SphereRun {
         alone?.let { log("level turn alone, $it") }
         val all = painted ?: paint(v, level, again, null, crew, log, ask, w)
         signs.putAll(all.signs)
-        return Made(all, again, alone, w.steps.toList(), signs)
+        return Made(all, again, alone, w.steps.toList(), signs, solved.takeIf { alone == null })
       } finally {
         level.close()
       }
@@ -101,16 +104,21 @@ internal object SphereRun {
   private fun lens(v: SphereViews) = SphereLens(v.w, v.h, v.focal)
   private fun turn(v: SphereViews) = v.level.map { SphereCam("v${it.id}", it.rows, it.at ?: error("a photo of the turn without a place")) }
 
+  /** As [SphereIn.view]: the level turn's photos, then those of the floor lap. */
+  fun photos(v: SphereViews): (Int) -> Mat = { k -> if (k < v.level.size) v.levelView(k) else v.floorView(k - v.level.size) }
+
   /** Everything between the level turn's picture and the painter. Null = not enough photos whose place is sure. Each step's results go as soon as nobody needs them. */
   private fun floor(
     v: SphereViews, level: SphereBand, crew: Crew, log: (String) -> Unit, ask: Ask, w: Watch, signs: MutableMap<String, Double>,
+    keep: (SphereSolved) -> Unit,
   ): SpherePaint.Floor? {
     val nl = v.level.size
-    val all = SphereIn(lens(v), turn(v) + v.floor.map { SphereCam.floor("f${it.id}", it.rows, it.spin) }, nl) { k -> if (k < nl) v.levelView(k) else v.floorView(k - nl) }
+    val all = SphereIn(lens(v), turn(v) + v.floor.map { SphereCam.floor("f${it.id}", it.rows, it.spin) }, nl, photos(v))
     val solved = w.step("match") { SphereMatch(all, crew, log, ask).run() }.let { spots ->
       ask()
       w.step("solve") { SphereSolve(all, log, ask).run(spots) }
     }
+    keep(solved)
     signs["points"] = solved.points.size / 3.0
     signs["ground"] = solved.ground
     ask()
@@ -182,7 +190,7 @@ internal object SphereRun {
   }
 
   /** The caller's check, which remembers what it threw: that must not be taken for a step that went wrong. */
-  private class Ask(private val check: () -> Unit) : () -> Unit {
+  class Ask(private val check: () -> Unit) : () -> Unit {
     @Volatile private var stop: Throwable? = null
     override fun invoke() = try { check() } catch (e: Throwable) { stop = stop ?: e; throw e }
     /** Throws [e], or what the check threw, if it is not for us to go on. */
@@ -193,7 +201,7 @@ internal object SphereRun {
   }
 
   /** Time and memory of each step. The memory is that of the whole program as the system counts it, looked at ten times a second: OpenCV's pictures are not in Java's part. */
-  private class Watch(private val log: (String) -> Unit) : Closeable {
+  class Watch(private val log: (String) -> Unit) : Closeable {
     val steps = ArrayList<Step>()
     /** the step that began last */
     @Volatile var last = "start"

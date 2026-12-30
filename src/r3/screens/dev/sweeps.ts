@@ -70,6 +70,14 @@ export function readRebuild(json: string): Rebuilt {
       Object.keys(s).length > 0 ? `. Steps ${mm('seen90')} mm, halves ${mm('apart')} mm apart, ${num(s.area)?.toFixed(1) ?? '?'} m²` : ''}`);
     if (f.room !== undefined) lines.push(`Floor in the room of the app: ${f.room === 'stored' ? 'shown' : f.room === 'none' ? 'no such room found' : `not shown, ${String(f.room)}`}`);
   }
+  // The photos from inside, and the room from above made of them. `why` null = made; else the first word says what it stumbled over (RoomFloor.kt)
+  for (const [name, x] of [['From inside', r.sphere], ['From above', r.space]] as const) {
+    if (!x) continue;
+    const p = obj(x);
+    const why = p.error ?? p.why ?? p.alone;
+    const took = num(p.ms) === null ? '' : `, ${secs(num(p.ms)!)}`;
+    lines.push(`${name}: ${p.stored === true ? 'shown' : 'not shown'}${why === undefined || why === null ? '' : `, ${String(why).slice(0, 60)}`}${took}`);
+  }
   const pictureId = typeof r.pictureId === 'string' && r.pictureId !== '' ? r.pictureId : null;
   lines.push(pictureId ? `Picture: ${r.sharp === true ? 'sharp' : 'discs only'}` : 'Picture: none');
   return { pictureId, lines };

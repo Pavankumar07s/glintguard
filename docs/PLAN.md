@@ -424,3 +424,12 @@ Pending, in order:
   costs the whole sharp room; pictures that arrive while another screen is in front are kept.
 - **Open:** a new scan with the lap; another room; the phone moved by hand; rooms without a lap in portrait full screen; the view from above.
 
+### 2026-12-30, afternoon: build 11, floor photos are kept, no lag in the floor turn, a new room from above
+- **Found in the scan of 14:25:** the floor was there from above but not from inside. The inside view was made last, from photos in memory; the app was left and the phone restarted 2 minutes
+  after the scan. Now: inside view first, then the room from above, photos kept encrypted on the phone until both are done, resumed by itself, 3 tries at most (`LapKeep.kt`, `RoomFloor.kt`).
+- **Lag in the first seconds of the floor turn:** in the log of 01:17 the distance model ran beside the lap; one frame took 985 ms, 31 frames were skipped. The model now starts when the lap is over.
+- **Room from above from the photos** (`SpaceFar`, `SpaceRoom`, `SpaceThings`, `SpaceMesh`, `SpaceDraw`, `SpaceRun`), also in the small pictures. It turns all the way round.
+- **Checked on the laptop:** whole module compiles, tsc, npm test (721 pass, 1 skipped), test_floor, test_roomview, test_closeup, test_pipeline, test_twolight; whole chain on the recording of 01:16
+  (inside view and room from above stored); all ways through `RoomFloor` with stand-ins for Android (closed app, new sweep, deleted room, full disk, damaged photos, camera, short memory).
+- **Not done:** device test; other rooms; the second half of the making is not faster yet.
+

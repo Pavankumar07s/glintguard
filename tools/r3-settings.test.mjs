@@ -379,6 +379,12 @@ test('kept sweeps: what the phone answers in a few lines, also when half of it i
   assert.deepEqual(floor({ why: 'step', ms: 1000, signs: { ...signs, seen90: 17 }, room: 'none' }), ['Floor: not shown, step, 1.0 s. Steps 17 mm, halves 9 mm apart, 5.3 m²', 'Floor in the room of the app: no such room found']);
   assert.deepEqual(floor({ why: 'off' }), ['Floor: not shown, off']);
   assert.deepEqual(floor({ why: 'failed', error: 'parts' }), ['Floor: not shown, failed']);
+  // the photos from inside, and the room from above made of them
+  const both = (sphere, space) => readRebuild(JSON.stringify({ sphere, space })).lines.filter((l) => l.startsWith('From'));
+  assert.deepEqual(both(undefined, undefined), []);
+  assert.deepEqual(both({ alone: null, stored: true, ms: 63351 }, { why: null, stored: true, ms: 14200 }), ['From inside: shown, 63.4 s', 'From above: shown, 14.2 s']);
+  assert.deepEqual(both({ alone: 'no lap', stored: true, ms: 9000 }, { why: 'skirting', stored: false, ms: 1900 }), ['From inside: shown, no lap, 9.0 s', 'From above: not shown, skirting, 1.9 s']);
+  assert.deepEqual(both({ why: 'failed', error: 'camera' }, undefined), ['From inside: not shown, camera']);
   assert.equal(readRebuild('').pictureId, null);
   assert.equal(readRebuild('null').pictureId, null);
 });

@@ -144,7 +144,8 @@ internal object PanoView {
  * inside of the assumed box.
  *
  * From inside there is no shape at all ([spherical]): each pixel looks up the photo in its direction, in the band of the turn or in the round
- * picture of what lies below it, [Low]. The eye is where the photos were taken. The surface is for the way out and from above.
+ * picture of what lies below it, [Low]. The eye is where the photos were taken. The surface is for the way out and from above: with a
+ * [SpaceView] it is the real floor, the walls and the things, drawn from the very same photos ([SpaceDraw]); else the shape.
  *
  * The small preview is there first. The sharp tiles are decoded one at a time on the worker, sent to the graphics chip in
  * slices, one a frame, and fade in when all are there. Every other call comes on the GL thread.
@@ -170,6 +171,8 @@ internal class PanoBox(
     val sphere: Sphere? = null,
     /** the photos below the band. Null = there are none (yet) */
     val low: Low? = null,
+    /** the room from above, made of those photos. Null = there is none (yet): the shape */
+    val space: SpaceView? = null,
   )
 
   /**
@@ -221,6 +224,14 @@ internal class PanoBox(
   private val surface = RoomSurface()
   /** This phone can't draw a surface, or not this one: the box. */
   private var boxOnly = false
+  /** The room from above. [spaceOff]: it didn't work here. */
+  private val drawer = SpaceDraw()
+  private var spaceView: SpaceView? = null
+  private var spaceOff = false
+  /** One that came while the room is open: it goes to the graphics chip while the shape is still drawn, until [take]. */
+  private var coming: SpaceView? = null
+  private var nowNs = 0L
+  private var still = false
 
   // ---- the sharp part
   /** A picture as large as it was taken, that comes in tiles: the band, or the round one below it. */
@@ -382,8 +393,12 @@ internal class PanoBox(
   val open get() = ready != null && program != null
   /** There is one, but [created] hasn't been called in this context. */
   val waits get() = ready != null && program == null
+  /** The room from above, made of the photos of the view from inside, when it is that what is drawn. */
+  val space get() = if (spherical && !spaceOff) spaceView else null
+  /** One has come, and is ready to be drawn: [take]. */
+  val spaceCame get() = coming.let { it != null && spherical && drawer.ready(it) }
   /** The real shape of the room, when it is that what is drawn. */
-  val shape get() = if (program == null || boxOnly) null else ready?.shape
+  val shape get() = if (program == null || boxOnly || space != null) null else ready?.shape
   /** The real floor is laid out in it. */
   val floored get() = floor != 0 && shape != null
   /** From inside it is the photos alone, by their direction. False = the switch is off, or this phone can't: the view on the shape. */
@@ -396,7 +411,7 @@ internal class PanoBox(
   val lowTop get() = low?.source?.top?.toDouble()?.takeIf { it.isFinite() } ?: bandTop
   val plainDeg get() = low?.source?.plain?.toDouble()?.takeIf { it.isFinite() }?.coerceIn(0.0, 60.0) ?: 0.0
   /** There is something to see. */
-  val up get() = open && smallUp && (shape == null || surface.ready)
+  val up get() = open && smallUp && space.let { if (it != null) drawer.ready(it) else shape == null || surface.ready }
   /** For onRoomState, once something is on the screen. */
   val state get() = when {
     !up -> "none"
@@ -418,6 +433,10 @@ internal class PanoBox(
     ground = next?.floor
     spare = null
     surface.drop()
+    drawer.drop()
+    spaceView = next?.space
+    spaceOff = false
+    coming = null
     boxOnly = false
     ready = next
     next?.source?.let { band.of(it.width, it.height, it.tiles, it.tiles.size) }
@@ -467,6 +486,27 @@ internal class PanoBox(
     lower(l)
   }
 
+  /** The room that is shown has its room from above now, made of the photos that are shown. */
+  fun lay(v: SpaceView) {
+    if (ready == null || space != null) return
+    spaceView = null
+    spaceOff = false
+    coming = v
+  }
+
+  /** From here on [spaceCame] is what is drawn. The caller hides the change under a fade, when it is seen. */
+  fun take() {
+    spaceView = coming ?: return
+    coming = null
+    surface.drop() // never both on the graphics chip for longer than that
+  }
+
+  /** What is left out from here, by number: [SpaceView.hides]. [eye]: from the standing point. */
+  fun gone(eye: DoubleArray) = space?.let { drawer.left(it, eye) }
+
+  /** Something in the picture itself fades. */
+  val fading get() = space != null && drawer.moving
+
   /** "Try again" for the sharp part. False = there is nothing to try. */
   fun retry(): Boolean {
     if (!open || !band.failed && !disc.failed) return false
@@ -479,6 +519,7 @@ internal class PanoBox(
   fun created() {
     program = null
     sphere = null
+    drawer.lost()
     noTextures()
     forgetSharp()
     val p = GlProgram(PANO_VERT, PANO_FRAG)
@@ -522,6 +563,7 @@ internal class PanoBox(
     program = null
     sphere = null
     surface.gone()
+    drawer.lost()
     noTextures()
     forgetSharp()
   }
@@ -533,9 +575,11 @@ internal class PanoBox(
 
   /**
    * Brings the picture a little closer to done. True = call again for the next frame. [fadeMs]: the sharp one over the small one.
-   * [down]: the person looks at the floor, so what lies below the band gets sharp first.
+   * [down]: the person looks at the floor, so what lies below the band gets sharp first. [still]: nothing may fade by itself.
    */
-  fun step(nowNs: Long, fadeMs: Double, down: Boolean = false): Boolean {
+  fun step(nowNs: Long, fadeMs: Double, down: Boolean = false, still: Boolean = false): Boolean {
+    this.nowNs = nowNs
+    this.still = still
     val r = ready ?: return false
     if (program == null) return false
     if (!smallUp) {
@@ -543,6 +587,14 @@ internal class PanoBox(
       smallUp = true
     }
     if (spherical && lowSmall == 0 && !lowOff) low?.let { uploadLow(it) } // in the same step, so that the feet are never dark first
+    (space ?: coming?.takeIf { spherical })?.takeIf { !drawer.ready(it) }?.let { v ->
+      try {
+        drawer.send(v)
+      } catch (e: Throwable) { // incl. OutOfMemoryError
+        noSpace(e)
+      }
+      return true
+    }
     val s = shape
     if (s != null && !surface.ready) {
       try {
@@ -565,6 +617,15 @@ internal class PanoBox(
       lowLaid = ((nowNs - lowFrom) / 1e6 / fadeMs).coerceIn(0.0, 1.0)
     }
     return sharpen(r, nowNs, fadeMs, down) || floor != 0 && laid < 1.0 || lowSmall != 0 && lowLaid < 1.0
+  }
+
+  /** The room from above can't be drawn here: the shape can. */
+  private fun noSpace(e: Throwable) {
+    Log.w(TAG, "no room from above: ${e.message ?: e.javaClass.simpleName}")
+    spaceOff = true
+    coming = null
+    drawer.drop()
+    clearErrors()
   }
 
   private fun floorTried() = ground == null || floor != 0 || floorOff
@@ -707,7 +768,7 @@ internal class PanoBox(
     if (program == null || !up) return
     // On the way out the photos fade over the shape: the eye has not moved yet, so both show each thing in the same place
     val photos = if (spherical) (1 - c.above / STAYS).coerceIn(0.0, 1.0) else 0.0
-    if (photos < 1.0) drawShape(w, h, r, m, c, reveal, layer, cover, opacity, coverage)
+    if (photos < 1.0 && !drawSpace(w, h, r, m, c, reveal, layer, cover, opacity, coverage)) drawShape(w, h, r, m, c, reveal, layer, cover, opacity, coverage)
     if (photos > 0.0) drawSphere(r, m, c, there, layer, opacity, photos, coverage)
   }
 
@@ -716,14 +777,7 @@ internal class PanoBox(
     p.use()
     look(p, r, m, c, 0.0, layer, 0.0, opacity, coverage)
     bind(2, ends, p, "Se")
-    // Without a lower part its three take the band's: they are not read then, but each needs a texture
-    val on = lowSmall != 0
-    bind(3, if (on) lowSmall else small, p, "Lp")
-    bind(4, if (on && disc.texture != 0) disc.texture else if (on) lowSmall else small, p, "Lw")
-    bind(5, if (on) lowMask else ends, p, "La")
-    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-    p.set("Ld", 1 / (2 * Math.toRadians(low?.source?.edgeDeg?.toDouble() ?: 90.0)), if (on) lowLaid else 0.0)
-    p.set("Fl", disc.shown)
+    lookLow(p)
     p.set("Rv", there)
     p.set("Al", share)
     GLES30.glBindVertexArray(empty)
@@ -735,6 +789,40 @@ internal class PanoBox(
     GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     GLES30.glDisable(GLES30.GL_BLEND)
     GLES30.glBindVertexArray(0)
+  }
+
+  /** What lies below the band, for both shaders that look by direction alone. */
+  private fun lookLow(p: GlProgram) {
+    // Without a lower part its three take the band's: they are not read then, but each needs a texture
+    val on = lowSmall != 0
+    bind(3, if (on) lowSmall else small, p, "Lp")
+    bind(4, if (on && disc.texture != 0) disc.texture else if (on) lowSmall else small, p, "Lw")
+    bind(5, if (on) lowMask else ends, p, "La")
+    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    p.set("Ld", 1 / (2 * Math.toRadians(low?.source?.edgeDeg?.toDouble() ?: 90.0)), if (on) lowLaid else 0.0)
+    p.set("Fl", disc.shown)
+  }
+
+  /** False = there is none, or this phone can't: the shape. */
+  private fun drawSpace(
+    w: Int, h: Int, r: Ready, m: RoomModel, c: Camera, reveal: Double, layer: Double, cover: Double, opacity: Double, coverage: FloatArray,
+  ): Boolean {
+    if (space == null) return false
+    try {
+      drawer.draw(w, h, DoubleArray(3) { c.p[it] - m.eye[it] }, c.above, nowNs, still) { q ->
+        look(q, r, m, c, reveal, layer, cover, opacity, coverage)
+        lookLow(q)
+      }
+      return true
+    } catch (e: Throwable) { // no frame of its own to be had
+      noSpace(e)
+      GLES30.glColorMask(true, true, true, true)
+      GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+      GLES30.glDisable(GLES30.GL_BLEND)
+      GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+      GLES30.glViewport(0, 0, w, h)
+      return false
+    }
   }
 
   private fun drawShape(
@@ -892,7 +980,8 @@ internal class PanoBox(
       }
       return Ready(s, p.w, p.h, p.pixels, soften(p.seen, p.seenW, p.seenH, s.heightDeg.toDouble()), p.seen, p.seenW, p.seenH, p.shape, floor,
         if (!inside) null else if (s.final) painted(s.sphere!!, p.seenW, p.seenH) else sphere(p.seen, p.seenW, p.seenH, s.topDeg.toDouble(), s.heightDeg.toDouble()),
-        if (s.final) s.sphere!!.low?.let { lower(it) ?: error("no lower part") } else null)
+        if (s.final) s.sphere!!.low?.let { lower(it) ?: error("no lower part") } else null,
+        if (s.final) s.sphere!!.space?.let { SpaceView.of(it) } else null)
     }
 
     /** On the worker: the small parts of what lies below the band. Null = damaged, or no memory: the band is alone. */

@@ -106,7 +106,7 @@ the line is where the scan started; the window leaves on one side and comes in o
 5. The horizon stays level when the phone tilts, held sideways too. Then only the two buttons turn their icons.
 6. "Centre": level, facing the selected find or the first look, as a cut under a 90 ms fade.
 7. A selected find out of view: one `EdgeArrow`, no number.
-8. More than 65 degrees up or down: "Hold the phone up.", or "Hold the phone lower." After 60 s without movement the sensor stops: "Paused. Tap to go on."
+8. More than 65 degrees up or down: "Hold the phone up." After 60 s without movement the sensor stops: "Paused. Tap to go on."
 9. Close, back or leaving the app ends it; the direction stays. It is never on by itself. No sensor or "Remove animations": no button.
    (Movement as the only way in would break [WCAG motion actuation](https://www.w3.org/WAI/WCAG22/Understanding/motion-actuation); every direction can also be reached by finger.)
 
@@ -293,8 +293,12 @@ export type GlintRoomViewRef = {
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
 - After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
-- Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 20 s (all photos of the finds are stored first), `floorLap` news, `floorLap` with `end`, onScanComplete. The distances and
-  the picture are made meanwhile; `roomPlan` is stored at once and said after the lap. The result waits in `FloorLap.await`, which has a time limit.
+- Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 20 s (all photos of the finds are stored first), `floorLap` news, `floorLap` with `end`, onScanComplete.
+- Nothing is made of the turn while they turn for the floor (since 30 December, 15:00). The export thread waits in `FloorLap.await`, which has a time limit, then asks again whether the
+  depth model can run, and goes on exactly as without a lap: distances, `roomPlan`, band, picture, result. Before, the model ran beside the lap. It works on the chip that also draws the
+  screen: in the log of the first real lap (01:17) it ran from 4 s before the lap's start until 5 s before its end, one frame took 985 ms, 31 frames were skipped, and 23 photos were refused for want of a
+  sensor reading. The price: the wait that was hidden behind the lap comes after it now, about 25 s on the A52s, as after any turn without one (measured at 00:51 with heat 3: 25.4 s; the model is 19 s of it, the band 4 s). Matching the photos during the lap would not
+  shorten it: that takes 2.4 s and has always run beside the model. The number under "Building your room" begins at 25% after a lap (`Work.lap`), so that it keeps moving.
 - `endFloorNow` in `GlintCamera` is the only way out: the preview first, then the result may go. Teardown, a new scan, cancel, skip and drop take it before
   anything else. `finishNow` before the lap was begun is a late word about the turn and changes nothing.
 - It ends by itself: all 18 parts, or 16 without two missing side by side after 350 degrees (`done`), 20 s without the tilt, 25 s without a new part, 130 s in
@@ -303,25 +307,31 @@ export type GlintRoomViewRef = {
   "Building your room", also after a lap that ended by itself. Nothing is spoken about a lap that was never offered.
 - After a lap "Skip the picture" and "Another place" are away for as long as the last line runs (2.5 s, `floorEnds`): they come up where "Skip the floor"
   was. The last line is also shown there, for a phone whose voice is off. Too warm for a lap: the preview torch rests until the result is here.
-- With a lap the band gets 16 s instead of 8 (`RoomPano.finish` asks for the limit when the depth is done, once).
+- After a lap the band gets 16 s instead of 8: the phone is warmer.
 - Kept only with "Save scans on this phone", in the folder of the sweep: `f<part>.nv21`, upright like `v<k>.nv21`, and `floor.json`, written last. Its fields are
   those of `work/floorlap/join2/FORMAT.md`; `ms`, `answerMs`, `tiltMs`, `lost` and `heat.most` are extra. No `floor.json` = the lap is not complete.
   `complete` also needs every chosen part on the disk. The 5 newest sweeps with a whole lap (16 parts or more) stay, later places of a scan don't push them
   out any more (`RoomRecorder.makeRoom`); without laps the old rule holds. About 1.8 GB at most.
   The parts stay in memory for the join (5.12), also when nothing is kept: as the camera gave them, 33 MB in all, or as JPEG when the app has less than 96 MB of Java memory left.
-- Log tag `GlintFloor`: `turn` (why there is none), `open`, `offered` or `not offered`, `start`, `part`, `end`, `result` (how long it waited), `sums` (speed and tilt as
+- Log tag `GlintFloor`: `turn` (why there is none), `open`, `offered` or `not offered`, `start`, `part`, `end`, `result` (how long the work waited; the second time `afterMs` = what the person waited after the lap), `model` (`afterMs`: how long after the end of the lap the
+  depth model began; `screen`: frames of the window from `start` to `end`, how many took over 33 ms, how many of those in the first 10 s, and the longest), `sums` (speed and tilt as
   least, middle, most; heat, free memory, bytes).
 
 ### 5.12 The real floor in the 3D room (30 December). Built, not yet tried on a phone
 - **What it is.** `FloorPano.kt` joins the 18 views of the lap to one picture of the floor from above, 5.6 x 5.6 m, 1024 px, and a mask that says how much of it to
   show. It is a copy of `tools/floorpano.py`, function by function. Where no view saw floor there is a plain tone that fits beside it, never a made-up pattern.
 - **The switch is the same**, "Floor lap" (`room.floor`). Off: no lap, and `RoomFiles.stored` leaves the floor of a stored room out, so every room has its plain one.
+- **Only when 5.14 gives up** (since midday of 30 December): the photos from inside and the room from above come first, and with the latter nobody would see this floor.
 - **When.** `RoomFloor.kt` holds the lap in memory after the result is out. It begins once the room is stored and has its distances (also if they come later, `RoomLater`),
   no camera is in use, the app is in front, 500 MB are free (a first guess), the AI isn't answering and heat is below 4, all for 4 s. Low priority, two threads, one from heat 3 on. A new sweep,
   a deleted picture or the end of the app drops it. A camera or short memory stops it: 3 tries in 20 minutes. Out of sight, too hot or beside the AI it waits where it is, 2 minutes at most, and
   that costs no try. Any failure = the plain floor.
 - **What is said.** `depthStatus().floor` = `{id, state}` of the last room with a whole lap: `coming`, `ready`, `unfit` (the check refused it) or `failed`. The result panel has one line for each
   (`RESULT.floor`), after the one about the distances. Every change comes as `onRoomShape` with `floor`. While it is `coming` no new version of the app is installed.
+- **What is said in the room.** `inside` beside `state` is about the photos for the look from inside, and `depthStatus().pending` names the rooms whose photos are kept and wait. `floorLine` in
+  `roomLook.ts` makes one line of it (`INSIDE.floorComing`, `floorWaits`, `floorUnfit`, `floorFailed`), under the picture and also when the picture has the whole screen (`FloorWords.tsx`; there
+  the two about a failure go after 12 s). It goes away when the photos are there. While the result is open only the result says it. A room that has no floor and no news says nothing: JS is not told
+  whether a stored room has these photos. The small picture is made again once, when `inside` is no longer `coming`.
 - **It may refuse.** `FloorPano.whyNot`: little, cut, step, broken, apart, band, place, walls. Then nothing is stored.
 - **Kept** in the entry of the room: parts `floor` (JPEG 88) and `floorOn` (8 bit PNG, 512 px), header `floor: {side, ground, px, apart}` (`RoomFiles.addFloor`). Only an entry with distances
   (`GRM3`) can have it. Older versions of the app skip parts they don't know. About 30 to 80 kB.
@@ -342,10 +352,6 @@ export type GlintRoomViewRef = {
   the check in 2 of 4 such cases, but nobody can say yet whether those floors are better, so the app doesn't do it.
 - **Tests.** `tools/test_floor.py`: constants against the Kotlin text, a made-up lap against its true floor, mixed-up views refused, storage and shader text, and the lines from the lap to the screen. Log tag `GlintFloor`, lines `floor` and `no floor`.
 
-### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
-`room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
-C adds both to the Developer part of `settings.tsx`.
-
 ### 5.13 The same floor from above as from inside (30 December)
 
 A room with the inside view (`Sphere*.kt`) has a round picture of everything below the turn. Until midday only the view from inside used it; from above
@@ -356,7 +362,47 @@ the floor was the plain tone, dark, because that tone was not lifted like the ne
 - Behind a thing the plain tone stays (now lifted): no photo saw that floor.
 - What lies flat on or stands low on the floor and has no shape of its own is drawn flat on it, as the camera saw it from the standing point.
 - It has priority over the floor of 5.12. Rooms without a round picture, and phones that refuse the shader, are drawn as before.
-- The furniture is still the old, coarse shape. The new one is `Space*.kt`.
+- The furniture is still the old, coarse shape. The new one is 5.14.
+
+### 5.14 The room from above, made of the same photos (30 December). Built, not yet tried on a phone
+
+- **What it is.** Four straight walls, the floor and the things as smooth surfaces, all coloured by direction from the pictures of the inside view (`RoomSphere`). What a thing hid is
+  a plain soft tone, the back of a thing a dark one: nothing is made up. Method and numbers: `work/sphere/model/ALGORITHM.md` (not in the repo).
+- **Made** by `SpaceRun.kt`: `SpaceRoom` (walls, what is bare), `SpaceFar` (distances), `SpaceThings`, `SpaceMesh`. No Android in them. It reads the inside view as it is stored,
+  JPEG and all, so what is measured is what will be shown, and it can begin again after a stop without the sphere's large pictures.
+- **Order after a scan** (`RoomFloor.work`), each with 3 tries of its own: "disc" (inside view, stored and shown at once), "space" (this), and only without an inside view "floor" (5.12).
+  A failure or a stop of one never costs what is stored already. When "space" gives up, the room is what it was before: 5.13 on the old shape.
+- **It gives up** (`SpaceNo`, first word in the log) at: no lap, solve, skirting, wall, open, corner, points, size, photos (they and the room do not belong together), things (over 254).
+  All limits come from ONE real room, spoiled copies of it and made-up rooms.
+- **Kept** as part `space` of the entry (about 350 kB), tied by a check sum to the pictures it was made of (`RoomFiles.addSpace`). Other pictures, damage, or too big = the old view.
+- **Drawn** by `SpaceDraw.kt`. It turns all the way round (`SpaceRoom3.turn` can limit it to the sides that were photographed best, `ENOUGH` = 0 switches that off: a wall that can never be seen would be missed); pitch 35 to 70.
+  It opens on the side, among the equally good ones, where no large dark back (a screen) is in the way.
+- **Rims.** Nothing tells how far a plain wall is close to a thing, so a strip of wall or floor used to stand up with the thing like torn paper. `SpaceMesh.peeled` gives it back: where
+  the picture goes on from bare wall into the thing without an edge and in the wall's colour, up to 4.7 degrees wide. Wider is a thing (a white cloth before a white wall).
+- **The small picture** (`RoomSmall.above`) shows it too, from the side from which it opens, turned only as far as it turns there. If it can't be drawn: the shape, then the box. JS has it
+  made again when the room is "ready" (`smallPictures.ts`).
+- **"Build again"** does the same and writes `out/space.bin`, `out/solved.bin` (cameras and points, to run it again on a laptop) and `space` in `out/sphere.json` and `rebuild.json`.
+- **Laptop**, 3 threads: 8 s and 600 MB for the whole program; the inside view before it 41 s and 880 MB. That one took 63 s on the A52s. This part has not been measured on a phone.
+
+### 5.15 The photos of a lap wait on the phone until both views are made (30 December). Built, not yet tried on a phone
+A scan of that day had its floor from above, but nobody made the photos for the look from inside: the app was closed 80 s after the scan, and they were only in memory.
+- **Order** (`RoomFloor.work`): the inside view first ("disc"). The floor of 5.12 only when that can't be made, for the view from above shows the same photos now. The quiet time before it is 2 s, was 4.
+  A phone too hot for the distances holds it up for 5 minutes at most, no longer for 20. Made without them, the floor is the same, but the picture of the turn stays the phone's own.
+- **Kept** (`LapKeep.kt`) as soon as the result is out, before anything is made: the 18 photos of the lap (JPEG 95), those of the turn as they are, their poses, the finds. One vault entry a photo and the
+  head last, `local.lap.<ms>.<room picture>`: encrypted, in no backup, not touched by a restore, whole or not at all. Measured on a recorded sweep: 21 MB (lap 8, turn 13). With less than 200 MB free nothing is kept, and it is made from memory as before.
+- **Deleted** when the room from above (5.14) is made or refused, with the room's picture (`Vault.delete`), with everything, after 3 failed tries, after 7 days, and when it is damaged or its room is gone.
+- **Goes on** (`RoomFloor.wake`) when the app starts or comes to the front: one room at a time, the newest first, under the same conditions, after 6 quiet seconds and 30 s after the last camera. A new sweep stops it and costs nothing.
+- **Tries** are written down before they begin, so a crash of the native part ends after 3. Taken back: a camera, a new sweep, too hot, out of sight. Not taken back: an error, or short memory (2 in a row, the third another time).
+- **What is said.** `onRoomShape` and `depthStatus().floor` have `inside`: `coming`, `ready`, `failed`; `depthStatus().pending` = the rooms that wait. A room that is put off leaves `floor` and is only in `pending`.
+  An event for a room of an earlier day has no `floor` until something is stored.
+- With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12.
+- **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
+
+### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
+`room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
+C adds both to the Developer part of `settings.tsx`.
+- **Both views.** From the moment the inside view is stored the head says `shown`: the photos then wait only for the room from above, nobody is told, and `pending` leaves the room out. If the app ends right then,
+  both are made again the next time (a minute of quiet work), because the solved camera places are not kept.
 
 ## 6. Part A: capture and picture
 

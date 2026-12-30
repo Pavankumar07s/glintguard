@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Animated, BackHandler, Keyboard, SectionList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -88,12 +88,12 @@ function List({ space, places, query, onQuery, now, onNew, onUpdate, covered }: 
   const page = useMemo(() => placePage(places, query, now), [places, query, now]);
   const bottom = Math.max(28, insets.bottom + 8);
   const { lift, open } = useKeyboardLift(bottom, !covered);
-  const openPlace = (id: string) => {
+  const openPlace = useCallback((id: string) => {
     Keyboard.dismiss();
     // Beside the list a place takes the place of the page that is there, or every tap would add one to go back through
     if (beside) router.dismissTo(links.place(id));
     else router.navigate(links.place(id));
-  };
+  }, [beside]);
   return (
     <View style={StyleSheet.absoluteFill} importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}>
       <SectionList
@@ -120,7 +120,7 @@ function List({ space, places, query, onQuery, now, onNew, onUpdate, covered }: 
           ? <Txt t="section" heading style={styles.month}>{section.title}</Txt>
           : <View style={styles.noMonth} />)}
         renderItem={({ item, index, section }) => (
-          <PlaceRow place={item} now={now} first={index === 0} last={index === section.data.length - 1} onPress={openPlace} />
+          <PlaceRow place={item} when={placeDates(item, now)} first={index === 0} last={index === section.data.length - 1} onPress={openPlace} />
         )}
       />
       <Fade height={space.top + 10} />
@@ -167,8 +167,8 @@ const wordsOf = (p: ListedPlace) => ({
   color: p.problem ? K.amberText : TONE[p.status.tone],
 });
 
-/** The stay of the last 48 hours. */
-function CurrentCard({ place, width, onPress }: { place: ListedPlace; width: number; onPress: (id: string) => void }) {
+/** The stay of the last 48 hours. As the rows, it is drawn again only when something about its place changed: the store tells every page of every change. */
+const CurrentCard = memo(function CurrentCard({ place, width, onPress }: { place: ListedPlace; width: number; onPress: (id: string) => void }) {
   const w = wordsOf(place);
   const thumbs = place.rooms.filter((r) => r.thumbId).slice(0, 2);
   const size = Math.min(210, Math.round(width / Math.max(1, thumbs.length)) - 4);
@@ -189,11 +189,10 @@ function CurrentCard({ place, width, onPress }: { place: ListedPlace; width: num
       </View>
     </Press>
   );
-}
+});
 
-function PlaceRow({ place, now, first, last, onPress }: { place: ListedPlace; now: number; first: boolean; last: boolean; onPress: (id: string) => void }) {
+const PlaceRow = memo(function PlaceRow({ place, when, first, last, onPress }: { place: ListedPlace; when: string; first: boolean; last: boolean; onPress: (id: string) => void }) {
   const w = wordsOf(place);
-  const when = placeDates(place, now);
   const thumbs = place.rooms.filter((r) => r.thumbId).slice(0, 3);
   return (
     <Press
@@ -220,7 +219,7 @@ function PlaceRow({ place, now, first, last, onPress }: { place: ListedPlace; no
       )}
     </Press>
   );
-}
+});
 
 const styles = StyleSheet.create({
   title: { paddingHorizontal: 20, paddingBottom: 20 },

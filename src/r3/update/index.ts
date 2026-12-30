@@ -10,6 +10,7 @@ import { UPDATES } from '../data/copySettings';
 import { notice } from '../outside';
 import { liveScan } from '../outside/live';
 import { message } from '../parts/Message';
+import type { RoomWork } from '../shell/roomLook';
 import { somethingRuns, updateView } from './rules';
 import { createUpdater } from './updater';
 import { work } from './work';
@@ -18,11 +19,11 @@ import { work } from './work';
 
 const KEY = 'r3.update';
 
-/** A room still gets its distances, because the phone was hot, or its real floor. What they are made of is only in memory (RoomLater.kt, RoomFloor.kt). */
+/** A room still gets its distances, because the phone was hot, or its real floor. What the distances are made of is only in memory (RoomLater.kt), and work on a floor would begin again (RoomFloor.kt). */
 function roomWaits(): boolean {
   try {
-    const s = Glint.depthStatus();
-    return !!s.later || s.floor?.state === 'coming';
+    const s = Glint.depthStatus() as Partial<RoomWork>;
+    return !!s.later || s.floor?.state === 'coming' || s.floor?.inside === 'coming';
   } catch {
     return false; // an older build
   }

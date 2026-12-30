@@ -21,6 +21,7 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.CRC32
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.Inflater
 import kotlin.coroutines.ContinuationInterceptor
@@ -84,7 +85,11 @@ class RoomSphere(
   val startMiddle: Float, val startHigh: Float,
   /** where things of the old band are in the new pictures, five numbers each: rel, elevation, moved right, moved up, how sure */
   val moves: FloatArray,
+  /** the room from above, made of these very pictures: [SpaceRoom3.pack]. Null = not made (yet), or it couldn't be: the shape from the old band */
+  val space: ByteArray? = null,
 ) {
+  fun with(space: ByteArray?) = RoomSphere(topDeg, preview, seen, tiles, low, edgeUp, edgeDown, mostHigh, startMiddle, startHigh, moves, space)
+
   /** Where the new pictures show what the old band has at ([rel], [elevation]). Nothing known within 3 degrees = a blank wall: the same place. */
   fun moved(rel: Double, elevation: Double): DoubleArray {
     var best = -1
@@ -182,6 +187,8 @@ object RoomFiles {
   private const val LOW_SMALL = "lowSmall"
   private const val LOW_ON = "lowOn"
   private const val LOW_TILE = "lowTile"
+  /** The same for the room from above ([SpaceRoom3]). In the header, "of": the pictures it was made of. */
+  private const val SPACE = "space"
   private const val TAG = "GLINT_ROOMPIC"
 
   private class Sample(
@@ -242,6 +249,7 @@ object RoomFiles {
     var lowSmall: ByteArray? = null
     var lowOn: ByteArray? = null
     val lowTiles = ArrayList<ByteArray>()
+    var space: ByteArray? = null
     val tiles = ArrayList<ByteArray>()
     var at = 8 + size
     val parts = o.getJSONArray("parts")
@@ -264,6 +272,7 @@ object RoomFiles {
         LOW_SMALL -> if (photos) lowSmall = part()
         LOW_ON -> if (photos) lowOn = part()
         LOW_TILE -> if (photos) lowTiles.add(part())
+        SPACE -> if (photos) space = part()
       }
       at += len
     }
@@ -271,7 +280,7 @@ object RoomFiles {
     // Without a complete band the discs are still a room.
     val pano = if (b == null || preview == null || seen == null) null else band(b, preview, seen, tiles, runCatching { depth(o.optJSONObject("depth"), far) }.getOrNull())
       ?.with(floor = runCatching { floor(o.optJSONObject(FLOOR), ground, groundOn) }.getOrNull())
-      ?.let { band -> band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull()) }
+      ?.let { band -> band.with(sphere = runCatching { sphere(o.optJSONObject(SPHERE), band, innerPreview, innerSeen, innerTiles, lowSmall, lowOn, lowTiles) }.getOrNull()?.let { s -> s.with(space?.takeIf { made(s) == o.optJSONObject(SPACE)?.optLong("of", -1) }) }) }
     return Opened(o, discs ?: throw IllegalStateException("The room picture is damaged"), pano)
   }
 
@@ -297,6 +306,9 @@ object RoomFiles {
     val s = RoomSphere(top.toFloat(), preview, seen, tiles, low, f("edgeUp"), f("edgeDown"), f("mostHigh"), f("startMiddle"), f("startHigh"), moves)
     return if (s.edgeUp in -30f..90f && s.edgeDown in -90f..s.edgeUp && s.mostHigh in 10f..180f && moves.all { it.isFinite() }) s else null
   }
+
+  /** Says which pictures a room from above belongs to: with other ones each thing would have the colours of its neighbour. */
+  private fun made(of: RoomSphere): Long = CRC32().also { c -> c.update(of.preview); of.low?.let { c.update(it.small) } }.value
 
   private fun low(o: JSONObject, small: ByteArray?, on: ByteArray?, tiles: List<ByteArray>): RoomLow? {
     if (small == null || on == null || tiles.size != 4 || !jpeg(small) || !tiles.all { jpeg(it) } || !png(on)) return null
@@ -502,6 +514,22 @@ object RoomFiles {
     }
   }
 
+  /**
+   * Gives a stored room that has its inside view the room from above, made of those very pictures. As [addFloor]. False also when it has other pictures
+   * by now, and when the entry would get too big: the inside view stays as it is then.
+   */
+  fun addSpace(ctx: Context, id: String, space: ByteArray, of: RoomSphere, keep: () -> Boolean): Boolean {
+    require(id.startsWith(PREFIX)) { "Not a room picture" }
+    return onVault {
+      val old = Vault.plainDoc(ctx, id) ?: return@onVault false
+      val (head, whole) = spaced(old, space, of) ?: return@onVault false
+      if (!keep()) return@onVault false
+      Vault.writeBytes(ctx, id, whole)
+      fresh?.let { f -> if (f.id == id) fresh = Fresh(id, head, f.discs, f.pano.with(sphere = of.with(space))) }
+      true
+    }
+  }
+
   /** The entry with this floor, and its header. Null = it isn't one with distances, is damaged, or would get too big. */
   internal fun floored(old: ByteArray, g: RoomGround): Pair<JSONObject, ByteArray>? =
     if (!starts(old, MAGIC_DEPTH)) null else replaced(
@@ -513,13 +541,21 @@ object RoomFiles {
   internal fun sphered(old: ByteArray, s: RoomSphere): Pair<JSONObject, ByteArray>? = replaced(
     old, listOf(INNER_PREVIEW to s.preview, INNER_SEEN to s.seen) + s.tiles.map { INNER_TILE to it } +
       (s.low?.let { l -> listOf(LOW_SMALL to l.small, LOW_ON to l.on) + l.tiles.map { LOW_TILE to it } } ?: emptyList()),
-    SPHERE,
+    SPHERE, about(s),
+    listOf(LOW_SMALL, LOW_ON, LOW_TILE, SPACE), // the room from above was made of the old ones
+  )?.let { (head, whole) -> s.space?.let { spaced(whole, it, s) } ?: (head to whole) } // too big with it: the inside view alone
+
+  /** The entry with this room from above, and its header. Null = it doesn't have the pictures [of] which this is, is damaged, or would get too big. */
+  internal fun spaced(old: ByteArray, space: ByteArray, of: RoomSphere): Pair<JSONObject, ByteArray>? {
+    val now = opened(old, false, true).pano?.sphere ?: return null
+    return if (made(now) != made(of)) null else replaced(old, listOf(SPACE to space), SPACE, JSONObject().put("of", made(of)))
+  }
+
+  private fun about(s: RoomSphere) =
     JSONObject().put("topDeg", s.topDeg.toDouble()).put("edgeUp", s.edgeUp.toDouble()).put("edgeDown", s.edgeDown.toDouble()).put("mostHigh", s.mostHigh.toDouble())
       .put("startMiddle", s.startMiddle.toDouble()).put("startHigh", s.startHigh.toDouble())
       .put("moves", JSONArray().also { a -> s.moves.forEach { a.put(Math.rint(it * 100.0) / 100) } })
-      .put("low", s.low?.let { JSONObject().put("edge", it.edgeDeg.toDouble()).put("px", it.px).put("top", it.top.toDouble()).put("plain", it.plain.toDouble()) } ?: JSONObject.NULL),
-    listOf(LOW_SMALL, LOW_ON, LOW_TILE),
-  )
+      .put("low", s.low?.let { JSONObject().put("edge", it.edgeDeg.toDouble()).put("px", it.px).put("top", it.top.toDouble()).put("plain", it.plain.toDouble()) } ?: JSONObject.NULL)
 
   /**
    * The entry [old] with [parts] instead of those it had with the same names or those of [gone], and [about] under [name] in its header. Everything else stays,

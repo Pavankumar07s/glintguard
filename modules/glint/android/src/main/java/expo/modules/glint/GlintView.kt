@@ -324,6 +324,7 @@ class GlintView(context: Context, appContext: AppContext) : ExpoView(context, ap
   override fun camProgress(data: Map<String, Any?>) = main.post { onProgress(clean(data)) }.let {}
   override fun camView(data: Map<String, Any?>) = main.post { onViewCaptured(clean(data)) }.let {}
   override fun camComplete(data: Map<String, Any?>) = main.post { onScanComplete(clean(data)) }.let {}
+  override fun camWindow() = appContext.currentActivity?.window
   override fun camError(message: String): Unit = main.post {
     hideLight()
     val closed = camera?.isOpen != true

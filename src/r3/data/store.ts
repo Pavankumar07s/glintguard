@@ -105,15 +105,24 @@ export async function readPicture(pictureId: string): Promise<string | null> {
   return uri;
 }
 
+type Got = { id: string; uri: string | null };
+/** One that was opened before is there at once: no empty frame, and nothing is drawn twice, when a list comes back. */
+const opened = (id: string | null): Got | null => {
+  const uri = id === null ? undefined : pictures.get(id);
+  return id !== null && uri ? { id, uri } : null;
+};
+
 /** For <Image source={{ uri }}>. `failed` = show the icon instead. */
 export function usePicture(pictureId: string | null): { uri: string | null; failed: boolean } {
-  const [got, setGot] = useState<{ id: string; uri: string | null } | null>(null);
+  const [got, setGot] = useState(() => opened(pictureId));
   useEffect(() => {
     if (!pictureId) return;
     let live = true;
-    readPicture(pictureId).catch(() => null).then((uri) => { if (live) setGot({ id: pictureId, uri }); });
+    readPicture(pictureId).catch(() => null).then((uri) => {
+      if (live) setGot((was) => (was?.id === pictureId && was.uri === uri ? was : { id: pictureId, uri }));
+    });
     return () => { live = false; };
   }, [pictureId]);
-  const here = got && got.id === pictureId ? got : null;
+  const here = got && got.id === pictureId ? got : opened(pictureId);
   return { uri: here?.uri ?? null, failed: here !== null && here.uri === null };
 }
