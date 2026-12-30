@@ -256,6 +256,10 @@ export function floorLine(pictureId: string | null, { later, floor, pending }: R
   return news === null ? null : news.state === 'unfit' ? 'floorUnfit' : 'floorFailed';
 }
 
+/** depthStatus().floorShare as whole percent for the words. Null = nothing to say: it has not begun, or an older native part. Never 100: then the floor is there, and the words go. */
+export const floorPercent = (share: unknown): number | null =>
+  typeof share === 'number' && share > 0 ? Math.min(99, Math.max(1, Math.floor(share * 100))) : null;
+
 /** The one line of words over the controls. */
 export type Line = 'dark' | 'limit' | 'failed' | 'swipe' | 'old' | FloorLine;
 /** The most pressing one. `dark` and `limit` are about what is on the screen now, so they come before the rest. */

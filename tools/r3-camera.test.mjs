@@ -1548,6 +1548,16 @@ test('floor lap: the wait for the result begins again when it is over', async ()
   r.time.pass(1);
   assert.notEqual(r.scan.get().sweep, 'analysing');
   assert.equal(r.rec().finds.length, 2);
+  // Also when they leave the app late in the lap: the picture is made only after it, and is not thrown away for coming then
+  const h = await lapped({ layout: null });
+  h.time.pass(120_000);
+  h.scan.interrupt('hidden');
+  h.over('camera');
+  h.time.pass(60_000);
+  assert.deepEqual([h.m().phase, h.scan.get().sweep], ['paused', 'analysing']);
+  h.end({ layout: null });
+  await h.settle();
+  assert.deepEqual([h.dropped, h.rec().rooms[0].pictureId, endLines(h)], [[], 'roompic.a', []]);
 });
 
 test('floor lap: its words are about the floor and nothing else', () => {

@@ -12,8 +12,8 @@ Every number below is either measured by us (docs/RESULTS.md) or cited. Don't ad
 | Customer | What they get | How we earn |
 |---|---|---|
 | Guests: women travellers, students, couples | Free core object scan, on-device, no account | Free forever (trust + reach). Optional one-time "Room report" export (₹49) |
-| PG / co-living / hostel operators | "GlintGuard-checked room" badge: monthly self-audit with the app, signed local report, guest-visible QR | ₹99–199 per room per year (SaaS) |
-| Hotels & booking platforms | Same audit workflow + housekeeping checklist; badge on the listing | Per-property subscription / platform partnership |
+| PG / co-living / hostel operators | A dated record of what was checked in each room: monthly self-check with the app, report kept on the phone. No badge: a check never proves that a room is safe | ₹99–199 per room per year (SaaS) |
+| Hotels & booking platforms | Same workflow + housekeeping checklist; dated record for each room | Per-property subscription / platform partnership |
 | Phone makers (iQOO / vivo) | "Privacy scan" mode built into the camera app (works on any phone with a torch + camera, best with the periscope lens) | Licensing per device / feature bundle |
 | Campus safety cells, women-safety NGOs, police awareness drives | Training kit + bulk app deployment | Grants / CSR-funded programmes |
 
@@ -27,7 +27,7 @@ Every number below is either measured by us (docs/RESULTS.md) or cited. Don't ad
 
 **Go-to-market (first 6 months)**
 1. Campus pilots with women's hostels and safety cells (students are the first users, and they spread it by word of mouth).
-2. 20 PG / co-living operators in one city: free audits in exchange for the badge, then convert to paid.
+2. 20 PG / co-living operators in one city: free checks with a dated record, then convert to paid.
 3. OEM conversation with iQOO: a "Privacy scan" camera mode is the natural home for the feature.
 
 **Moat**: the torch-pulse + multi-view method needs no extra hardware (unlike SweepLED's LED case or LAPD's time-of-flight sensor), and our labelled lens-vs-decoy scan set grows with every audit.

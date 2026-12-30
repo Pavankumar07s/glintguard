@@ -19,7 +19,7 @@ import { turnTo } from '../springMath';
 import { useReducedMotion, useSpringTo } from '../springs';
 import { K, S, Z } from '../tokens';
 import { FlatMap } from './FlatMap';
-import { FloorWords } from './FloorWords';
+import { ComingWords, FloorWords } from './FloorWords';
 import { type Layer, LayerSwitch } from './LayerSwitch';
 import { LookAround } from './LookAround';
 import {
@@ -645,7 +645,7 @@ function Note({ look, bottom, shown, more, mode, sharp, chosen, metres, swipe, o
   return (
     <Animated.View pointerEvents="box-none" style={[styles.note, { transform: [{ translateY: y.value }] }]}>
       {line ? (
-        <View pointerEvents="none"><Txt t="hint" center color={K.textOnCamera} accessibilityLiveRegion="polite" style={styles.shadow}>{LINES[line]}</Txt></View>
+        <View pointerEvents="none">{line === 'floorComing' ? <ComingWords /> : <Txt t="hint" center color={K.textOnCamera} accessibilityLiveRegion="polite" style={styles.shadow}>{LINES[line]}</Txt>}</View>
       ) : null}
       {action ? (
         <Press label={action.label} onPress={action.run} style={styles.action}>

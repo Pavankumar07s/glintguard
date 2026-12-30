@@ -384,6 +384,10 @@ the floor was the plain tone, dark, because that tone was not lifted like the ne
 - **"Build again"** does the same and writes `out/space.bin`, `out/solved.bin` (cameras and points, to run it again on a laptop) and `space` in `out/sphere.json` and `rebuild.json`.
 - **Laptop**, 3 threads: 8 s and 600 MB for the whole program; the inside view before it 41 s and 880 MB. That one took 63 s on the A52s. This part has not been measured on a phone.
 
+- **Walls whose foot is hidden** (`SpaceRoom.kt`, build 12, device test pending): a line counts as a skirting only where the floor's colour lies in front of it (before, the upper edge of a bed did). Each wall is
+  checked against its own solved points; a hidden wall is placed by points and corner edges and refused if they don't tell, or if no solved point comes near it. `SpaceMesh.kt` lays no wall-coloured patch on the
+  floor, `SpaceThings.kt` keeps thin legs and the top they carry together. A refused room keeps the older view from above.
+
 ### 5.15 The photos of a lap wait on the phone until both views are made (30 December). Built, not yet tried on a phone
 A scan of that day had its floor from above, but nobody made the photos for the look from inside: the app was closed 80 s after the scan, and they were only in memory.
 - **Order** (`RoomFloor.work`): the inside view first ("disc"). The floor of 5.12 only when that can't be made, for the view from above shows the same photos now. The quiet time before it is 2 s, was 4.
@@ -393,9 +397,15 @@ A scan of that day had its floor from above, but nobody made the photos for the 
 - **Deleted** when the room from above (5.14) is made or refused, with the room's picture (`Vault.delete`), with everything, after 3 failed tries, after 7 days, and when it is damaged or its room is gone.
 - **Goes on** (`RoomFloor.wake`) when the app starts or comes to the front: one room at a time, the newest first, under the same conditions, after 6 quiet seconds and 30 s after the last camera. A new sweep stops it and costs nothing.
 - **Tries** are written down before they begin, so a crash of the native part ends after 3. Taken back: a camera, a new sweep, too hot, out of sight. Not taken back: an error, or short memory (2 in a row, the third another time).
+- **A stop costs only the step it was in** (`SphereRest.kt`, `RoomFloor.Begun`; built 30 December, device test pending). Finished steps of the inside view stay in memory: the turn's picture (PNG), the solved cameras, the distances
+  photo by photo, the alignment round by round, the cuts. Measured on a recorded sweep: 13 to 26 MB; 40 MB at most for all rooms together. They go when memory is short, after 10 minutes, with the room and with the app, never to the disk.
+  Used again only for the same photos, places and distances (check sum); if what was kept fails, it is made again from nothing. On the laptop the result after 12 to 42 stops was the same bit for bit, on two recorded sweeps. A stop in the last second, while the result is packed, costs the turn's picture and the painting (about 16 s). The room from above
+  begins anew after a stop, but after a new sweep it no longer needs the inside view made again.
+- **How far it is.** `depthStatus().floorShare`, 0 to 1: the finished steps, weighted by what they took on the A52s (`SphereRun.TAKES`). Only `ComingWords` asks for it, once a second. No number during the first step (9 s).
 - **What is said.** `onRoomShape` and `depthStatus().floor` have `inside`: `coming`, `ready`, `failed`; `depthStatus().pending` = the rooms that wait. A room that is put off leaves `floor` and is only in `pending`.
   An event for a room of an earlier day has no `floor` until something is stored.
-- With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12.
+- **One big thing at a time** (`RoomFloor.others`): it waits for a sweep whose picture is still joined (`GlintCamera.finishing`), for distances that come later and for "Build again", of which only one runs. Free memory has to be above Android's own low mark as well, so that a short phone waits instead of using up its tries.
+- With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12. Photos older than 7 days go then too.
 - **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
 
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`

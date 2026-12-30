@@ -189,6 +189,8 @@ export const INSIDE = {
   old: 'This picture is from before sharp pictures, or the sharp one didn’t work. Scan again for a sharper one.',
   // why there is no floor to look down on yet, after a turn with the phone tilted down (roomLook.ts, floorLine)
   floorComing: 'Adding the floor. A minute or two, keep GlintGuard open.',
+  /** the same, once some of it is made */
+  floorShare: (percent: number) => `Adding the floor, ${percent}% done. Keep GlintGuard open.`,
   floorWaits: 'The floor is added when the phone is free.',
   floorUnfit: 'The floor photos didn’t fit together. Scan again with the floor turn.',
   floorFailed: 'I couldn’t add the floor. Scan again with the floor turn.',

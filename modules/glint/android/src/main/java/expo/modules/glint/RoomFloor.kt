@@ -148,7 +148,8 @@ internal class FloorViews private constructor(
  * 3. "floor": only when 1 could not be done, [FloorPano] joins the lap to a floor for the old shape, if the check finds nothing wrong with it.
  *
  * The photos are also written to the disk at once ([LapKeep]) and stay there until 2 is over. So a new sweep, a closed app or a phone that is switched off only puts it
- * off: [wake] goes on with the rooms that still wait, the newest first. One room at a time, on one thread.
+ * off: [wake] goes on with the rooms that still wait, the newest first. One room at a time, on one thread. What was finished of 1 when it was stopped is not made twice
+ * as long as the app runs ([Begun]).
  *
  * JS hears what becomes of a room through [listener] (event onRoomShape), [news] and [pending]; a room that is open lays it out itself ([watchers]).
  */
@@ -164,6 +165,9 @@ internal object RoomFloor {
   private const val DISTANCES_MS = 5 * 60_000L
   /** So long the photos stay in memory; after that they are read from the disk. */
   private const val KEEP_MS = 20 * 60_000L
+  /** So long the finished steps of a room that was stopped are kept, 40 MB at most for all of them ([SphereRest.MOST]). Sooner they go when the phone gets short of memory. */
+  private const val BEGUN_MS = 10 * 60_000L
+  private const val BEGUN_LOOK_MS = 2_000L
   /** Out of sight for so long, nothing waits any more: [wake] begins again. */
   private const val LEFT_MS = 10_000L
   private const val TRIES = 3
@@ -175,11 +179,11 @@ internal object RoomFloor {
   private const val DISC_PAUSE_MS = 12_000L
   /** So much of Java's own memory stays free for the app itself: running out would end it, not only this work. */
   private const val HEAP_LEFT = 32_000_000L
-  /** Free memory it wants before it begins. A first guess: not measured on a phone. */
+  /** Free memory it wants before it begins, beyond the mark at which Android calls it short ([check] stops there, and that costs a try). A first guess: not measured on a phone. */
   private const val NEEDS_BYTES = 500_000_000L
-  /** The same for the inside view: on the laptop it holds about 600 MB beyond the photos at most, Java's part (200) counted. Not measured on a phone. */
+  /** The same for the inside view. On the A52s the app grew by 500 to 700 MB (30 December). */
   private const val DISC_NEEDS_BYTES = 700_000_000L
-  /** The same for the room from above. */
+  /** The same for the room from above. Measured there: 210 to 430 MB. */
   private const val SPACE_NEEDS_BYTES = 500_000_000L
   /** Low, but not among what Android gives hardly any time at all (from 10 on): somebody waits for it a little. */
   private const val PRIORITY = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE
@@ -239,6 +243,19 @@ internal object RoomFloor {
     fun counted() = synchronized(this) { counted = false }
   }
 
+  /**
+   * What is finished of a room, so that a stop costs only the step it was in. Only in memory, never on the disk: these are photos of the room. A new sweep may come
+   * between, and its room is made first, so there can be more than one. It goes when the room is made or deleted, after [BEGUN_MS], and when memory is short.
+   */
+  private class Begun(val id: String) {
+    val steps = SphereRest()
+    /** the inside view is stored, and this is what the room from above is made of. [steps] are gone then */
+    @Volatile var made: Disc? = null
+    /** since when nobody works on it; 0 = somebody does */
+    @Volatile var since = 0L
+    val bytes: Long get() = steps.bytes + (made?.sphere?.let { s -> s.tiles.sumOf { it.size.toLong() } + (s.low?.tiles?.sumOf { it.size.toLong() } ?: 0L) } ?: 0L)
+  }
+
   private class News(val id: String, val floor: String, val inside: String)
 
   // all guarded by this
@@ -251,6 +268,8 @@ internal object RoomFloor {
   /** Kept rooms that did not work out: not again before [wake]. */
   private val tired = HashSet<String>()
   private var said: News? = null
+  /** the one that was worked on last comes last */
+  private val begun = ArrayList<Begun>()
 
   /** When the last sweep began. */
   @Volatile private var swept = -AFTER_SWEEP_MS
@@ -261,6 +280,11 @@ internal object RoomFloor {
 
   /** The last room with a whole lap and what becomes of its floor, as long as the app runs. */
   val news: Map<String, String>? get() = synchronized(this) { said }?.let { mapOf("id" to it.id, "state" to it.floor, "inside" to it.inside) }
+
+  /**
+   * How much of the inside view of the room in [news] is made, 0 to 1: the finished steps, by the time they usually take. Null = it has not begun, or is over. Cheap.
+   */
+  val share: Double? get() = synchronized(this) { begun.firstOrNull { it.id == said?.id && it.made == null && said?.inside == COMING }?.steps?.far?.takeIf { it > 0 } }
 
   /** The rooms whose photos are kept and still wait to be put into the look from inside. Cheap. */
   val pending: List<String> get() = waiting
@@ -274,7 +298,12 @@ internal object RoomFloor {
     val app = ctx.applicationContext
     val h = Held(app, id, level, marks, 0, lap)
     h.keeping = level != null && on(app) && sphere(app)
-    synchronized(this) { held = h; start(app) }
+    synchronized(this) {
+      held?.gone = true // the thread may have taken a kept room since the line above: that one can wait
+      held = h
+      tired.remove(id)
+      start(app)
+    }
   }
 
   /** The app has started or come to the front: on with the rooms that still wait. Any thread, returns at once. */
@@ -301,7 +330,8 @@ internal object RoomFloor {
   private fun next(ctx: Context): Held? {
     synchronized(this) { woken = false; held?.let { now = it; return it } }
     Thread.sleep(LOOK_MS) // the app may just be starting, and the vault has one thread for all
-    val left = if (!on(ctx) || !sphere(ctx)) emptyList() else runCatching { LapKeep.list(ctx) }.onFailure { Log.w(TAG, "kept rooms: ${it.javaClass.simpleName}") }.getOrDefault(emptyList())
+    val there = runCatching { LapKeep.list(ctx) }.onFailure { Log.w(TAG, "kept rooms: ${it.javaClass.simpleName}") }.getOrDefault(emptyList()) // also when it is switched off: old photos have to go
+    val left = if (!on(ctx) || !sphere(ctx)) emptyList() else there
     synchronized(this) {
       waiting = left.filter { !it.shown }.map { it.id }
       held?.let { now = it; return it }
@@ -349,7 +379,42 @@ internal object RoomFloor {
       if (held === h) held = null
     }
     if (id == null || said?.id == id) said = null
+    begun.filter { id == null || it.id == id }.forEach { letGo(it) }
     waiting = if (id == null) emptyList() else waiting - id
+  }
+
+  /** What is finished of this room, or nothing yet. Work on it begins. */
+  private fun begin(id: String): Begun = synchronized(this) {
+    val b = begun.firstOrNull { it.id == id } ?: Begun(id)
+    begun.remove(b)
+    begun.add(b)
+    b.since = 0
+    b
+  }
+
+  private fun letGo(b: Begun): Unit = synchronized(this) {
+    b.steps.close()
+    b.made = null
+    begun.remove(b)
+  }
+
+  /** Memory is short. */
+  private fun letGo() = synchronized(this) { begun.toList().forEach { letGo(it) } }
+
+  /** Nobody works on it for now. Somebody has to look after it, also when the thread of the rooms has ended. */
+  private fun rest(ctx: Context, b: Begun) {
+    val from = SystemClock.elapsedRealtime()
+    synchronized(this) {
+      if (b !in begun) return
+      b.since = from
+      while (begun.size > 1 && begun.sumOf { it.bytes } > SphereRest.MOST) letGo(begun[0])
+    }
+    Thread({
+      while (synchronized(this) { b in begun && b.since == from }) {
+        Thread.sleep(BEGUN_LOOK_MS)
+        synchronized(this) { if (b.since == from && (SystemClock.elapsedRealtime() - from > BEGUN_MS || short(ctx))) letGo(b) }
+      }
+    }, "glint-begun").apply { isDaemon = true; start() }
   }
 
   /** Stopped from outside: worth another try. [counts]: one of its tries. */
@@ -376,7 +441,10 @@ internal object RoomFloor {
   private fun unkeep(h: Held) {
     if (!h.kept) return
     h.kept = false
-    synchronized(this) { waiting = waiting - h.id }
+    synchronized(this) {
+      waiting = waiting - h.id
+      tired.add(h.id) // if they can't be deleted just now, it must not begin again and again
+    }
     LapKeep.remove(h.ctx, h.id)
   }
 
@@ -414,7 +482,7 @@ internal object RoomFloor {
       var waits = false
       while (true) {
         if (h.gone || busy.isNotEmpty()) throw Stopped(counts = false)
-        if (memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()
+        if (memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) { letGo(); throw Stopped() }
         if (calm()) {
           if (waits && counting.get()) h.count(true)
           return
@@ -451,12 +519,14 @@ internal object RoomFloor {
           if (inFront()) left = 0 else if (left == 0L) left = now else if (now - left > LEFT_MS) return false
         }
         val m = memory(h.ctx)
-        val needs = if (disc == null) DISC_NEEDS_BYTES else if (space == null) SPACE_NEEDS_BYTES else NEEDS_BYTES
+        val needs = m.threshold + if (disc == null) DISC_NEEDS_BYTES else if (space == null) SPACE_NEEDS_BYTES else NEEDS_BYTES
         val free = busy.isEmpty() && !m.lowMemory && m.availMem >= needs && calm()
-        val others = RoomLater.atWork || RoomLater.pictureId != null && now - h.born < DISTANCES_MS || h.lap == null && now - max(used, swept) < AFTER_SWEEP_MS
+        val others = others() || RoomLater.pictureId != null && now - h.born < DISTANCES_MS || h.lap == null && now - max(used, swept) < AFTER_SWEEP_MS
         if (!free || others) { since = 0; continue } // distances first
         if (since == 0L) since = now
         if (now - since < (if (h.lap != null) CALM_MS else CALM_LATER_MS)) continue
+        atWork = true // from here on, for reading the photos takes seconds; then once more: one of the others may have begun in this very moment, and they look here too
+        if (others()) { atWork = false; since = 0; continue }
         val hot = DeviceState.thermal(power) >= PowerManager.THERMAL_STATUS_SEVERE
         val name = if (disc == null) "disc" else if (space == null) "space" else "floor"
         val room = RoomFiles.stored(h.ctx, h.id).pano ?: run {
@@ -471,6 +541,19 @@ internal object RoomFloor {
             return true
           }
           if (room.floor != null) floor = READY
+          val old = synchronized(this) { begun.firstOrNull { it.id == h.id } }
+          val made = old?.made
+          if (made != null && room.sphere != null && same(made.sphere, room.sphere)) { // a new sweep came between the two: only the room from above is still to do
+            from = made
+            disc = READY
+            floor = READY
+            h.stored = true
+            h.inside = true
+            tell(h)
+            atWork = false
+            continue
+          }
+          if (made != null) letGo(old) // it takes nothing in any more, and would never fit
         }
         if (lap == null) {
           val k = try {
@@ -487,16 +570,18 @@ internal object RoomFloor {
         if (disc == null && !h.count(true) && h.lap == null) error("the try can't be counted")
         big.set(name != "floor")
         counting.set(disc == null)
-        atWork = true
         Log.i(TAG, "$name begins, ${if (h.lap == null) "kept, " else ""}try ${if (disc == null) h.tries else if (space == null) stops + 1 else tries + 1}, ${m.availMem / 1_000_000} MB free, ${heapLeft() / 1_000_000} of Java's")
+        val b = begin(h.id)
         try {
           when (name) {
             "disc" -> {
-              disc = part("disc") { below(h, lap!!, level!!, marks, room, if (hot) 2 else DISC_THREADS, ::check) { from = it } }
+              disc = part("disc") { below(h, lap!!, level!!, marks, room, b.steps, if (hot) 2 else DISC_THREADS, ::check) { from = it } }
               if (disc == READY) floor = READY // the old shape shows the same photos
               if (disc != READY || from?.solved == null) space = FAILED // without the lap there is nothing to make it of
               h.counted()
               stops = 0
+              b.steps.close()
+              b.made = from
             }
             "space" -> {
               space = part("space") { above(h, lap!!, level!!, marks, room, from!!, if (hot) 2 else DISC_THREADS, ::check) }
@@ -508,7 +593,7 @@ internal object RoomFloor {
             }
           }
         } catch (e: Stopped) {
-          Log.i(TAG, "$name stopped${if (e.counts) "" else ", not counted"}")
+          Log.i(TAG, "$name stopped${if (e.counts) "" else ", not counted"}, kept ${b.steps.last}, ${b.steps.bytes / 1000} kB")
           since = 0
           if (disc == null) {
             if (e.counts) h.counted() else h.count(false)
@@ -519,6 +604,7 @@ internal object RoomFloor {
           } else if (!e.counts) tries--
         } finally {
           atWork = false
+          if (space == null && !h.deleted) rest(h.ctx, b) else letGo(b)
         }
         if (space != null) from = null
         if (h.tries >= LapKeep.TRIES && disc != null && disc != READY) unkeep(h)
@@ -528,9 +614,13 @@ internal object RoomFloor {
       if (disc != null && h.kept && !h.gone) synchronized(this) { tired.add(h.id) } // stopped by a new sweep, it goes on after that
       return true
     } finally {
+      atWork = false
       cameras.unregisterAvailabilityCallback(watch)
     }
   }
+
+  /** Something else that is big is at work: a sweep whose picture is still joined, distances that come later, "Build again". */
+  private fun others() = GlintCamera.finishing || RoomLater.atWork || RoomRebuild.atWork
 
   /** None of the three must cost the room another. */
   private fun part(name: String, run: () -> String): String = try {
@@ -556,9 +646,9 @@ internal object RoomFloor {
 
   /** The pictures for the look from inside. READY = with the photos of the floor. [made]: hears what was stored. */
   private fun below(
-    h: Held, lap: FloorViews, level: RoomPano.Level, marks: List<SphereMark>, room: PanoSource, threads: Int, check: () -> Unit, made: (Disc) -> Unit,
+    h: Held, lap: FloorViews, level: RoomPano.Level, marks: List<SphereMark>, room: PanoSource, rest: SphereRest, threads: Int, check: () -> Unit, made: (Disc) -> Unit,
   ): String {
-    val d = disc(h.ctx, h.id, views(lap, level, room, marks), threads, null, { !h.deleted }, check) // once it is made it is stored, also when a new sweep begins
+    val d = disc(h.ctx, h.id, views(lap, level, room, marks, rest), threads, null, { !h.deleted }, check) // once it is made it is stored, also when a new sweep begins
     if (!d.stored) return FAILED
     made(d)
     h.stored = true
@@ -585,6 +675,11 @@ internal object RoomFloor {
     tell(h, true)
     return READY
   }
+
+  /** The same pictures? Else somebody made them again in the meantime. */
+  private fun same(a: RoomSphere?, b: RoomSphere): Boolean =
+    a != null && a.tiles.size == b.tiles.size && a.tiles.indices.all { a.tiles[it].contentEquals(b.tiles[it]) } && a.low != null && b.low != null &&
+      a.low.tiles.size == b.low.tiles.size && a.low.tiles.indices.all { a.low.tiles[it].contentEquals(b.low.tiles[it]) }
 
   /** [SphereRun.Made.alone], when another try would end the same way. */
   private val ALONE_FOR_GOOD = setOf("no lap", "trust")
@@ -656,15 +751,15 @@ internal object RoomFloor {
 
   // ---------------------------------------------------------------- the inside view: the turn's picture made again, and what lies below it
 
-  /** Everything the builder gets, from a scan as from a kept sweep. */
-  fun views(lap: FloorViews, level: RoomPano.Level, s: PanoSource, marks: List<SphereMark>): SphereRoom {
+  /** Everything the builder gets, from a scan as from a kept sweep. [rest]: see [SphereRoom.rest]. */
+  fun views(lap: FloorViews, level: RoomPano.Level, s: PanoSource, marks: List<SphereMark>, rest: SphereRest? = null): SphereRoom {
     val order = lap.parts.indices.sortedBy { lap.parts[it] } // the lap may have gone to the left
     val views = SphereViews(
       lap.w, lap.h, lap.focal, order.map { SphereShot(lap.parts[it], lap.told[it], null, lap.spin[it]) }, { lap.view(order[it]) },
       level.sides.map { v -> SphereShot(v.view, v.rows, DoubleArray(3) { v.at[it] * level.arm }, 0.0) }, { SphereViews.read(level.sides[it].jpeg, Imgcodecs.IMREAD_REDUCED_GRAYSCALE_2) },
       StoredBand(s.width, s.height, s.topDeg.toDouble(), s.heightDeg.toDouble(), s.tiles, s.seen), marks,
     )
-    return SphereRoom(views, { SphereViews.rgb(level.sides[it].jpeg) }, s.depth?.mm, s.depth?.w ?: 0, s.depth?.h ?: 0)
+    return SphereRoom(views, { SphereViews.rgb(level.sides[it].jpeg) }, s.depth?.mm, s.depth?.w ?: 0, s.depth?.h ?: 0, rest)
   }
 
   /** [alone]: as [SphereRun.Made.alone]. [about]: numbers only. [sphere]: the last that was packed, stored or not, and [solved], what it was painted with: see [space]. */
@@ -684,7 +779,7 @@ internal object RoomFloor {
     try {
       val made = most.use { crewed(threads) { crew -> SphereRun.run(r, crew, { log.add(it) }, check) } }
       try {
-        about.put("alone", made.alone ?: JSONObject.NULL).put("again", made.again).put("steps", JSONObject(made.ms as Map<*, *>))
+        about.put("after", r.rest?.after ?: JSONObject.NULL).put("alone", made.alone ?: JSONObject.NULL).put("again", made.again).put("steps", JSONObject(made.ms as Map<*, *>))
           .put("stepMb", JSONObject(made.steps.associate { it.name to it.most })).put("signs", numbers(made.signs))
           .put("marks", JSONArray().also { a -> made.painted.marks.forEach { m -> a.put(JSONArray(listOf(m.id, m.rel, m.elevation, m.sure))) } })
         var stored = false

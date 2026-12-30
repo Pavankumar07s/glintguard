@@ -244,6 +244,24 @@ test('why there is no floor to look down on: said while it comes or waits and wh
   for (const line of ['floorComing', 'floorWaits', 'floorUnfit', 'floorFailed']) assert.ok(INSIDE[line].length < 75, line);
 });
 
+test('how much of the floor is made: whole percent, said by a line that asks for it itself', () => {
+  assert.deepEqual([undefined, null, 0, NaN, '0.5'].map(L.floorPercent), [null, null, null, null, null], 'not begun, or an older native part: the words without a number');
+  assert.deepEqual([0.001, 0.1414, 0.29, 0.5326, 0.98, 1].map(L.floorPercent), [1, 14, 28, 53, 98, 99], 'and never 100, for then the floor is there');
+  for (const p of [1, 53, 99]) assert.ok(INSIDE.floorShare(p).length < 75 && INSIDE.floorShare(p).includes(`${p}%`));
+  const words = source('r3/shell/FloorWords.tsx');
+  assert.match(words, /const ASK_MS = 1000;/);
+  assert.match(words, /Glint\.depthStatus\(\)\.floorShare/);
+  assert.match(words, /accessibilityLiveRegion="polite" accessibilityLabel=\{INSIDE\.floorComing\}/, 'TalkBack says it once, not every second');
+  const stage = source('r3/shell/RoomStage.tsx');
+  assert.match(stage, /line === 'floorComing' \? <ComingWords \/> :/);
+  for (const f of ['r3/shell/RoomStage.tsx', 'r3/screens/RoomScreen.tsx', 'r3/shell/LookAround.tsx']) assert.doesNotMatch(source(f), /floorShare/, `${f} is not drawn again for the number`);
+  const kt = (f) => readFileSync(new URL(`../modules/glint/android/src/main/java/expo/modules/glint/${f}.kt`, import.meta.url), 'utf8');
+  assert.match(kt('DepthModel'), /"floorShare" to RoomFloor\.share/);
+  // every step has its share, and they only grow
+  const takes = [...kt('SphereRun').match(/val TAKES = listOf\(([^\n]+)\)/)[1].matchAll(/"(\w+)" to (\d+)/g)].map((m) => m[1]);
+  for (const [, step] of kt('SphereRun').matchAll(/share\("(\w+)"\)/g)) assert.ok(takes.includes(step), step);
+});
+
 test('news that change nothing for a screen are the same news', () => {
   const work = () => ({ later: null, floor: { id: 'a', state: 'ready', inside: 'coming' }, pending: ['a', 'b'] });
   assert.ok(L.sameWork(work(), work()));

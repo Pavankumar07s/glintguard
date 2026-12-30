@@ -23,6 +23,8 @@ internal class SphereRoom(
   val whole: ((Int) -> Mat)?,
   /** how far things are, as RoomDepth has it: millimetres in the frame of [SphereViews.band], 0 = not measured. Null = the phone has none */
   val mm: ShortArray?, val mmW: Int, val mmH: Int,
+  /** what an earlier run has finished, and where this one leaves it when it is stopped. Null = nobody goes on with it */
+  val rest: SphereRest? = null,
 )
 
 /**
@@ -55,36 +57,64 @@ internal object SphereRun {
 
   /**
    * Slow, on the calling thread and those of [crew]. [log]: numbers only, from any thread. [check] is asked often, from any thread: what it throws goes through, with
-   * every Mat let go. Throws too when not even the level turn can be painted: then the room stays as it is.
+   * every Mat let go. Throws too when not even the level turn can be painted: then the room stays as it is. After a stop the same [SphereRoom.rest] goes on after the last
+   * finished step.
    */
   fun run(room: SphereRoom, crew: Crew, log: (String) -> Unit, check: () -> Unit): Made {
     val ask = Ask(check)
     val signs = LinkedHashMap<String, Double>()
+    val rest = room.rest ?: SphereRest(false)
+    rest.begin(room)
+    rest.after?.let { log("goes on after $it, ${rest.bytes / 1000} kB kept") }
     Watch(log).use { w ->
       ask()
       val v = room.views
-      var again = false
-      val level = w.step("level") { level(room, crew, log, ask).also { again = it.second }.first }
+      val was = try { rest.level(crew) } catch (e: Throwable) { ask.passes(e); rest.clear(); null }
+      val (level, again) = was ?: w.step("level") { level(room, crew, log, ask) }
       try {
+        rest.on(again)
+        rest.far(share("level"))
         signs["again"] = if (again) 1.0 else 0.0
         var alone: String? = null
         var painted: SpherePainted? = null
         var solved: SphereSolved? = null
-        if (v.floor.isEmpty() || v.level.isEmpty()) alone = "no lap" else try {
-          val floor = floor(v, level, crew, log, ask, w, signs) { solved = it }
+        if (v.floor.isEmpty() || v.level.isEmpty()) alone = "no lap" else for (from in listOf(rest.last, null)) try {
+          alone = null
+          val floor = floor(v, level, crew, log, ask, w, signs, rest) { solved = it }
           if (floor == null) alone = "trust" else floor.use { painted = paint(v, level, again, it, crew, log, ask, w) }
+          break
         } catch (e: Throwable) { // incl. OutOfMemoryError: the level turn alone needs far less
           ask.passes(e)
           alone = "${w.last}: ${e.message?.take(120) ?: e.javaClass.simpleName}"
+          rest.clear()
+          if (from == null || from == "level") break
+          log("once more without what was kept, $alone") // it must not be the kept results that cost the room its floor
         }
         alone?.let { log("level turn alone, $it") }
         val all = painted ?: paint(v, level, again, null, crew, log, ask, w)
         signs.putAll(all.signs)
+        rest.far(share("paint"))
         return Made(all, again, alone, w.steps.toList(), signs, solved.takeIf { alone == null })
+      } catch (e: Throwable) {
+        if (ask.stopped && rest.wanted) try {
+          w.step("keep level") { rest.level(level, again, crew) }
+        } catch (_: Throwable) { // incl. OutOfMemoryError: then it is made again
+          rest.clear()
+        }
+        throw e
       } finally {
         level.close()
       }
     }
+  }
+
+  /** What each step takes on the A52s, ms (30 December, warm, three threads). Then the pictures are packed and stored. */
+  private val TAKES = listOf("level" to 8900, "match" to 6800, "solve" to 800, "depth" to 17000, "align" to 12700, "light" to 600, "compose" to 8000, "shelf" to 1000, "paint" to 5900, "store" to 1200)
+
+  /** How much of the work is done when this step is over, 0 to 1. */
+  fun share(step: String): Double {
+    val n = TAKES.indexOfFirst { it.first == step }
+    return TAKES.take(n + 1).sumOf { it.second } / TAKES.sumOf { it.second }.toDouble()
   }
 
   /** The picture all else is built on, and whether it is a new one. */
@@ -109,15 +139,18 @@ internal object SphereRun {
 
   /** Everything between the level turn's picture and the painter. Null = not enough photos whose place is sure. Each step's results go as soon as nobody needs them. */
   private fun floor(
-    v: SphereViews, level: SphereBand, crew: Crew, log: (String) -> Unit, ask: Ask, w: Watch, signs: MutableMap<String, Double>,
+    v: SphereViews, level: SphereBand, crew: Crew, log: (String) -> Unit, ask: Ask, w: Watch, signs: MutableMap<String, Double>, rest: SphereRest,
     keep: (SphereSolved) -> Unit,
   ): SpherePaint.Floor? {
     val nl = v.level.size
     val all = SphereIn(lens(v), turn(v) + v.floor.map { SphereCam.floor("f${it.id}", it.rows, it.spin) }, nl, photos(v))
-    val solved = w.step("match") { SphereMatch(all, crew, log, ask).run() }.let { spots ->
+    val solved = rest.solved ?: run {
+      val spots = rest.spots?.let { SphereSpots(it.spots, it.same, crew) } ?: w.step("match") { SphereMatch(all, crew, log, ask).run() }.also { rest.match(it) }
+      rest.far(share("match"))
       ask()
-      w.step("solve") { SphereSolve(all, log, ask).run(spots) }
+      w.step("solve") { SphereSolve(all, log, ask).run(spots) }.also { rest.solve(it) }
     }
+    rest.far(share("solve"))
     keep(solved)
     signs["points"] = solved.points.size / 3.0
     signs["ground"] = solved.ground
@@ -129,15 +162,26 @@ internal object SphereRun {
     var cuts: SphereCuts? = null
     var done = false
     try {
-      Bag().use { b ->
+      val lit = rest.tone
+      val was = if (lit == null) null else rest.cuts(crew)
+      if (was != null) {
+        cuts = was.first
+        maps.addAll(was.second)
+        tone = lit
+        for ((name, x) in lit!!.signs) signs["light.$name"] = x
+      } else Bag().use { b ->
         val (band, seen) = SphereChart.band(level, SphereChart.N / 2).also { b.add(it.first); b.add(it.second) }
         val near = SphereDepth(solved, all.view, crew, ask)
         val fits: Array<SphereFit>
         try {
-          val q = w.step("depth") { near.run() }
+          val meshes = rest.depth ?: arrayOfNulls<FloatArray>(solved.floor).also { rest.depths(it) }
+          val q = w.step("depth") { near.run(meshes) { rest.far(share("solve") + (share("depth") - share("solve")) * it / solved.floor) } }
           ask()
           fits = w.step("align") {
-            val o = SphereAlign(solved, q, near::small, crew, log, ask).run(band, seen)
+            val o = rest.fit ?: SphereAlign(solved, q, near::small, crew, log, ask).run(band, seen, rest.turns) {
+              rest.aligned(it)
+              rest.far(share("depth") + (share("align") - share("depth")) * it.done / SphereAlign.TURNS)
+            }.also { rest.aligned(it) }
             near.close()
             val laid = arrayOfNulls<SphereMap>(solved.floor)
             try {
@@ -150,9 +194,11 @@ internal object SphereRun {
         } finally {
           near.close()
         }
+        rest.far(share("align"))
         ask()
-        val even = w.step("light") { light.solve(maps, band, seen) }
+        val even = rest.tone ?: w.step("light") { light.solve(maps, band, seen) }.also { rest.light(it) }
         tone = even
+        rest.far(share("light"))
         for ((name, x) in even.signs) signs["light.$name"] = x
         ask()
         cuts = w.step("compose") {
@@ -162,9 +208,19 @@ internal object SphereRun {
       }
       val c = cuts ?: return null
       for ((name, x) in c.signs) signs["cuts.$name"] = x
+      rest.far(share("compose"))
+      if (was == null && rest.wanted) w.step("keep") { // the painter uses them up
+        try {
+          rest.cuts(c, maps, crew)
+        } catch (e: Throwable) { // incl. OutOfMemoryError: it must not cost the room its floor
+          ask.passes(e)
+          rest.clear()
+        }
+      }
       ask()
       // Made a second time (a second of work) and not kept from the first: 7.7 MB each, just when the cuts need the most memory
       w.step("shelf") { crew.each(solved.floor) { k -> if (c.used[k]) { ask(); light.correct(k, tone!!).use { shelf.keep(k, it) } } } }
+      rest.far(share("shelf"))
       done = true
       return SpherePaint.Floor(c, maps, shelf, DoubleArray(solved.floor) { solved.cams[nl + it].bear() })
     } finally {
@@ -192,6 +248,7 @@ internal object SphereRun {
   /** The caller's check, which remembers what it threw: that must not be taken for a step that went wrong. */
   class Ask(private val check: () -> Unit) : () -> Unit {
     @Volatile private var stop: Throwable? = null
+    val stopped get() = stop != null
     override fun invoke() = try { check() } catch (e: Throwable) { stop = stop ?: e; throw e }
     /** Throws [e], or what the check threw, if it is not for us to go on. */
     fun passes(e: Throwable) {

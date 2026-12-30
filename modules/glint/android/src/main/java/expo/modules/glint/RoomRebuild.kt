@@ -27,7 +27,21 @@ internal object RoomRebuild {
   fun list(ctx: Context): List<String> =
     (root(ctx).listFiles() ?: emptyArray()).filter { File(it, "meta.json").exists() }.map { it.name }.sortedDescending()
 
+  /** One is being made: nothing else that is big should begin ([RoomFloor], [RoomLater]). */
+  @Volatile var atWork = false
+    private set
+
+  /** One at a time: on 30 December two ran side by side, took twice as long, and the second found the depth model taken. The same goes for a room that is made after a scan. */
   fun run(ctx: Context, id: String, o: Options): String {
+    synchronized(this) {
+      if (atWork) error("Another sweep is being built")
+      if (RoomFloor.atWork || RoomLater.atWork || GlintCamera.finishing) error("A room is still being made")
+      atWork = true
+    }
+    return try { build(ctx, id, o) } finally { atWork = false }
+  }
+
+  private fun build(ctx: Context, id: String, o: Options): String {
     require(id in list(ctx)) { "No such sweep" }
     val dir = File(root(ctx), id)
     val meta = JSONObject(File(dir, "meta.json").readText())

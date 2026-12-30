@@ -47,22 +47,30 @@ internal class SphereAlign(
 ) {
   private val many = s.floor
 
+  /** The warp after the first [done] of the [ROUNDS]. */
+  class Turns(val done: Int, val warp: Array<FloatArray>)
+
   /**
    * [band], [seen]: SphereChart.band(level turn, SphereChart.N / 2), RGB and 0 or 1. They stay with the caller, unchanged. Throws what [check] throws.
+   * [begun]: what an earlier run, stopped halfway, gave to [turned], which gets every round but the last.
    */
-  fun run(band: Mat, seen: Mat): SphereAligned {
-    val warp = Array(many) { FloatArray(LW * LH * 2) }
+  fun run(band: Mat, seen: Mat, begun: Turns? = null, turned: (Turns) -> Unit = {}): SphereAligned {
+    val warp = Array(many) { begun?.warp?.get(it)?.copyOf() ?: FloatArray(LW * LH * 2) }
     var last = emptyList<Told>()
     val lines = arrayOfNulls<Mat>(many)
     val under = under(band, seen)
     try {
-      crew.each(many) { k -> check(); lines[k] = ridges(small(s.level + k)) }
+      Bag().use { b ->
+        val combs = combs(b)
+        crew.each(many) { k -> check(); lines[k] = ridges(small(s.level + k), combs) }
+      }
       val floor = Array(many) { onFloor(it) }
-      for (turn in ROUNDS.indices) {
+      for (turn in (begun?.done ?: 0) until ROUNDS.size) {
         last = search(ROUNDS[turn], under, lines, floor, warp)
         check()
         val x = Joint(last, many, ROUNDS[turn].stiff, crew, check).solve(ROUNDS[turn].soft)
         for (k in 0 until many) for (i in warp[k].indices) warp[k][i] += x[k * LW * LH * 2 + i].toFloat()
+        if (turn < ROUNDS.size - 1) turned(Turns(turn + 1, Array(many) { warp[it].copyOf() }))
         say("round $turn, " + listOf("band" to 0, "next" to 1, "lines" to 2).joinToString { (name, kind) ->
           val e = last.filter { it.kind == kind }.flatMap { it.miss.asList() }
           "$name ${e.size} miss %.2f %.2f".format(share(e, 0.5), share(e, 0.8))
@@ -150,24 +158,43 @@ internal class SphereAlign(
     Sheet(0, 0, SphereDepth.even(g), b.keep(on))
   }
 
+  /** The 12 long thin filters, each turned a little further, as what they do to the waves of a picture [WIDE] x [HIGH]. */
+  private fun combs(b: Bag) = Array(12) { k ->
+    val m = 2 * THIN + 1
+    val v = thin(k * PI / 12)
+    // round the first px, for then nothing moves
+    val a = FloatArray(WIDE * HIGH)
+    for (i in v.indices) a[(i / m - THIN + HIGH) % HIGH * WIDE + (i % m - THIN + WIDE) % WIDE] = v[i]
+    val o = b.add(Mat(HIGH, WIDE, CvType.CV_32F))
+    o.put(0, 0, a)
+    Core.dft(o, o)
+    o
+  }
+
   /** Thin straight lines (the joints between tiles) out of the grain: the strongest answer of 12 long thin filters, with its sign, round 128. */
-  private fun ridges(photo: Mat): Mat = Bag().use { b ->
+  private fun ridges(photo: Mat, combs: Array<Mat>): Mat = Bag().use { b ->
     val g = b.mat()
     photo.convertTo(g, CvType.CV_32F)
-    val n = photo.rows() * photo.cols()
-    val best = FloatArray(n)
-    val one = FloatArray(n)
-    val r = b.mat()
-    val m = 2 * THIN + 1
-    val kernel = b.add(Mat(m, m, CvType.CV_32F))
-    for (k in 0 until 12) {
-      kernel.put(0, 0, thin(k * PI / 12))
-      Imgproc.filter2D(g, r, CvType.CV_32F, kernel, Point(-1.0, -1.0), 0.0, Core.BORDER_REFLECT)
-      r.get(0, 0, one)
-      for (i in 0 until n) if (abs(one[i]) > abs(best[i])) best[i] = one[i]
+    val w = photo.cols()
+    val h = photo.rows()
+    val waves = b.mat()
+    Core.copyMakeBorder(g, waves, THIN, HIGH - h - THIN, THIN, WIDE - w - THIN, Core.BORDER_REFLECT)
+    Core.dft(waves, waves)
+    val one = b.mat()
+    val most = b.mat()
+    val least = b.mat()
+    for (c in combs) {
+      Core.mulSpectrums(waves, c, one, 0)
+      Core.dft(one, one, Core.DFT_INVERSE or Core.DFT_SCALE or Core.DFT_REAL_OUTPUT, h + THIN)
+      if (most.empty()) { one.copyTo(most); one.copyTo(least) } else { Core.max(most, one, most); Core.min(least, one, least) }
     }
-    val out = ByteArray(n) { (128 + 5 * best[it]).coerceIn(0f, 255f).toInt().toByte() }
-    Mat(photo.rows(), photo.cols(), CvType.CV_8UC1).also { it.put(0, 0, out) }
+    val under = b.mat()
+    Core.add(most, least, one)
+    Core.compare(one, Scalar(0.0), under, Core.CMP_LT)
+    least.copyTo(most, under)
+    val out = Mat()
+    b.add(most.submat(Rect(THIN, THIN, w, h))).convertTo(out, CvType.CV_8U, 5.0, 127.5) // it cuts the rest off, convertTo rounds
+    out
   }
 
   /** A thin line at an angle, minus a wider one. */
@@ -381,7 +408,14 @@ internal class SphereAlign(
     val r = common(a, b) ?: return none
     val both = both(g, cut(g, a.on, a, r), cut(g, b.on, b, r), 15) ?: return none
     val spots = g.add(MatOfPoint())
-    Imgproc.goodFeaturesToTrack(cut(g, a.grey, a, r), spots, count, 0.01, 9.0, both, 7)
+    // no further round it than its filters look
+    val near = Imgproc.boundingRect(both).let { e ->
+      val x = max(e.x - 8, 0)
+      val y = max(e.y - 8, 0)
+      Rect(x, y, min(e.x + e.width + 8, r.width) - x, min(e.y + e.height + 8, r.height) - y)
+    }
+    r.x += near.x; r.y += near.y; r.width = near.width; r.height = near.height
+    Imgproc.goodFeaturesToTrack(cut(g, a.grey, a, r), spots, count, 0.01, 9.0, g.add(both.submat(near)), 7)
     val n = spots.rows()
     if (n == 0) return none
     val p = IntArray(2 * n).also { spots.get(0, 0, it) }
@@ -495,7 +529,7 @@ internal class SphereAlign(
   /**
    * All warps together: least squares over what was found, with each warp smooth. What does not fit counts less from one solve to the next.
    * 12,096 unknowns with 18 photos, all coupled round the lap. Conjugate gradients; each photo solved by itself (Cholesky) is the guess for the next
-   * step, so only what goes from photo to photo has to be found step by step.
+   * step, and what whole photos do together, solved for all of them at once: a third of the steps it takes without that.
    */
   private class Joint(private val told: List<Told>, private val many: Int, stiff: Double, private val crew: Crew, private val check: () -> Unit) {
     private val size = 2 * NODES * many
@@ -505,16 +539,100 @@ internal class SphereAlign(
     private val force = told.map { DoubleArray(3 * it.n) }
     /** each photo by itself: lower half of its matrix, row by row, the diagonal last; then its Cholesky factor */
     private val own = Array(many) { DoubleArray(2 * NODES * ROW) }
+    /** What whole photos do together: [EVEN] even shapes for each, for each node of the warp. */
+    private val shape = DoubleArray(EVEN * NODES).also { a ->
+      for (n in 0 until NODES) {
+        val u = 2.0 * (n % LW) / (LW - 1) - 1
+        val v = 2.0 * (n / LW) / (LH - 1) - 1
+        doubleArrayOf(1.0, u, v, u * v, u * u, v * v).copyInto(a, EVEN * n)
+      }
+    }
+    /** the same at each match, for its two photos */
+    private val si = told.map { t -> shapes(t.ni, t.wi, t.n) }
+    private val sj = told.map { t -> if (t.j < 0) null else shapes(t.nj, t.wj, t.n) }
+    /** how stiff these shapes are, the same for all photos */
+    private val firm = DoubleArray(EVEN * EVEN).also { a ->
+      for (n in 0 until NODES) for (u in 0 until EVEN) {
+        var s = HOLD * shape[EVEN * n + u]
+        for (c in smooth.first[n] until smooth.first[n + 1]) s += smooth.by[c] * shape[EVEN * smooth.col[c] + u]
+        for (v in 0 until EVEN) a[EVEN * u + v] += s * shape[EVEN * n + v]
+      }
+    }
+    private val few = 2 * EVEN * many
+    /** the shapes' matrix, then its Cholesky factor as in [own]; what pulls at them; how far they go */
+    private val whole = DoubleArray(few * few)
+    private val pulls = DoubleArray(few)
+    private val go = DoubleArray(few)
     /** which of [told] each photo is in */
     private val mine = Array(many) { k -> told.indices.filter { told[it].i == k || told[it].j == k }.toIntArray() }
 
-    /** Three at a time: handing out takes its time too, and this is done a thousand times. */
+    /** Three at a time: handing out takes its time too, and this is done hundreds of times. */
     private fun photos(job: (Int) -> Unit) = crew.each((many + 2) / 3) { g -> for (k in 3 * g until min(3 * g + 3, many)) job(k) }
+
+    private fun shapes(node: IntArray, w: DoubleArray, n: Int) = DoubleArray(EVEN * n) { i ->
+      val m = i / EVEN
+      val e = i % EVEN
+      val a = EVEN * node[m] + e
+      w[4 * m] * shape[a] + w[4 * m + 1] * shape[a + EVEN] + w[4 * m + 2] * shape[a + EVEN * LW] + w[4 * m + 3] * shape[a + EVEN * (LW + 1)]
+    }
+
+    /** The matrix of the even shapes, solved as far as it can be before anything is asked. */
+    private fun together() {
+      val a = whole
+      a.fill(0.0)
+      for (k in 0 until many) for (u in 0 until EVEN) for (v in 0 until EVEN) for (e in 0..1) a[(2 * (EVEN * k + u) + e) * few + 2 * (EVEN * k + v) + e] = firm[EVEN * u + v]
+      fun pair(i: Int, j: Int, x: DoubleArray, y: DoubleArray, m: Int, f: DoubleArray, sign: Double) {
+        for (u in 0 until EVEN) for (v in 0 until EVEN) {
+          val c = sign * x[EVEN * m + u] * y[EVEN * m + v]
+          val p = 2 * (EVEN * i + u) * few + 2 * (EVEN * j + v)
+          a[p] += c * f[3 * m]; a[p + 1] += c * f[3 * m + 1]; a[p + few] += c * f[3 * m + 1]; a[p + few + 1] += c * f[3 * m + 2]
+        }
+      }
+      for (e in told.indices) {
+        val t = told[e]
+        val x = si[e]
+        val y = sj[e]
+        for (m in 0 until t.n) {
+          pair(t.i, t.i, x, x, m, force[e], 1.0)
+          if (y != null) { pair(t.j, t.j, y, y, m, force[e], 1.0); if (t.i > t.j) pair(t.i, t.j, x, y, m, force[e], -1.0) else pair(t.j, t.i, y, x, m, force[e], -1.0) }
+        }
+      }
+      for (i in 0 until few) for (j in 0..i) {
+        var v = a[i * few + j]
+        for (u in 0 until j) v -= a[i * few + u] * a[j * few + u]
+        a[i * few + j] = if (i == j) 1 / sqrt(max(v, 1e-12)) else v * a[j * few + j]
+      }
+    }
+
+    /** What [r] of photo [k] does to its even shapes. */
+    private fun gather(k: Int, r: DoubleArray) {
+      val o = 2 * EVEN * k
+      for (u in 0 until 2 * EVEN) pulls[o + u] = 0.0
+      for (n in 0 until NODES) {
+        val a = r[2 * (k * NODES + n)]
+        val b = r[2 * (k * NODES + n) + 1]
+        for (u in 0 until EVEN) { pulls[o + 2 * u] += shape[EVEN * n + u] * a; pulls[o + 2 * u + 1] += shape[EVEN * n + u] * b }
+      }
+    }
+
+    /** The even shapes' part of the guess goes on top of [z]. Gives what it adds to r * z. */
+    private fun even(z: DoubleArray): Double {
+      val a = whole
+      for (i in 0 until few) { var v = pulls[i]; for (j in 0 until i) v -= a[i * few + j] * go[j]; go[i] = v * a[i * few + i] }
+      for (i in few - 1 downTo 0) { val v = go[i] * a[i * few + i]; go[i] = v; for (j in 0 until i) go[j] -= a[i * few + j] * v }
+      for (k in 0 until many) for (n in 0 until NODES) for (u in 0 until EVEN) {
+        val c = shape[EVEN * n + u]
+        z[2 * (k * NODES + n)] += c * go[2 * (EVEN * k + u)]
+        z[2 * (k * NODES + n) + 1] += c * go[2 * (EVEN * k + u) + 1]
+      }
+      return dot(pulls, go, 0, few)
+    }
 
     fun solve(soft: DoubleArray): DoubleArray {
       for (s in soft) {
         check()
         weigh(s)
+        together()
         photos { factor(it) }
         steps()
       }
@@ -608,16 +726,18 @@ internal class SphereAlign(
           }
         }
         part[k] = alone(k, r, z)
+        gather(k, r)
       }
       // everything is measured against the size of the task itself, not against the good start
-      val enough = part.sum() * CLOSE * CLOSE
+      val enough = (part.sum() + even(z)) * CLOSE * CLOSE
       photos { k ->
         times(k, x, ap)
         for (i in 2 * k * NODES until 2 * (k + 1) * NODES) r[i] -= ap[i]
         part[k] = alone(k, r, z)
+        gather(k, r)
       }
+      var now = part.sum() + even(z)
       val p = z.copyOf()
-      var now = part.sum()
       var n = 0
       while (now > enough && n < MOST) {
         photos { k -> part[k] = times(k, p, ap) }
@@ -625,8 +745,9 @@ internal class SphereAlign(
         photos { k ->
           for (i in 2 * k * NODES until 2 * (k + 1) * NODES) { x[i] += a * p[i]; r[i] -= a * ap[i] }
           part[k] = alone(k, r, z)
+          gather(k, r)
         }
-        val next = part.sum()
+        val next = part.sum() + even(z)
         val b = next / now
         for (i in p.indices) p[i] = z[i] + b * p[i]
         now = next
@@ -728,6 +849,8 @@ internal class SphereAlign(
       const val WIDE = 4 * LW
       const val ROW = WIDE + 1
       const val HOLD = 1e-3
+      /** even shapes of a photo: a step, a slope each way, and how these change */
+      const val EVEN = 6
       /** when to stop: a hundred times less changes the first round by 0.1 px of the whole chart at most, and takes twice the steps */
       const val CLOSE = 1e-4
       const val MOST = 600
@@ -746,8 +869,15 @@ internal class SphereAlign(
     private const val GH = SphereDepth.GH
     /** half the size of the filters for thin lines */
     private const val THIN = 11
+    /** a half photo and what the filters need round it, as big as is quick to transform */
+    private const val WIDE = 512
+    private const val HIGH = 675
+    /** every how many px of the photo its place on the chart is worked out: a part of both meshes' steps. And px of the small chart round it that the filters need */
+    private const val EACH = 8
+    private const val ROUND = 12
     /** one point on a line for each square of this size */
     private const val CELL = 14
+    val TURNS get() = ROUNDS.size
     // near things start up to 5 degrees off the band, so it is looked for further out there
     private val ROUNDS = arrayOf(
       Round(34, 52, 1.2, doubleArrayOf(60.0, 30.0, 15.0, 8.0, 4.0)),
@@ -817,45 +947,119 @@ internal class SphereAlign(
      * So SphereChart.lay(img, map, ..., wide = 960). About 5 MB each; whoever asks closes it. From any thread. [warp]: null = none yet.
      */
     fun coords(s: SphereSolved, k: Int, q: FloatArray, warp: FloatArray?): SphereMap {
-      val w = SphereDepth.W / 2
-      val h = SphereDepth.H / 2
       val c = s.cams[s.level + k]
-      val p = FloatArray(2 * w * h)
-      val near = FloatArray(w * h)
+      val n = SphereChart.SMALL
+      // where every 8th px of the photo lies on the small chart: both meshes bend there only, so between them it is as good as straight on. And how much it counts there
+      val gw = SphereDepth.W / EACH + 1
+      val gh = SphereDepth.H / EACH + 1
+      val at = FloatArray(3 * gw * gh)
       val o = DoubleArray(3)
-      for (y in 0 until h) {
-        val gy = (y + 0.5) * 2 / G
-        val ly = (y + 0.5) * 2 / L
-        val gj = gy.toInt() * GW
-        val lj = ly.toInt() * LW
-        val gb = gy - gy.toInt()
-        val lb = ly - ly.toInt()
-        for (x in 0 until w) {
-          val i = y * w + x
-          val gx = (x + 0.5) * 2 / G
-          val g = gj + gx.toInt()
-          val ga = gx - gx.toInt()
-          val v = (q[g] * (1 - ga) + q[g + 1] * ga) * (1 - gb) + (q[g + GW] * (1 - ga) + q[g + GW + 1] * ga) * gb
-          near[i] = v.toFloat()
-          s.lens.flat(2.0 * x + 1, 2.0 * y + 1, o)
-          s.lens.ray(c, o[0], o[1], o, unit = false)
-          SphereChart.place(c.at[0] + o[0] / v, c.at[1] + o[1] / v, c.at[2] + o[2] / v, o)
-          if (warp != null) {
-            val lx = (x + 0.5) * 2 / L
-            val a = lx - lx.toInt()
-            val n = 2 * (lj + lx.toInt())
-            val d = n + 2 * LW
-            for (e in 0..1) o[e] += (warp[n + e] * (1 - a) + warp[n + 2 + e] * a) * (1 - lb) + (warp[d + e] * (1 - a) + warp[d + 2 + e] * a) * lb
-          }
-          p[2 * i] = o[0].toFloat()
-          p[2 * i + 1] = o[1].toFloat()
+      var x0 = n.toFloat()
+      var y0 = n.toFloat()
+      var x1 = -1f
+      var y1 = -1f
+      for (y in 0 until gh) for (x in 0 until gw) {
+        val px = (x * EACH).toDouble()
+        val py = (y * EACH).toDouble()
+        val v = mesh(q, px / G, py / G, GW, GH, 1, 0)
+        s.lens.flat(px, py, o)
+        s.lens.ray(c, o[0], o[1], o, unit = false)
+        SphereChart.place(c.at[0] + o[0] / v, c.at[1] + o[1] / v, c.at[2] + o[2] / v, o)
+        if (warp != null) for (e in 0..1) o[e] += mesh(warp, px / L, py / L, LW, LH, 2, e)
+        val u = (o[0] / SphereChart.LOW - 0.5).toFloat()
+        val w = (o[1] / SphereChart.LOW - 0.5).toFloat()
+        val i = 3 * (y * gw + x)
+        at[i] = u; at[i + 1] = w; at[i + 2] = exp(6 * v).toFloat() // what is in front wins
+        if (u.isFinite() && w.isFinite()) { x0 = min(x0, u); x1 = max(x1, u); y0 = min(y0, w); y1 = max(y1, w) }
+      }
+      val m = Mat(n, n, CvType.CV_32FC2, Scalar.all(0.5))
+      val on = Mat.zeros(n, n, CvType.CV_8UC1)
+      // the part where it lies, with room for the filters
+      val left = max(0, x0.toInt() - ROUND)
+      val top = max(0, y0.toInt() - ROUND)
+      val wide = min(n, x1.toInt() + ROUND + 1) - left
+      val high = min(n, y1.toInt() + ROUND + 1) - top
+      if (wide > 0 && high > 0) lay(at, gw, m, on, Rect(left, top, wide, high))
+      return SphereMap(m, on)
+    }
+
+    /** Number [e] of [each] at a place between the nodes of a mesh. */
+    private fun mesh(a: FloatArray, x: Double, y: Double, w: Int, h: Int, each: Int, e: Int): Double {
+      val i = min(x.toInt(), w - 2)
+      val j = min(y.toInt(), h - 2)
+      val s = x - i
+      val t = y - j
+      val k = each * (j * w + i) + e
+      val d = k + each * w
+      return (a[k] * (1 - s) + a[k + each] * s) * (1 - t) + (a[d] * (1 - s) + a[d + each] * s) * t
+    }
+
+    /**
+     * Turns round where the places of a photo lie: every second px of it is laid on part [r] of the small chart, [m] and [ons] get which one lies where.
+     * [at]: of [coords], [gw] in a row.
+     */
+    private fun lay(at: FloatArray, gw: Int, m: Mat, ons: Mat, r: Rect) = Bag().use { b ->
+      val w = r.width
+      val h = r.height
+      val sum = FloatArray(w * h * 3)
+      val row = FloatArray(max(3 * gw, 3 * w))
+      val each = EACH / 2
+      for (y in 0 until SphereDepth.H / 2) {
+        val up = 3 * gw * (y / each)
+        val t = (y % each + 0.5f) / each
+        for (i in 0 until 3 * gw) row[i] = at[up + i] * (1 - t) + at[up + 3 * gw + i] * t
+        for (x in 0 until SphereDepth.W / 2) {
+          val d = 3 * (x / each)
+          val s = (x % each + 0.5f) / each
+          val u = row[d] * (1 - s) + row[d + 3] * s - r.x
+          val v = row[d + 1] * (1 - s) + row[d + 4] * s - r.y
+          if (!(u > -1 && v > -1 && u < w && v < h)) continue
+          val i = (u + 1).toInt() - 1
+          val j = (v + 1).toInt() - 1
+          val front = row[d + 2] * (1 - s) + row[d + 5] * s
+          val a = u - i
+          val c = (v - j) * front
+          val f = front - c
+          val k = 3 * (j * w + i)
+          if (j >= 0) { if (i >= 0) add(sum, k, (1 - a) * f, x, y); if (i < w - 1) add(sum, k + 3, a * f, x, y) }
+          if (j < h - 1) { if (i >= 0) add(sum, k + 3 * w, (1 - a) * c, x, y); if (i < w - 1) add(sum, k + 3 * w + 3, a * c, x, y) }
         }
       }
-      val m = SphereChart.invert(p, near, w, h)
-      // from the grid of every second px to the photo itself
-      m.at.convertTo(m.at, -1, 2.0)
-      Core.add(m.at, Scalar.all(0.5), m.at)
-      return m
+      val hit = ByteArray(w * h)
+      for (k in hit.indices) {
+        val o = 3 * k
+        val g = sum[o + 2]
+        if (g > 1e-3f) {
+          hit[k] = 1
+          sum[o] /= g; sum[o + 1] /= g; sum[o + 2] = 1f
+        } else { sum[o] = 0f; sum[o + 1] = 0f; sum[o + 2] = 0f }
+      }
+      // small gaps between the px are filled from round about
+      val some = b.add(Mat(h, w, CvType.CV_8UC1))
+      some.put(0, 0, hit)
+      val five = b.add(Mat.ones(5, 5, CvType.CV_8U))
+      val full = b.mat()
+      Imgproc.dilate(some, full, five)
+      Imgproc.erode(full, full, five, Point(-1.0, -1.0), 1, Core.BORDER_CONSTANT, Scalar(0.0))
+      val all = b.add(Mat(h, w, CvType.CV_32FC3))
+      all.put(0, 0, sum)
+      Imgproc.GaussianBlur(all, all, Size(0.0, 0.0), 1.2)
+      val on = ByteArray(w * h).also { full.get(0, 0, it) }
+      val to = FloatArray(2 * w * h)
+      for (y in 0 until h) {
+        all.get(y, 0, row)
+        for (x in 0 until w) {
+          val k = y * w + x
+          val g = row[3 * x + 2]
+          val own = hit[k].toInt() != 0
+          for (e in 0..1) to[2 * k + e] = (if (own) sum[3 * k + e] else row[3 * x + e] / max(g, 1e-6f)) * 2 + 0.5f // from every second px to the photo itself
+          if (g <= 1e-3f) on[k] = 0
+        }
+      }
+      b.add(m.submat(r)).put(0, 0, to)
+      b.add(ons.submat(r)).put(0, 0, on)
     }
+
+    private fun add(sum: FloatArray, k: Int, g: Float, x: Int, y: Int) { sum[k] += g * x; sum[k + 1] += g * y; sum[k + 2] += g }
   }
 }

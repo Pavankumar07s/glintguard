@@ -330,19 +330,27 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     }
   }
 
-  /** What stands reaches down over the floor. What does not hangs on its wall and stays in the wall's picture. */
+  /**
+   * What stands reaches down over the floor. What does not hangs on its wall and stays in the wall's picture.
+   * Parts with less than 2 degrees between them count as one: thin legs and the board they carry seldom touch in the picture.
+   */
   private fun stands(on: ByteArray) {
+    val near = on.copyOf()
+    kernel(9) { k -> bytes(near) { m -> ring(m, 16) { a, o -> Imgproc.morphologyEx(a, o, Imgproc.MORPH_CLOSE, k) } } }
     val more = KW / 3 // once more behind the end: things lie across the seam
     val w = KW + more
-    val wide = ByteArray(w * KH) { on[it / w * KW + it % w % KW] }
-    val (label, size) = parts(wide, w)
-    val foot = IntArray(size.size)
+    val (label, parts) = parts(ByteArray(w * KH) { near[it / w * KW + it % w % KW] }, w)
+    val size = IntArray(parts.size)
+    val foot = IntArray(parts.size)
     for (i in label.indices) {
       val c = i / w * KW + i % w % KW
-      if (wide[i] > 0 && floor[c] && sinE[i / w] / shell[c] < q.g + .02) foot[label[i]]++
+      if (on[c] == 0.toByte()) continue
+      size[label[i]]++
+      if (floor[c] && sinE[i / w] / shell[c] < q.g + .02) foot[label[i]]++
     }
-    on.fill(0)
-    for (i in label.indices) if (label[i] > 0 && foot[label[i]] > 90 && size[label[i]] > 220) on[i / w * KW + i % w % KW] = 1
+    val stay = BooleanArray(on.size)
+    for (i in label.indices) if (label[i] > 0 && foot[label[i]] > 90 && size[label[i]] > 220) stay[i / w * KW + i % w % KW] = true
+    for (i in on.indices) if (!stay[i]) on[i] = 0
   }
 
   /** Closed: a small hole of the same thing, a crumb of it left on the wall. */

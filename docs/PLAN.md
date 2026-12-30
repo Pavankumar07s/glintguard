@@ -437,3 +437,15 @@ Pending, in order:
 - **Fault found:** in the room of 14:25 the wall behind the bed stands about 1 m too far back (its lower edge is hidden by the bed), so a band of wall lies on the floor. Being repaired.
 - **Fault of the developer page:** the link `?build=` starts the work twice when the app was closed before. Only for us, but it doubles time and memory.
 - **Still to test:** a new scan with build 11 (no lag in the floor turn; the floor comes after closing the app).
+
+**30 December 2026, evening. A new scan on the phone; build 12; `master` is up to date; the Final is split into lanes.**
+- **New scan with build 11 (17:30, A52s):** no lag: 1053 screen frames in the floor turn, none late, worst 29 ms. 18 of 18 parts. The result came 24.5 s after the turn, the floor and the room from above
+  by themselves, 2 min 37 s after it. 40 s of that because opening the camera threw the finished part away. Camera confirmed.
+- **Build 12** (built on the laptop, device test pending):
+  - The wall behind the bed: a skirting counts only with floor colour in front of it, every wall is checked against its own solved points, wall-coloured patches no longer lie on the floor, thin legs and
+    their table top count as one thing. Three recordings of one room are right now. 172 spoiled copies: 102 right, 4 wrong, 66 refused (build 11: 44, 72, 56).
+  - A stop costs only the step it was in, and the line shows a percentage (ROOMVIEW.md 5.15).
+  - Second half of the speed work: 28 % less time in that half on the laptop with 3 threads, the same picture to the eye.
+  - Repairs of two reviews: a lap left late lost the room picture; two big jobs at once; the lowest free memory; a new scan goes before a kept room.
+- **Known:** 4 of 27 laptop solves of that room get no room from above (the older view stays); the curtain wall is up to 20 % too near; the bed cover of one recording has a hole. All tests are of one room.
+- **The Final:** `docs/FINAL.md`, issues and board: three lanes, three phones expected, "let's start the work of my lane".

@@ -1,10 +1,38 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import Glint from '@glint';
+
 import { INSIDE } from '../data/copy';
 import { Txt } from '../parts/Txt';
 import { K } from '../tokens';
-import type { FloorLine } from './roomLook';
+import { type FloorLine, floorPercent } from './roomLook';
+
+const ASK_MS = 1000;
+const percentNow = () => {
+  try {
+    return floorPercent(Glint.depthStatus().floorShare);
+  } catch {
+    return null; // an older native part
+  }
+};
+
+/**
+ * "Adding the floor", and how much of it is made. It asks for the number itself, once a second, so only this line is drawn again and not the picture under it.
+ * TalkBack says it once and without the number, else it would never stop.
+ */
+export function ComingWords() {
+  const [percent, setPercent] = useState(percentNow);
+  useEffect(() => {
+    const t = setInterval(() => setPercent(percentNow()), ASK_MS);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <View accessible accessibilityLiveRegion="polite" accessibilityLabel={INSIDE.floorComing}>
+      <Txt t="hint" center color={K.textOnCamera} importantForAccessibility="no" style={styles.shadow}>{percent === null ? INSIDE.floorComing : INSIDE.floorShare(percent)}</Txt>
+    </View>
+  );
+}
 
 /** Long enough to read. */
 const READ_MS = 12_000;
@@ -21,7 +49,7 @@ export function FloorWords({ line }: { line: NonNullable<FloorLine> }) {
   if (ends && read) return null;
   return (
     <View pointerEvents="none">
-      <Txt t="hint" center color={K.textOnCamera} accessibilityLiveRegion="polite" style={styles.shadow}>{INSIDE[line]}</Txt>
+      {line === 'floorComing' ? <ComingWords /> : <Txt t="hint" center color={K.textOnCamera} accessibilityLiveRegion="polite" style={styles.shadow}>{INSIDE[line]}</Txt>}
     </View>
   );
 }

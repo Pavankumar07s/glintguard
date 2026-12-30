@@ -199,9 +199,11 @@ export function createFloorLap(deps: FloorLapDeps) {
     /** The scan is paused or left: no lap and no line, and nothing waits any more. */
     quit() {
       if (step === 'off') return;
+      const ran = on() || step === 'asking' || step === 'skipping';
       if (on() || step === 'asking') deps.skip();
       if (step !== 'over') close();
       else release();
+      if (ran) deps.ended(); // the picture is made only now: a lap that they left late must not cost it its time
     },
     /** Runs it when the lap and its last line are over: at once without one. */
     then(run: () => void) {

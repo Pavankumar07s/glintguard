@@ -83,7 +83,7 @@ internal class SpaceCalm(
  * room in the picture. Then what of them is bare. work/sphere/model: box.py and calm.py. No Android in here.
  *
  * Not every room has four walls with a skirting. [box] says no ([SpaceNo]) rather than guess. Its word for the log is one of: "no lap" (the floor was not photographed),
- * "solve" (the solved places can't be right), "skirting" (seen on fewer than 3 walls), "wall" (one is neither seen nor known to the points), "open" (much lies behind a
+ * "solve" (the solved places can't be right), "skirting" (not seen on two walls that meet), "wall" (one is hidden, and points and corners do not tell), "open" (much lies behind a
  * wall), "corner" (much stands high up inside: not four sides, or a large cupboard), "points" (they are not where the walls are), "size".
  */
 internal object SpaceRoom {
@@ -137,6 +137,8 @@ internal object SpaceRoom {
     /** log of the light, and how much it changes sideways along an upright line. One column more than a turn, so that reading goes round */
     private val light: FloatArray
     private val edge: FloatArray
+    /** [TILES], [PLAIN] or 0. Half as fine as the sheet */
+    private val kind: ByteArray
 
     init {
       if (sheet.cols() != w || sheet.rows() != h || sheet.type() != CvType.CV_8UC3) error("sheet")
@@ -154,6 +156,9 @@ internal object SpaceRoom {
         val mean = b.mat()
         Imgproc.blur(d, mean, Size(1.0, 41.0))
         edge = wrapped(mean)
+        val small = b.mat()
+        Imgproc.resize(sheet, small, Size(w / 2.0, h / 2.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        kind = kinds(b.add(feats(small)))
       }
       check()
     }
@@ -168,6 +173,39 @@ internal object SpaceRoom {
       }
       return out
     }
+
+    /**
+     * The colour that most of the picture shows from [from] to [to] degrees below the eye: log of the light, shares of red and blue. [f]: feats, half as fine as the sheet.
+     */
+    private fun tone(f: FloatArray, from: Double, to: Double): FloatArray {
+      val part = ((HIGH + from) * FINE / 2).toInt() * (w / 2) until ((HIGH + to) * FINE / 2).toInt() * (w / 2)
+      val many = IntArray(BINS * BINS)
+      fun bin(x: Float) = (x / TINT).toInt().coerceIn(1, BINS - 2)
+      for (i in part) many[bin(f[3 * i + 1]) * BINS + bin(f[3 * i + 2])]++
+      fun round(k: Int) = (-1..1).sumOf { a -> (-1..1).sumOf { many[k + a * BINS + it] } }
+      val best = (1 until BINS - 1).flatMap { a -> (1 until BINS - 1).map { a * BINS + it } }.maxByOrNull(::round)!!
+      val own = part.filter { abs(bin(f[3 * it + 1]) - best / BINS) < 2 && abs(bin(f[3 * it + 2]) - best % BINS) < 2 }
+      return FloatArray(3) { k -> middle(FloatArray(own.size) { f[3 * own[it] + k] }, 0.5) }
+    }
+
+    /**
+     * What has the floor's colour, what the walls', and what neither. A line on the floor has floor on this side of it: the upper edge of a bed or of a pillow before a light
+     * wall looks just like a skirting, and a wall was found that way at twice its distance. And where one sees the wall's colour, there is no floor.
+     */
+    private fun kinds(m: Mat): ByteArray {
+      val f = FloatArray(3 * m.cols() * m.rows()).also { m.get(0, 0, it) }
+      val low = tone(f, 45.0, 62.0)
+      val high = tone(f, -12.0, 8.0)
+      val two = sq2((low[1] - high[1]) / TINT) + sq2((low[2] - high[2]) / TINT) > 1.5f * 1.5f
+      return ByteArray(f.size / 3) { i ->
+        fun off(t: FloatArray) = sq2((f[3 * i + 1] - t[1]) / TINT) + sq2((f[3 * i + 2] - t[2]) / TINT)
+        fun lit(t: FloatArray) = f[3 * i] - t[0] > -1f && f[3 * i] - t[0] < 0.8f
+        val a = off(low)
+        val b = if (two) off(high) else 1e9f
+        (if (a <= b) (if (a < 9f && lit(low)) TILES else 0) else if (b < 4f && lit(high)) PLAIN else 0).toByte()
+      }
+    }
+    private fun kind(across: Int, down: Int) = kind[(down shr 6).coerceAtMost(h / 2 - 1) * (w / 2) + Math.floorMod(across shr 6, w / 2)].toInt()
 
     /** Places in 1/32 px, as OpenCV reads between pixels. */
     private fun across(x: Double, y: Double): Int {
@@ -226,7 +264,7 @@ internal object SpaceRoom {
             val sk = at(light, col[j], row[o + 1])
             val s2 = at(light, col[j], row[o + 2])
             val fl = at(light, col[j], row[o + 3])
-            on[j] = up - sk > 0.06f && abs(sk - s2) < 0.15f && fl - s2 > -0.08f
+            on[j] = up - sk > 0.06f && abs(sk - s2) < 0.15f && fl - s2 > -0.08f && kind(col[j], row[o + 3]) == TILES
             much[j] = (up - sk).coerceIn(0f, 0.25f)
           }
           runs(on)
@@ -280,7 +318,8 @@ internal object SpaceRoom {
       val out = DoubleArray(8)
       val ends = DoubleArray(16)
       val foot = DoubleArray(4)
-      private val post = DoubleArray(4)
+      /** of the corners 0-2, 0-3, 1-2, 1-3 */
+      val post = DoubleArray(4)
       val worth: Double
 
       init {
@@ -307,8 +346,8 @@ internal object SpaceRoom {
       to[at + 1] = (o[2 * i] * dj - o[2 * j] * di) / det
     }
 
-    /** Every 2 cm along the foot of wall [i]: [each] gets the light of the wall above the skirting, of the skirting's upper and lower part, and of the floor. */
-    private inline fun along(ends: DoubleArray, i: Int, hs: Double, each: (Float, Float, Float, Float) -> Unit) {
+    /** Every 2 cm along the foot of wall [i]: [each] gets the light of the wall above the skirting, of the skirting's upper and lower part, and of the floor, and what that looks like. */
+    private inline fun along(ends: DoubleArray, i: Int, hs: Double, each: (Float, Float, Float, Float, Int) -> Unit) {
       val ax = ends[4 * i]
       val ay = ends[4 * i + 1]
       val dx = ends[4 * i + 2] - ax
@@ -320,14 +359,15 @@ internal object SpaceRoom {
         val y = ay + dy * t
         val c = across(x, y)
         val f = sqrt(x * x + y * y)
-        each(at(light, c, down(g + hs + 0.05, f)), at(light, c, down(g + hs - 0.045, f)), at(light, c, down(g + 0.04, f)), at(light, c, down(g - 0.04, f)))
+        val near = down(g - 0.04, f)
+        each(at(light, c, down(g + hs + 0.05, f)), at(light, c, down(g + hs - 0.045, f)), at(light, c, down(g + 0.04, f)), at(light, c, near), kind(c, near))
       }
     }
 
     private fun foot(ends: DoubleArray, i: Int, hs: Double): Double {
       var sum = 0.0
-      along(ends, i, hs) { up, sk, s2, fl ->
-        sum += ((up - sk).coerceIn(-0.1f, 0.35f) + (fl - s2).coerceIn(-0.05f, 0.1f) - (abs(sk - s2) - 0.12f).coerceIn(0f, 0.3f)).coerceIn(0f, 0.4f)
+      along(ends, i, hs) { up, sk, s2, fl, what ->
+        if (what == PLAIN) sum -= 0.1 else if (what == TILES) sum += ((up - sk).coerceIn(-0.1f, 0.35f) + (fl - s2).coerceIn(-0.05f, 0.1f) - (abs(sk - s2) - 0.12f).coerceIn(0f, 0.3f)).coerceIn(0f, 0.4f)
       }
       return sum * 0.02
     }
@@ -377,7 +417,7 @@ internal object SpaceRoom {
       fun better(all: List<Try>, rough: Boolean): List<Try> {
         val done = arrayOfNulls<Try>(all.size)
         crew.each(all.size) { done[it] = finer(all[it], if (rough) ROUGH else CLOSE) }
-        return done.map { it!! }.sortedByDescending { it.worth + agree(it) }
+        return done.map { it!! }.sortedByDescending { it.worth + agree(it.out, it.p.copyOfRange(1, 5)) }
       }
       val rough = better(from, true)
       val done = better(rough.take(LAST), false)
@@ -415,12 +455,14 @@ internal object SpaceRoom {
       for (a in 0 until m) for (b in 0 until m) for (c in 0 until m) for (d in 0 until m) {
         val v = foot[0][(a * m + c) * m + d] + foot[1][(b * m + c) * m + d] + foot[2][(c * m + a) * m + b] + foot[3][(d * m + a) * m + b] +
           post[0][a * m + c] + post[1][a * m + d] + post[2][b * m + c] + post[3][b * m + d] + point[0][a] + point[1][b] + point[2][c] + point[3][d]
-        if (top.size < EACH || v > top.last().first) {
+        if (top.size < MANY || v > top.last().first) {
           top.add(top.indexOfFirst { it.first < v }.let { if (it < 0) top.size else it }, v to intArrayOf(a, b, c, d))
-          if (top.size > EACH) top.removeAt(EACH)
+          if (top.size > MANY) top.removeAt(MANY)
         }
       }
-      return top.map { (v, k) ->
+      val told = arrayOfNulls<Pair<Double, IntArray>>(top.size)
+      crew.each(top.size) { q -> val (v, k) = top[q]; told[q] = v + agree(out, DoubleArray(4) { may[it][k[it]] }) to k }
+      return told.map { it!! }.sortedByDescending { it.first }.take(EACH).map { (v, k) ->
         val start = DoubleArray(4) { may[it][k[it]] }
         Try(doubleArrayOf(turn, start[0], start[1], start[2], start[3], 0.0, 0.0, 0.0, 0.0), SKIRT, start, null).let { v to it }
       }
@@ -461,7 +503,7 @@ internal object SpaceRoom {
     /** Metres of the foot of wall [i] along which a skirting is clearly seen, at least 10 cm in one go. */
     private fun clear(ends: DoubleArray, i: Int, hs: Double): Double {
       val on = ArrayList<Boolean>()
-      along(ends, i, hs) { up, sk, s2, fl -> on.add(up - sk > 0.06f && abs(sk - s2) < 0.15f && fl - s2 > -0.08f) }
+      along(ends, i, hs) { up, sk, s2, fl, what -> on.add(what == TILES && up - sk > 0.06f && abs(sk - s2) < 0.15f && fl - s2 > -0.08f) }
       val all = on.toBooleanArray()
       runs(all)
       return all.count { it } * 0.02
@@ -470,25 +512,45 @@ internal object SpaceRoom {
     /** The sure points, x y z, for the sake of speed in one go. */
     private val sure = s.apart.indices.filter { s.apart[it] > APART }.let { use -> DoubleArray(3 * use.size) { s.points[3 * use[it / 3] + it % 3] } }
 
-    /** Do the solved points lie on the walls and the floor, and none far behind them? */
-    private fun agree(t: Try): Double {
+    /**
+     * Do the solved points lie on the walls and the floor, and none far behind them? And is there no wall far behind what one sees above the eye that way: hardly any
+     * furniture is that high. Each wall is asked for itself, for a chart on one of them can have more points than all others together. Nor is there one that no point comes near
+     * to ([short]): all of them lie on what stands before a nearer wall.
+     */
+    private fun agree(out: DoubleArray, away: DoubleArray): Double {
       var near = 0
       var behind = 0
-      val nx = DoubleArray(4) { t.out[2 * it] / t.p[1 + it] }
-      val ny = DoubleArray(4) { t.out[2 * it + 1] / t.p[1 + it] }
+      val all = IntArray(4)
+      val gone = IntArray(4)
+      val high = IntArray(4)
+      val front = IntArray(4)
+      val to = IntArray(4)
+      val nx = DoubleArray(4) { out[2 * it] / away[it] }
+      val ny = DoubleArray(4) { out[2 * it + 1] / away[it] }
       for (k in sure.indices step 3) {
         var r = sure[k + 2] / g
-        for (i in 0..3) r = max(r, sure[k] * nx[i] + sure[k + 1] * ny[i])
-        if (r > 0.85 && r < 1.15) near++ else if (r > 1.3) behind++
+        var at = -1
+        for (i in 0..3) { val v = sure[k] * nx[i] + sure[k + 1] * ny[i]; if (v > r) { r = v; at = i } }
+        if (r > 0.85 && r < 1.15) near++ else if (r > FAR) behind++
+        if (at < 0) continue
+        all[at]++
+        if (r > FAR) gone[at]++
+        if (r > REACH) to[at]++
+        if (sure[k + 2] > 0) { high[at]++; if (r < SHORT) front[at]++ }
       }
-      return (2.0 * near - 5.0 * behind) * 3 / sure.size
+      fun share(a: IntArray, of: IntArray) = (0..3).sumOf { if (of[it] < 10) 0.0 else a[it].toDouble() / of[it] }
+      return (2.0 * near - 5.0 * behind) * 3 / sure.size - share(front, high) - 2 * share(gone, all) - (0..3).count { short(to[it], all[it]) }
     }
+
+    /** Of [all] points that way only so few come near to the wall. */
+    private fun short(near: Int, all: Int) = all >= 30 && near < 0.1 * all
 
     /** Is it a room with four walls that can be trusted? The limits were found with one real room, spoiled copies of it and made-up rooms (work/sphere/port/3d-room/cases.py). */
     private fun judge(t: Try): SpaceBox {
       val signs = LinkedHashMap<String, Double>()
       signs["turn"] = t.p[0]
       signs["worth"] = t.worth
+      for (c in 0..3) signs["post${c / 2}${2 + c % 2}"] = t.post[c]
       val seen = BooleanArray(4)
       for (i in 0..3) {
         val clear = clear(t.ends, i, t.hs)
@@ -496,6 +558,7 @@ internal object SpaceRoom {
         val beside = BESIDE.sumOf { d -> clear(t.ends.copyOf().also { e -> for (k in 0..3) e[4 * i + k] += d * t.out[2 * i + k % 2] }, i, t.hs) } / BESIDE.size
         seen[i] = clear >= CLEAR && clear >= MORE * beside
         signs["long$i"] = hypot(t.ends[4 * i + 2] - t.ends[4 * i], t.ends[4 * i + 3] - t.ends[4 * i + 1])
+        signs["far$i"] = t.p[1 + i]
         signs["clear$i"] = clear
         signs["beside$i"] = beside
       }
@@ -503,6 +566,10 @@ internal object SpaceRoom {
       val on = IntArray(4)
       val here = IntArray(4)
       val gone = IntArray(4)
+      val to = IntArray(4)
+      // the same of those above the eye alone, where hardly any furniture is in the way: all of them, and how many are on the wall
+      val up = IntArray(4)
+      val upon = IntArray(4)
       var near = 0
       var high = 0
       var front = 0
@@ -515,23 +582,29 @@ internal object SpaceRoom {
         if (f > r) continue
         on[i]++
         if (r > 0.85 && r < 1.15) here[i]++
-        if (r > 1.3) gone[i]++
+        if (r > FAR) gone[i]++
+        if (r > REACH) to[i]++
         // hardly any furniture is higher than the eye: what stands there far from the wall is another wall
-        if (sure[k + 2] > 0) { high++; if (r < 0.7) front++ }
+        if (sure[k + 2] > 0) { high++; up[i]++; if (r < SHORT) front++ else if (r > 0.85 && r < 1.15) upon[i]++ }
       }
       for (i in 0..3) {
         signs["here$i"] = here[i].toDouble() / max(1, on[i])
         signs["gone$i"] = gone[i].toDouble() / max(1, on[i])
+        signs["up$i"] = upon[i].toDouble() / max(1, up[i])
+        // what stands before a wall may hide its skirting. Then two of three have to know the wall: the points, and the upright edges at its two ends
+        signs["told$i"] = (0..1).count { t.post[if (i < 2) 2 * i + it else 2 * it + i - 2] > EDGE } + if (up[i] >= 10 && 2 * upon[i] > up[i] || on[i] >= 10 && 2 * here[i] > on[i]) 1.0 else 0.0
       }
       signs["near"] = near * 3.0 / sure.size
       signs["front"] = front.toDouble() / max(1, high)
       fun no(why: String): Nothing = throw SpaceNo(why, signs.entries.joinToString(" ") { "${it.key}=${Math.round(it.value * 100) / 100.0}" })
-      if (seen.count { it } < 3) no("skirting")
+      // two that meet hold the turn, and the floor under the walls
+      if (!(seen[0] || seen[1]) || !(seen[2] || seen[3])) no("skirting")
       for (i in 0..3) {
         if (signs["long$i"]!! !in 1.2..12.0) no("size")
         if (gone[i] >= 10 && gone[i] > OPEN * on[i]) no("open")
-        // what stands before a wall may hide its skirting: then the points have to know it
-        if (!seen[i] && here[i] < (if (signs["clear$i"]!! < CLEAR) 0.5 else 0.2) * on[i]) no("wall")
+        if (!seen[i] && signs["told$i"]!! < 2) no("wall")
+        // what looks like a skirting for a part of the wall may be the edge of a bed: some point has to lie on it, or most of it is seen
+        if (to[i] < max(5.0, 0.1 * on[i]) && signs["clear$i"]!! < 0.5 * signs["long$i"]!!) no("wall")
       }
       if (near * 3 < NEAR * sure.size || (0..3).count { here[it] > 0.2 * on[it] } < 2) no("points")
       if (front >= 10 && front > FRONT * high) no("corner")
@@ -542,11 +615,19 @@ internal object SpaceRoom {
   // when it gives up
   /** a wall's skirting counts as seen: metres of it, and so many times more than beside it */
   private const val CLEAR = 0.5
-  private const val MORE = 1.4
+  private const val MORE = 3.0
+  /** an upright edge where two walls meet: of 0.8 at most */
+  private const val EDGE = 0.2
+  /** a point so many times farther than the wall lies behind it. The solve can be a fifth out in the size of things: 1.27 for a chart that hangs on the wall */
+  private const val FAR = 1.45
   /** a wall is open when more than this share of the points that way lies far behind it */
   private const val OPEN = 0.2
   /** at least this share of all points lies on the walls and the floor (15 %), and on two of the walls a fifth of theirs */
   private const val NEAR = 0.3
+  /** what one sees above the eye so much nearer than the wall is not on it */
+  private const val SHORT = 0.7
+  /** a point so far out, against the wall, may lie on it. In 22 solves of one room each wall had at least 39 % of its points beyond, and one that was not there 1 % at most */
+  private const val REACH = 0.72
   /** at most this share of the points above the eye stands well inside the room */
   private const val FRONT = 0.08
 
@@ -562,9 +643,15 @@ internal object SpaceRoom {
   private const val QUARTER = DIRS / 4
   private const val SKIRT = 0.09
   private const val EACH = 4
+  /** of all combinations of a turn, so many are asked whether the points agree */
+  private const val MANY = 60
   private val TURNS = doubleArrayOf(-1.5, -0.75, 0.0, 0.75, 1.5)
   private const val STARTS = 12
   private const val LAST = 3
+  /** for the floor's colour: shares of red and blue in steps of [TINT] */
+  private const val BINS = 60
+  private const val TILES = 1
+  private const val PLAIN = 2
   private val ROUGH = doubleArrayOf(1.0, 0.5)
   private val CLOSE = doubleArrayOf(0.25, 0.12, 0.06)
   private val POST = doubleArrayOf(0.6, 0.45, 0.3, 0.15, 0.0, -0.1, -0.2)

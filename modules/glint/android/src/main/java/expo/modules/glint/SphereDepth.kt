@@ -8,6 +8,7 @@ import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import org.opencv.video.DISOpticalFlow
 import java.lang.ref.Reference
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,13 +39,16 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
 
   init { require(lens.w == W && lens.h == H) { "photo ${lens.w} x ${lens.h}" } }
 
-  /** One mesh of [GW] x [GH] for each photo of the floor lap. Throws what [check] throws. */
-  fun run(): Array<FloatArray> {
+  /**
+   * One mesh of [GW] x [GH] for each photo of the floor lap. Throws what [check] throws. [out]: what an earlier run, stopped halfway, has finished; the others are written
+   * into it as they come. [one]: hears how many there are.
+   */
+  fun run(out: Array<FloatArray?> = arrayOfNulls(floors), one: (Int) -> Unit = {}): Array<FloatArray> {
     val row = FloatArray(2 * HW * HH) { (if (it % 2 == 0) it / 2 % HW else it / 2 / HW).toFloat() }
     itself.create(HH, HW, CvType.CV_32FC2)
     itself.put(0, 0, row)
-    val out = arrayOfNulls<FloatArray>(floors)
-    crew.each(floors) { k -> out[k] = Photo(s.level + k).solve() }
+    val there = AtomicInteger(out.count { it != null })
+    crew.each(floors) { k -> if (out[k] == null) { out[k] = Photo(s.level + k).solve(); one(there.incrementAndGet()) } }
     return Array(floors) { out[it]!! }
   }
 
@@ -294,10 +298,10 @@ internal class SphereDepth(private val s: SphereSolved, private val photo: (Int)
       m.add(more.submat(4, 4 + HH, 4, 4 + HW)).copyTo(uv)
       Core.inRange(uv, INNER, OUTER, ok)
       if (Core.countNonZero(ok) < 0.06 * HW * HH) return null
-      a.setTo(GREY)
+      a.fill(GREY)
       small(k).copyTo(a, ok)
       Imgproc.remap(small(j), laid, uv, none, Imgproc.INTER_LINEAR, Core.BORDER_CONSTANT, GREY)
-      b.setTo(GREY)
+      b.fill(GREY)
       laid.copyTo(b, ok)
       flow.calc(a, b, moved)
       ran = true

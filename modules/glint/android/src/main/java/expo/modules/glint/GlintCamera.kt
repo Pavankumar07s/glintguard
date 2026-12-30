@@ -2349,6 +2349,8 @@ class GlintCamera(
     @Volatile private var joining: RoomPano? = null
     /** The room picture that is being made after a sweep, sharp or not: "Skip the picture" ends it. */
     @Volatile private var making: RoomPicture? = null
+    /** The finds, the distances or the picture of the last sweep are still worked out, also when its camera is closed already: nothing else that is big should begin. */
+    val finishing get() = joining != null || making != null
     /** Find it: at most one visual match every 120 ms (the GLINT_LOCK log shows what each one costs, as lockMs) */
     const val LOCK_EVERY_MS = 120L
     const val AF_LOCK_TIMEOUT_MS = 1500L
