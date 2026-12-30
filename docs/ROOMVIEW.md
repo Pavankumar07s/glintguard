@@ -416,6 +416,19 @@ A scan of that day had its floor from above, but nobody made the photos for the 
 - With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12. Photos older than 7 days go then too.
 - **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
 
+### 5.16 Whole floor, no smears, the find in the picture (31 December, build 16). Built, not yet tried on a phone
+
+Found in one new bedroom scan: the floor under the feet was a blurred disc although photos showed it, a dark red cloud lay on the white wall, and the webcam that the sweep had found was not in the picture.
+- **Floor (`SpherePaint.feet`).** Before: the outermost ring that was under 98.5 % seen decided, and all inside it was blurred, plus 7 degrees. Now only what no photo shows is filled, in its real shape, with the colour and the light of
+  the bare floor round it (a bed, a mat or a table leg gives no colour) and grain as strong as the floor's. No lines or things are drawn. Where the chosen photo ends, another one that sees the place is painted.
+  Real photo within 35 degrees of straight down, five recordings: 34, 59, 62, 59, 78 % before, 79, 91, 86, 92, 94 % now. `plainBelowFeet` is now the radius of a round patch as large as the filled part, `plainMost` its furthest corner.
+- **Light (`SphereLevel`).** A photo learns its light from the phone's panorama only where both show the same thing. The cloud came from the red curtain, which the panorama had where the photo had the wall.
+- **Finds.** `SphereMark.sights` says where the photos of the turn show a find (kept with the lap, "sights" in its head; older laps have none and are read as before). The first six finds each keep a photo that shows them whole, cuts near them
+  are dear, and their place is computed from that photo, not searched for. Largest error where it could be measured: 0.14 degrees, 0.89 before.
+- **From above (`SpaceThings`, `SpaceMesh`, `SpaceRun`).** Pieces of one thing are joined, upright things of unknown depth stand as one cut-out, what hangs on a wall stays in the wall's picture. Loose things in the five rooms: 172 before, 93 now.
+- **Known:** a cut can still go through a near thing that is not a find (in the new scan the left side of the sofa ends in a straight edge). From the side and behind, things are a skin seen from one place, with ragged edges.
+  A room whose walls are hidden all round, like the kitchen, still gets no view from above. All limits were set on five recordings of one home.
+
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
 C adds both to the Developer part of `settings.tsx`.

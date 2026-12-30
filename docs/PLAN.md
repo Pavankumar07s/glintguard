@@ -473,3 +473,12 @@ Pending, in order:
   a wait of some seconds after each sweep, and it never ran on a phone. To be taken up again when the rules miss a lens that it sees.
 - **Build 15 on the A52s (01:00), in `master`:** opens, the kitchen has its real floor from inside. Infrared: the purple light on the monitor that got no ring before gets one at once and keeps it, also at ISO 3400; 4 to 19 ms a look.
 - **Device test pending:** a new kitchen sweep with the hidden phone; infrared across a room and with a remote.
+
+**31 December 2026, 03:20. The room picture repaired: whole floor, no smears, the find in the picture; build 16.**
+- **New bedroom scan (01:05, build 15):** the hidden webcam on the pillow was 1st with 0.95 and confirmed by a close-up. But the room picture was poor: a blurred disc under the feet, a red cloud on the wall, and the webcam itself was missing
+  in the picture. Causes and repairs: `docs/ROOMVIEW.md` 5.16.
+- **The phone was held too flat** in the floor turn (44 to 52 degrees down), and the app accepted it from 42. Now it asks for the angle that leaves no hole, worked out from the lens (56 on the A52s), and a guide on the screen shows the phone from the side
+  with the angle to reach.
+- **Each of the three repairs** was made by one agent and checked by a second one on five recordings, with spoiled copies too. The second found and repaired eight faults of the first.
+- **Known:** the left side of the sofa ends in a straight edge; things from above are ragged from the side and behind; the kitchen still gets no room from above.
+- **Device test pending:** everything in build 16, first the two kept rooms, then a new scan with the guide.

@@ -3,6 +3,7 @@ package expo.modules.glint
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.MatOfDouble
 import org.opencv.core.Point
 import org.opencv.core.Rect
 import org.opencv.core.Scalar
@@ -34,7 +35,7 @@ internal class SphereLook(
   /** never more than this from the screen's top to its bottom */
   val mostHigh: Double,
   val startMiddle: Double, val startHigh: Double,
-  /** so far round straight down nobody saw the floor: its even tone */
+  /** what nobody saw below the feet is as large as a round patch of so many degrees: the floor's even colour. Its own shape is seldom round, signs["plainMost"] = how far it reaches */
   val plainBelowFeet: Double,
   /** bearings at which the floor lap misses photos */
   val askAgain: IntArray,
@@ -145,7 +146,13 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
       val nine = b.add(Mat.ones(9, 9, CvType.CV_8U))
       Imgproc.erode(o, o, nine)
       close(c, o)
-      plain = feet(c, o)
+      val patch = try { feet(c, o) } catch (e: RuntimeException) { // then the soft tone of [close] stays there
+        check()
+        say("feet: ${e.message?.take(120) ?: e.javaClass.simpleName}")
+        HOLE.toDouble() to HOLE.toDouble()
+      }
+      plain = Math.rint(patch.first * 10) / 10
+      signs["plainMost"] = patch.second
       done("holes")
     }
     val inside = inside(level, c != null)
@@ -168,7 +175,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     val look = look(inside, light.line, plain, ask)
     // the very same picture: nothing has moved
     val moves = if (level === phone && c == null) null else SphereMoves(phone, band, level.top, crew, check)
-    val moved = moves?.use { it.finds(marks) } ?: marks.map { SphereMoved(it.id, it.rel, it.elevation, true) }
+    val moved = moves?.use { it.finds(marks, level, floor?.cuts) } ?: marks.map { SphereMoved(it.id, it.rel, it.elevation, true) }
     done("marks")
     signs["plain"] = plain
     signs["up"] = look.edgeUp
@@ -357,7 +364,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     // above this only the level turn's picture is shown
     val high = SphereCompose.PT - ((0 until PH).firstOrNull { y -> (0 until PW).any { f.cuts.under[y * PW + it].toInt() != SphereCompose.BAND } } ?: PH) / PS.toDouble() + 1
     val most = 2 * f.cuts.soft.max()
-    val plan = Plan(off, paints, near, spots, high.toFloat(), f.cuts.rim.max() + most, f.cuts.rim.min() - max(most, 0.3f))
+    val plan = Plan(off, paints, near, spots, high.toFloat(), f.cuts.rim.max() + most, f.cuts.rim.min() - max(most, 0.3f), ons)
     // small ones: then little is laid that is not shown
     tiles(SphereChart.N, SphereChart.N, 188, 188) { x0, y0, x1, y1 -> chartTile(f, plan, level, out, on, x0, y0, x1, y1) }
   }
@@ -368,7 +375,31 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
    */
   private class Plan(
     val off: Array<Mat?>, val paints: BooleanArray, val near: Array<IntArray>, val spots: Array<BooleanArray>, val high: Float, val over: Float, val below: Float,
-  )
+    val ons: Array<ByteArray>,
+  ) {
+    /** Whether photo [k] shows this px of the chart (as [where] tells it: all four places of the small map round it). */
+    fun sees(k: Int, x: Int, y: Int): Boolean {
+      if (k < 0 || k >= paints.size || !paints[k]) return false
+      val n = SphereChart.SMALL
+      val i = (x - 2) shr 2
+      val j = (y - 2) shr 2
+      if (i < 0 || j < 0 || i > n - 2 || j > n - 2) return false
+      val a = ons[k]
+      val o = j * n + i
+      return a[o].toInt() != 0 && a[o + 1].toInt() != 0 && a[o + n].toInt() != 0 && a[o + n + 1].toInt() != 0
+    }
+
+    /** Of all that are painted and show it, the one that looked most that way; -1 = nobody. */
+    fun other(bears: DoubleArray, rel: Float, x: Int, y: Int): Byte {
+      var best = -1
+      var least = Float.MAX_VALUE
+      for (k in paints.indices) if (paints[k]) {
+        val d = abs(PanoMath.wrap(bears[k] - rel)).toFloat()
+        if (d < least && sees(k, x, y)) { least = d; best = k }
+      }
+      return best.toByte()
+    }
+  }
 
   /** Places of the sheet that a photo shows near its mirror spot. All others need not be asked how near. */
   private fun spots(m: SphereMap, on: ByteArray, glare: Mat): BooleanArray {
@@ -430,6 +461,7 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         for (q in 0..3) if (four[q] == four[e]) g += much[q]
         if (g >= 0.5f) { c = four[e]; break }
       }
+      if (el < LOW_DOWN && !plan.sees(c.toInt(), x + ax, y + ay)) c = plan.other(f.bears, rel, x + ax, y + ay)
       whose[k] = c
       if (c >= 0 && c < there.size) there[c.toInt()] = true
     }
@@ -756,50 +788,357 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     }
   }
 
-  /** Straight down, where nobody saw the floor: its even tone, round, and the picture fades into it evenly. Gives how many degrees it reaches. */
-  private fun feet(chart: Mat, on: Mat): Double = Bag().use { b ->
-    val half = 30 * SphereChart.PPD
+  /**
+   * What nobody saw below the feet gets the floor's own colour, in the hole's own shape: the light goes on evenly from the floor round about, with the photos' own fine
+   * grain, and the edge is narrow. No lines and no things are made up. What stands beside the hole (a bed, a mat, a leg of a table) gives it no colour.
+   * Gives how many degrees it reaches (a round patch that is just as large), and how far its furthest corner is.
+   */
+  private fun feet(chart: Mat, on: Mat): Pair<Double, Double> = Bag().use { b ->
+    val half = FEET * SphereChart.PPD
     val n = 2 * half
     val from = SphereChart.N / 2 - half
-    val far = { x: Int, y: Int -> hypot(x + 0.5f - half, y + 0.5f - half) / SphereChart.PPD }
-    val all = IntArray(29)
-    val good = IntArray(29)
-    val ons = ByteArray(n)
+    val box = Rect(from, from, n, n)
+    // the hole: all that is not seen and hangs together with what is near straight down
+    val hole = b.mat()
+    Core.compare(b.add(on.submat(box)), NOTHING, hole, Core.CMP_EQ)
+    val round = b.add(Mat.zeros(n, n, CvType.CV_8UC1))
+    val middle = Point(half.toDouble(), half.toDouble())
+    Imgproc.circle(round, middle, half - 2, Scalar(255.0), -1)
+    Core.min(hole, round, hole)
+    val parts = b.mat()
+    val many = Imgproc.connectedComponents(hole, parts, 8, CvType.CV_16U)
+    if (many < 2) return@use 0.0 to 0.0
+    val near = BooleanArray(many)
+    val names = ShortArray(n)
+    val mine = ByteArray(n)
+    fun far(x: Int, y: Int) = hypot(x + 0.5f - half, y + 0.5f - half) / SphereChart.PPD
     for (y in 0 until n) {
-      on.get(y + from, from, ons)
-      for (x in 0 until n) {
-        val r = far(x, y).toInt()
-        if (r < 29) { all[r]++; good[r] += ons[x] }
-      }
+      parts.get(y, 0, names)
+      for (x in 0 until n) { val k = names[x].toInt() and 0xffff; if (k > 0 && !near[k] && far(x, y) < HOLE) near[k] = true }
     }
-    val r0 = ((28 downTo 0).firstOrNull { good[it] < 0.985 * all[it] } ?: return@use 0.0) + 1
-    val less = 8
+    var count = 0
+    var furthest = 0f
+    for (y in 0 until n) {
+      parts.get(y, 0, names)
+      for (x in 0 until n) {
+        val k = names[x].toInt() and 0xffff
+        val here = k > 0 && near[k]
+        mine[x] = if (here) 0 else -1
+        if (here) { count++; furthest = max(furthest, far(x, y)) }
+      }
+      hole.put(y, 0, mine)
+    }
+    if (count == 0) return@use 0.0 to 0.0
+    check()
+    // from here on: how far each seen place is from the hole, degrees
+    val away = b.mat()
+    Imgproc.distanceTransform(hole, away, Imgproc.DIST_L2, 5)
+    away.convertTo(away, -1, 1.0 / SphereChart.PPD)
+
+    // all four times smaller: ln of Y, and the colours for each part of light
+    val less = 4
     val m = n / less
     val v = FloatArray(m * m * 3)
-    val part = FloatArray(m * m)
+    val seen = FloatArray(m * m)
     val row = ShortArray(3 * n)
+    val ons = ByteArray(n)
     for (y in 0 until n) {
       chart.get(y + from, from, row)
-      for (x in 0 until 3 * n) v[3 * (y / less * m + x / 3 / less) + x % 3] += Fine.value(row[x]) / (less * less)
-    }
-    for (o in part.indices) if (hypot((o % m + 0.5f) * less - half, (o / m + 0.5f) * less - half) / SphereChart.PPD > r0 + 1) part[o] = 1f
-    onwards(v, part, m, m, 0f)
-    val tone = b.add(Mat(m, m, CvType.CV_32FC3))
-    tone.put(0, 0, v)
-    Imgproc.GaussianBlur(tone, tone, Size(0.0, 0.0), 2.5 * SphereChart.PPD / less)
-    val whole = b.mat()
-    Imgproc.resize(tone, whole, Size(n.toDouble(), n.toDouble()), 0.0, 0.0, Imgproc.INTER_CUBIC)
-    val q = FloatArray(3 * n)
-    for (y in 0 until n) {
-      chart.get(y + from, from, row)
-      whole.get(y, 0, q)
-      for (x in 0 until n) {
-        val t = smooth((far(x, y) - r0) / 7)
-        if (t < 1) for (e in 0..2) row[3 * x + e] = Fine.of(Fine.value(row[3 * x + e]) * t + q[3 * x + e] * (1 - t))
+      on.get(y + from, from, ons)
+      for (x in 0 until n) if (ons[x].toInt() != 0) {
+        val o = y / less * m + x / less
+        seen[o] += 1f / (less * less)
+        for (e in 0..2) v[3 * o + e] += Fine.value(row[3 * x + e]) / (less * less)
       }
-      chart.put(y + from, from, row)
     }
-    r0.toDouble()
+    val small = b.mat()
+    Imgproc.resize(away, small, Size(m.toDouble(), m.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+    val gap = FloatArray(m * m).also { small.get(0, 0, it) }
+    for (o in seen.indices) if (seen[o] > 0.5f) {
+      val l = max(v[3 * o] / seen[o], 0.01f)
+      v[3 * o + 1] = (v[3 * o + 1] / seen[o] - 0.5f) / l
+      v[3 * o + 2] = (v[3 * o + 2] / seen[o] - 0.5f) / l
+      v[3 * o] = ln(l)
+    } else for (e in 0..2) v[3 * o + e] = 0f
+    val floor = ground(v, seen, gap, m)
+    check()
+
+    // the light round the hole, calm, and evenly on into it
+    val part = b.add(Mat(m, m, CvType.CV_32FC1))
+    part.put(0, 0, floor)
+    val sum = b.add(Mat(m, m, CvType.CV_32FC3))
+    sum.put(0, 0, FloatArray(v.size) { v[it] * floor[it / 3] })
+    Imgproc.GaussianBlur(part, part, Size(0.0, 0.0), 0.7 * SphereChart.PPD / less)
+    Imgproc.GaussianBlur(sum, sum, Size(0.0, 0.0), 0.7 * SphereChart.PPD / less)
+    val much = FloatArray(m * m).also { part.get(0, 0, it) }
+    val tone = FloatArray(m * m * 3).also { sum.get(0, 0, it) }
+    // a photo is not as bright as it should be in its last degrees (the lens, the mirrored torch): there the light goes on as it is further out
+    var known = FloatArray(m * m) { if (floor[it] > 0 && much[it] > 0.05f && gap[it] > LAST) 1f else 0f }
+    if (known.count { it > 0 } < 200) known = FloatArray(m * m) { if (floor[it] > 0 && much[it] > 0.05f) 1f else 0f }
+    val size = sqrt(count / PI) / SphereChart.PPD to furthest.toDouble()
+    if (known.none { it > 0 }) return@use size // no floor to go on from: the soft tone of [close] stays
+    val own = FloatArray(v.size) { if (much[it / 3] > 0.05f) tone[it] / much[it / 3] else Float.NaN }
+    for (o in known.indices) if (known[o] > 0) for (e in 0..2) tone[3 * o + e] = own[3 * o + e]
+    onwards(tone, known, m, m, 0f)
+    crew.each(3) { e -> even(tone, known, m, e) }
+    // how much the floor's light is off there, less and less further out: what the photo draws stays
+    val sure = FloatArray(m * m) { if (floor[it] > 0 && known[it] == 0f && !own[3 * it].isNaN()) 1f else 0f }
+    val off = FloatArray(v.size) {
+      val most = if (it % 3 == 0) 0.2f else 0.03f
+      if (sure[it / 3] == 0f) 0f else (tone[it] - own[it]).coerceIn(-most, most)
+    }
+    for (o in seen.indices) {
+      val l = exp(tone[3 * o])
+      tone[3 * o] = l
+      tone[3 * o + 1] = tone[3 * o + 1] * l + 0.5f
+      tone[3 * o + 2] = tone[3 * o + 2] * l + 0.5f
+    }
+
+    // onto the chart, only where the hole and its edge are
+    val some = b.mat()
+    Core.compare(away, Scalar(LAST * 1.5), some, Core.CMP_LT)
+    val r = Imgproc.boundingRect(some)
+    val low = b.add(Mat(m, m, CvType.CV_32FC3))
+    low.put(0, 0, tone)
+    val add = b.add(Mat(m, m, CvType.CV_32FC3))
+    add.put(0, 0, off)
+    part.put(0, 0, sure)
+    Imgproc.GaussianBlur(add, add, Size(0.0, 0.0), 1.5)
+    Imgproc.GaussianBlur(part, part, Size(0.0, 0.0), 1.5)
+    part.get(0, 0, much)
+    add.get(0, 0, off)
+    for (o in much.indices) {
+      // and nothing at the end of what is looked at here, or there would be a step
+      val end = smooth((FEET - far(o % m * less + less / 2, o / m * less + less / 2)) * 2 / LAST_FEET)
+      val g = if (much[o] > 0.05f) (1 - smooth(gap[o] / LAST - 0.25f)) / much[o] * end else 0f
+      for (e in 0..2) off[3 * o + e] *= g
+    }
+    add.put(0, 0, off)
+    // how wide the edge may be: narrow at a thing, else its colour would run into the floor
+    val wide = b.add(Mat(m, m, CvType.CV_32FC1))
+    wide.put(0, 0, FloatArray(m * m) { if (seen[it] > 0.5f && floor[it] == 0f) 0f else 1f })
+    val five = b.add(Mat.ones(5, 5, CvType.CV_8U))
+    Imgproc.erode(wide, wide, five)
+    Imgproc.blur(wide, wide, Size(3.0, 3.0))
+    val grain = grain(chart, floor, gap, m, less, from, r, b)
+    val fresh = Array(3) { FloatArray(r.width) }
+    val whole = FloatArray(3 * r.width)
+    val gaps = FloatArray(r.width)
+    val width = FloatArray(r.width)
+    val way = b.add(Mat(2, 3, CvType.CV_64F))
+    way.put(0, 0, 1.0 / less, 0.0, (r.x + 0.5) / less - 0.5, 0.0, 1.0 / less, (r.y + 0.5) / less - 0.5)
+    val how = Imgproc.INTER_LINEAR or Imgproc.WARP_INVERSE_MAP
+    val lows = b.mat()
+    Imgproc.warpAffine(low, lows, way, r.size(), how, Core.BORDER_REPLICATE)
+    val adds = b.mat()
+    Imgproc.warpAffine(add, adds, way, r.size(), how, Core.BORDER_REPLICATE)
+    val more = FloatArray(3 * r.width)
+    val wides = b.mat()
+    Imgproc.warpAffine(wide, wides, way, r.size(), how, Core.BORDER_REPLICATE)
+    val line = ShortArray(3 * r.width)
+    for (y in 0 until r.height) {
+      away.get(y + r.y, r.x, gaps)
+      lows.get(y, 0, whole)
+      wides.get(y, 0, width)
+      adds.get(y, 0, more)
+      grain?.let { g -> for (e in 0..2) g[e].get(y, 0, fresh[e]) }
+      chart.get(y + r.y + from, r.x + from, line)
+      for (x in 0 until r.width) {
+        var t = smooth(gaps[x] / (EDGE_HARD + (EDGE_SOFT - EDGE_HARD) * width[x]))
+        if (t > 0 && more[3 * x] * more[3 * x] + more[3 * x + 1] * more[3 * x + 1] + more[3 * x + 2] * more[3 * x + 2] > 1e-8f) {
+          val was = Fine.value(line[3 * x])
+          val now = was * exp(more[3 * x])
+          line[3 * x] = Fine.of(now)
+          // and the coloured specks there are calmer: the floor has one colour
+          val calm = 0.6f * (1 - smooth(gaps[x] / LAST)) * width[x]
+          for (e in 1..2) {
+            val c = 0.5f + (Fine.value(line[3 * x + e]) - 0.5f) * now / max(was, 0.01f) + more[3 * x + e] * now
+            line[3 * x + e] = Fine.of(c + (whole[3 * x + e] - c) * calm)
+          }
+        }
+        if (t >= 1) continue
+        // a hole that goes on past what is looked at here: the soft tone of [close] takes over evenly, not with a step
+        t = max(t, 1 - smooth((FEET - far(x + r.x, y + r.y)) / LAST_FEET))
+        if (t >= 1) continue
+        // two halves of grain are calmer than one whole: so it gets more in between
+        val g = sqrt(1 - t * t)
+        for (e in 0..2) line[3 * x + e] = Fine.of(Fine.value(line[3 * x + e]) * t + whole[3 * x + e] * (1 - t) + fresh[e][x] * g)
+      }
+      chart.put(y + r.y + from, r.x + from, line)
+    }
+    size
+  }
+
+  /**
+   * Which places round the hole are the floor (1) and which something else (0): the light and colour that most of the rim has, and what changes from there only as slowly
+   * as light does. [v]: ln Y, and both colours for each part of light, [m] wide. [gap]: degrees from the hole.
+   */
+  private fun ground(v: FloatArray, seen: FloatArray, gap: FloatArray, m: Int): FloatArray {
+    val rim = seen.indices.filter { seen[it] > 0.9f && gap[it] > 0.3f && gap[it] < RIM_WIDE }.toIntArray()
+    val out = FloatArray(m * m)
+    if (rim.size < 50) { for (o in seen.indices) if (seen[o] > 0.9f) out[o] = 1f; return out }
+    fun apart(o: Int, c: FloatArray): Float {
+      val l = (v[3 * o] - c[0]) / 0.25f
+      val r = (v[3 * o + 1] - c[1]) / 0.05f
+      val u = (v[3 * o + 2] - c[2]) / 0.05f
+      return l * l + r * r + u * u
+    }
+    // the colour that most have
+    val step = max(1, rim.size / 1500)
+    var best = 0f
+    val colour = FloatArray(3)
+    for (i in 0 until 160) {
+      val o = rim[(i.toLong() * rim.size / 160).toInt()]
+      val c = floatArrayOf(v[3 * o], v[3 * o + 1], v[3 * o + 2])
+      var like = 0f
+      for (k in rim.indices step step) like += exp(-apart(rim[k], c)) / (1 + 0.3f * gap[rim[k]])
+      if (like > best) { best = like; c.copyInto(colour) }
+    }
+    // and how it changes from side to side: a gentle bow, which things that don't fit have no say in
+    val bows = Array(3) { e -> doubleArrayOf(colour[e].toDouble(), 0.0, 0.0, 0.0, 0.0, 0.0) }
+    val p = DoubleArray(6)
+    fun place(o: Int) {
+      val x = (o % m + 0.5) / m * 2 - 1
+      val y = (o / m + 0.5) / m * 2 - 1
+      p[0] = 1.0; p[1] = x; p[2] = y; p[3] = x * x; p[4] = x * y; p[5] = y * y
+    }
+    val c = FloatArray(3)
+    fun fits(o: Int): Float {
+      place(o)
+      for (e in 0..2) { var s = 0.0; for (i in 0..5) s += bows[e][i] * p[i]; c[e] = s.toFloat() }
+      return apart(o, c)
+    }
+    repeat(6) { turn ->
+      val a = Array(6) { DoubleArray(9) }
+      for (k in rim.indices step step) {
+        val g = exp(-fits(rim[k]).toDouble() * if (turn < 2) 1.0 else 2.0)
+        for (i in 0..5) {
+          for (j in 0..5) a[i][j] += g * p[i] * p[j]
+          for (e in 0..2) a[i][6 + e] += g * p[i] * v[3 * rim[k] + e]
+        }
+      }
+      // rather flat than bowed
+      for (i in 0..5) a[i][i] += rim.size / step * (if (i == 0) 1e-6 else if (i < 3) 0.002 else 0.01)
+      solve(a)
+      for (e in 0..2) for (i in 0..5) bows[e][i] = a[i][6 + e]
+    }
+    for (o in seen.indices) if (seen[o] > 0.5f && gap[o] < RIM_WIDE && fits(o) < 2.2f) out[o] = 1f
+    return out
+  }
+
+  /** Six numbers from six lines, for three right sides at once: they are in the last three columns afterwards. */
+  private fun solve(a: Array<DoubleArray>) {
+    val n = a.size
+    for (i in 0 until n) {
+      val p = (i until n).maxByOrNull { abs(a[it][i]) }!!
+      val t = a[i]; a[i] = a[p]; a[p] = t
+      val d = a[i][i]
+      if (abs(d) < 1e-12) continue
+      for (k in i until a[i].size) a[i][k] /= d
+      for (j in 0 until n) if (j != i) { val f = a[j][i]; if (f != 0.0) for (k in i until a[i].size) a[j][k] -= f * a[i][k] }
+    }
+  }
+
+  /** Number [e] of each place becomes the middle of its four neighbours, where nothing is [known]: no bows and no steps where it begins. */
+  private fun even(v: FloatArray, known: FloatArray, m: Int, e: Int) {
+    val free = (0 until m * m).filter { val x = it % m; val y = it / m; known[it] == 0f && x > 0 && y > 0 && x < m - 1 && y < m - 1 }.toIntArray()
+    repeat(150) {
+      for (o in free) {
+        val i = 3 * o + e
+        v[i] += 1.85f * ((v[i - 3] + v[i + 3] + v[i - 3 * m] + v[i + 3 * m]) / 4 - v[i])
+      }
+    }
+  }
+
+  /**
+   * The photos' own fine grain for part [r] of the hole: noise as strong and as coarse as on the floor beside it (how strong each fineness is there, but not what is
+   * drawn). Y, Cr, Cb; null = no clean floor to learn it from. Belongs to [b].
+   */
+  private fun grain(chart: Mat, floor: FloatArray, gap: FloatArray, m: Int, less: Int, from: Int, r: Rect, b: Bag): List<Mat>? {
+    val s = GRAIN / less
+    // places where all is floor, the calmest of them: no tile lines and no crumbs
+    val spots = ArrayList<Pair<Int, Double>>()
+    val pic = b.mat()
+    val one = b.mat()
+    val mean = MatOfDouble()
+    val dev = MatOfDouble()
+    try {
+      for (y in 0..m - s step s / 2) for (x in 0..m - s step s / 2) {
+        if (gap[(y + s / 2) * m + x + s / 2] > 5) continue
+        if ((0 until s * s).any { floor[(y + it / s) * m + x + it % s] == 0f }) continue
+        Core.extractChannel(b.add(chart.submat(from + y * less, from + (y + s) * less, from + x * less, from + (x + s) * less)), one, 0)
+        Core.meanStdDev(one, mean, dev)
+        spots.add(y * m + x to dev.toArray()[0])
+      }
+    } finally { mean.release(); dev.release() }
+    if (spots.size < 3) return null
+    spots.sortBy { it.second }
+    val use = spots.subList(spots.size / 8, max(spots.size / 8 + 3, spots.size / 2).coerceAtMost(spots.size)).let { l -> l.filterIndexed { i, _ -> i % max(1, l.size / 12) == 0 } }
+    val hann = b.mat()
+    Imgproc.createHanningWindow(hann, Size(GRAIN.toDouble(), GRAIN.toDouble()), CvType.CV_32F)
+    val power = List(3) { b.add(Mat.zeros(GRAIN, GRAIN, CvType.CV_32F)) }
+    val f = b.mat()
+    val ways = List(2) { b.mat() }
+    val piece = FloatArray(GRAIN * GRAIN)
+    val window = FloatArray(GRAIN * GRAIN)
+    val steps = FloatArray(GRAIN * GRAIN)
+    val strong = List(3) { ArrayList<Float>() }
+    for ((o, _) in use) {
+      val x = from + o % m * less
+      val y = from + o / m * less
+      Fine.floats(b.add(chart.submat(y, y + GRAIN, x, x + GRAIN)), pic)
+      Imgproc.blur(pic, f, Size(17.0, 17.0))
+      Core.subtract(pic, f, pic)
+      for (e in 0..2) {
+        Core.extractChannel(pic, one, e)
+        Core.multiply(one, hann, one)
+        Core.dft(one, f, Core.DFT_COMPLEX_OUTPUT)
+        Core.split(f, ways)
+        // the mean of the logarithms: one wild piece does not count for all
+        Core.multiply(ways[0], ways[0], ways[0])
+        Imgproc.accumulateSquare(ways[1], ways[0])
+        Core.max(ways[0], Scalar(1e-12), ways[0])
+        Core.log(ways[0], ways[0])
+        Core.add(power[e], ways[0], power[e])
+        // and how strong it is: the middle of all steps
+        one.get(0, 0, piece)
+        hann.get(0, 0, window)
+        var c = 0
+        for (i in piece.indices) if (window[i] > 0.25f) steps[c++] = abs(piece[i] / window[i])
+        strong[e].add((1.4826 * SphereCompose.middle(steps, c)).toFloat())
+      }
+    }
+    // the filter that makes just this grain out of even noise
+    val out = ArrayList<Mat>()
+    val reach = 7
+    var seed = 88172645463325252L
+    for (e in 0..2) {
+      power[e].convertTo(one, -1, 0.5 / use.size)
+      Core.exp(one, one)
+      Core.merge(listOf(one, b.add(Mat.zeros(GRAIN, GRAIN, CvType.CV_32F))), f)
+      Core.idft(f, f, Core.DFT_SCALE or Core.DFT_REAL_OUTPUT)
+      val all = FloatArray(GRAIN * GRAIN).also { f.get(0, 0, it) }
+      val k = FloatArray((2 * reach + 1) * (2 * reach + 1)) {
+        val x = it % (2 * reach + 1) - reach
+        val y = it / (2 * reach + 1) - reach
+        all[Math.floorMod(y, GRAIN) * GRAIN + Math.floorMod(x, GRAIN)]
+      }
+      // as strong as it is in the photos
+      val by = strong[e].toFloatArray().let { SphereCompose.middle(it, it.size) }.toFloat() / max(sqrt(k.sumOf { (it * it).toDouble() }.toFloat()), 1e-9f)
+      for (i in k.indices) k[i] *= by
+      val kernel = b.add(Mat(2 * reach + 1, 2 * reach + 1, CvType.CV_32F))
+      kernel.put(0, 0, k)
+      val noise = b.add(Mat(r.height, r.width, CvType.CV_32F))
+      val row = FloatArray(r.width)
+      for (y in 0 until r.height) {
+        // even noise of strength 1: -1.732 to 1.732
+        for (x in row.indices) { seed = seed xor (seed shl 13); seed = seed xor (seed ushr 7); seed = seed xor (seed shl 17); row[x] = (seed.toInt() * 8.0655e-10f) }
+        noise.put(y, 0, row)
+      }
+      Imgproc.filter2D(noise, noise, -1, kernel)
+      out.add(noise)
+    }
+    return out
   }
 
   // ---- one light for the room
@@ -1383,6 +1722,21 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
     private const val NEAR = 80
     /** so many rows of a tile are worked on at a time */
     private const val STRIP = 64
+    /** the floor near the feet: so many degrees round straight down are looked at, and a hole that comes nearer than this gets the floor's colour */
+    private const val FEET = 34
+    private const val HOLE = 20f
+    /** over the last so many of them the fill ends, if the hole goes on */
+    private const val LAST_FEET = 6f
+    /** how far round the hole the floor is looked at; and over how many degrees the photo ends there: on the floor, at a thing */
+    private const val RIM_WIDE = 8f
+    private const val EDGE_SOFT = 1.2f
+    private const val EDGE_HARD = 0.3f
+    /** the last degrees of a photo, whose light is not trusted */
+    private const val LAST = 3f
+    /** below this elevation a place whose photo ends before it is shown by another one that sees it */
+    private const val LOW_DOWN = -60f
+    /** px of the pieces the grain is learned from */
+    private const val GRAIN = 32
     /** px round a tile of the chart: so far the filters of [fused] look */
     private const val RIM = 12
 
@@ -1503,7 +1857,7 @@ private class Flat(private val m: Int, private val free: IntArray) {
 private class SphereMoves(private val phone: SphereBand, band: Mat, top: Double, private val crew: Crew, private val check: () -> Unit) : Closeable {
   private val w = (360 * K).toInt()
   private val h = (phone.rgb.rows() / phone.perDeg * K).toInt()
-  private val pics = arrayOfNulls<Mat>(2)
+  private val pics = arrayOfNulls<Mat>(3)
   val table: List<FloatArray>
 
   init {
@@ -1549,14 +1903,13 @@ private class SphereMoves(private val phone: SphereBand, band: Mat, top: Double,
   /** [like]: how sure, up to 1; [clear]: no other place looks the same. Steps in degrees. */
   private class Step(val right: Float, val up: Float, val like: Float, val clear: Boolean)
 
-  /** Looks for what is round column [x], row [y] of the phone's sheet. Null = nothing is drawn there, or nobody saw it. */
-  private fun find(x: Int, y: Int): Step? = Bag().use { b ->
-    val s = phone.perDeg
+  /** Looks for what is round column [x], row [y] of the phone's sheet, or of another one [from] the picture [of]. Null = nothing is drawn there, or nobody saw it. */
+  private fun find(x: Int, y: Int, from: Mat = pics[0]!!, of: SphereBand = phone): Step? = Bag().use { b ->
     if (y < HALF || y >= h - HALF) return@use null
     val at = ByteArray(1)
-    phone.seen.get(min((y / K * s).toInt(), phone.seen.rows() - 1), Math.floorMod(((x - Q) / K * s).toInt(), phone.seen.cols()), at)
+    of.seen.get(((y / K - phone.top + of.top) * of.perDeg).toInt().coerceIn(0, of.seen.rows() - 1), Math.floorMod(((x - Q) / K * of.perDeg).toInt(), of.seen.cols()), at)
     if (at[0].toInt() == 0) return@use null
-    val small = b.add(pics[0]!!.submat(y - HALF, y + HALF + 1, x - HALF, x + HALF + 1))
+    val small = b.add(from.submat(y - HALF, y + HALF + 1, x - HALF, x + HALF + 1))
     val t = ByteArray(SIDE * SIDE)
     b.add(small.clone()).get(0, 0, t)
     var one = 0.0
@@ -1581,8 +1934,20 @@ private class SphereMoves(private val phone: SphereBand, band: Mat, top: Double,
     Step(((best % n - REACH) / K).toFloat(), ((up - best / n) / K).toFloat(), like[best], clear)
   }
 
-  /** The finds where they are now. One that isn't found again goes with the nearest place within 3 degrees; none there = blank wall, it stays. */
-  fun finds(marks: List<SphereMark>): List<SphereMoved> = marks.map { m ->
+  /**
+   * The finds where they are now. Where the level turn's picture is shown it says so itself ([SphereBand.finds]): its photo is the one that saw the thing. Below the cut
+   * round the room ([cuts]) a photo of the floor lap is shown, and the piece of the level turn's picture that would be there is looked for. Else the same with the
+   * phone's: one that isn't found again goes with the nearest place within 3 degrees; none there = blank wall, it stays.
+   */
+  fun finds(marks: List<SphereMark>, level: SphereBand, cuts: SphereCuts?): List<SphereMoved> = marks.map { m ->
+    val own = level.finds[m.id]
+    if (own != null) {
+      val x = Math.floorMod((own[0] / 360 * (cuts?.rim?.size ?: 1)).toInt(), cuts?.rim?.size ?: 1)
+      if (cuts == null || own[1] > cuts.rim[x] + 2 * cuts.soft[x]) return@map SphereMoved(m.id, own[0], own[1], true)
+      val from = pics[2] ?: sheet(level.rgb, level.top).also { pics[2] = it }
+      find(Math.floorMod((own[0] * K).toInt(), w) + Q, ((phone.top - own[1]) * K).toInt(), from, level)?.takeIf { it.like > SURE }
+        ?.let { return@map SphereMoved(m.id, ((own[0] + it.right) % 360 + 360) % 360, own[1] + it.up, it.clear) }
+    }
     val f = find(Math.floorMod((m.rel * K).toInt(), w) + Q, ((phone.top - m.elevation) * K).toInt())
     if (f != null && f.like > SURE) return@map moved(m, f.right, f.up, f.clear)
     val near = table.minByOrNull { apart(m, it) }?.takeIf { apart(m, it) <= 3 }

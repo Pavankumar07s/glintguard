@@ -170,13 +170,19 @@ class SpaceRoom3(
       var all = 0.0
       var upright = 0.0
       var front = 0.0
+      // as large as they appear: what shows its photographed side, and what its back
+      var good = 0.0
+      var back = 0.0
       for (i in from[k] until from[k + 1]) {
         all += area[i]
+        val a = ((x - mid[3 * i]) * face[3 * i] + (y - mid[3 * i + 1]) * face[3 * i + 1] + (z - mid[3 * i + 2]) * face[3 * i + 2]) * area[i]
+        if (a > 0) good += a else back -= a
         if (abs(face[3 * i + 2]) >= 0.6f) continue
         upright += area[i]
-        if (shows(i, x, y, z)) front += area[i]
+        if (a > 0) front += area[i]
       }
-      if (all - upright < 0.4 * all && front < 0.55 * upright) gone[number] = true
+      // area is twice the surface. A bed is seen from above from everywhere, it is never left out. Nor is a desk of which one sees far more than its back
+      if (all - upright < min(0.4 * all, 2 * BED) && front < 0.55 * upright && back > BACKS * good) gone[number] = true
     }
     return gone
   }
@@ -286,6 +292,10 @@ class SpaceRoom3(
     internal const val STEP = 0.5
     /** a thing this near to a wall that is left out may be hidden, metres */
     private const val BY_WALL = 1.3f
+    /** a thing with so much lying surface, square metres, always stays: the bed that was once left out has 1.5, desks and what else is left out .74 at most (five rooms) */
+    private const val BED = 1.0
+    /** a thing that shows less of its back than this part of what it shows of its photographed side stays */
+    private const val BACKS = 0.33
     /** the eye stands so far back, metres */
     private const val BACK = 9.0
     /** degrees from one tried side to the next; what a side has to show; a room that never shows so much: this part of its best */
@@ -376,22 +386,26 @@ internal object SpaceMesh {
   private const val WIDE = 9.5f
   /** skirting taken for a thing: under so many m2, and no higher over the floor, metres */
   private const val CRUMB = 0.03
+  /** the floor so many degrees round what no photo looked at says which tone that gets */
+  private const val NEXT = 6
+  /** and a colour so far from that is not the floor's */
+  private const val TINT = 0.12
   private const val FOOT = 0.35
 
   /**
    * [g], [skirting] (its height, metres), [out], [away], [ends]: the box, as in [SpaceRoom3].
    * Sheets of 1440 x 360, bearing 0 at the left edge, elevation 18 at the top, 4 px a degree: [thing] number of the object 0..254, 0 = none; [near] 1 / distance;
    * [diff] how far the colour is from the bare floor or wall ("diff" of calm). [keep]: numbers never hidden.
-   * [pic] the sphere in that frame, RGB 8 bit, and [fine] the same 2880 x 720. They stay the caller's.
+   * [pic] the sphere in that frame, RGB 8 bit, and [fine] the same 2880 x 720. They stay the caller's. [blank]: the floor that no photo looked at; null = not known.
    */
   class In(
     val g: Double, val skirting: Double, val out: DoubleArray, val away: DoubleArray, val ends: DoubleArray,
-    val thing: ByteArray, val near: FloatArray, val diff: FloatArray, val keep: IntArray, val pic: Mat, val fine: Mat,
+    val thing: ByteArray, val near: FloatArray, val diff: FloatArray, val keep: IntArray, val pic: Mat, val fine: Mat, val blank: BooleanArray? = null,
   )
 
   fun build(all: In, crew: Crew, check: () -> Unit): SpaceRoom3 {
     require(all.thing.size == W * H && all.near.size == W * H && all.diff.size == W * H && all.pic.cols() == W && all.pic.rows() == H && all.fine.cols() == 2 * W && all.fine.rows() == 2 * H)
-    val q = In(all.g, all.skirting, all.out, all.away, all.ends, peeled(all), all.near, all.diff, all.keep, all.pic, all.fine)
+    val q = In(all.g, all.skirting, all.out, all.away, all.ends, peeled(all), all.near, all.diff, all.keep, all.pic, all.fine, all.blank)
     check()
     val most = q.thing.maxOf { it.toInt() and 255 }
     require(most < 255) // the map needs one number more
@@ -779,6 +793,18 @@ internal object SpaceMesh {
     bytes(low)
   }
 
+  /** Has the picture where no photo looked ([blank]) another colour than the bare floor round it? Only its colour counts, not its light. */
+  private fun strange(blank: BooleanArray, which: ByteArray, q: In, pic: ByteArray): Boolean {
+    val from = blank.indexOf(true) / W
+    fun tint(i: Int, c: Int) = ln((pic[3 * i + c].toInt() and 255) + 8f) - ln((pic[3 * i + 1].toInt() and 255) + 8f)
+    val round = (max(0, from - 4 * NEXT) * W until from * W).filter { which[it].toInt() == FLOOR && q.thing[it] == 0.toByte() && q.diff[it] < 0.9f }
+    if (round.size < W / 4) return true
+    val red = round.sumOf { tint(it, 0).toDouble() } / round.size
+    val blue = round.sumOf { tint(it, 2).toDouble() } / round.size
+    val all = blank.indices.filter { blank[it] && which[it].toInt() == FLOOR }
+    return all.count { max(abs(tint(it, 0) - red), abs(tint(it, 2) - blue)) > TINT } > 0.05 * all.size
+  }
+
   /** Floor and walls without what stands before them: the plain tone (RGB), and how much of the real picture may be shown (0..255). */
   private fun plain(q: In, crew: Crew, check: () -> Unit): Pair<ByteArray, ByteArray> = Bag().use { b ->
     val n = W * H
@@ -825,6 +851,12 @@ internal object SpaceMesh {
       wall.put(0, 0, ByteArray(n) { if (which[it].toInt() == FLOOR) m[it] else 0 })
       Core.bitwise_or(wall, crumbs, crumbs)
     }
+    // What the sphere has where no photo looked may be the colour of what lies beside it, a bed too. Then only the floor goes on
+    val blank = q.blank?.takeIf { strange(it, which, q, pic) }
+    blank?.let { a ->
+      other.put(0, 0, ByteArray(n) { if (a[it] && which[it].toInt() == FLOOR) 1 else 0 })
+      Core.bitwise_or(b.add(grow(other, 13, margin = 16)), crumbs, crumbs)
+    }
     val holes = b.add(grow(crumbs, 5, Imgproc.MORPH_CLOSE, 16))
     val hole = bytes(holes)
 
@@ -862,6 +894,18 @@ internal object SpaceMesh {
       val foot = (H - 1 downTo 0).firstOrNull { skirt[it * W + x] } ?: continue
       val from = min(foot + 6, H - 1) * W + x
       for (y in 0..foot) if (skirt[y * W + x]) for (c in 0..2) logTone[3 * (y * W + x) + c] = logTone[3 * from + c] - 0.16f
+    }
+    // straight below the feet all bearings meet: where no photo looked they come to one tone, that of the floor round it, or the floor has a star
+    blank?.let { a ->
+      val from = a.indexOf(true) / W
+      val round = (max(0, from - 4 * NEXT) * W until from * W).filter { which[it].toInt() == FLOOR && weight[it] == 1f }
+      if (round.size > W / 4) for (c in 0..2) {
+        val one = (round.sumOf { logTone[3 * it + c].toDouble() } / round.size).toFloat()
+        for (y in from until H) {
+          val t = (y - from + 1f) / (H - from)
+          for (i in y * W until (y + 1) * W) if (which[i].toInt() == FLOOR) logTone[3 * i + c] += (one - logTone[3 * i + c]) * t * t * (3 - 2 * t)
+        }
+      }
     }
     check()
     val raw = b.add(Mat(H, W, CvType.CV_32FC3))

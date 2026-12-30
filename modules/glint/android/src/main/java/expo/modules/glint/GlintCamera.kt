@@ -1287,7 +1287,8 @@ class GlintCamera(
   private fun marksOf(result: Map<String, Any?>): List<SphereMark> = (result["spots"] as? List<*>).orEmpty().mapNotNull { s ->
     val m = s as? Map<*, *>
     val rel = (m?.get("picRel") as? Number)?.toDouble() ?: return@mapNotNull null
-    SphereMark((m["id"] as? Number)?.toInt() ?: return@mapNotNull null, rel, (m["picElevation"] as? Number)?.toDouble() ?: return@mapNotNull null)
+    SphereMark((m["id"] as? Number)?.toInt() ?: return@mapNotNull null, rel, (m["picElevation"] as? Number)?.toDouble() ?: return@mapNotNull null,
+      RoomRecorder.mark(m)?.sights ?: emptyMap())
   }
 
   /** Nothing is being made of these two any more. */

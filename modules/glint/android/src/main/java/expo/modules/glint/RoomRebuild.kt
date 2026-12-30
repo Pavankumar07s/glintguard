@@ -128,7 +128,7 @@ internal object RoomRebuild {
       }
       band?.source?.takeIf { lapped }?.let { s ->
         val twin by lazy { RoomFloor.twin(ctx, s, RoomFiles.ids(ctx).filter { it !in made }) }
-        val at = marks.mapNotNull { m -> pano.place(m)?.let { SphereMark(m.id, it[0], it[1]) } }
+        val at = marks.mapNotNull { m -> pano.place(m)?.let { SphereMark(m.id, it[0], it[1], m.sights) } }
         // in the order of a scan (RoomFloor.work): from inside, from above, and only without the latter the floor for the old shape
         val above = sphere(ctx, dir, meta, s, pano.level, at, out.opt("pictureId") as? String, if (o.debug) files else null, out, ::lap) { twin }
         if (!above) {

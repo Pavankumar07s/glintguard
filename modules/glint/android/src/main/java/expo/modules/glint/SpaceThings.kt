@@ -18,6 +18,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * What the things step reads. Plain arrays, so that it hangs on nobody's classes.
@@ -115,6 +116,7 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     val n = split(seg, off, sure)
     val thing = BooleanArray(n)
     choose(seg, n, off, sure, colour, thing)
+    among(seg, n, off, sure, thing)
     val on = ByteArray(KW * KH) { if (thing[seg[it]]) 1 else 0 }
     check()
     stands(on)
@@ -331,6 +333,40 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
   }
 
   /**
+   * What is as light as the wall and lies among things, a white shirt on a bed: its colour says bare, but the photos measured it well before the wall. Without it the bed has a hole.
+   */
+  private fun among(seg: IntArray, n: Int, off: FloatArray, sure: FloatArray, thing: BooleanArray) {
+    val count = IntArray(n)
+    val top = IntArray(n) { KH }
+    val away = DoubleArray(n)
+    val trust = DoubleArray(n)
+    for (i in seg.indices) {
+      val s = seg[i]
+      count[s]++
+      top[s] = min(top[s], i / KW)
+      away[s] += (off[i] * (sure[i] + .02f)).toDouble()
+      trust[s] += sure[i] + .02
+    }
+    for (round in 0 until 3) {
+      val rim = IntArray(n)
+      val touch = IntArray(n)
+      for (i in seg.indices) for (k in 0..1) {
+        if (k == 1 && i >= seg.size - KW) continue
+        val a = seg[i]
+        val b = seg[if (k == 0) right(i) else i + KW]
+        if (a == b) continue
+        rim[a]++
+        rim[b]++
+        if (thing[b]) touch[a]++
+        if (thing[a]) touch[b]++
+      }
+      var more = false
+      for (s in 0 until n) if (!thing[s] && count[s] > 0 && up(top[s]) < 4 && trust[s] / count[s] > .5 && away[s] / trust[s] > .15 && touch[s] > .55 * rim[s]) { thing[s] = true; more = true }
+      if (!more) break
+    }
+  }
+
+  /**
    * What stands reaches down over the floor. What does not hangs on its wall and stays in the wall's picture.
    * Parts with less than 2 degrees between them count as one: thin legs and the board they carry seldom touch in the picture.
    */
@@ -472,6 +508,8 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     val id = IntArray(KW * KH) { if (patch[it] >= 0) number[patch[it]] + 1 else 0 }
     crumbs(id)
     seams(id, p.colour, group.near)
+    check()
+    settle(id, group, patch)
     val (all, count) = ranks(id, id.max() + 1)
     if (count > 255) return null.also { log("things: $count objects are too many") }
     val keep = group.wide().mapNotNull { top -> large(top, group, patch, all) }
@@ -729,6 +767,8 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
   private inner class Group(patch: IntArray, n: Int, on: BooleanArray, faces: Faces, face: IntArray, b: Borders, rim: BooleanArray) {
     /** SHEET: 1 / distance */
     val near = shell.copyOf()
+    /** SHEET: how far each face looks towards the eye, 1 = straight at it */
+    val facing = FloatArray(shell.size) { 1f }
     /** m2 of each patch */
     val area = DoubleArray(n)
     /** object of each patch: one of its patches */
@@ -751,6 +791,7 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
         val c = faces.along(faces.kind[f], dirX(i), dirY(i), dirZ(i))
         val r = max(c * faces.scale[f], shell[i].toDouble())
         near[i] = r.toFloat()
+        facing[i] = max(abs(c), .15).toFloat()
         area[patch[i]] += one * cosE[i / KW] / (r * r) / max(abs(c), .15)
         if (rim[i]) round[patch[i]]++
       }
@@ -955,6 +996,179 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     if (joined > 0) for (i in id.indices) id[i] = root(to, id[i])
   }
 
+  /** What is measured of each object, to decide how it is drawn: [settle]. */
+  private inner class Signs(id: IntArray, n: Int, g: Group, patch: IntArray) {
+    val cells = IntArray(n)
+    /** cells along the outline: all; under them the bare wall, the floor, something else; beside them what is no thing and yet not bare */
+    val rim = IntArray(n)
+    val overWall = IntArray(n)
+    val overFloor = IntArray(n)
+    val under = IntArray(n)
+    val odd = IntArray(n)
+    /** metres over the floor of its highest part, and before its wall, in the middle */
+    val high = FloatArray(n)
+    val before = FloatArray(n)
+    /** its level surface, m2 */
+    val lying = DoubleArray(n)
+    /** metres from the eye on the floor: of its foot, or of its middle where it has none */
+    val away = FloatArray(n)
+    /** surface of its upright faces against what an upright board facing the eye would have there: large = it runs away from the eye. And their share of all cells */
+    val slant = DoubleArray(n)
+    val upright = DoubleArray(n)
+    /** where it lies: middle, and how wide, degrees */
+    val bearing = DoubleArray(n)
+    val wide = DoubleArray(n)
+
+    init {
+      for (v in id) cells[v]++
+      val from = IntArray(n + 1)
+      for (k in 1 until n) from[k + 1] = from[k] + cells[k]
+      val next = from.copyOf()
+      val cell = IntArray(from[n])
+      for (i in id.indices) if (id[i] > 0) cell[next[id[i]]++] = i
+      val one = (RAD / K) * (RAD / K)
+      val foot = Array(n) { Ints() }
+      for (i in id.indices) {
+        val k = id[i]
+        if (k == 0) continue
+        for (s in 0..3) {
+          val j = when (s) { 0 -> left(i); 1 -> right(i); 2 -> i - KW; else -> i + KW }
+          if (j !in id.indices || id[j] == k) continue
+          rim[k]++
+          if (id[j] == 0 && q.diff[j] > 1) odd[k]++
+          if (s < 3) continue
+          under[k]++
+          if (id[j] == 0) if (floor[j]) { overFloor[k]++; foot[k].add(i) } else overWall[k]++
+        }
+      }
+      val area = DoubleArray(n)
+      val board = DoubleArray(n)
+      for (k in 1 until n) if (cells[k] > 0) {
+        val m = cells[k]
+        val h = FloatArray(m)
+        val b = FloatArray(m)
+        val a = FloatArray(m)
+        var x = 0.0
+        var y = 0.0
+        val some = HashSet<Int>()
+        for (c in 0 until m) {
+          val i = cell[from[k] + c]
+          val r = 1 / g.near[i].toDouble()
+          h[c] = (dirZ(i) * r - q.g).toFloat()
+          b[c] = (0..3).minOf { q.d[it] - (dirX(i) * q.n[2 * it] + dirY(i) * q.n[2 * it + 1]) * r }.toFloat()
+          a[c] = (cosE[i / KW] * r).toFloat()
+          x += sinB[i % KW]
+          y += cosB[i % KW]
+          some += i % KW
+          val p = patch[i]
+          if (p < 0) continue
+          val size = one * cosE[i / KW] * r * r
+          if (g.level[p]) { lying[k] += size / g.facing[i]; continue }
+          board[k] += size
+          area[k] += size / g.facing[i]
+          upright[k] += 1.0 / m
+        }
+        for (v in listOf(h, b, a)) v.sort()
+        high[k] = part(h, .95).toFloat()
+        before[k] = part(b, .5).toFloat()
+        away[k] = if (foot[k].n >= 8) part(FloatArray(foot[k].n) { val e = foot[k].a[it] / KW; (q.g * cosE[e] / sinE[e]).toFloat() }.also { it.sort() }, .5).toFloat() else part(a, .5).toFloat()
+        slant[k] = area[k] / max(board[k], 1e-9)
+        bearing[k] = atan2(x, y)
+        wide[k] = some.size / K.toDouble()
+      }
+    }
+  }
+
+  /**
+   * What is not known well enough is drawn calmly, not torn. What lies on a wide thing and was measured nearly there becomes one with it. What hangs on a wall, or is nearly flat
+   * on the floor, stays in their pictures: there the photo is whole. And an upright thing whose faces run away from the eye was not measured but guessed (black, or thin):
+   * it becomes one bent board on its foot that looks at the eye, as the photo shows it.
+   */
+  private fun settle(id: IntArray, g: Group, patch: IntArray) {
+    val n = id.max() + 1
+    pieces(id, g.near, n)
+    val s = Signs(id, n, g, patch)
+    val flat = BooleanArray(n)
+    val board = BooleanArray(n)
+    for (k in 1 until n) if (s.cells[k] > 0) {
+      val wall = s.overWall[k] / max(1.0, s.under[k].toDouble())
+      val foot = s.overFloor[k] / max(1.0, s.under[k].toDouble())
+      val hangs = s.upright[k] > .5 && foot < .1 && s.before[k] < HANGS && s.lying[k] < DESK && (wall > .5 || s.odd[k] > .6 * s.rim[k])
+      flat[k] = hangs || (s.high[k] < LIES && s.cells[k] < CRUMBS)
+      board[k] = !flat[k] && s.upright[k] > .6 && s.slant[k] > RUNS && s.wide[k] < BOARD && s.high[k] > TALL
+    }
+    // two that touch are one: the seat and the legs of a chair. The one with more feet says where it stands, the larger one where it looks
+    val touch = HashMap<Int, Int>()
+    for (i in id.indices) if (board[id[i]]) for (j in intArrayOf(right(i), i + KW)) if (j in id.indices && id[j] != id[i] && board[id[j]]) touch.merge(min(id[i], id[j]) * n + max(id[i], id[j]), 1, Int::plus)
+    val to = IntArray(n) { it }
+    for ((e, much) in touch) {
+      val a = root(to, e / n)
+      val b = root(to, e % n)
+      if (a == b || much < TOUCH * min(s.rim[a], s.rim[b]) || cos(s.bearing[a] - s.bearing[b]) < cos(BOARD * RAD)) continue
+      val (one, two) = if (s.cells[a] >= s.cells[b]) a to b else b to a
+      to[two] = one
+      if (s.overFloor[two] > s.overFloor[one]) { s.away[one] = s.away[two]; s.overFloor[one] = s.overFloor[two] }
+    }
+    // half of how wide each board is, metres
+    val half = DoubleArray(n) { .05 }
+    for (i in id.indices) if (board[id[i]]) root(to, id[i]).let { k -> half[k] = max(half[k], s.away[k] * abs(tan((i % KW + .5) / K * RAD - s.bearing[k]))) }
+    for (i in id.indices) {
+      val k = root(to, id[i])
+      if (flat[k]) { id[i] = 0; g.near[i] = shell[i] }
+      else if (board[k]) {
+        id[i] = k
+        val a = (i % KW + .5) / K * RAD - s.bearing[k]
+        val x = s.away[k] * tan(a)
+        val far = (s.away[k] + ROUND * x * x / half[k]) / cos(a)
+        g.near[i] = max((cosE[i / KW] / far).toFloat(), shell[i])
+      }
+    }
+    log("things: ${flat.count { it }} stay on wall or floor, ${board.count { it }} are boards")
+  }
+
+  /** Pieces that lie on a larger thing, or in it, become part of it. */
+  private fun pieces(id: IntArray, near: FloatArray, n: Int) {
+    var many = 0
+    for (round in 0 until 3) {
+      val size = IntArray(n)
+      val rim = IntArray(n)
+      val foot = IntArray(n)
+      val gaps = HashMap<Int, Floats>()
+      for (i in id.indices) {
+        val k = id[i]
+        if (k == 0) continue
+        size[k]++
+        for (s in 0..3) {
+          val j = when (s) { 0 -> left(i); 1 -> right(i); 2 -> i - KW; else -> i + KW }
+          if (j !in id.indices || id[j] == k) continue
+          rim[k]++
+          if (id[j] == 0) { if (s == 3 && floor[j]) foot[k]++ } else gaps.getOrPut(k * n + id[j]) { Floats() }.add(ln(near[j] / near[i]))
+        }
+      }
+      val to = IntArray(n) { it }
+      val by = FloatArray(n) { 1f }
+      for (k in 1 until n) {
+        if (size[k] == 0 || foot[k] > .1 * rim[k]) continue
+        val e = gaps.filterKeys { it / n == k && size[it % n] >= 2 * size[k] }.maxByOrNull { it.value.n } ?: continue
+        val gap = part(e.value.a.copyOf(e.value.n).also { it.sort() }, .5)
+        val share = e.value.n / rim[k].toDouble()
+        val near = abs(gap) < ONE_GAP
+        if (share < (if (near) ON else IN) || (!near && size[k] > SMALL)) continue
+        to[k] = e.key % n
+        if (!near) by[k] = exp(gap).toFloat()
+        many++
+      }
+      if (to.indices.all { to[it] == it }) break
+      for (i in id.indices) if (to[id[i]] != id[i]) { near[i] = max(near[i] * by[id[i]], shell[i]); id[i] = root(to, id[i]) }
+    }
+    if (many > 0) log("things: $many pieces joined")
+  }
+
+  private class Floats(var a: FloatArray = FloatArray(16)) {
+    var n = 0
+    fun add(v: Float) { if (n == a.size) a = a.copyOf(2 * n); a[n++] = v }
+  }
+
   /** The object with this top, when it is so large and high that it must never be hidden. */
   private fun large(top: Int, g: Group, patch: IntArray, id: IntArray): Int? {
     if (g.topArea[top] <= .45) return null
@@ -994,6 +1208,27 @@ internal class SpaceThings(private val q: ThingsIn, private val crew: Crew, priv
     /** a larger gap, ln of the distances, is none that is closed, half of it between two that stay two; and so many cells far each side is bent */
     private const val MOST = .3f
     private const val BEND = 24
+    /** [pieces]: a gap, ln of the distances, that is none; the share of a piece's outline that has to touch the larger thing, and where there is a gap; and the largest such piece, cells */
+    private const val ONE_GAP = .12
+    private const val ON = .5
+    private const val IN = .75
+    private const val SMALL = 900
+    /**
+     * [settle]: what hangs is nearer to its wall, metres, and has less level surface, m2 (.11 at most seen; a desk with a cloth on it .39); what lies on the floor is lower and smaller, metres and cells: a bag is a thing.
+     * The slant from which on an upright thing is a board, and how wide one may be, degrees
+     */
+    private const val HANGS = .3
+    private const val DESK = .2
+    private const val LIES = .2
+    private const val CRUMBS = 600
+    private const val RUNS = 1.65
+    private const val BOARD = 40
+    /** and it is higher than this, metres: what is low is seen from above anyway */
+    private const val TALL = .4
+    /** its sides stand back by this part of half its width: a flat one is a blade from the side */
+    private const val ROUND = .4
+    /** two boards whose common border is this part of the shorter outline are one */
+    private const val TOUCH = .12
     /** so many cells beside a border the measured distances are asked */
     private const val BESIDE = 5
     /** ln of the distances at which a gap costs all it can */

@@ -19,7 +19,11 @@ internal class SphereShot(
 )
 
 /** A find on the picture of the room, as PanoSource has it: degrees from the start of the scan, and above the horizon. */
-internal class SphereMark(val id: Int, val rel: Double, val elevation: Double)
+internal class SphereMark(
+  val id: Int, val rel: Double, val elevation: Double,
+  /** where the photos of the turn show it: px by [SphereShot.id]. Empty = nobody wrote it down (a lap kept by an older app): then it is looked for */
+  val sights: Map<Int, DoubleArray> = emptyMap(),
+)
 
 /** The level turn's picture as it is stored, unpacked only when somebody asks. The Mats belong to who asked. */
 internal class StoredBand(

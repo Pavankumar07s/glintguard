@@ -181,6 +181,8 @@ internal class SphereMap(val at: Mat, val on: Mat) : Closeable {
 /** The picture of the level turn: [rgb] all round from the turn's start, [seen] (0 or 1) = photographed, [top] = elevation of its upper edge. */
 internal class SphereBand(val rgb: Mat, val seen: Mat, val top: Double) : Closeable {
   val perDeg get() = rgb.cols() / 360.0
+  /** where it shows the finds, by their id: bearing, elevation. Only those that are known for sure */
+  var finds: Map<Int, DoubleArray> = emptyMap()
   override fun close() { rgb.release(); seen.release() }
 }
 
