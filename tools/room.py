@@ -91,6 +91,8 @@ DISC_MISS = 4        # in so many of them it may be missing: something in front 
 DISC_LOW = 0.2       # the disc is this much darker than what is around it: nothing yet
 DISC_FULL = 0.5      # half as bright: surely a disc
 DISC_STEP = 10.0     # levels: a smaller step can be noise
+WHOLE_LOW = 0.05     # an edge that is there in ALL directions at one radius is a sign by itself, so a smaller step is enough: nothing yet
+WHOLE_FULL = 0.15    # surely a disc. Close to the torch the glass of a lens is lit and only about 40 % darker than its housing, not 50 %
 WEAK_AREA = 4        # full px that such a point has when it is too weak to measure
 DISC_PEAK = 6.0      # full px: the point in a disc is at most this far from where the detector saw it (it works at half size)
 _YY, _XX = np.mgrid[0:2 * LOOK_R + 1, 0:2 * LOOK_R + 1].astype(np.float32)
@@ -184,18 +186,23 @@ def _in_disc(k: Look, top: np.ndarray, area: int) -> bool:
     ok = (xs >= 0) & (ys >= 0) & (xs <= n) & (ys <= n)
     ray = np.where(ok, top[np.clip(ys, 0, n), np.clip(xs, 0, n)], 0).astype(np.float64)  # outside is never a housing
     first = math.ceil(math.sqrt(area / math.pi) + 1.5)  # where the point itself has ended
-    best, inside = 0.0, 0.0
+    best, inside, whole, within = 0.0, 0.0, 0.0, 0.0
     for edge in range(first + 1, DISC_R + 1):
         # dark as a whole and dark right up to the edge: in a dark stripe the edge is nowhere at one distance
         disc = np.maximum(ray[:, first:edge].mean(1), ray[:, max(first, edge - 2):edge].mean(1))
         house = ray[:, edge + 1:edge + 4].mean(1)
-        step = float(np.sort(house - disc)[DISC_MISS])
-        if step <= 0:
-            continue
-        darker = float(np.sort((house - disc) / np.maximum(house, 1))[DISC_MISS]) * min(1.0, step / DISC_STEP)
-        if darker > best:
-            best, inside = darker, float(np.sort(disc)[DISC_WAYS - 1 - DISC_MISS])
+        steps, shares = np.sort(house - disc), np.sort((house - disc) / np.maximum(house, 1))
+        level = float(np.sort(disc)[DISC_WAYS - 1 - DISC_MISS])
+        darker = float(shares[DISC_MISS]) * min(1.0, float(steps[DISC_MISS]) / DISC_STEP)
+        if steps[DISC_MISS] > 0 and darker > best:
+            best, inside = darker, level
+        around = float(shares[0]) * min(1.0, float(steps[0]) / DISC_STEP)
+        if steps[0] > 0 and around > whole:
+            whole, within = around, level
     k.disc = min(1.0, max(0.0, (best - DISC_LOW) / (DISC_FULL - DISC_LOW)))
+    ring = min(1.0, max(0.0, (whole - WHOLE_LOW) / (WHOLE_FULL - WHOLE_LOW)))
+    if ring > k.disc:
+        k.disc, inside = ring, within
     if k.disc > 0:
         k.pin = max(k.pin, k.disc * max(0.0, 1 - inside / max(1.0, float(ray[:, :2].max()))))
         k.like = k.pin * (1 + 1 - (1 - k.colour) * (1 - k.disc))

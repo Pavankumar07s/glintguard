@@ -49,6 +49,10 @@ internal class LensLook(
     private const val DISC_FULL = 0.5
     /** levels: a smaller step can be noise */
     private const val DISC_STEP = 10.0
+    /** An edge that is there in ALL directions at one radius is a sign by itself, so a smaller step is enough: nothing yet; */
+    private const val WHOLE_LOW = 0.05
+    /** surely a disc. Close to the torch the glass of a lens is lit and only about 40 % darker than its housing, not 50 %. */
+    private const val WHOLE_FULL = 0.15
     /** full px: the point in a disc is at most this far from where the detector saw it (it works at half size) */
     private const val DISC_PEAK = 6
     /** full px that such a point has when it is too weak to measure */
@@ -148,7 +152,7 @@ internal class LensLook(
       }
       val first = ceil(sqrt(area / PI) + 1.5).toInt() // where the point itself has ended
       val inner = DoubleArray(DISC_WAYS); val steps = DoubleArray(DISC_WAYS); val shares = DoubleArray(DISC_WAYS)
-      var best = 0.0; var inside = 0.0
+      var best = 0.0; var inside = 0.0; var whole = 0.0; var within = 0.0
       for (edge in first + 1..DISC_R) {
         val last = max(first, edge - 2)
         for (way in 0 until DISC_WAYS) {
@@ -161,11 +165,16 @@ internal class LensLook(
         }
         steps.sort()
         if (steps[DISC_MISS] <= 0) continue
-        shares.sort()
+        shares.sort(); inner.sort()
+        val level = inner[DISC_WAYS - 1 - DISC_MISS]
         val darker = shares[DISC_MISS] * min(1.0, steps[DISC_MISS] / DISC_STEP)
-        if (darker > best) { best = darker; inner.sort(); inside = inner[DISC_WAYS - 1 - DISC_MISS] }
+        if (darker > best) { best = darker; inside = level }
+        val around = shares[0] * min(1.0, steps[0] / DISC_STEP)
+        if (steps[0] > 0 && around > whole) { whole = around; within = level }
       }
-      val disc = ((best - DISC_LOW) / (DISC_FULL - DISC_LOW)).coerceIn(0.0, 1.0)
+      var disc = ((best - DISC_LOW) / (DISC_FULL - DISC_LOW)).coerceIn(0.0, 1.0)
+      val ring = ((whole - WHOLE_LOW) / (WHOLE_FULL - WHOLE_LOW)).coerceIn(0.0, 1.0)
+      if (ring > disc) { disc = ring; inside = within }
       if (disc <= 0) return k
       val pin = max(k.pin, disc * max(0.0, 1 - inside / max(1.0, bright)))
       return LensLook(pin * (1 + 1 - (1 - k.colour) * (1 - disc)), pin, k.colour, k.area, k.aspect, k.dark, k.x, k.y, disc)

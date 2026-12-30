@@ -79,6 +79,11 @@ k = seen(np.where(np.hypot(xx - 60, yy - 60) > 7, 90, 20) + 0.4 * point, 63, 58)
 check("also when the housing is as bright as the lens's light, and where it is", k.disc > 0.5 and k.like >= LOOK_LIKE and np.hypot(k.x - 60, k.y - 60) < 1.5, f"like {k.like:.2f}")
 k = seen(np.where((np.hypot(xx - 60, yy - 60) > 7) & ((xx > 60) | (np.abs(yy - 60) > 3)), 90, 20) + point)
 check("also when a part of the housing is dark", k.disc > 0.5, f"{k.disc:.2f}")
+# Close to the torch the glass of a lens is lit too: its disc is only a third darker than the housing, but its edge is there all around
+k = seen(np.where(np.hypot(xx - 60, yy - 60) > 13, 105, 68) + 1.1 * point)
+check("a lens near the torch, its glass lit, is in a disc", k.disc > 0.9 and k.like >= 1, f"{k.disc:.2f}, like {k.like:.2f}")
+k = seen(np.where((np.hypot(xx - 60, yy - 60) > 13) & ((xx > 60) | (np.abs(yy - 60) > 6)), 105, 68) + 1.1 * point)
+check("... but not surely when the edge is open on one side", k.disc < 0.9, f"{k.disc:.2f}")
 for name, ground in GROUNDS.items():
     k = seen(ground + point)
     check(f"a point {name} is not in a disc", k.disc == 0, f"{k.disc:.2f}")
