@@ -47,7 +47,12 @@ Never write personal details, sign-in codes or anything about the rooms we scann
 
 At the Final each of the three has a lane: Camera, App, or Room and show. When the person says this, read `docs/FINAL.md` and follow its section
 "what Claude does": find the lane from `gh api user -q .login`, pull `master`, read the board, take the first free issue of that lane and start.
-Don't ask which task to take. While working:
+Don't ask which task to take. The issues of the lanes already have their person in Assignees: there the **status** says if somebody works on it
+(Todo = not started). While working:
+- **Know what the others did:** before every task read the board again, and the last comments of issues that were closed or changed since your last look
+  (`gh issue list -R Pavankumar07s/glintguard --state all --json number,title,state,updatedAt,assignees`).
+- **Tell the others:** start = In Progress and Branch. Finish = one comment with the result and what the other lanes must know, then the merge closes the
+  issue and the card goes to Done by itself. Stuck = a comment that says what is missing. Do it at that moment, not at the end of the day.
 - Take only issues of that lane, in the order of the **Hours** column, and only when everything after "After:" is closed.
 - Change only files of that lane. For a file of another lane, write the request in that lane's issue.
 - `git pull` before every task and before every merge; small pull requests into `master`.

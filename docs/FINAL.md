@@ -25,12 +25,14 @@ Kotlin files are in `modules/glint/android/src/main/java/expo/modules/glint/`.
 
 ## How a task goes
 
-1. `git switch master && git pull`, then read the board. Take the next issue **of your lane** that nobody has.
-2. Assign yourself, move the card to In Progress, fill in **Branch**. Branch from `master`: `cam-…`, `app-…` or `room-…`.
+1. `git switch master && git pull`, then read the board. Take the next issue **of your lane** that is still in Todo.
+2. Move the card to In Progress and fill in **Branch**. Your name is on the issues of your lane already; if not, add it. Branch from `master`: `cam-…`, `app-…` or `room-…`.
 3. Work in small steps. Laptop parts can start any time; phone parts wait for "After:" in the issue.
 4. Checks pass → pull request into `master` with `Closes #number` → green → merge → tell the others to pull.
    If a phone test is still missing, write `Part of #number` instead, so that the issue stays open.
-5. Merge at least every two hours. Before each merge: `git pull origin master` into your branch. On a conflict, talk to the owner, never guess.
+5. Finished: one comment in the issue with the result and what the other lanes must know. That is how the other two Claudes find out.
+   No merge needed (only a phone test)? Then close the issue by hand; its card goes to Done by itself.
+6. Merge at least every two hours. Before each merge: `git pull origin master` into your branch. On a conflict, talk to the owner, never guess.
 
 ## "Let's start the work of my lane": what Claude does
 
@@ -41,7 +43,7 @@ Kotlin files are in `modules/glint/android/src/main/java/expo/modules/glint/`.
    of time only if the organisers' answer in the issue "questions for the organisers" allows it.
 5. **At the Final:** say in a few lines what the lane does now, what comes next and what the person has to hold or fetch. Then take the first open issue of the
    lane in the order of the Hours column whose "After:" issues are closed, and start. Do the laptop part of the next one while the person tests.
-6. After each issue: update the card, merge, pull, go on with the next one without being asked. Stop at Decision A and Decision B, at anything that needs a
+6. After each issue: comment, merge, pull, read what the others finished, go on with the next one without being asked. Stop at Decision A and Decision B, at anything that needs a
    person's hands, and before anything that can't be undone.
 
 ## The phones
