@@ -60,7 +60,7 @@ These pictures show the **new website**. It replaces the one at this address soo
 |---|---|
 | **Room** | Every lens-like glint around you, and the way back to each one |
 | **Object** | A lens in one thing, such as a clock or a charger |
-| **Dark** | Infrared light from night-vision cameras |
+| **Infrared** | Infrared light from night-vision cameras |
 | **Wi-Fi** | Cameras on the network you joined |
 
 A small AI on the phone puts the measurements into plain words. **It never decides what gets marked.** It's an optional

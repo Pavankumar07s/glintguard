@@ -38,12 +38,15 @@ export const DARK_LIMITS = {
   pressMs: 20_000,
 } as const;
 
-/** Which camera Dark uses, and whether that was tried. `none`: neither camera saw a remote. */
+/**
+ * Which camera the infrared check uses, and whether that was tried. The back one: the person sees the screen while they turn. The front one only when the back one
+ * did not see a remote. `none`: neither did.
+ */
 export function darkPlan(s: { irFront: IrAnswer; irBack: IrAnswer }): { state: 'try' | 'ready' | 'none'; lens: Lens } {
-  if (s.irFront === 'seen') return { state: 'ready', lens: 'front' };
   if (s.irBack === 'seen') return { state: 'ready', lens: 'back' };
-  if (s.irFront !== 'no') return { state: 'try', lens: 'front' };
-  return s.irBack === 'no' ? { state: 'none', lens: 'front' } : { state: 'try', lens: 'back' };
+  if (s.irBack !== 'no') return { state: 'try', lens: 'back' };
+  if (s.irFront === 'seen') return { state: 'ready', lens: 'front' };
+  return s.irFront === 'no' ? { state: 'none', lens: 'back' } : { state: 'try', lens: 'front' };
 }
 
 /** A photo is there at once or not at all. */

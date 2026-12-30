@@ -45,7 +45,7 @@ export function DarkMode({ session, state, camera, granted, stage, tabs, options
     dark.test();
   };
   const closeUnseen = () => {
-    if (plan.lens === 'back') settings.set({ irBack: 'no' });
+    if (plan.lens === 'front') settings.set({ irFront: 'no' });
     dark.close();
   };
   const openTest = (to: 'lightsOff' | 'twoLight') => {
@@ -121,8 +121,8 @@ export function DarkMode({ session, state, camera, granted, stage, tabs, options
             <ActionTiles
               style={styles.actions}
               items={[
-                ...(plan.lens === 'front'
-                  ? [{ key: 'back', label: DARK.useBack, icon: 'cam' as const, onPress: () => { settings.set({ irFront: 'no' }); dark.close(); } }]
+                ...(plan.lens === 'back'
+                  ? [{ key: 'front', label: DARK.useFront, icon: 'cam' as const, onPress: () => { settings.set({ irBack: 'no' }); dark.close(); } }]
                   : [{ key: 'room', label: DARK.scan, icon: 'scan' as const, onPress: () => { closeUnseen(); onRoom(); } }]),
                 { key: 'again', label: COMMON.tryAgain, icon: 'again', onPress: dark.test },
               ]}

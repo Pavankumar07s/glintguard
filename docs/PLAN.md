@@ -451,3 +451,11 @@ Pending, in order:
   laptop solves get the room from above, 23 before. In 1072 spoiled copies 54 more right rooms and 2 more wrong ones.
 - **Known:** the 2 other solves keep the older view; some solves that pass have one wall 11 to 25 % out; the curtain wall is up to 20 % too near. All tests are of one room.
 - **The Final:** `docs/FINAL.md`, issues and board: three lanes, three phones expected, "let's start the work of my lane".
+
+**30 December 2026, 23:30. Build 13 on the phone, a new scan, and what it broke; build 14.**
+- **Build 13, seen on the A52s:** the three kept rooms are right (hidden wall, bed cover, floor inside and from above). Inside view 43 s, room from above 10 s. Closed with the back swipe in the middle, it still
+  finished (103 s).
+- **New scan at 22:57:** floor turn 18 of 18, 987 screen frames, none late. But the room got **no floor and no room from above**: one floor photo was blurred and rightly left out, and the painter still asked for its
+  light map (`SpherePaint.chart`, `glare(k)!!`). In every sweep before that all 18 photos were used, so it never showed. Repaired in build 14, device test pending.
+- **Infrared (Pavan):** the mode is called "Infrared" now, not "Dark", and uses the back camera, so that the person sees the screen. The front camera is only offered when the back one did not see the remote. The
+  lights-off test starts with the back camera too; two-light needs the front one, because its light is the screen.

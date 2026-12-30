@@ -33,7 +33,7 @@ export const LIGHT = {
   title: 'Before you scan',
   more: [
     { title: 'Which scans blink', text: 'A room scan and a close-up, about 4 times a second. One turn round the room takes up to 3 minutes, and it may ask for 3 more. A close-up takes up to 25 seconds.' },
-    { title: 'What doesn’t blink', text: '“Take me there” and the torch button use a steady light. Dark mode and the Wi-Fi check use none.' },
+    { title: 'What doesn’t blink', text: '“Take me there” and the torch button use a steady light. The infrared check and the Wi-Fi check use none.' },
     { title: 'The two experimental tests', text: 'The lights-off test puts a light on and off slowly, for several seconds each. The two-light test flashes a white screen about 2 times a second.' },
     { title: 'If you feel strange', text: 'Cover one eye completely with your hand, turn away from the light and stop the scan. Don’t just close your eyes. If someone has a seizure, call for medical help.' },
     { title: 'Without the light', text: '“Check a room by hand” has a list for your eyes. It needs no camera and no light.' },

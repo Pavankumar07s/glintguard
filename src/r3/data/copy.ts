@@ -332,7 +332,7 @@ export const SPOT_BY_KEY = Object.fromEntries(
 
 export const CAMERA = {
   ready: 'Press to scan the room',
-  modes: { label: 'What to look for', room: 'Room', object: 'Object', dark: 'Dark', wifi: 'Wi-Fi' },
+  modes: { label: 'What to look for', room: 'Room', object: 'Object', dark: 'Infrared', wifi: 'Wi-Fi' },
   zoom: (n: number) => `Zoom ${n} times`,
   seePhotos: 'See your photos',
   torchOff: 'Turn torch off',
@@ -392,9 +392,9 @@ export const CLOSE_UP = {
 /** 78 to 80, and the check with a remote, which the design has no screen for. */
 export const DARK = {
   ready: 'Lights off, then press',
-  turn: { title: 'Turn the phone round', text: 'On many phones, the front camera can see infrared. Lights off, screen facing the room.' },
-  /** the front camera didn't see the remote, the back one did */
-  hold: { title: 'Point it at the room', text: 'The front camera didn’t see the remote, the back one did. Lights off, camera facing the room.' },
+  hold: { title: 'Point it at the room', text: 'Lights off. Turn slowly and watch the screen: what gives off infrared gets a ring.' },
+  /** the back camera didn't see the remote, the front one did */
+  turn: { title: 'Turn the phone round', text: 'The back camera didn’t see the remote, the front one did. Lights off, screen facing the room.' },
   noTouch: 'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.',
   sweeping: { title: 'Sweep slowly', text: 'What glows gets a ring, and it buzzes. Keep the camera uncovered.' },
   /** the pill during the sweep: something glows in the picture now; and later, how many were kept */
@@ -419,17 +419,17 @@ export const DARK = {
   again: 'Sweep again',
   /** the remote check */
   tryPill: 'One quick test first',
-  tryFront: { title: 'Point a remote at it', text: 'Some cameras can’t see infrared. Hold a TV remote in front of the screen, near the top, then press.' },
-  tryBack: { title: 'Now try the back camera', text: 'Hold the TV remote in front of the camera on the back, then press.' },
+  tryBack: { title: 'Point a remote at it', text: 'Some cameras can’t see infrared. Hold a TV remote in front of the camera on the back, then press.' },
+  tryFront: { title: 'Now try the front camera', text: 'Hold the TV remote in front of the screen, near the top, then press.' },
   wait: 'Don’t press the remote yet',
   press: 'Now hold any button on the remote',
   ask: { title: 'Is that the remote?', sub: 'The ring is round what lit up', yes: 'Yes', no: 'No, something else' },
   unseen: { title: 'I didn’t see it light up', text: 'Some remotes don’t use infrared, or need a new battery. Try another one, or the other camera.' },
-  useBack: 'Try the back camera',
+  useFront: 'Try the front camera',
   works: 'It works. This camera sees infrared',
   none: { title: 'It may not work here', text: 'Neither camera of this phone saw the remote. Scan the room with the torch instead, or try another remote.' },
   /** the tests that were never tried on a real camera */
-  more: 'More tests in the dark',
+  more: 'More infrared tests',
   moreSub: 'Not tried on a real camera yet',
   retest: 'Try the remote again',
 };
@@ -529,7 +529,7 @@ export const TESTS = {
     bottom: 'Lit from the bottom',
     dark: 'Screen dark',
     picture: 'What the front camera saw',
-    glows: 'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The Dark check can look at it.',
+    glows: 'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The infrared check can look at it.',
     glowsLabel: 'Glows on its own',
     notReady: 'The camera is still starting. Try again',
     notStarted: 'The test couldn’t start. Try again',
@@ -538,7 +538,7 @@ export const TESTS = {
 
 /** In "What was checked": the other checks, each with what it can't say. */
 export const CHECKED = {
-  names: { dark: 'In the dark', wifi: 'Wi-Fi', lightsOff: 'Lights-off test, experimental', twoLight: 'Two-light test, experimental' },
+  names: { dark: 'Infrared', wifi: 'Wi-Fi', lightsOff: 'Lights-off test, experimental', twoLight: 'Two-light test, experimental' },
   noGlow: 'Nothing glowed. Many cameras have no light that a phone can see.',
   glowed: 'Something glowed. It isn’t known what.',
   wifi: (answered: number, hints: number) =>
@@ -1316,7 +1316,9 @@ export const REWORDED: Record<string, string> = {
   'A camera would be pointed here': 'new: the reason for that spot',
   'Last one. Stand where people sit or stand most.': 'new: the same',
   'Point it at the room': 'new: Dark, and its check with a remote (docs/11-detection.md asks for that; it has no screen)',
-  'The front camera didn’t see the remote, the back one did. Lights off, camera facing the room.': 'new: the same',
+  'Infrared': 'was "Dark": Pavan wants it called what it looks for (30 Dec). The back camera comes first now, so the person sees the screen',
+  'Lights off. Turn slowly and watch the screen: what gives off infrared gets a ring.': 'new: the same',
+  'The back camera didn’t see the remote, the front one did. Lights off, screen facing the room.': 'new: the same',
   'Vibration is off in the settings, so it can’t buzz. You see what glowed when you stop.': 'new: the same',
   'Too bright. Turn the lights off': 'new: the same',
   'Tap anywhere to stop': 'new: the same',
@@ -1338,9 +1340,9 @@ export const REWORDED: Record<string, string> = {
   'The camera has to stay on for this.': 'new: the same',
   'One quick test first': 'new: the same',
   'Point a remote at it': 'new: the same',
-  'Some cameras can’t see infrared. Hold a TV remote in front of the screen, near the top, then press.': 'new: the same',
-  'Now try the back camera': 'new: the same',
-  'Hold the TV remote in front of the camera on the back, then press.': 'new: the same',
+  'Some cameras can’t see infrared. Hold a TV remote in front of the camera on the back, then press.': 'new: the same',
+  'Now try the front camera': 'new: the same',
+  'Hold the TV remote in front of the screen, near the top, then press.': 'new: the same',
   'Don’t press the remote yet': 'new: the same',
   'Now hold any button on the remote': 'new: the same',
   'Is that the remote?': 'new: the same',
@@ -1348,11 +1350,11 @@ export const REWORDED: Record<string, string> = {
   'No, something else': 'new: the same',
   'I didn’t see it light up': 'new: the same',
   'Some remotes don’t use infrared, or need a new battery. Try another one, or the other camera.': 'new: the same',
-  'Try the back camera': 'new: the same',
+  'Try the front camera': 'new: the same',
   'It works. This camera sees infrared': 'new: the same',
   'It may not work here': 'new: the same',
   'Neither camera of this phone saw the remote. Scan the room with the torch instead, or try another remote.': 'new: the same',
-  'More tests in the dark': 'new: the same',
+  'More infrared tests': 'new: the same',
   'Not tried on a real camera yet': 'new: the same',
   'Try the remote again': 'new: the same',
   'Press to check the Wi-Fi': 'new: Wi-Fi',
@@ -1411,7 +1413,7 @@ export const REWORDED: Record<string, string> = {
   'Lit from the bottom': 'new: the same',
   'Screen dark': 'new: the same',
   'What the front camera saw': 'new: the same',
-  'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The Dark check can look at it.': 'new: the same',
+  'Something stayed bright with the screen dark: a small light, a screen, or a shine from somewhere else. The infrared check can look at it.': 'new: the same',
   'Glows on its own': 'new: the same',
   'The camera is still starting. Try again': 'new: the same',
   'The test couldn’t start. Try again': 'new: the same',

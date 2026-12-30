@@ -352,7 +352,8 @@ internal class SpherePaint(private val crew: Crew, private val say: (String) -> 
         }.toIntArray()
       }
     }
-    val spots = Array(many) { k -> spots(f.maps[k], ons[k], f.shelf.glare(k)) }
+    // a photo that was left out (blurred, or its place is not sure) is not on the shelf
+    val spots = Array(many) { k -> if (f.cuts.used[k]) spots(f.maps[k], ons[k], f.shelf.glare(k)) else BooleanArray(SHEET * SHEET) }
     // above this only the level turn's picture is shown
     val high = SphereCompose.PT - ((0 until PH).firstOrNull { y -> (0 until PW).any { f.cuts.under[y * PW + it].toInt() != SphereCompose.BAND } } ?: PH) / PS.toDouble() + 1
     val most = 2 * f.cuts.soft.max()
