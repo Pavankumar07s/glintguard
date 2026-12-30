@@ -37,18 +37,19 @@ work at the same time, so a wrong card makes two people do the same thing. For e
 3. **One card = one person = one branch.** Say in the card which files or screens it touches. If two cards need the same file, tell both people first.
 4. **When something changes,** change the card in the same step as the push: stuck, waiting for the phone, handed over, or split into two cards.
 5. **Done** only when it is pushed and checked. If only a phone test is missing, it stays In Progress with "device test pending".
-6. **There is one iQOO 16.** The card of whoever has the phone says "has the phone". Only one person installs at a time.
+6. **Phones at the Final:** we expect three iQOO 16, one for each lane. If there is only one, the card of its holder says "has the phone" and only that
+   person installs.
 7. **At the end of a session** compare the board (status, person, branch) with `git log` and `docs/HANDOFF.md`, and correct whatever is out of date.
 
 Never write personal details, sign-in codes or anything about the rooms we scanned on a card.
 
-### At the Final: three lanes
+### "Let's start the work of my lane" (also "what is my lane?", "start my lane")
 
-Before any work for the Final, read `docs/FINAL.md` and find out which lane the person at this laptop has (Camera, App, or Room and show); ask if it is
-not clear. Then:
+At the Final each of the three has a lane: Camera, App, or Room and show. When the person says this, read `docs/FINAL.md` and follow its section
+"what Claude does": find the lane from `gh api user -q .login`, pull `master`, read the board, take the first free issue of that lane and start.
+Don't ask which task to take. While working:
 - Take only issues of that lane, in the order of the **Hours** column, and only when everything after "After:" is closed.
 - Change only files of that lane. For a file of another lane, write the request in that lane's issue.
-- A phone part starts only when the card of this lane has the phone. Until then do the laptop part, or a card with Phone = No.
 - `git pull` before every task and before every merge; small pull requests into `master`.
 
 ## Ground rules (learned the hard way; follow them)
