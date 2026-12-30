@@ -106,7 +106,7 @@ the line is where the scan started; the window leaves on one side and comes in o
 5. The horizon stays level when the phone tilts, held sideways too. Then only the two buttons turn their icons.
 6. "Centre": level, facing the selected find or the first look, as a cut under a 90 ms fade.
 7. A selected find out of view: one `EdgeArrow`, no number.
-8. More than 65 degrees up or down: "Hold the phone up." After 60 s without movement the sensor stops: "Paused. Tap to go on."
+8. More than 65 degrees up or down: "Hold the phone up.", or "Hold the phone lower." After 60 s without movement the sensor stops: "Paused. Tap to go on."
 9. Close, back or leaving the app ends it; the direction stays. It is never on by itself. No sensor or "Remove animations": no button.
    (Movement as the only way in would break [WCAG motion actuation](https://www.w3.org/WAI/WCAG22/Understanding/motion-actuation); every direction can also be reached by finger.)
 
@@ -345,6 +345,18 @@ export type GlintRoomViewRef = {
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.
 C adds both to the Developer part of `settings.tsx`.
+
+### 5.13 The same floor from above as from inside (30 December)
+
+A room with the inside view (`Sphere*.kt`) has a round picture of everything below the turn. Until midday only the view from inside used it; from above
+the floor was the plain tone, dark, because that tone was not lifted like the new pictures. Pavan: "it's just blur grey floor".
+
+- `ROUND_TEXT` in `RoomMesh.kt` changes the shader of the shape: floor, walls and things below the band look up the round picture by direction, with the
+  same formula and the same laying over the band as `SPHERE_FRAG`. No new texture is loaded.
+- Behind a thing the plain tone stays (now lifted): no photo saw that floor.
+- What lies flat on or stands low on the floor and has no shape of its own is drawn flat on it, as the camera saw it from the standing point.
+- It has priority over the floor of 5.12. Rooms without a round picture, and phones that refuse the shader, are drawn as before.
+- The furniture is still the old, coarse shape. The new one is `Space*.kt`.
 
 ## 6. Part A: capture and picture
 

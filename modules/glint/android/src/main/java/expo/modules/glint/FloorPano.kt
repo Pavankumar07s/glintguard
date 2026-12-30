@@ -1695,6 +1695,7 @@ internal class FloorPano(private val lap: FloorIn, private val crew: Crew, priva
         dis.calc(one, two, flow)
         FloorCv.pic(flow).a
       } finally {
+        java.lang.ref.Reference.reachabilityFence(dis) // not freed as garbage while it still works
         one.release(); two.release(); flow.release()
       }
       val di = ground - cam[i].z

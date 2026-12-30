@@ -817,6 +817,7 @@ internal class SphereCompose(
     dis.finestScale = 0
     dis.calc(g.add(cut8(floats(ma), wide, JH)), g.add(cut8(floats(mb), wide, JH)), flow)
     dis.collectGarbage()
+    java.lang.ref.Reference.reachabilityFence(dis) // not freed as garbage while it still works
     check()
     val f = floats(flow)
     val to = FloatArray(2 * n) { f[it] + if (it % 2 == 0) it / 2 % wide else it / 2 / wide }

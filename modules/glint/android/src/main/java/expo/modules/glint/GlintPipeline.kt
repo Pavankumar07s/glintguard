@@ -327,8 +327,10 @@ object GlintPipeline {
 
   private fun cornersOf(img: Mat, p: Params): Corners {
     val keys = MatOfKeyPoint(); val everywhere = Mat(); val looks = Mat()
+    val orb = ORB.create(p.orbFeatures)
     try {
-      ORB.create(p.orbFeatures).detectAndCompute(img, everywhere, keys, looks)
+      orb.detectAndCompute(img, everywhere, keys, looks)
+      java.lang.ref.Reference.reachabilityFence(orb) // not freed as garbage while it still works
       return Corners(keys.toArray().map { it.pt }.toTypedArray(), looks)
     } finally {
       keys.release(); everywhere.release()
@@ -350,7 +352,9 @@ object GlintPipeline {
     val knn = ArrayList<MatOfDMatch>() // one Mat for each corner
     val mats = ArrayList<Mat>()
     try {
-      BFMatcher.create(Core.NORM_HAMMING).knnMatch(d2, d1, knn, 2)
+      val matcher = BFMatcher.create(Core.NORM_HAMMING)
+      matcher.knnMatch(d2, d1, knn, 2)
+      java.lang.ref.Reference.reachabilityFence(matcher) // not freed as garbage while it still works
       val good = ArrayList<DMatch>()
       for (mm in knn) {
         val arr = mm.toArray()

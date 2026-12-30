@@ -745,9 +745,16 @@ internal class PanoBox(
     if (s != null) {
       try {
         val f = if (floor != 0) ground else null
-        surface.draw(w, h, f != null) { q ->
+        val round = r.source.final && lowSmall != 0 && surface.canRound()
+        surface.draw(w, h, f != null, round) { q ->
           look(q, r, m, c, reveal, layer, cover, opacity, coverage)
-          if (f != null) {
+          if (round) {
+            bind(2, ends, q, "Se") // the new band is whole, as inside: no plain rim where the two meet
+            bind(3, lowSmall, q, "Lp")
+            bind(7, if (disc.texture != 0) disc.texture else lowSmall, q, "Lw")
+            bind(8, lowMask, q, "La")
+            q.set("Ld", 1 / (2 * Math.toRadians(low?.source?.edgeDeg?.toDouble() ?: 90.0)), lowLaid, m.lift, disc.shown)
+          } else if (f != null) {
             bind(6, floor, q, "Gr")
             q.set("Gs", 1 / f.side, laid, if (r.source.final) m.lift else 1.0, f.ground) // the floor is stored in the old picture's colours
           }

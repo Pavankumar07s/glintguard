@@ -48,7 +48,7 @@ same(CAM, 'if (floor != null && id != null && whole["pictureSharp"] == true && (
      "s.keepLevel = floor != null && RoomFloor.sphere(context)")
 # only while nobody needs the phone, and only a floor that passed the check
 same(FLOOR, "override fun onCameraUnavailable(cameraId: String) { busy.add(cameraId) }", "val free = busy.isEmpty() && !m.lowMemory && m.availMem >= (if (floor == null) NEEDS_BYTES else DISC_NEEDS_BYTES) && calm()",
-     "if (!free || RoomLater.pictureId == h.id) { since = 0; continue }", "if (h.gone || busy.isNotEmpty() || memory(h.ctx).lowMemory) throw Stopped()",
+     "if (!free || RoomLater.pictureId == h.id) { since = 0; continue }", "if (h.gone || busy.isNotEmpty() || memory(h.ctx).lowMemory || heapLeft() < HEAP_LEFT) throw Stopped()",
      "fun calm() = inFront() && DeviceState.thermal(power) < FloorLap.TOO_HOT && LlmEngine.state !in AI_AT_WORK", 'private val AI_AT_WORK = setOf("loading", "busy")',
      "return Made(if (out.why == null) pack(out, from.ground) else null, out, from.ground, ms, log)", "val ground = made.ground ?: return UNFIT",
      "if (!RoomFiles.addFloor(h.ctx, h.id, ground) { !h.gone }) return FAILED", "Imgproc.cvtColor(rgb, rgb, Imgproc.COLOR_RGB2BGR)")
@@ -262,16 +262,30 @@ check("views that were mixed up are refused", why is not None, str(why))
 
 same(MESH, '"uniform float Eg" to "uniform sampler2D Gr;uniform vec4 Gs;uniform float Eg"')
 frag = re.search(r'MESH_FRAG = """(.*?)"""', MESH, re.S).group(1)
-swaps = re.findall(r'"((?:[^"\\])*)" to "((?:[^"\\])*)"', MESH[MESH.index("private val FLOOR_TEXT = listOf("):])
+def lines(name):
+    t = MESH[MESH.index(f"private val {name} = listOf("):]
+    return re.findall(r'"((?:[^"\\])*)" to "((?:[^"\\])*)"', t[:t.index("\n)")])
+
+
+swaps = lines("FLOOR_TEXT")
 made = frag
-assert swaps[2][1].endswith("if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,gr.rgb,Gs.y*gi.x*gi.y*gr.a);}"), "never on walls and things"
+assert swaps[2][1].endswith("if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,pow(gr.rgb,vec3(Gs.z)),Gs.y*gi.x*gi.y*gr.a);}"), "never on walls and things"
 for a, b in swaps:
     assert made.count(a) == 1, f"MESH_FRAG has this {made.count(a)} times: {a}"
     made = made.replace(a, b)
 check("the shader of a room without a floor knows nothing of one", len(swaps) == 3 and not re.search(r"\bG[rs]\b", frag) and all(b in made for _, b in swaps))
-check("the plain tone, and only it, gets the floor", "pl=mix(pl,gr.rgb,Gs.y*" in made and made.index("vec3 pl=vX.rgb;if(") < made.index("c=mix(vK>.4?pl:") and all(re.search(rf"\b{w}\b", made[:made.index("vec3 pl=")]) for w in ("pic", "thing", "block")))
-same(BOX, 'q.set("Gs", 1 / f.side, laid, 0.0, f.ground)', "\n    laid = 1.0\n    ground = next?.floor", "GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE", "surface.draw(w, h, f != null) { q ->")
+check("the plain tone, and only it, gets the floor", "pl=mix(pl,pow(gr.rgb,vec3(Gs.z)),Gs.y*" in made and made.index("vec3 pl=vX.rgb;if(") < made.index("c=mix(vK>.4?pl:") and all(re.search(rf"\b{w}\b", made[:made.index("vec3 pl=")]) for w in ("pic", "thing", "block")))
+same(BOX, 'q.set("Gs", 1 / f.side, laid, if (r.source.final) m.lift else 1.0, f.ground)', "\n    laid = 1.0\n    ground = next?.floor", "GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE", "surface.draw(w, h, f != null, round) { q ->")
 assert "ga=vD.xy*(Gs.x*Gs.w/min(vD.z,-.05))+.5" in made
+# the same for a room with the inside view: from above it shows the round picture of it
+turned = frag
+for a, b in lines("ROUND_TEXT"):
+    assert turned.count(a) == 1, f"MESH_FRAG has this {turned.count(a)} times: {a}"
+    turned = turned.replace(a, b)
+sphere = re.search(r'SPHERE_FRAG = """(.*?)"""', BOX, re.S).group(1)
+check("from above a direction finds the same pixel of the round picture as from inside",
+      "q=.5+atan(l,-d.z)*Ld.x*vec2(d.x,-d.y)/l" in sphere and "rq=.5+atan(rl,-d.z)*Ld.x*vec2(d.x,-d.y)/rl" in turned and "rl=max(length(d.xy),1e-6)" in turned)
+same(BOX, "val round = r.source.final && lowSmall != 0 && surface.canRound()", 'bind(2, ends, q, "Se")', "lowLaid, m.lift, disc.shown)")
 g = np.random.default_rng(5)
 for ground in (-1.5, -1.31):
     k = g.integers(0, 1024, (200, 2))

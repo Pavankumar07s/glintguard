@@ -2483,6 +2483,9 @@ internal class RoomSurface {
   private var copy: GlProgram? = null
   /** [program] with the real floor of a room ([floorFrag]): made for the first room that has one */
   private var floored: GlProgram? = null
+  /** [program] with the round picture of the inside view ([roundFrag]): made for the first room that has one */
+  private var rounded: GlProgram? = null
+  private var roundOff = false
   private var vao = 0
   private var empty = 0
   private var points = 0
@@ -2503,6 +2506,8 @@ internal class RoomSurface {
   fun created() {
     forget()
     floored = null
+    rounded = null
+    roundOff = false
     val p = GlProgram(MESH_VERT, MESH_FRAG)
     val c = GlProgram(LAST_VERT, LAST_FRAG)
     val a = IntArray(2)
@@ -2518,6 +2523,7 @@ internal class RoomSurface {
     program = null
     copy = null
     floored = null
+    rounded = null
     forget()
   }
 
@@ -2525,6 +2531,19 @@ internal class RoomSurface {
   fun canFloor(): Boolean {
     if (floored == null) floored = floorFrag()?.let { GlProgram(MESH_VERT, it) }
     return floored != null
+  }
+
+  /** False: this phone, or a changed text above, draws rooms without it. Asked once, a refusal is remembered. */
+  fun canRound(): Boolean {
+    if (rounded == null && !roundOff) {
+      try {
+        rounded = roundFrag()?.let { GlProgram(MESH_VERT, it) }
+      } catch (e: Exception) {
+        Log.w("GLINT_PANO", "the round picture stays inside: ${e.message}")
+      }
+      roundOff = rounded == null
+    }
+    return rounded != null
   }
 
   private fun forget() {
@@ -2631,9 +2650,13 @@ internal class RoomSurface {
     if (state != GLES30.GL_FRAMEBUFFER_COMPLETE) error("frame $state")
   }
 
-  /** Draws into the view, which has been wiped. [set] fills in the uniforms and textures of [MESH_FRAG], with a [floor] also those of [floorFrag]. */
-  fun draw(width: Int, height: Int, floor: Boolean, set: (GlProgram) -> Unit) {
+  /** Draws into the view, which has been wiped. [set] fills in the uniforms and textures of [MESH_FRAG], with a [floor] also those of [floorFrag], [round] those of [roundFrag]. */
+  fun draw(width: Int, height: Int, floor: Boolean, round: Boolean = false, set: (GlProgram) -> Unit) {
     val p = (if (floor) floored else program) ?: return
+    draw(width, height, if (round) rounded ?: p else p, set)
+  }
+
+  private fun draw(width: Int, height: Int, p: GlProgram, set: (GlProgram) -> Unit) {
     val c = copy ?: return
     val s = shape ?: return
     if (!ready) return
@@ -2732,9 +2755,12 @@ void main(){vec3 d=vD;d.y+=1e-6;float a=atan(d.x,d.y)/TAU,u1=fract(a),u2=fract(a
  * as it is. Gr = the floor from above, in A how much of it to show; Gs = 1 / its side in metres, how strong, nothing, z of the floor.
  * A place goes along the look from the eye to that height first: that is how the views were laid. Null = the text above has changed.
  */
-internal fun floorFrag(): String? {
+internal fun floorFrag(): String? = swapped(FLOOR_TEXT)
+
+/** [MESH_FRAG] with other lines, or null when one of them is not there exactly once. */
+private fun swapped(lines: List<Pair<String, String>>): String? {
   var f = MESH_FRAG
-  for ((from, to) in FLOOR_TEXT) {
+  for ((from, to) in lines) {
     if (f.split(from).size != 2) return null
     f = f.replace(from, to)
   }
@@ -2745,4 +2771,19 @@ private val FLOOR_TEXT = listOf(
   "uniform float Eg" to "uniform sampler2D Gr;uniform vec4 Gs;uniform float Eg",
   "void main(){" to "void main(){vec2 ga=vD.xy*(Gs.x*Gs.w/min(vD.z,-.05))+.5,gu=dFdx(ga),gw=dFdy(ga);",
   "vec3 pl=vX.rgb;" to "vec3 pl=vX.rgb;if(Gs.y>0.&&pic&&!thing&&!block&&vD.z<-.3){vec2 gi=step(vec2(0.),ga)*step(ga,vec2(1.));vec4 gr=textureGrad(Gr,ga,gu,gw);pl=mix(pl,pow(gr.rgb,vec3(Gs.z)),Gs.y*gi.x*gi.y*gr.a);}",
+)
+
+/**
+ * [MESH_FRAG] with the round picture of the inside view (docs/ROOMVIEW.md, 5.13): what lies below the band has the same photo from above as
+ * from inside, looked up by direction and laid over the band as in [SPHERE_FRAG]. Lp and Lw = that picture, small and sharp, La = where it is; Ld = its scale, how
+ * much of it to show, the light of the stored tones, how sharp. Behind a thing the plain tone stays: no photo saw that floor.
+ */
+internal fun roundFrag(): String? = swapped(ROUND_TEXT)
+
+private val ROUND_TEXT = listOf(
+  "uniform float Eg" to "uniform sampler2D Lp,Lw,La;uniform vec4 Ld;uniform float Eg",
+  "vec3 pl=vX.rgb;" to "float rl=max(length(d.xy),1e-6);vec2 rq=.5+atan(rl,-d.z)*Ld.x*vec2(d.x,-d.y)/rl,rx=dFdx(rq),ry=dFdy(rq);vec3 pl=pow(vX.rgb,vec3(Ld.z));",
+  "float hid=1.;" to "float sb=s,w=0.;if(Ld.y>0.&&pic&&!thing&&rq.x>0.&&rq.x<1.&&rq.y>0.&&rq.y<1.)w=textureLod(La,rq,0.).r*Ld.y;s=1.-(1.-s)*(1.-w);float s0=s,hid=1.;",
+  "c=mix(c,textureGrad(Sh,at,gx,gy).rgb,Fd);}" to "c=mix(c,textureGrad(Sh,at,gx,gy).rgb,Fd);if(w>0.){vec3 lo=mix(textureGrad(Lp,rq,rx,ry).rgb,textureGrad(Lw,rq,rx,ry).rgb,Ld.w);c=mix(c*sb,lo,w)/max(s0,1e-4);}}",
+  "c=mix(vK>.4?pl:textureLod(Fl,at,0.).rgb,c,hid);" to "c=mix(vK>.4?pl:pow(textureLod(Fl,at,0.).rgb,vec3(Ld.z)),c,hid);",
 )
