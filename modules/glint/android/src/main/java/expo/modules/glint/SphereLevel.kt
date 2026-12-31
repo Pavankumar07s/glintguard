@@ -35,10 +35,15 @@ internal class SphereTurn(
   val band: StoredBand,
   /** how far things are in the frame of [band], millimetres (16 bit), row by row, [mmW] x [mmH]; 0 = not measured. As RoomDepth. Null = the phone has none */
   val mm: ShortArray?, val mmW: Int, val mmH: Int,
+  /** what [SphereMark.sights] calls each of [cams] */
+  val ids: List<Int> = emptyList(),
+  /** the finds on [band], the best first: each of the first few is shown whole, by one photo that saw it well */
+  val marks: List<SphereMark> = emptyList(),
 )
 
 /**
- * Step 0 of the view from inside, level.py: the level turn again, out of about 11 whole photos. The phone's panorama says where things are and how
+ * Step 0 of the view from inside, level.py: the level turn again, out of about 12 whole photos. The best finds decide with: each is shown whole, by one photo that saw it
+ * well, and the cuts go round it ([keep]). Where it is then is known from that very photo ([shown]). The phone's panorama says where things are and how
  * bright; the drawing comes from few photos, each bent only softly, cut where nobody sees it. No straight thing gets a wave, nothing is shown twice.
  *
  * [run] gives the picture all later steps take as "the band": as wide as the phone's, [TOP] to [BOTTOM] degrees, [SphereBand.seen] already
@@ -59,6 +64,14 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
   private var panoOn = Mat()
   /** px a degree of the result */
   private val s = turn.band.w / 360.0
+  private val finds = turn.marks.map { Find(it) }
+
+  /** A find: [at] = the px that show it, by [Shot.k]. */
+  private class Find(val mark: SphereMark) {
+    val at = HashMap<Int, DoubleArray>()
+    /** the photo that has to show it whole. Null = whichever does */
+    var by: Shot? = null
+  }
 
   /** what [check] threw: that goes through, everything else means the phone's own picture */
   @Volatile private var stop: Throwable? = null
@@ -93,11 +106,16 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     /** the soft warp, degrees to the right and down for each node */
     var warp = DoubleArray(MW * MH * 2)
     var lay = Lay()
+    /** its light against the panorama's, before that is made calm */
+    var cells = Cells()
     fun close() { half?.release(); quarter?.release(); half = null; quarter = null }
   }
 
   /** A photo on its window of the sheet for the cuts: Y Cr Cb with the panorama's light, where it shows something, what a cut costs more near its ends, and its [light] (gain of Y, steps of Cr and Cb). */
   private class Lay(val c: FloatArray = FloatArray(0), val on: ByteArray = ByteArray(0), val end: FloatArray = FloatArray(0), val light: FloatArray = FloatArray(0))
+
+  /** A photo's window in cells of a degree: ln of the panorama's Y over its own, how far its Cr and Cb are off, and how much of the cell says so. */
+  private class Cells(val d: FloatArray = FloatArray(0), val w: FloatArray = FloatArray(0))
 
   private fun make(): SphereBand {
     val t0 = System.nanoTime()
@@ -106,22 +124,27 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     if (shots.size < 4) error("${shots.size} photos")
     val sheet = sheets()
     ask()
+    known()
     shots = pick()
     tell("photos ${shots.joinToString(" ") { it.cam.name }}")
     warps(shots, 0)
     warps(shots, 1)
     tell("warps")
     crew.each(shots.size) { ask(); lay(shots[it], sheet) }
+    val usual = usual()
+    crew.each(shots.size) { ask(); lit(shots[it], usual) }
     val ring = ring(cuts())
     val lab = labels(ring)
     if (ring.size > 2) {
       // where two of them meet they are drawn together once more, then laid again
       val some = ring.map { shots[it.a] }
       warps(some, 2, ring.map { c -> IntArray(WH) { HALF * PP + PP / CS * c.path[min(it / (PP / CS), CH - 1)] } })
-      crew.each(some.size) { ask(); lay(some[it], sheet) } // the others lie where they lay
+      crew.each(some.size) { ask(); lay(some[it], sheet); lit(some[it], usual) } // the others lie where they lay
     }
     for (p in shots) p.close()
+    meet(ring)
     repair(lab)
+    val shown = shown(lab)
     tell("cuts")
     val out = paint(lab)
     try {
@@ -133,6 +156,7 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
         Imgproc.erode(wide, wide, b.add(Mat.ones(5, 5, CvType.CV_8U)), Point(-1.0, -1.0), 1, Core.BORDER_REPLICATE)
         b.add(wide.rowRange(1, wide.rows() - 1)).copyTo(out.seen)
       }
+      out.finds = shown
     } catch (e: Throwable) {
       out.close()
       throw e
@@ -224,11 +248,93 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
       val near = shots.sortedBy { abs(PanoMath.wrap(it.mid - a)) }.take(3)
       a to near.filter { abs(PanoMath.wrap(it.mid - a)) < 6 }.ifEmpty { near.take(1) }
     }
-    val asked = places.flatMap { it.second }.distinct()
+    // for each of the best finds the two photos that have it nearest to their middle, and two more in case both are blurred
+    val best = finds.take(FINDS).map { f -> f to shots.filter { p -> (f.at[p.k] ?: return@filter false).let { aside(it) < 0.75 } }.sortedBy { aside(f.at[it.k]!!) }.take(4) }
+    val asked = (places.flatMap { it.second } + best.flatMap { it.second }).distinct()
     crew.each(asked.size) { ask(); read(asked[it]) }
-    val out = places.map { (a, near) -> near.maxBy { it.fine * (1 - 0.03 * abs(PanoMath.wrap(it.mid - a))) } }.distinct().sortedBy { it.mid }
+    val out = places.map { (a, near) -> near.maxBy { it.fine * (1 - 0.03 * abs(PanoMath.wrap(it.mid - a))) } }.distinct().toMutableList()
+    val must = ArrayList<Shot>()
+    for ((f, near) in best) {
+      // one that shows another find may show this one too
+      for (p in must) if (p.k !in f.at) seek(f, p)
+      val p = must.filter { p -> f.at[p.k]?.let { aside(it) < 0.5 } == true }.minByOrNull { aside(f.at[it.k]!!) } ?: near.maxByOrNull { it.fine * (1 - 0.5 * aside(f.at[it.k]!!)) * if (near.indexOf(it) < 2) 1.0 else 0.6 } ?: continue
+      f.by = p
+      if (p !in must) must.add(p)
+    }
+    for (p in must) if (p !in out) {
+      // instead of the nearest one, if that leaves no gap
+      out.add(p)
+      val q = out.filter { it !in must }.minByOrNull { abs(PanoMath.wrap(it.mid - p.mid)) } ?: continue
+      val rest = (out - q).map { PanoMath.wrap(it.mid - q.mid) }
+      if (abs(PanoMath.wrap(q.mid - p.mid)) < 10 && (rest.filter { it > 0 }.minOrNull() ?: 99.0) - (rest.filter { it <= 0 }.maxOrNull() ?: -99.0) < 27) out.remove(q)
+    }
     for (p in shots) if (p !in out) p.close()
-    return out
+    if (must.isNotEmpty()) say("level finds: " + finds.mapNotNull { f -> f.by?.let { "${f.mark.id} by ${it.cam.name} (${"%.2f".format(aside(f.at[it.k]!!))} aside)" } }.joinToString())
+    return out.sortedBy { it.mid }
+  }
+
+  /** How far from the photo's middle, 1 = at its side. */
+  private fun aside(at: DoubleArray) = abs(at[0] + 0.5 - lens.w / 2.0) / (lens.w / 2.0)
+
+  /** Photo [p] may well show a find that the detector did not see there: it is looked for, as another photo has it. */
+  private fun seek(f: Find, p: Shot) {
+    val from = shots.filter { it.k in f.at }.minByOrNull { abs(PanoMath.wrap(it.mid - p.mid)) } ?: return
+    val xy = f.at[from.k]!!
+    val a = spot(from, xy) ?: return
+    val right = PanoMath.wrap(from.mid + a[0] - p.mid)
+    if (abs(right) > HALF) return
+    val o = DoubleArray(3)
+    pixel(p, right, a[1], o)
+    if (o[2] < 0.05 || aside(o) > 0.5) return
+    Bag().use { b ->
+      fun grey(k: Int) = b.mat().also { Imgproc.cvtColor(b.add(turn.view(k)), it, Imgproc.COLOR_RGB2GRAY) }
+      RoomPlace.find(listOf(RoomPlace.Seen(grey(from.k), xy[0], xy[1])), grey(p.k), o[0] - 0.5, o[1] - 0.5)?.let { if (within(it)) f.at[p.k] = it }
+    }
+  }
+
+  /** Does photo [p] have at [xy] what may be this find? A near thing stands some degrees elsewhere in each photo, but not on the other side of the room. */
+  private fun same(m: SphereMark, p: Shot, xy: DoubleArray): Boolean {
+    val a = spot(p, xy) ?: return false
+    return abs(PanoMath.wrap(p.mid + a[0] - m.rel)) < 25 && abs(a[1] - m.elevation) < 15
+  }
+
+  private fun within(at: DoubleArray) = at[0] > EDGE && at[1] > EDGE && at[0] < lens.w - EDGE && at[1] < lens.h - EDGE
+
+  /** Where the photos have the finds: from who found them, else the panorama's piece is looked for in the two nearest photos. */
+  private fun known() {
+    val by = turn.ids.withIndex().associate { it.value to it.index }
+    for (f in finds) for ((view, xy) in f.mark.sights) shots.find { it.k == by[view] }?.let { if (within(xy) && same(f.mark, it, xy)) f.at[it.k] = xy }
+    val open = finds.take(FINDS).filter { it.at.isEmpty() }
+    if (open.isEmpty()) return
+    Bag().use { b ->
+      val all = b.add(turn.band.picture())
+      val ppd = lens.f * RAD // px a degree in the middle of a photo
+      crew.each(open.size) { n ->
+        ask()
+        val f = open[n]
+        Bag().use { g ->
+          // the panorama as a photo that looks straight at it
+          val at = g.add(Mat(PIECE, PIECE, CvType.CV_32FC2))
+          val m = FloatArray(2 * PIECE * PIECE) { k ->
+            val x = (k / 2 % PIECE - PIECE / 2) / ppd / cos(f.mark.elevation * RAD)
+            val y = (k / 2 / PIECE - PIECE / 2) / ppd
+            (if (k % 2 == 0) ((f.mark.rel + x) * s - 0.5) else ((turn.band.top - f.mark.elevation + y) * s - 0.5)).toFloat()
+          }
+          at.put(0, 0, m)
+          val piece = g.mat()
+          Imgproc.remap(all, piece, at, g.mat(), Imgproc.INTER_LINEAR, Core.BORDER_WRAP)
+          Imgproc.cvtColor(piece, piece, Imgproc.COLOR_RGB2GRAY)
+          val o = DoubleArray(3)
+          for (p in shots.sortedBy { abs(PanoMath.wrap(it.mid - f.mark.rel)) }.take(2)) {
+            pixel(p, PanoMath.wrap(f.mark.rel - p.mid), f.mark.elevation, o)
+            if (o[2] < 0.05) continue
+            val grey = g.mat()
+            Imgproc.cvtColor(g.add(turn.view(p.k)), grey, Imgproc.COLOR_RGB2GRAY)
+            RoomPlace.find(listOf(RoomPlace.Seen(piece, PIECE / 2.0, PIECE / 2.0)), grey, o[0] - 0.5, o[1] - 0.5)?.let { if (within(it)) f.at[p.k] = it }
+          }
+        }
+      }
+    }
   }
 
   private fun read(p: Shot) = Bag().use { b ->
@@ -268,29 +374,11 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     val gw = w / 4 + 4
     val gh = h / 4 + 4
     val g = FloatArray(gw * gh * 2)
-    val at = p.cam.at
     val o = DoubleArray(3)
     for (j in 0 until gh) for (i in 0 until gw) {
-      var off = left + ((i - 1) * 4 + 0.5) / ppd
-      var el = up - ((j - 1) * 4 + 0.5) / ppd
-      val u = ((off + HALF) / MD).coerceIn(0.0, MW - 1.0)
-      val v = ((TOP - el) / MD).coerceIn(0.0, MH - 1.0)
-      val ci = min(u.toInt(), MW - 2)
-      val cj = min(v.toInt(), MH - 2)
-      val fu = u - ci
-      val fv = v - cj
-      val n = 2 * (cj * MW + ci)
-      val d = p.warp
-      off += (d[n] * (1 - fu) + d[n + 2] * fu) * (1 - fv) + (d[n + 2 * MW] * (1 - fu) + d[n + 2 * MW + 2] * fu) * fv
-      el -= (d[n + 1] * (1 - fu) + d[n + 3] * fu) * (1 - fv) + (d[n + 2 * MW + 1] * (1 - fu) + d[n + 2 * MW + 3] * fu) * fv
-      val rel = p.mid + off
-      val r = between(far, FW, FH, (rel - 360 * floor(rel / 360)) * 2 - 0.5, (TOP - el) * 2 - 0.5)
-      val a = rel * RAD
-      val e = el * RAD
-      lens.pixel(p.cam, cos(e) * sin(a) * r - at[0], cos(e) * cos(a) * r - at[1], sin(e) * r - at[2], o)
+      pixel(p, left + ((i - 1) * 4 + 0.5) / ppd, up - ((j - 1) * 4 + 0.5) / ppd, o)
       val k = 2 * (j * gw + i)
       if (o[2] < 0.05) { g[k] = -9999f; g[k + 1] = -9999f } else { // behind it
-        lens.bent(o[0], o[1], o)
         g[k] = o[0].toFloat(); g[k + 1] = o[1].toFloat()
       }
     }
@@ -307,6 +395,71 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
         out[k++] = row[i + 1] * (1 - u) + row[i + 3] * u - 0.5f
       }
     }
+    return out
+  }
+
+  /** Which place of photo [p] shows the sphere at [right] degrees from the photo's bearing, elevation [high]: x, y (the first pixel's middle = 0.5), and how far along its axis. */
+  private fun pixel(p: Shot, right: Double, high: Double, o: DoubleArray) {
+    val u = ((right + HALF) / MD).coerceIn(0.0, MW - 1.0)
+    val v = ((TOP - high) / MD).coerceIn(0.0, MH - 1.0)
+    val ci = min(u.toInt(), MW - 2)
+    val cj = min(v.toInt(), MH - 2)
+    val fu = u - ci
+    val fv = v - cj
+    val n = 2 * (cj * MW + ci)
+    val d = p.warp
+    val rel = p.mid + right + (d[n] * (1 - fu) + d[n + 2] * fu) * (1 - fv) + (d[n + 2 * MW] * (1 - fu) + d[n + 2 * MW + 2] * fu) * fv
+    val el = high - (d[n + 1] * (1 - fu) + d[n + 3] * fu) * (1 - fv) - (d[n + 2 * MW + 1] * (1 - fu) + d[n + 2 * MW + 3] * fu) * fv
+    val r = between(far, FW, FH, (rel - 360 * floor(rel / 360)) * 2 - 0.5, (TOP - el) * 2 - 0.5)
+    val a = rel * RAD
+    val e = el * RAD
+    val at = p.cam.at
+    lens.pixel(p.cam, cos(e) * sin(a) * r - at[0], cos(e) * cos(a) * r - at[1], sin(e) * r - at[2], o)
+    if (o[2] >= 0.05) lens.bent(o[0], o[1], o)
+  }
+
+  /** The other way round: where on the sphere photo [p] shows its place [xy] (as [SphereMark.sights]), degrees from its bearing, and the elevation. Null = nowhere. */
+  private fun spot(p: Shot, xy: DoubleArray): DoubleArray? {
+    val o = DoubleArray(3)
+    val q = DoubleArray(3)
+    var x = Math.toDegrees(kotlin.math.atan((xy[0] + 0.5 - lens.w / 2.0) / lens.f))
+    var y = Math.toDegrees(kotlin.math.asin(p.cam.rows[8].coerceIn(-1.0, 1.0))) - Math.toDegrees(kotlin.math.atan((xy[1] + 0.5 - lens.h / 2.0) / lens.f))
+    repeat(20) {
+      pixel(p, x, y, o)
+      if (o[2] < 0.05) return null
+      val ex = xy[0] + 0.5 - o[0]
+      val ey = xy[1] + 0.5 - o[1]
+      if (hypot(ex, ey) < 0.05) return doubleArrayOf(x, y)
+      pixel(p, x + STEPS, y, q)
+      val xx = (q[0] - o[0]) / STEPS
+      val yx = (q[1] - o[1]) / STEPS
+      pixel(p, x, y + STEPS, q)
+      val xy1 = (q[0] - o[0]) / STEPS
+      val yy = (q[1] - o[1]) / STEPS
+      val det = xx * yy - xy1 * yx
+      if (!(abs(det) > 1)) return null
+      x += ((ex * yy - ey * xy1) / det).coerceIn(-8.0, 8.0)
+      y += ((ey * xx - ex * yx) / det).coerceIn(-8.0, 8.0)
+      if (abs(x) > HALF || y > TOP || y < BOTTOM) return null
+    }
+    return null
+  }
+
+  /** Where the new picture shows the finds: a photo's own place for it, if that photo is shown there. */
+  private fun shown(lab: ByteArray): Map<Int, DoubleArray> {
+    val out = LinkedHashMap<Int, DoubleArray>()
+    for (f in finds) {
+      var best = Double.MAX_VALUE
+      for ((i, p) in shots.withIndex()) {
+        val xy = f.at[p.k] ?: continue
+        val a = spot(p, xy) ?: continue
+        val x = Math.floorMod(floor((p.mid + a[0]) * CS).toInt(), CW)
+        val y = ((TOP - a[1]) * CS).toInt().coerceIn(0, CH - 1)
+        val v = if (p === f.by) -1.0 else aside(xy)
+        if (lab[y * CW + x].toInt() == i && v < best) { best = v; out[f.mark.id] = doubleArrayOf((p.mid + a[0] + 360) % 360, a[1]) }
+      }
+    }
+    say("level finds shown: ${out.keys} of ${finds.map { it.mark.id }}")
     return out
   }
 
@@ -549,7 +702,7 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
 
   // ---- the sheet for the cuts ----
 
-  /** Photo [p] on its window, with the panorama's light. */
+  /** Photo [p] on its window as it is, and what its light is against the panorama's. */
   private fun lay(p: Shot, sheet: Sheet) = Bag().use { b ->
     val m = where(p, p.x0.toDouble() / CS - p.mid, TOP, CWW, CH, CS.toDouble())
     val on = inside(m, 5)
@@ -571,18 +724,12 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
       theirOn[k] = sheet.on[q]
       for (e in 0..2) their[3 * k + e] = sheet.c[3 * q + e]
     }
-    val light = light(laid, on, their, theirOn)
-    for (k in on.indices) {
-      light[3 * k] = exp(light[3 * k])
-      c[3 * k] = (c[3 * k] + 0.02f) * light[3 * k] - 0.02f
-      c[3 * k + 1] += light[3 * k + 1]
-      c[3 * k + 2] += light[3 * k + 2]
-    }
-    p.lay = Lay(c, on, end, light)
+    p.cells = cells(laid, on, their, theirOn)
+    p.lay = Lay(c, on, end)
   }
 
-  /** What brings a photo's light and colour to the panorama's: ln Y, Cr, Cb, only the slow part (3 degrees and more). */
-  private fun light(mine: Mat, on: ByteArray, their: FloatArray, theirOn: ByteArray): FloatArray = Bag().use { b ->
+  /** How a photo's light and colour differ from the panorama's, degree by degree. */
+  private fun cells(mine: Mat, on: ByteArray, their: FloatArray, theirOn: ByteArray): Cells = Bag().use { b ->
     val n = on.size
     val wide = Size(0.0, 0.0)
     val a = b.mat()
@@ -592,60 +739,179 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     t.put(0, 0, their)
     Imgproc.GaussianBlur(t, t, wide, 0.5 * CS)
     val fb = floats(t)
-    val la = FloatArray(n) { ln(max(fa[3 * it], 0f) + 0.02f) }
-    val lb = FloatArray(n) { ln(max(fb[3 * it], 0f) + 0.02f) }
     // not at edges: there a small shift would count as light
-    val ga = slope(la, CWW, CH, 1 / 8.0)
-    val gb = slope(lb, CWW, CH, 1 / 8.0)
-    val d = FloatArray(3 * n)
-    for (k in 0 until n) { d[3 * k] = lb[k] - la[k]; d[3 * k + 1] = fb[3 * k + 1] - fa[3 * k + 1]; d[3 * k + 2] = fb[3 * k + 2] - fa[3 * k + 2] }
+    val ga = slope(FloatArray(n) { ln(max(fa[3 * it], 0f) + 0.02f) }, CWW, CH, 1 / 8.0)
+    val gb = slope(FloatArray(n) { ln(max(fb[3 * it], 0f) + 0.02f) }, CWW, CH, 1 / 8.0)
     val both = b.add(Mat(CH, CWW, CvType.CV_8UC1))
     both.put(0, 0, ByteArray(n) { if (on[it].toInt() != 0 && theirOn[it].toInt() != 0) 1 else 0 })
     Imgproc.erode(both, both, b.add(Mat.ones(5, 5, CvType.CV_8U)), Point(-1.0, -1.0), 1, Core.BORDER_CONSTANT, Scalar(0.0))
     val use = bytes(both)
-    val some = (0 until n).filter { use[it].toInt() != 0 }
-    val usual = FloatArray(3) { e -> if (some.isEmpty()) 0f else PanoMath.median(DoubleArray(some.size) { d[3 * some[it] + e].toDouble() }).toFloat() }
-    val o = FloatArray(3 * n)
-    val w = FloatArray(4 * n)
-    val m = b.add(Mat(CH, CWW, CvType.CV_32FC4))
-    for (turn in 0..1) {
-      for (k in 0 until n) {
-        var v = 0f
-        if (use[k].toInt() != 0) {
-          val g = (ga[k] + gb[k]) / 0.15f
-          v = exp(-g * g)
-          if (turn > 0) {
-            val y = (d[3 * k] - o[3 * k]) / 0.12f
-            val q = (abs(d[3 * k + 1] - o[3 * k + 1]) + abs(d[3 * k + 2] - o[3 * k + 2])) / 0.02f
-            v /= 1 + y * y + q * q
-          }
-        }
-        for (e in 0..2) w[4 * k + e] = v * d[3 * k + e]
-        w[4 * k + 3] = v
+    val d = FloatArray(3 * GW * GH)
+    val w = FloatArray(GW * GH)
+    val sum = FloatArray(6)
+    for (q in w.indices) {
+      sum.fill(0f)
+      for (y in 0 until CS) for (x in 0 until CS) {
+        val k = (q / GW * CS + y) * CWW + q % GW * CS + x
+        if (use[k].toInt() == 0) continue
+        val g = (ga[k] + gb[k]) / 0.15f
+        val v = exp(-g * g)
+        w[q] += v
+        for (e in 0..2) { sum[e] += v * fa[3 * k + e]; sum[3 + e] += v * fb[3 * k + e] }
       }
-      m.put(0, 0, w)
-      val sum = FloatArray(4 * n)
-      for ((s, v) in WIDER) { val f = floats(spreadOut(m, s * CS, b)); for (k in sum.indices) sum[k] += v * f[k] }
-      for (k in 0 until n) for (e in 0..2) o[3 * k + e] = (sum[4 * k + e] + 1e-5f * usual[e]) / (sum[4 * k + 3] + 1e-5f)
+      if (w[q] < 0.5f) { w[q] = 0f; continue }
+      for (e in 0..5) sum[e] /= w[q]
+      val l = ln((max(sum[3], 0f) + 0.02f) / (max(sum[0], 0f) + 0.02f))
+      d[3 * q] = l
+      for (e in 1..2) d[3 * q + e] = sum[3 + e] - 0.5f - (sum[e] - 0.5f) * strong(sum[0], exp(l.coerceIn(-0.6f, 0.6f)))
+      w[q] /= CS * CS
     }
-    o
+    Cells(d, w)
   }
 
-  /** A very wide blur, on a smaller picture; nothing outside of it. */
-  private fun spreadOut(m: Mat, soft: Double, b: Bag): Mat {
-    val k = max(1, (soft / 3).toInt())
-    val w = m.cols()
-    val h = m.rows()
-    val full = b.mat()
-    Core.copyMakeBorder(m, full, 0, Math.floorMod(-h, k), 0, Math.floorMod(-w, k), Core.BORDER_CONSTANT, Scalar.all(0.0))
-    val low = b.mat()
-    Imgproc.resize(full, low, Size(full.cols().toDouble() / k, full.rows().toDouble() / k), 0.0, 0.0, Imgproc.INTER_AREA)
-    // one more all round, so that the way up again knows what comes after the end
-    val more = b.mat()
-    Core.copyMakeBorder(low, more, 1, 1, 1, 1, Core.BORDER_CONSTANT, Scalar.all(0.0))
-    Imgproc.GaussianBlur(more, low, Size(0.0, 0.0), soft / k, soft / k, Core.BORDER_CONSTANT)
-    Imgproc.resize(low, full, Size(low.cols().toDouble() * k, low.rows().toDouble() * k), 0.0, 0.0, Imgproc.INTER_LINEAR)
-    return b.add(full.submat(k, k + h, k, k + w))
+  /**
+   * What each place of a photo needs in most photos: lens and torch are the same in all of them, and they move together. A thing that stands elsewhere in the
+   * panorama (it is near, and the phone moved) does so in few. [own]: what each photo needs besides, one light and colour for all of it, by [Shot.k].
+   */
+  private class Usual(val shape: FloatArray, val own: Map<Int, FloatArray>)
+
+  private fun usual(): Usual {
+    val own = shots.associate { p -> p.k to own(p.cells, null) }
+    val shape = FloatArray(3 * GW * GH)
+    val w = FloatArray(GW * GH)
+    val v = DoubleArray(shots.size)
+    val by = shots.map { it.cells to own[it.k]!! }
+    for (q in w.indices) for (e in 0..2) {
+      var n = 0
+      for ((c, o) in by) if (c.w[q] > 0.3f && off(c.d, q, o) < FAR_COLOUR) v[n++] = (c.d[3 * q + e] - o[e]).toDouble()
+      if (n >= 4) { shape[3 * q + e] = PanoMath.median(v.copyOf(n)).toFloat(); w[q] = 1f }
+    }
+    val soft = soft(shape, w, listOf(3.0 to 1f, 8.0 to 0.05f), 0.01f)
+    return Usual(soft, shots.associate { p -> p.k to own(p.cells, soft) })
+  }
+
+  /** How far the colour of a cell is from what the photo needs. */
+  private fun off(d: FloatArray, q: Int, o: FloatArray) = abs(d[3 * q + 1] - o[1]) + abs(d[3 * q + 2] - o[2])
+
+  /** One light and colour for the whole photo; that of the most cells, so that things in other places don't matter. */
+  private fun own(c: Cells, shape: FloatArray?): FloatArray {
+    val some = c.w.indices.filter { c.w[it] > 0.3f }
+    if (some.isEmpty()) return FloatArray(3)
+    fun value(q: Int, e: Int) = (c.d[3 * q + e] - (shape?.get(3 * q + e) ?: 0f)).toDouble()
+    val o = FloatArray(3) { e -> PanoMath.median(DoubleArray(some.size) { value(some[it], e) }).toFloat() }
+    val like = some.filter { q -> abs(value(q, 1) - o[1]) + abs(value(q, 2) - o[2]) < FAR_COLOUR }
+    if (like.size > some.size / 5) o[0] = PanoMath.median(DoubleArray(like.size) { value(like[it], 0) }).toFloat()
+    return o
+  }
+
+  /** Averages of ever wider surroundings, 0 where nobody knows anything. [w] is used as it is. */
+  private fun soft(d: FloatArray, w: FloatArray, blurs: List<Pair<Double, Float>>, least: Float): FloatArray = Bag().use { b ->
+    val m = b.add(Mat(GH, GW, CvType.CV_32FC4))
+    m.put(0, 0, FloatArray(4 * w.size) { if (it % 4 == 3) w[it / 4] else w[it / 4] * d[it / 4 * 3 + it % 4] })
+    val sum = FloatArray(4 * w.size)
+    val t = b.mat()
+    for ((s, v) in blurs) { Imgproc.GaussianBlur(m, t, Size(0.0, 0.0), s, s, Core.BORDER_CONSTANT); val f = floats(t); for (k in sum.indices) sum[k] += v * f[k] }
+    FloatArray(3 * w.size) { k -> sum[k / 3 * 4 + k % 3] / (sum[k / 3 * 4 + 3] + least) }
+  }
+
+  /**
+   * Gives a photo the panorama's light and colour, only the slow part (3 degrees and more). What differs so much that it must be another thing says nothing, and what
+   * lies among such places neither: there the photo keeps what is [usual] at that place of a photo.
+   */
+  private fun lit(p: Shot, usual: Usual) {
+    val c = p.cells
+    val own = usual.own[p.k] ?: own(c, usual.shape)
+    val r = FloatArray(c.d.size) { c.d[it] - own[it % 3] - usual.shape[it] }
+    var o = FloatArray(r.size)
+    val v = FloatArray(c.w.size)
+    for (turn in 0..1) {
+      for (q in v.indices) {
+        val y = (r[3 * q] - o[3 * q]) / 0.2f
+        val z = (abs(r[3 * q + 1] - o[3 * q + 1]) + abs(r[3 * q + 2] - o[3 * q + 2])) / 0.015f
+        val g = 1 + y * y + z * z
+        v[q] = c.w[q] / (g * g)
+      }
+      // how much of what lies round about is the same thing
+      val near = soft(FloatArray(3 * v.size) { if (c.w[it / 3] > 0) v[it / 3] / c.w[it / 3] else 0f }, c.w, listOf(2.0 to 1f), 0.02f)
+      for (q in v.indices) v[q] *= ((near[3 * q] - 0.3f) / 0.3f).coerceIn(0f, 1f)
+      o = soft(r, v, WIDER, 0.02f)
+      for (k in o.indices) o[k] = if (k % 3 == 0) o[k].coerceIn(-0.35f, 0.35f) else o[k].coerceIn(-0.012f, 0.012f)
+    }
+    Bag().use { b ->
+      val m = b.add(Mat(GH, GW, CvType.CV_32FC3))
+      m.put(0, 0, FloatArray(o.size) { o[it] + own[it % 3] + usual.shape[it] })
+      Imgproc.resize(m, m, Size(CWW.toDouble(), CH.toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
+      val light = floats(m)
+      val a = p.lay
+      for (k in 0 until CWW * CH) {
+        light[3 * k] = exp(light[3 * k])
+        put(a.c, 3 * k, light[3 * k], light[3 * k + 1], light[3 * k + 2])
+      }
+      p.lay = Lay(a.c, a.on, a.end, light)
+    }
+  }
+
+  /** More light is more colour too; but in the dark that is only the noise. [y]: how bright it is in the photo. */
+  private fun strong(y: Float, gain: Float) = 1 + (gain - 1) * ((y - 0.06f) / 0.14f).coerceIn(0f, 1f)
+
+  /** One pixel (Y Cr Cb from [k] on) in another light. */
+  private fun put(c: FloatArray, k: Int, gain: Float, cr: Float, cb: Float) {
+    val g = strong(c[k], gain)
+    c[k] = (c[k] + 0.02f) * gain - 0.02f
+    c[k + 1] = (c[k + 1] - 0.5f) * g + 0.5f + cr
+    c[k + 2] = (c[k + 2] - 0.5f) * g + 0.5f + cb
+  }
+
+  /** Two photos that meet at a cut get the same light there, each half of what is missing; it fades out over [FADE] degrees. Only where both show the same thing. */
+  private fun meet(ring: List<Cut>) = Bag().use { g ->
+    repeat(2) {
+      for (c in ring) {
+        val a = shots[c.a].lay
+        val b = shots[c.b].lay
+        val xa = HALF * CS
+        val xb = HALF * CS - c.wide
+        val sum = FloatArray(4 * CH)
+        for (y in 0 until CH) for (x in c.path[y] - 3..c.path[y] + 4) {
+          if (xa + x !in 0 until CWW || xb + x !in 0 until CWW) continue
+          val p = y * CWW + xa + x
+          val q = y * CWW + xb + x
+          if (a.on[p].toInt() == 0 || b.on[q].toInt() == 0) continue
+          val l = ln((max(b.c[3 * q], 0f) + 0.02f) / (max(a.c[3 * p], 0f) + 0.02f))
+          val u = b.c[3 * q + 1] - a.c[3 * p + 1]
+          val v = b.c[3 * q + 2] - a.c[3 * p + 2]
+          val e = 1 + l * l / 0.0625f + (abs(u) + abs(v)).let { it * it / 0.0009f }
+          val w = 1 / (e * e)
+          sum[4 * y] += w * l; sum[4 * y + 1] += w * u; sum[4 * y + 2] += w * v; sum[4 * y + 3] += w
+        }
+        val m = g.add(Mat(CH, 1, CvType.CV_32FC4))
+        m.put(0, 0, sum)
+        Imgproc.GaussianBlur(m, m, Size(1.0, 0.0), 0.1, 2.0 * CS, Core.BORDER_CONSTANT)
+        m.get(0, 0, sum)
+        g.drop(m)
+        for (y in 0 until CH) {
+          val w = 0.5f / (sum[4 * y + 3] + 0.3f)
+          for (side in 0..1) {
+            val to = if (side == 0) a else b
+            val sign = if (side == 0) w else -w
+            val at = (if (side == 0) xa else xb) + c.path[y]
+            for (n in -CS..FADE * CS) {
+              val x = if (side == 0) at - n else at + 1 + n
+              if (x !in 0 until CWW) continue
+              val t = (1 - n / (FADE * CS).toFloat()).coerceIn(0f, 1f)
+              val f = sign * t * t * (3 - 2 * t)
+              val k = 3 * (y * CWW + x)
+              val gain = exp(f * sum[4 * y])
+              val cr = f * sum[4 * y + 1]
+              val cb = f * sum[4 * y + 2]
+              put(to.c, k, gain, cr, cb)
+              to.light[k] *= gain
+              to.light[k + 1] += cr
+              to.light[k + 2] += cb
+            }
+          }
+        }
+      }
+    }
   }
 
   /** A cut between photo [a] and photo [b] of [shots]: its column in each row, counted from the bearing of a. */
@@ -665,19 +931,21 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     return out
   }
 
-  private fun cut(a: Int, b: Int, w: Int): Cut {
+  private fun cut(a: Int, b: Int, wide: Int): Cut {
     val la = shots[a].lay
     val lb = shots[b].lay
-    // the piece of each window that lies between the two bearings
-    val xa = HALF * CS
-    val xb = HALF * CS - w
+    // the piece of each window that lies between the two bearings; a photo that has to show a find may be shown beyond the other's
+    val left = if (finds.any { it.by === shots[b] }) FURTHER * CS else 0
+    val w = left + wide + if (finds.any { it.by === shots[a] }) FURTHER * CS else 0
+    val xa = HALF * CS - left
+    val xb = HALF * CS - left - wide
     val ca = FloatArray(3 * w * CH)
     val cb = FloatArray(3 * w * CH)
     val on = ByteArray(w * CH) // 1 = a sees it, 2 = b does
     val cost = FloatArray(w * CH)
     for (y in 0 until CH) for (x in 0 until w) {
       val k = y * w + x
-      if (xa + x < CWW) {
+      if (xa + x in 0 until CWW) {
         val q = y * CWW + xa + x
         for (e in 0..2) ca[3 * k + e] = la.c[3 * q + e]
         on[k] = la.on[q]
@@ -691,13 +959,16 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
       }
     }
     val price = price(ca, cb, w)
+    // a photo that is left out between them: where only that one sees anything it would be a strip of its own, in its own light
+    val out = shots[(a + 1) % shots.size].takeIf { it !== shots[b] }
+    val from = shots[a].x0 + xa
     for (y in 0 until CH) {
       // where only one of the two sees anything it should be that one
       var sum = 0
       for (x in 0 until w) {
         val k = y * w + x
         if (on[k].toInt() == 2) sum++
-        cost[k] += (when (on[k].toInt()) { 3 -> price[k]; 0 -> 0.02f; else -> 0.15f }) + 0.1f * sum
+        cost[k] += (when (on[k].toInt()) { 3 -> price[k]; 0 -> if (out != null && sees(out, from + x, y)) 0.3f else 0.02f; else -> 0.15f }) + 0.1f * sum
       }
       sum = 0
       for (x in w - 1 downTo 0) {
@@ -706,7 +977,48 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
         cost[k] += 0.1f * sum
       }
     }
-    return down(a, b, cost, w)
+    val more = keep(a, b, cost, w, left, wide)
+    val c = down(a, b, cost, w)
+    for (y in c.path.indices) c.path[y] -= left
+    return Cut(a, b, c.cost + more, c.path, wide)
+  }
+
+  /**
+   * Keeps the cut away from the finds: the thing shall be seen whole and once. One that a photo has to show ([Find.by]) lies on that photo's side of the cut, wherever
+   * the two photos have it; for the others it is enough that the cut runs beside it. Gives what it costs that such a photo is left out between these two.
+   */
+  private fun keep(a: Int, b: Int, cost: FloatArray, w: Int, left: Int, wide: Int): Float {
+    var more = 0f
+    val m = shots.size
+    for (f in finds) {
+      val by = f.by
+      if (by != null) for (k in 1 until Math.floorMod(b - a, m)) if (shots[(a + k) % m] === by) more += SKIPPED
+      val pa = f.at[shots[a].k]?.let { spot(shots[a], it) }
+      val pb = f.at[shots[b].k]?.let { spot(shots[b], it) }?.also { it[0] += wide / CS.toDouble() }
+      // both have it, or the one has it and the other hides it
+      val all = listOfNotNull(pa, pb)
+      if (all.isEmpty()) continue
+      val low = all.minOf { it[0] }
+      val high = all.maxOf { it[0] }
+      val side = if (by === shots[a]) 1 else if (by === shots[b]) -1 else 0
+      if (side == 0 && high - low > 12) continue // one of them was something else
+      val up = all.maxOf { it[1] }
+      val down = all.minOf { it[1] }
+      for (y in 0 until CH) {
+        val el = TOP - (y + 0.5) / CS
+        val dy = if (el > up) el - up else if (el < down) down - el else 0.0
+        if (dy >= WIDE_ROUND) continue
+        val near = sqrt(max(CLOSE_ROUND * CLOSE_ROUND - dy * dy, 0.0))
+        val rather = sqrt(WIDE_ROUND * WIDE_ROUND - dy * dy)
+        for (x in 0 until w) {
+          val at = (x + 1.0 - left) / CS
+          // so far is the cut on the right side of it, degrees
+          val far = if (side > 0) at - high else if (side < 0) low - at else max(at - high, low - at)
+          cost[y * w + x] += if (side == 0) (if (far < BESIDE && dy < BESIDE) 0.5f else 0f) else if (far < near) 4f else if (far < rather) 0.15f else 0f
+        }
+      }
+    }
+    return more
   }
 
   /** What a cut costs: how different the two are, and more where anything is drawn at all. */
@@ -797,8 +1109,12 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
   /** Which photo of [shots] shows each place of the sheet for the cuts; -1 = none. */
   private fun labels(ring: List<Cut>): ByteArray {
     val lab = ByteArray(CW * CH) { -1 }
-    for (c in ring) for (y in 0 until CH) for (x in 0 until c.wide)
-      lab[y * CW + Math.floorMod(x + shots[c.a].x0 + HALF * CS, CW)] = (if (x <= c.path[y]) c.a else c.b).toByte()
+    for ((n, c) in ring.withIndex()) {
+      // from this cut to the next one it is photo b
+      val next = ring[(n + 1) % ring.size].path
+      val from = shots[c.a].x0 + HALF * CS
+      for (y in 0 until CH) for (x in c.path[y] + 1..c.wide + next[y]) lab[y * CW + Math.floorMod(x + from, CW)] = c.b.toByte()
+    }
     // the bearings are rounded: a column may be left out
     for (x in 0 until CW) if ((0 until CH).any { lab[it * CW + x] < 0 }) for (y in 0 until CH) lab[y * CW + x] = lab[y * CW + (x + CW - 1) % CW]
     return lab
@@ -1003,6 +1319,8 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
         val laid = b.mat()
         Imgproc.remap(some, laid, at, b.mat(), Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE)
         laid.get(0, 0, c)
+        Imgproc.blur(laid, laid, Size(9.0, 9.0))
+        laid.get(0, 0, to.low)
       }
       // its light, from the sheet for the cuts
       val g = p.lay.light
@@ -1021,9 +1339,15 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
           val g01 = f[x] * (1 - fv)
           val g10 = (1 - f[x]) * fv
           val g11 = f[x] * fv
-          c[i] = (c[i] + 0.02f) * (g[q] * g00 + g[q + 3] * g01 + g[d] * g10 + g[d + 3] * g11) - 0.02f
-          c[i + 1] += g[q + 1] * g00 + g[q + 4] * g01 + g[d + 1] * g10 + g[d + 4] * g11
-          c[i + 2] += g[q + 2] * g00 + g[q + 5] * g01 + g[d + 2] * g10 + g[d + 5] * g11
+          val gain = g[q] * g00 + g[q + 3] * g01 + g[d] * g10 + g[d + 3] * g11
+          c[i] = (c[i] + 0.02f) * gain - 0.02f
+          // as [put], but the noise of the colour gets no stronger with the light
+          val more = strong(to.low[i], gain) - 1
+          for (e in 1..2) {
+            val soft = to.low[i + e]
+            val fine = c[i + e] - soft
+            c[i + e] += more * (soft - 0.5f + fine * ((abs(fine) - 0.008f) / 0.016f).coerceIn(0f, 1f)) + g[q + e] * g00 + g[q + 3 + e] * g01 + g[d + e] * g10 + g[d + 3 + e] * g11
+          }
         }
       }
       return true
@@ -1054,16 +1378,26 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
           Imgproc.erode(ok, ok, g.add(Mat.ones(9, 9, CvType.CV_8U)))
           ok.get(0, 0, desk.on)
         }
+        val less = b.low
         for (i in 0 until n) {
-          if (desk.on[i].toInt() == 0 || !(desk.far[i] < 0.12f)) continue
           val q = desk.far[i] / 0.03f
           val va = max(a.much[i], 0f)
           val vb = max(b.much[i], 0f)
           val like = desk.both[i] / sqrt(va * vb + 1e-9f) // a thin line in both must lie in the same place
           val drawn = ((sqrt(max(va, vb)) - 0.003f) / 0.003f).coerceIn(0f, 1f)
-          val g = exp(-q * q) * (1 - drawn * ((0.9f - like) / 0.2f).coerceIn(0f, 1f))
+          val g = if (desk.on[i].toInt() == 0 || !(desk.far[i] < 0.12f)) 0f else exp(-q * q) * (1 - drawn * ((0.9f - like) / 0.2f).coerceIn(0f, 1f))
+          desk.far[i] = if (g > 0.001f) g else 0f // incl. not a number
+          desk.both[i] = desk.far[i]
+          for (z in 0..2) less[3 * i + z] = if (desk.far[i] > 0) (a.c[3 * i + z] - b.c[3 * i + z]) * desk.far[i] else 0f
+        }
+        // its light is a little another one, and where it ends that would be a line on the wall: only what is finer than [SLOW] is taken from it, and that calms the noise
+        with(less, 3) { Imgproc.blur(it, it, SLOW) }
+        with(desk.both, 1) { Imgproc.blur(it, it, SLOW) }
+        for (i in 0 until n) {
+          val g = desk.far[i]
           if (!(g > 0)) continue
-          for (z in 0..2) sum[3 * i + z] += b.c[3 * i + z] * g
+          val all = 1 / (desk.both[i] + 1e-5f)
+          for (z in 0..2) sum[3 * i + z] += (b.c[3 * i + z] + less[3 * i + z] * all) * g
           many[i] += g
         }
       }
@@ -1134,6 +1468,9 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     private const val CW = 360 * CS
     private const val CH = 73 * CS
     private const val CWW = 2 * HALF * CS
+    /** cells of a degree, for the light */
+    private const val GW = 2 * HALF
+    private const val GH = 73
     private const val FW = 720
     private const val FH = 146
     /** how far corners are looked for in each round, px */
@@ -1145,11 +1482,34 @@ internal class SphereLevel(private val turn: SphereTurn, private val crew: Crew,
     /** the light: blurs in degrees, and how much each counts */
     private val WIDER = listOf(3.0 to 1f, 8.0 to 0.05f, 25.0 to 0.003f)
     private const val DARK = 1f / 255
+    /** Cr and Cb together so far off: another thing */
+    private const val FAR_COLOUR = 0.025f
+    /** degrees beside a cut in which the light of the two photos comes together */
+    private const val FADE = 12
+    /** so many finds, the best first, get a photo that shows them whole */
+    private const val FINDS = 6
+    /** a cut never comes so near to one of these, degrees; and rather not so near */
+    private const val CLOSE_ROUND = 2.5
+    private const val WIDE_ROUND = 5.0
+    /** ... and to the other finds */
+    private const val BESIDE = 2.5
+    /** so many degrees beyond the next photo's bearing may a photo be shown for the sake of a find */
+    private const val FURTHER = 12
+    /** what it costs to leave out the photo that has to show a find: more than any cut */
+    private const val SKIPPED = 300f
+    /** nearer to a photo's edge a thing is not whole, px */
+    private const val EDGE = 6
+    /** a piece of the panorama that is looked for in a photo, px */
+    private const val PIECE = 161
+    /** degrees, for the slope of a warp */
+    private const val STEPS = 0.1
     /** what is painted at once, px */
     private const val TILE = 384
     /** as far as the blurs reach, px: 14 the soft edge, 11 the comparison with the neighbours */
     private const val RIM = 16
     private val BOX = Size(13.0, 13.0)
+    /** px: what is wider than this is light, not noise */
+    private val SLOW = Size(33.0, 33.0)
 
     /** The picture as the phone stored it: when the new one can't be made. final.py's marks look things up in it too. */
     fun phone(b: StoredBand): SphereBand {

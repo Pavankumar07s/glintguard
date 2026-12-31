@@ -149,7 +149,10 @@ class RoomPano(private val lowMemory: Boolean) {
   @Volatile private var placed: Placed? = null
 
   /** A find: where [view] has it, and the other views the detector saw it in, px. */
-  class Mark(val id: Int, val view: Int, val px: Double, val py: Double, val at: Map<Int, DoubleArray>)
+  class Mark(val id: Int, val view: Int, val px: Double, val py: Double, val at: Map<Int, DoubleArray>) {
+    /** all views that have it, [view] too */
+    val sights get() = at + (view to doubleArrayOf(px, py))
+  }
 
   /** What [place] is wanted for. Set before [finish]. */
   @Volatile var marks: List<Mark> = emptyList()

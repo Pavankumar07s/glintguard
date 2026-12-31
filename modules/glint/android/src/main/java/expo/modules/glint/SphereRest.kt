@@ -32,6 +32,7 @@ internal class SphereRest(/** false = nobody will go on with it: nothing is pack
   private var over = false
   private var level: Triple<SpherePacked, SpherePacked, Double>? = null
   private var again = false
+  private var finds: Map<Int, DoubleArray> = emptyMap()
   /** which picture of the turn all below was made on: true = the new one, false = the phone's own. Null = none yet */
   private var base: Boolean? = null
   private var cuts: Cuts? = null
@@ -113,7 +114,7 @@ internal class SphereRest(/** false = nobody will go on with it: nothing is pack
     return Bag().use { b ->
       val a = b.add(rgb.open(crew))
       val c = b.add(seen.open(crew))
-      SphereBand(b.keep(a), b.keep(c), top) to again
+      SphereBand(b.keep(a), b.keep(c), top).also { it.finds = finds } to again
     }
   }
 
@@ -122,7 +123,7 @@ internal class SphereRest(/** false = nobody will go on with it: nothing is pack
     if (synchronized(this) { over || level != null }) return
     val rgb = SpherePacked.picture(b.rgb, crew)
     val seen = SpherePacked.picture(b.seen, crew)
-    if (rgb.bytes + seen.bytes + bytes <= MOST) put { level = Triple(rgb, seen, b.top); again = new }
+    if (rgb.bytes + seen.bytes + bytes <= MOST) put { level = Triple(rgb, seen, b.top); again = new; finds = b.finds }
   }
 
   /** The cuts and the maps as [SphereCompose] left them. They belong to who asked. Null = not there. */
@@ -169,6 +170,7 @@ internal class SphereRest(/** false = nobody will go on with it: nothing is pack
       val v = r.views
       add(v.w.toDouble(), v.h.toDouble(), v.focal, v.floor.size.toDouble(), v.level.size.toDouble(), if (r.whole == null) 0.0 else 1.0)
       for (s in v.floor + v.level) { add(s.id.toDouble(), s.spin); add(*s.rows); s.at?.let { add(*it) } }
+      for (m in v.marks) { add(m.id.toDouble(), m.rel, m.elevation); for ((view, at) in m.sights.toSortedMap()) { add(view.toDouble()); add(*at) } } // they decide which photos are shown
       add(v.band.w.toDouble(), v.band.h.toDouble(), v.band.top, v.band.high)
       for (t in v.band.tiles) add(t)
       r.mm?.let { mm -> add(r.mmW.toDouble(), r.mmH.toDouble()); add(ByteBuffer.allocate(2 * mm.size).also { it.asShortBuffer().put(mm) }.array()) }

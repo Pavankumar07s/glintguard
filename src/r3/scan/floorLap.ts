@@ -8,9 +8,11 @@ import type { FxName } from '../tokens';
 import type { Pill } from './words';
 // @ts-ignore TS5097: Node's type stripping needs the extension; Metro and tsc resolve it the same way
 import { FLOOR, SCAN } from '../data/copy.ts';
+// @ts-ignore TS5097
+import { AIM, type Aim } from './tilt.ts';
 
 /** wait: the turn is over, and it is not known yet whether there is a lap. */
-export type FloorView = { step: 'wait' | 'tilt' | 'turn'; pill: Pill; bins: readonly number[]; /** where bin 0 begins */ zero: Heading | null };
+export type FloorView = { step: 'wait' | 'tilt' | 'turn'; pill: Pill; bins: readonly number[]; /** where bin 0 begins */ zero: Heading | null; /** how far down the phone has to look */ aim: Aim; /** they tapped Skip once */ sure: boolean };
 
 export const LAP = {
   /** of the turn's 36 parts: with fewer it was not all the way round */
@@ -24,6 +26,12 @@ export const LAP = {
   lineMs: 2_500,
   /** 'camera' can come just before the news that the app was hidden, and then nothing is said (WAIT.reason in sweepDriver.ts) */
   reasonMs: 250,
+  /** Skip counts with a second tap within this: they turn with the phone in their hand, and one touch must not cost the floor */
+  sureMs: 3_500,
+  /** they pressed the ring: how long the pill answers */
+  autoMs: 3_500,
+  /** with fewer parts than this it still helps to say what comes next */
+  goBins: 3,
   /** they skipped, and the native side doesn't answer */
   skipMs: 1_500,
   /** the native side ends every lap 130 s after the turn. If it says nothing at all */
@@ -32,7 +40,7 @@ export const LAP = {
 
 /** The reasons that a person can do something about; the others are only "No floor this time". */
 const WHY: Partial<Record<string, string>> = {
-  heat: FLOOR.noneHeat, memory: FLOOR.noneMemory, turn: FLOOR.noneTurn, picture: FLOOR.nonePicture, depth: FLOOR.noneDepth,
+  heat: FLOOR.noneHeat, memory: FLOOR.noneMemory, turn: FLOOR.noneTurn, picture: FLOOR.nonePicture, depth: FLOOR.noneDepth, cut: FLOOR.noneCut,
 };
 
 export type FloorLapDeps = {
@@ -61,6 +69,10 @@ export function createFloorLap(deps: FloorLapDeps) {
   let gone = false;
   let half = false;
   let faster = false;
+  let went = false;
+  /** what they touched a moment ago, and its answer is still there */
+  let touched: 'skip' | 'ring' | null = null;
+  let stopTouched: (() => void) | null = null;
   /** no hint before this, in the time of the news */
   let quietUntil: number | null = null;
   let stopTimer: (() => void) | null = null;
@@ -72,8 +84,17 @@ export function createFloorLap(deps: FloorLapDeps) {
     stopTimer?.();
     stopTimer = ms !== undefined && run ? deps.after(ms, run) : null;
   }
+  function touch(what: 'skip' | 'ring' | null, ms = 0) {
+    stopTouched?.();
+    touched = what;
+    stopTouched = what === null ? null : deps.after(ms, () => {
+      touched = stopTouched = null;
+      deps.changed();
+    });
+  }
   function release() {
     timer();
+    touch(null);
     lastLine = null;
     const runs = held;
     held = [];
@@ -122,14 +143,17 @@ export function createFloorLap(deps: FloorLapDeps) {
       return deps.say(FLOOR.half);
     }
     if (t < quietUntil) return;
-    const text = x.tilt === 'low' ? FLOOR.higher : x.tilt === 'high' ? FLOOR.tilt : x.fast ? SCAN.slow : x.slow && !faster ? FLOOR.faster : null;
+    const text = x.tilt === 'low' ? FLOOR.higher : x.tilt === 'high' ? FLOOR.tilt : x.fast ? SCAN.slow : x.slow && !faster ? FLOOR.faster
+      : x.step === 'turn' && !went && x.bins.filter(Boolean).length < LAP.goBins ? FLOOR.go : null;
     if (!text) return;
     if (text === FLOOR.faster) faster = true;
+    if (text === FLOOR.go) went = true;
     quietUntil = t + LAP.hintMs;
     deps.say(text);
   }
   function pill(): Pill {
     if (step === 'wait' || step === 'asking') return { text: SCAN.leaving, warn: false };
+    if (touched) return { text: touched === 'skip' ? FLOOR.sure : FLOOR.auto, warn: touched === 'skip' };
     if (news?.tilt === 'low') return { text: FLOOR.higher, warn: true };
     if (step === 'tilt') return { text: FLOOR.tilt, warn: false };
     if (news?.tilt === 'high') return { text: FLOOR.tilt, warn: true };
@@ -146,7 +170,7 @@ export function createFloorLap(deps: FloorLapDeps) {
       news = null;
       zero = null;
       none = null;
-      hot = gone = half = faster = false;
+      hot = gone = half = faster = went = false;
       quietUntil = null;
     },
     /**
@@ -188,6 +212,20 @@ export function createFloorLap(deps: FloorLapDeps) {
       hint(x, t);
       deps.changed();
     },
+    /** The ring was pressed: it looks like a button that takes a photo. It is none, and says so. */
+    ring() {
+      if (!on()) return;
+      if (touched !== 'ring') deps.say(FLOOR.auto);
+      touch('ring', LAP.autoMs);
+      deps.changed();
+    },
+    /** Skip was tapped, or they went back: the second time counts. */
+    askSkip() {
+      if (!on()) return;
+      if (touched === 'skip') return this.skip();
+      touch('skip', LAP.sureMs);
+      deps.changed();
+    },
     /** Their own wish. What they see goes on at once; the line comes when the native side has ended it. */
     skip() {
       if (!on()) return;
@@ -201,6 +239,7 @@ export function createFloorLap(deps: FloorLapDeps) {
       if (step === 'off') return;
       const ran = on() || step === 'asking' || step === 'skipping';
       if (on() || step === 'asking') deps.skip();
+      if (ran) without('cut'); // a call, or another app: they see why there is none
       if (step !== 'over') close();
       else release();
       if (ran) deps.ended(); // the picture is made only now: a lap that they left late must not cost it its time
@@ -223,7 +262,7 @@ export function createFloorLap(deps: FloorLapDeps) {
     /** `between`: the turn is over and its result is not in. */
     view(between: boolean): FloorView | null {
       if (!on() && !((step === 'wait' || step === 'asking') && between)) return null;
-      return { step: on() ? (step as 'tilt' | 'turn') : 'wait', pill: pill(), bins: (news?.bins ?? new Array<boolean>(LAP.bins).fill(false)).map(Number), zero };
+      return { step: on() ? (step as 'tilt' | 'turn') : 'wait', pill: pill(), bins: (news?.bins ?? new Array<boolean>(LAP.bins).fill(false)).map(Number), zero, aim: news?.aim ?? AIM, sure: touched === 'skip' };
     },
     /** For the screen, also with the voice off: the last line, then why there is no floor. */
     note: (): string | null => lastLine ?? none,

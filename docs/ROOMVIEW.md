@@ -291,7 +291,9 @@ export type GlintRoomViewRef = {
 
 ### 5.11 The floor lap: how it is recorded (29 December). What becomes of it: 5.12
 - The switch is `room.floor`, "Floor lap" in Settings, Developer. Only "on" switches it on. Off: JS sends no `floor`, and `finishScan` takes the lines it had.
-- After a whole first turn one more, with the phone tilted 42 to 66 degrees down. It is for the picture only: its frames are never searched for lenses,
+- After a whole first turn one more, with the phone tilted 54 to 67 degrees down (A52s; `FloorTrack.steep` works it out from the lens, and the hint stays until 56: with less the floor under the feet is on no photo). The screen shows it: `parts/TiltGuide.tsx`, the phone from the side with the zone to reach, from `news().aim`; angles in `scan/tilt.ts`.
+  In the place of the big button is a ring with the share of the circle that is photographed. It is no button: a press only says "No need to press. Just keep turning." Skip is a small button beside it and needs two taps, the back gesture too
+  (31 December: with "Perfect angle" on the screen the big button was pressed like a shutter, and that was Skip). A call or another app in between ends the lap, and the screen says so. It is for the picture only: its frames are never searched for lenses,
   and no word of it says so. The finds are on the phone before it begins (`askFloor` in `roomScan.ts`).
 - Order: analysing, roomFinds with `floor: true`, `startFloor(whole)` within 20 s (all photos of the finds are stored first), `floorLap` news, `floorLap` with `end`, onScanComplete.
 - Nothing is made of the turn while they turn for the floor (since 30 December, 15:00). The export thread waits in `FloorLap.await`, which has a time limit, then asks again whether the
@@ -415,6 +417,19 @@ A scan of that day had its floor from above, but nobody made the photos for the 
 - **One big thing at a time** (`RoomFloor.others`): it waits for a sweep whose picture is still joined (`GlintCamera.finishing`), for distances that come later and for "Build again", of which only one runs. Free memory has to be above Android's own low mark as well, so that a short phone waits instead of using up its tries.
 - With "Floor lap" or `room.sphere` off nothing is kept, and what is there is not made. With only `room.sphere` off a new scan still gets its floor of 5.12. Photos older than 7 days go then too.
 - **Tests.** `tools/lap_format_test.kt` (for the JVM: packed, unpacked, damaged, cut off) and the quoted lines in `tools/test_floor.py`.
+
+### 5.16 Whole floor, no smears, the find in the picture (31 December, builds 16 and 17, seen on the A52s)
+
+Found in one new bedroom scan: the floor under the feet was a blurred disc although photos showed it, a dark red cloud lay on the white wall, and the webcam that the sweep had found was not in the picture.
+- **Floor (`SpherePaint.feet`).** Before: the outermost ring that was under 98.5 % seen decided, and all inside it was blurred, plus 7 degrees. Now only what no photo shows is filled, in its real shape, with the colour and the light of
+  the bare floor round it (a bed, a mat or a table leg gives no colour) and grain as strong as the floor's. No lines or things are drawn. Where the chosen photo ends, another one that sees the place is painted.
+  Real photo within 35 degrees of straight down, five recordings: 34, 59, 62, 59, 78 % before, 79, 91, 86, 92, 94 % now. `plainBelowFeet` is now the radius of a round patch as large as the filled part, `plainMost` its furthest corner.
+- **Light (`SphereLevel`).** A photo learns its light from the phone's panorama only where both show the same thing. The cloud came from the red curtain, which the panorama had where the photo had the wall.
+- **Finds.** `SphereMark.sights` says where the photos of the turn show a find (kept with the lap, "sights" in its head; older laps have none and are read as before). The first six finds each keep a photo that shows them whole, cuts near them
+  are dear, and their place is computed from that photo, not searched for. Largest error where it could be measured: 0.14 degrees, 0.89 before.
+- **From above (`SpaceThings`, `SpaceMesh`, `SpaceRun`).** Pieces of one thing are joined, upright things of unknown depth stand as one cut-out, what hangs on a wall stays in the wall's picture. Loose things in the five rooms: 172 before, 93 now.
+- **Known:** a cut can still go through a near thing that is not a find (in the new scan the left side of the sofa ends in a straight edge). From the side and behind, things are a skin seen from one place, with ragged edges.
+  A room whose walls are hidden all round, like the kitchen, still gets no view from above. All limits were set on five recordings of one home.
 
 ### 5.8 Switches, read natively from the prefs `glintguard` with `getPref` / `setPref`
 `room.sharp`: "off" = no `RoomPano`, viewer treats every room as `sharp: 'none'`. `room.cache`: "on" = decision D4 below. Missing = sharp on, cache off.

@@ -35,7 +35,7 @@ internal object LapFormat {
   fun head(k: LapPhotos): JSONObject = JSONObject().put("v", VERSION).put("tries", 0).put("w", k.w).put("h", k.h).put("focal", k.focal).put("arm", k.arm)
     .put("lap", JSONArray().also { a -> k.lap.forEach { a.put(about(it.jpeg).put("part", it.part).put("told", numbers(it.told)).put("spin", it.spin)) } })
     .put("turn", JSONArray().also { a -> k.sides.forEach { a.put(about(it.jpeg).put("view", it.view).put("rows", numbers(it.rows)).put("at", numbers(it.at))) } })
-    .put("marks", JSONArray().also { a -> k.marks.forEach { a.put(JSONObject().put("id", it.id).put("rel", it.rel).put("elevation", it.elevation)) } })
+    .put("marks", JSONArray().also { a -> k.marks.forEach { m -> a.put(JSONObject().put("id", m.id).put("rel", m.rel).put("elevation", m.elevation).put("sights", JSONArray().also { s -> m.sights.toSortedMap().forEach { (view, at) -> s.put(numbers(doubleArrayOf(view.toDouble(), at[0], at[1]))) } })) } })
 
   /** [photo]: the photos one after the other, null = missing. IllegalStateException for everything that isn't whole: half of it is worth nothing. */
   fun open(head: JSONObject, photo: (Int) -> ByteArray?): LapPhotos {
@@ -49,7 +49,7 @@ internal object LapFormat {
       if (head.getInt("v") != VERSION) error("another version")
       val lap = head.getJSONArray("lap").let { a -> List(a.length()) { k -> a.getJSONObject(k).let { LapShot(it.getInt("part"), numbers(it, "told", 9), number(it, "spin"), next(it)) } } }
       val turn = head.getJSONArray("turn").let { a -> List(a.length()) { k -> a.getJSONObject(k).let { RoomPano.Side(it.getInt("view"), numbers(it, "rows", 9), numbers(it, "at", 3), next(it)) } } }
-      val marks = head.getJSONArray("marks").let { a -> List(a.length()) { k -> a.getJSONObject(k).let { SphereMark(it.getInt("id"), number(it, "rel"), number(it, "elevation")) } } }
+      val marks = head.getJSONArray("marks").let { a -> List(a.length()) { k -> a.getJSONObject(k).let { SphereMark(it.getInt("id"), number(it, "rel"), number(it, "elevation"), sights(it)) } } }
       val k = LapPhotos(head.getInt("w"), head.getInt("h"), number(head, "focal"), lap, turn, number(head, "arm"), marks)
       if (lap.size < FloorTrack.LEAST_PARTS || turn.isEmpty() || k.w !in 16..8192 || k.h !in 16..8192 || !(k.focal > 0) || !(k.arm > 0)) error("not whole")
       return k
@@ -58,6 +58,10 @@ internal object LapFormat {
     }
   }
 
+  /** A lap that an older app kept has none. */
+  private fun sights(o: JSONObject): Map<Int, DoubleArray> = o.optJSONArray("sights")?.let { a ->
+    (0 until a.length()).associate { k -> a.getJSONArray(k).let { it.getInt(0) to doubleArrayOf(it.getDouble(1), it.getDouble(2)) } }
+  } ?: emptyMap()
   private fun about(b: ByteArray) = JSONObject().put("len", b.size).put("crc", crc(b))
   private fun crc(b: ByteArray) = CRC32().apply { update(b) }.value
   private fun numbers(a: DoubleArray) = JSONArray().also { j -> a.forEach { j.put(it) } }

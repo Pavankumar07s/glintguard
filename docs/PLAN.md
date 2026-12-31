@@ -471,4 +471,18 @@ Pending, in order:
   30 Dec now finds the webcam lens (0.98), the other two still don't; no other of the 36 close-ups changed.
 - **Google's ready-made model** had the true lens first in 8 of 9 sweeps, the kitchen among them. Built for the app (`LensMemory.kt`, not in the repository), then left out: with the new order it found nothing more, it would add
   a wait of some seconds after each sweep, and it never ran on a phone. To be taken up again when the rules miss a lens that it sees.
-- **Device test pending for all of build 15:** one kitchen sweep; infrared with a remote in a bright, a dim and a fully dark room.
+- **Build 15 on the A52s (01:00), in `master`:** opens, the kitchen has its real floor from inside. Infrared: the purple light on the monitor that got no ring before gets one at once and keeps it, also at ISO 3400; 4 to 19 ms a look.
+- **Device test pending:** a new kitchen sweep with the hidden phone; infrared across a room and with a remote.
+
+**31 December 2026, 03:20. The room picture repaired: whole floor, no smears, the find in the picture; build 16.**
+- **New bedroom scan (01:05, build 15):** the hidden webcam on the pillow was 1st with 0.95 and confirmed by a close-up. But the room picture was poor: a blurred disc under the feet, a red cloud on the wall, and the webcam itself was missing
+  in the picture. Causes and repairs: `docs/ROOMVIEW.md` 5.16.
+- **The phone was held too flat** in the floor turn (44 to 52 degrees down), and the app accepted it from 42. Now it asks for the angle that leaves no hole, worked out from the lens (56 on the A52s), and a guide on the screen shows the phone from the side
+  with the angle to reach.
+- **Each of the three repairs** was made by one agent and checked by a second one on five recordings, with spoiled copies too. The second found and repaired eight faults of the first.
+- **Known:** the left side of the sofa ends in a straight edge; things from above are ragged from the side and behind; the kitchen still gets no room from above.
+- **Build 16 on the A52s (04:41):** both kept rooms made again: whole floor, no cloud, the webcam in its circle (inside view 48 and 50 s, room from above 11 s; the kitchen still has none). Pavan: the rooms look good.
+- **Two new scans got no floor (04:49, 05:11).** In the first a phone call came up in the second the floor turn began. In the second the turn ran, first photo at 59.7 degrees, and one tap on the big button ended it: there it meant Skip.
+  Build 17: a ring instead of the button, Skip needs two taps, and an interrupted floor turn says so. For a demo: airplane mode, or a call takes the screen.
+- **Build 17 on the A52s (05:20), in `master`:** the first floor turn with the guide: 18 of 18 photos, held 59 to 64 degrees down, 27 s from the first to the last photo, 2 of 1322 screen frames late. The plain patch under the feet is 6.5 degrees (made again on the laptop), 18 in the scan of the night. Pavan: "looking good".
+- **Open from this scan:** the view from above was refused ("skirting"; on the laptop "corner"), the same room was accepted in other scans, so it shows the older view. And the webcam was 2nd (0.91) behind the bright buckle of a backpack (0.93); in the two scans before it was 1st.

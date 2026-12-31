@@ -20,6 +20,7 @@ import { floorOn } from '../src/r3/shell/roomLook.ts';
 import { createSweepDriver, WAIT } from '../src/r3/scan/sweepDriver.ts';
 import { createTarget } from '../src/r3/scan/target.ts';
 import { readyPill, roomButton, roomPill } from '../src/r3/scan/words.ts';
+import { AIM, arcPath, tiltOf } from '../src/r3/scan/tilt.ts';
 import { fakeTime, Memory } from './fixtures/r3Memory.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -1346,6 +1347,30 @@ test('floor lap: what is made of the turn comes after it, and the number under "
   near(off.scan.get().work, 0.65, 1e-9);
 });
 
+test('floor lap: one touch never costs the floor (31 December: the big button was pressed at "Perfect angle")', async () => {
+  const r = await lapped();
+  const pill = () => roomPill(r.scan.get(), 'ready');
+  r.lap({ n: 2 });
+  r.scan.floorRing();
+  r.scan.floorRing();
+  assert.deepEqual([r.asked(), r.view().step, pill(), r.said.filter((x) => x === FLOOR.auto).length], [['floor true'], 'turn', { text: FLOOR.auto, warn: false }, 1]);
+  r.time.pass(LAP.autoMs);
+  assert.equal(pill().text, FLOOR.about);
+  r.scan.askSkipFloor();
+  assert.deepEqual([r.asked(), r.view().sure, pill()], [['floor true'], true, { text: FLOOR.sure, warn: true }]);
+  r.time.pass(LAP.sureMs);
+  assert.deepEqual([r.view().sure, pill().text], [false, FLOOR.about], 'forgotten');
+  r.scan.askSkipFloor();
+  assert.deepEqual(r.asked(), ['floor true'], 'that was the first one again');
+  r.scan.askSkipFloor();
+  assert.deepEqual([r.asked(), r.view()], [['floor true', 'skip floor'], null]);
+  // A call in the middle of it: they see why there is no floor
+  const cut = await lapped();
+  cut.lap({ n: 5 });
+  cut.scan.interrupt('call');
+  assert.equal(cut.scan.get().floorNote, FLOOR.noneCut);
+});
+
 test('floor lap: Skip and the news of it, or no news at all; it never pauses the scan', async () => {
   const r = await lapped();
   r.lap({ n: 2 });
@@ -1439,14 +1464,15 @@ test('floor lap: the screen, the camera and the switch', () => {
   const screen = read('screens/CameraScreen.tsx');
   const body = (from, to) => { const i = screen.indexOf(from); assert.ok(i >= 0, from); return screen.slice(i, screen.indexOf(to, i)); };
   const before = (text, a, b) => assert.ok(text.indexOf(a) >= 0 && text.indexOf(a) < text.indexOf(b), `${a} before ${b}`);
-  // The big button and Back skip the lap. They never pause a turn that is over, nor ask whether to leave
+  // The big button only answers, and Back asks once more: neither may cost the floor with one touch. They never pause a turn that is over, nor ask whether to leave
   const press = body('const press = () => {', '\n  };');
-  before(press, 'if (lap) return room.skipFloor();', "room.send({ type: 'shutter' })");
+  before(press, 'if (lap) return room.floorRing();', "room.send({ type: 'shutter' })");
   before(press, 'if (scan.floorEnds) return;', "room.send({ type: 'shutter' })");
-  before(body('const back = () => {', '\n  };'), "if (lap && lap.step !== 'wait') return room.skipFloor();", "room.send({ type: 'back' })");
+  before(body('const back = () => {', '\n  };'), "if (lap && lap.step !== 'wait') return room.askSkipFloor();", "room.send({ type: 'back' })");
   assert.match(screen, /const lap = isRoom \? scan\.floor : null;/);
   assert.match(screen, /const building = isRoom && !lap && /, '"Building your room" does not cover it');
-  assert.match(screen, /button=\{lap \? \(\s*<Shutter mode="stop" label=\{lap\.step === 'wait' \? SCAN\.leaving : FLOOR\.skip\} disabled=\{lap\.step === 'wait'\}/);
+  assert.match(screen, /button=\{lap \? \(\s*<LapRing lap=\{lap\} onPress=\{press\} \/>/);
+  assert.doesNotMatch(screen, /room\.skipFloor/, 'nothing on the screen skips it with one tap');
   assert.match(screen, /\{granted && isRoom && !over && !lap \? <Liquid /);
   assert.match(screen, /onAdd=\{canAddPlace\(m\) && !scan\.floorEnds \?/);
   assert.match(screen, /scan\.floorNote \? <Txt [^>]*accessibilityLiveRegion="polite">\{scan\.floorNote\}/);
@@ -1513,6 +1539,25 @@ test('floor lap: what the pill and the voice say, and how often', async () => {
   assert.deepEqual([r.m().phase, pill().text], ['scanning', FLOOR.about]);
 });
 
+test('floor lap: the tilt guide asks for the angle that leaves no hole under the feet', async () => {
+  const r = await lapped();
+  assert.deepEqual(r.view().aim, AIM, 'before the native side has said it');
+  r.lap({ step: 'tilt', tilt: 'high', aim: [54, 65] });
+  assert.deepEqual(r.view().aim, [54, 65]);
+  // elevation of the camera -> degrees still to go: over 0 = further down
+  for (const [elevation, missing] of [[10, 56], [0, 56], [-13.2, 43], [-46, 10], [-55.4, 1], [-56, 0], [-60, 0], [-67, 0], [-70.5, -4], [-95, -23]]) {
+    assert.equal(tiltOf(elevation, AIM).missing, missing, `${elevation}`);
+  }
+  assert.deepEqual([tiltOf(12, AIM).down, tiltOf(-95, AIM).down], [0, 90]);
+  assert.deepEqual([FLOOR.down(10), FLOOR.up(4)], ['Tilt down 10°', 'Tilt up 4°']);
+  assert.equal(arcPath(0, 0, 10, 0, 90), 'M 10.00 0.00 A 10 10 0 0 1 0.00 10.00');
+  // the native side works the same angle out of the lens: 56 on the A52s, whose picture ends 35.3 degrees below its middle
+  const kt = readFileSync(new URL('../modules/glint/android/src/main/java/expo/modules/glint/FloorLap.kt', import.meta.url), 'utf8');
+  const [, sum] = kt.match(/fun steep\(half: Double\) = \(([\d.]+) - half\)/);
+  assert.equal(Number(sum) - 35.3, AIM[0]);
+  assert.match(kt, new RegExp(`DOWN_MORE = ${AIM[1] - AIM[0]}\\.0`));
+});
+
 test('floor lap: hidden, too warm, left, thrown away or taken from the screen: it ends without a line', async () => {
   for (const [name, stop, phase] of [
     ['hidden', (r) => r.scan.interrupt('hidden'), 'paused'], ['hot', (r) => r.scan.send({ type: 'heat', thermal: 5 }), 'paused'], ['left', (r) => r.scan.send({ type: 'back' }), 'leaving'],
@@ -1561,7 +1606,7 @@ test('floor lap: the wait for the result begins again when it is over', async ()
 });
 
 test('floor lap: its words are about the floor and nothing else', () => {
-  for (const s of Object.values(FLOOR)) assert.doesNotMatch(s, /lens|camera|find|check|look|safe|hidden|scan/i);
+  for (const s of Object.values(FLOOR)) assert.doesNotMatch(typeof s === 'function' ? s(9) : s, /lens|camera|find|check|look|safe|hidden|scan/i);
 });
 
 test('3D room: a later place makes no picture, so it changes nothing about the distances', async () => {

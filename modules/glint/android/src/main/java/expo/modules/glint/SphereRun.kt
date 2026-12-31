@@ -121,7 +121,7 @@ internal object SphereRun {
   private fun level(room: SphereRoom, crew: Crew, log: (String) -> Unit, ask: Ask): Pair<SphereBand, Boolean> {
     val v = room.views
     val whole = room.whole ?: return SphereLevel.phone(v.band) to false
-    val one = SphereLevel(SphereTurn(lens(v), turn(v), whole, v.band, room.mm, room.mmW, room.mmH), crew, log, ask)
+    val one = SphereLevel(SphereTurn(lens(v), turn(v), whole, v.band, room.mm, room.mmW, room.mmH, v.level.map { it.id }, v.marks), crew, log, ask)
     return try {
       one.run() to one.made
     } catch (e: Throwable) { // incl. OutOfMemoryError
